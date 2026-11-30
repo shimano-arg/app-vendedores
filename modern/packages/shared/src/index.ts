@@ -3,4 +3,7 @@ export * from './cliente.js';
 export * from './pedido.js';
 export * from './stock.js';
 export * from './producto.js';
+export * from './user.js';
+export * from './permission.js';
+export * from './navigation.js';
 export * from './fixtures.js';

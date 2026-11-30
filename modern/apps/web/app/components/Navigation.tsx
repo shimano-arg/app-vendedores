@@ -1,25 +1,45 @@
 import Link from 'next/link';
+import {
+  NAV_ITEMS as SHARED_NAV_ITEMS,
+  filterNavForRole,
+  navForAnonymous,
+  type NavItem,
+  type UserRole,
+  type Resource,
+} from '@shimano/shared';
 
 /**
- * Navegacion global del scaffold.
- * Server Component estatico (no hooks de cliente).
+ * R14 §10 Bloque A — Navegacion global.
  *
- * Replica el sidebar/menu de index.html actual pero portado a App Router.
- * Pensado para extenderse con role-based nav (VDI/VDE/admin) cuando llegue
- * la capa de auth.
+ * - Server Component estatico (no hooks de cliente).
+ * - Role-based: toma `visibleResources` por prop. El caller (p.ej.
+ *   el layout root) lo resuelve consultando GET /permisos/for-role
+ *   server-side.
+ * - Si no hay visibleResources (anonimo o fetch fallo), solo muestra
+ *   items con resource=null (Inicio).
+ *
+ * Replica el sidebar legacy de index.html, formalizado con gating
+ * por capacidad en vez de hard-coded. La rules server-side siguen
+ * siendo la unica fuente de verdad: esta nav es presentation-only.
  */
-export const NAV_ITEMS: ReadonlyArray<{ href: string; label: string }> = [
-  { href: '/', label: 'Inicio' },
-  { href: '/catalog', label: 'Catalogo (auth)' },
-  { href: '/productos', label: 'Productos (legacy)' },
-  { href: '/clientes', label: 'Clientes' },
-  { href: '/vendedor', label: 'Vendedores' },
-];
 
-export function Navigation() {
+export const NAV_ITEMS: readonly NavItem[] = SHARED_NAV_ITEMS;
+
+export interface NavigationProps {
+  readonly visibleResources?: readonly Resource[] | null;
+  readonly role?: UserRole | null;
+}
+
+export function Navigation(props: NavigationProps = {}) {
+  const items =
+    props.visibleResources === null || props.visibleResources === undefined
+      ? navForAnonymous(NAV_ITEMS)
+      : filterNavForRole(NAV_ITEMS, props.visibleResources);
+
   return (
     <nav
       aria-label="Principal"
+      data-role={props.role ?? 'anonymous'}
       style={{
         display: 'flex',
         gap: '1rem',
@@ -28,7 +48,7 @@ export function Navigation() {
         background: '#fafafa',
       }}
     >
-      {NAV_ITEMS.map((item) => (
+      {items.map((item) => (
         <Link
           key={item.href}
           href={item.href}

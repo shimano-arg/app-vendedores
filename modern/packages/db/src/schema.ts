@@ -74,6 +74,44 @@ export interface ProductoTable {
 }
 
 /**
+ * R14 §10 Bloque A — Usuarios.
+ * Equivalente conceptual a Firestore /roles/{uid}. Roles normalizados
+ * al whitelist del middleware JWT (apps/api/src/auth/jwt.ts).
+ */
+export interface UserTable {
+  uid: string;
+  email: string | null;
+  display_name: string | null;
+  role: 'admin' | 'vendedor' | 'reader' | 'vde';
+  vendor_key: string | null;
+  active: boolean;
+  last_login_at: ColumnType<Date, string | undefined, string | undefined> | null;
+  created_at: ColumnType<Date, string | undefined, never>;
+  updated_at: ColumnType<Date, string | undefined, string>;
+}
+
+/**
+ * R14 §10 Bloque A — Permisos.
+ * Catalogo cerrado (resource, action, role) con flag vendor_scoped.
+ */
+export interface PermissionTable {
+  id: Generated<string>;
+  resource:
+    | 'catalog'
+    | 'productos'
+    | 'clientes'
+    | 'vendedores'
+    | 'usuarios'
+    | 'permisos'
+    | 'pedidos';
+  action: 'read' | 'create' | 'update' | 'delete';
+  role: 'admin' | 'vendedor' | 'reader' | 'vde';
+  vendor_scoped: boolean;
+  created_at: ColumnType<Date, string | undefined, never>;
+  updated_at: ColumnType<Date, string | undefined, string>;
+}
+
+/**
  * Database interface agregada. Pasar a Kysely<Database>.
  */
 export interface Database {
@@ -83,4 +121,6 @@ export interface Database {
   pedido_lineas: PedidoLineaTable;
   stock_snapshots: StockSnapshotTable;
   productos: ProductoTable;
+  users: UserTable;
+  permissions: PermissionTable;
 }
