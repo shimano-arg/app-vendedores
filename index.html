@@ -8688,6 +8688,61 @@ function savePending(){
 function saveConfirmed(){
   try { localStorage.setItem(CONFIRMED_KEY, JSON.stringify(confirmed)); } catch(e) {}
 }
+
+// Firestore Opt 1 (v1590 2026-11-30): construir dicts `pending` y `confirmed`
+// a partir de `globalPedidos`. Antes esto lo hacía el listener `pedidos_own`
+// en un segundo onSnapshot sobre la misma coleccion para roles admin/gerente/
+// viewer/interno, duplicando reads. Para esos 4 roles el listener `pedidos_own`
+// deja de correr (ver `attachFirebaseListeners` sección 2); el callback de
+// `pedidos_all` llama a este helper para mantener los dicts actualizados sin
+// un segundo onSnapshot. La forma del entry preserva los fields del listener
+// legacy para no romper consumidores: renderConfirmadosList (confirmed[k]),
+// viewPedido (pending/confirmed[k][idx]), revertPedido, etc.
+// La función es idempotente y no tiene efectos secundarios adicionales al
+// listener legacy (mismo `renderPedidosTab` + `drawMarkers` + sidebar refresh).
+function _rebuildPendingConfirmedFromGlobal(){
+  if (typeof globalPedidos === 'undefined' || !Array.isArray(globalPedidos)) return;
+  const newPending = {};
+  const newConfirmed = {};
+  globalPedidos.forEach(p => {
+    if (!p || !p.key) return;
+    const entry = {
+      _fsId: p._fsId,
+      month: p.month, monthIdx: p.monthIdx, year: p.year,
+      orderNumber: p.orderNumber || null,
+      source: p.source || null,
+      confirmedAt: p.confirmedAt, finalizedAt: p.finalizedAt || null,
+      lines: p.lines || [],
+      discountSnapshot: p.discountSnapshot || null,
+      subtotalArs: p.subtotalArs != null ? p.subtotalArs : null,
+      netAmountArs: p.netAmountArs != null ? p.netAmountArs : null,
+      discountPct: p.discountPct != null ? p.discountPct : 0,
+      condicionPago: p.condicionPago || '',
+      formaEntrega: p.formaEntrega || null,
+      transferidoSAP: p.transferidoSAP || null,
+      sapDocTotal: (typeof p.sapDocTotal === 'number') ? p.sapDocTotal : null,
+      sapDocTotalSource: p.sapDocTotalSource || null,
+      transferError: p.transferError || null,
+      sapEstado: p.sapEstado || null,
+      sapEstadoDetalles: p.sapEstadoDetalles || null,
+      sapEstadoUpdatedAt: p.sapEstadoUpdatedAt || null,
+    };
+    const target = p.stage === 'confirmed' ? newConfirmed : newPending;
+    if (!target[p.key]) target[p.key] = [];
+    target[p.key].push(entry);
+  });
+  suppressCloudSave = true;
+  try {
+    pending = newPending;
+    confirmed = newConfirmed;
+    savePending(); saveConfirmed();
+  } finally { suppressCloudSave = false; }
+  if (typeof renderPedidosTab === 'function') renderPedidosTab();
+  if (typeof drawMarkers === 'function') drawMarkers();
+  // v481: refrescar cards del sidebar-left (facturacion diaria + cumplimiento).
+  try { if (typeof _updateSidebarLeftCards === 'function') _updateSidebarLeftCards(); } catch(e){}
+}
+window._rebuildPendingConfirmedFromGlobal = _rebuildPendingConfirmedFromGlobal;
 const MESES = ['Enero','Febrero','Marzo','Abril','Mayo','Junio','Julio','Agosto','Septiembre','Octubre','Noviembre','Diciembre'];
 
 // titleCase: movido al bundle (window.titleCase vía __phase0.pure).
@@ -37958,7 +38013,21 @@ function attachFirebaseListeners(){
   // (ownerUid=VDE sin assignedVendorUid por ser pre-§44) requieren backfill
   // §80; script AP cubre /pedidos. Rules firestore.rules:121-122 permiten
   // OR ownerUid/assignedVendorUid pero la query filtra por el campo nuevo.
-  ensureListenerWithFallback(
+  //
+  // Firestore Opt 1 (v1590 2026-11-30): para admin/gerente/viewer/interno
+  // este listener cubre EXACTAMENTE el mismo universo que `pedidos_all`
+  // (ambos hacen `fbDb.collection('pedidos')` sin where). Duplicacion
+  // directa: cada write dispara ambos callbacks → 2x reads facturados por
+  // el mismo cambio. Para esos 4 roles, delegamos la construccion de los
+  // dicts `pending`/`confirmed` al callback de `pedidos_all` via el helper
+  // `_rebuildPendingConfirmedFromGlobal()` definido abajo. El listener
+  // sigue activo SOLO para vendedor (donde el universo es un subset
+  // filtrado por `assignedVendorUid`). Ahorro estimado 15-20% del total
+  // diario (~300k-500k reads/dia). Evidencia: FIRESTORE_READS_DESGLOSE_Y_OPTIMIZACION.md
+  // §6.1 + §10.1 Opt 1 (2026-11-30). Si futuro reintroduce fields en el
+  // projection `pedidos_own`, agregarlos al de `pedidos_all` + al helper.
+  const _opt1SkipPedidosOwn = (userRole === 'admin' || userRole === 'gerente' || userRole === 'viewer' || userRole === 'interno');
+  if (!_opt1SkipPedidosOwn) ensureListenerWithFallback(
     'pedidos_own',
     () => (userRole === 'admin' || userRole === 'gerente' || userRole === 'viewer' || userRole === 'interno')
       ? fbDb.collection('pedidos')
@@ -38068,6 +38137,14 @@ function attachFirebaseListeners(){
         ownerUid: d.ownerUid, ownerEmail: d.ownerEmail || '', key: d.key, stage: d.stage,
         tipo: d.tipo, province: d.province, locName: d.locName, clientName: d.clientName,
         month: d.month, monthIdx: d.monthIdx, year: d.year,
+        // Firestore Opt 1 (v1590): orderNumber + source agregados a la proyección
+        // porque `pedidos_own` ya no corre para admin/gerente/viewer/interno
+        // y los dicts `pending`/`confirmed` (que la UI consume via renderConfirmadosList
+        // + viewPedido) se derivan de globalPedidos en `_rebuildPendingConfirmedFromGlobal()`.
+        // v846: orderNumber se renderea en chip 'ORDEN N' de cards Confirmados/Pendientes.
+        // v1209: source (ej 'stock-asignado-batch') se muestra como chip 'STOCK ASIG'.
+        orderNumber: d.orderNumber || null,
+        source: d.source || null,
         confirmedAt: d.confirmedAt, finalizedAt: d.finalizedAt || null,
         // v739 (2026-08-30): agregados a la proyeccion para que exportBackorderAll
         // y exportStockAsigAll (v737) puedan leerlos. Antes daban vacio los
@@ -38136,6 +38213,18 @@ function attachFirebaseListeners(){
       const bm = document.getElementById('backorders-modal');
       if (bm && bm.classList.contains('open') && typeof renderBackordersTab === 'function') renderBackordersTab();
     } catch(e) { console.warn('refresh waitlist post pedidos snapshot', e); }
+    // Firestore Opt 1 (v1590 2026-11-30): para los roles donde ya no corre
+    // el listener `pedidos_own`, derivar `pending`/`confirmed` desde
+    // `globalPedidos` + re-render de la pestaña Pedidos. El universo cubierto
+    // por `pedidos_all` para esos roles es exactamente el mismo (sin where).
+    // Para vendedor, el listener `pedidos_own` (filtered por assignedVendorUid)
+    // sigue siendo el responsable de los dicts. Ver sección "2) pedidos".
+    try {
+      if (typeof _rebuildPendingConfirmedFromGlobal === 'function'
+          && (userRole === 'admin' || userRole === 'gerente' || userRole === 'viewer' || userRole === 'interno')) {
+        _rebuildPendingConfirmedFromGlobal();
+      }
+    } catch(e) { console.warn('rebuild pending/confirmed post pedidos_all', e); }
     },
     // v1500 §102: path 'pedidos' activa política server + filtro fromCache.
     { path: 'pedidos' }
