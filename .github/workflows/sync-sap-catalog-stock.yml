@@ -82,6 +82,15 @@ jobs:
         with:
           python-version: '3.11'
 
+      # R6.1.1 PRE-SYNC (QA optimization): fail antes de cargar SAP si
+      # max_items > 0 produciria snapshot parcial. Ahorra API calls.
+      - name: R6.1.1 Guard against partial snapshot (max_items > 0) PRE-sync
+        if: ${{ inputs.dry_run != true && inputs.max_items != '' && inputs.max_items != '0' }}
+        run: |
+          echo "::error::R6.1.1 max_items=${{ inputs.max_items }} produce snapshot parcial. Prohibido publicar en main."
+          echo "::notice::Para pruebas controladas usa max_items=0 (sin cap) o dry_run=true (sin commit)."
+          exit 1
+
       - name: Install deps
         # v610 (2026-08-24): pin google-cloud-firestore<2.29.0. La 2.29.0
         # (release 2026-08-24) URL-encodes '(default)' → error "Invalid database
@@ -162,16 +171,11 @@ jobs:
 
       # v1591 PR-flow refactor R6 §1: creamos branch temporal + PR + check test
       # gate + merge squash sin bypass. Cubre 13 contemplados + 6 barreras R6:
-      # (R6.1.1) anti-snapshot-parcial, (R6.1.2) integridad completa 12 puntos,
-      # (R6.1.3) compatibilidad warehouse, (R6.1.4) lock cross-workflow,
+      # (R6.1.1) anti-snapshot-parcial PRE-sync (ya aplicado arriba),
+      # (R6.1.2) integridad completa 12 puntos (aqui),
+      # (R6.1.3) compatibilidad warehouse (sync-stock.yml),
+      # (R6.1.4) lock cross-workflow (concurrency.group),
       # (R6.1.5) check test efectivo pre-merge, (R6.1.6) rollback dual.
-      - name: R6.1.1 Guard against partial snapshot (max_items > 0)
-        if: ${{ inputs.dry_run != true && inputs.max_items != '' && inputs.max_items != '0' }}
-        run: |
-          echo "::error::R6.1.1 max_items=${{ inputs.max_items }} produce snapshot parcial. Prohibido publicar en main."
-          echo "::notice::Para pruebas controladas usa max_items=0 (sin cap) o dry_run=true (sin commit)."
-          exit 1
-
       - name: R6.1.2 Integrity validation stock.json
         if: ${{ inputs.dry_run != true }}
         id: scope

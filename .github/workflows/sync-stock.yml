@@ -45,24 +45,21 @@ jobs:
         with:
           python-version: '3.11'
 
-      - name: Run sync script
-        env:
-          SAP_STOCK_CSV_URL: ${{ secrets.SAP_STOCK_CSV_URL }}
-        run: python scripts/sync_stock.py
-
-      # v1591 PR-flow refactor R6 §1.3: mismo patron + guards para evitar que
-      # un CSV legacy (warehouse 07) sobrescriba un snapshot SAP_ServiceLayer
-      # (ALL_SALES) mas completo y mas reciente.
-      - name: R6.1.3 Guard legacy no sobrescribe SAP_ServiceLayer fresco
+      # v1591 PR-flow refactor R6 §1.3 (QA C-1 fix): este guard DEBE correr
+      # ANTES del sync script porque sync_stock.py sobrescribe stock.json
+      # con source=SAP + warehouse=07, haciendo que la lectura por filesystem
+      # tras el sync siempre sea legacy. Leemos del canonico en main
+      # (git show HEAD:stock.json) para decidir si el legacy puede proceder.
+      - name: R6.1.3 Guard legacy no sobrescribe SAP_ServiceLayer fresco (PRE-sync)
         id: compat
         run: |
           python - <<'PY'
-          import json, sys, datetime
+          import json, sys, datetime, subprocess
           try:
-              with open('stock.json','r',encoding='utf-8') as f:
-                  cur = json.load(f)
+              raw = subprocess.check_output(['git','show','HEAD:stock.json'], stderr=subprocess.DEVNULL).decode('utf-8')
+              cur = json.loads(raw)
           except Exception as e:
-              print(f'::warning::stock.json actual no legible: {e}; permitir legacy proceder')
+              print(f'::warning::R6.1.3 stock.json canonico (HEAD) no legible: {e}; permitir legacy proceder')
               sys.exit(0)
           cur_source = cur.get('source','')
           cur_warehouse = cur.get('warehouse','')
@@ -71,13 +68,17 @@ jobs:
               age_days = (datetime.datetime.now(datetime.timezone.utc) - cur_ts).days
           except Exception:
               age_days = 999
-          # Si actual es SAP_ServiceLayer + ALL_SALES + <7 dias => legacy NO toca
           if cur_source == 'SAP_ServiceLayer' and cur_warehouse == 'ALL_SALES' and age_days < 7:
-              print(f'::error::R6.1.3 stock.json actual es SAP_ServiceLayer/ALL_SALES fresco ({age_days}d). Legacy CSV warehouse 07 NO puede sobrescribir.')
-              print(f'::notice::Si realmente necesitas refrescar via CSV, primero retira manualmente el snapshot SL.')
+              print(f'::error::R6.1.3 stock.json canonico es SAP_ServiceLayer/ALL_SALES fresco ({age_days}d). Legacy CSV warehouse 07 NO puede sobrescribir.')
+              print(f'::notice::Si realmente necesitas refrescar via CSV, primero retira manualmente el snapshot SL via PR en main.')
               sys.exit(1)
-          print(f'R6.1.3 compat OK: actual source={cur_source}, warehouse={cur_warehouse}, edad={age_days}d; legacy puede proceder')
+          print(f'R6.1.3 compat OK: canonico source={cur_source}, warehouse={cur_warehouse}, edad={age_days}d; legacy puede proceder')
           PY
+
+      - name: Run sync script
+        env:
+          SAP_STOCK_CSV_URL: ${{ secrets.SAP_STOCK_CSV_URL }}
+        run: python scripts/sync_stock.py
 
       - name: R6.1.2 Validate scope + integrity (legacy)
         id: scope
