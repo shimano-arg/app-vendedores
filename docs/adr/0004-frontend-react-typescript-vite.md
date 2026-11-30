@@ -1,8 +1,9 @@
 # ADR-0004: Frontend nuevo en React + TypeScript + Vite bajo `/app2/`
 
-- **Status**: Accepted (2026-11-26).
+- **Status**: **Superseded by [ADR-0022](./0022-frontend-nextjs.md) (2026-11-30)**. Decisión original tuvo vigencia 2026-11-26 → 2026-11-30.
 - **Decididores**: Mariano (owner técnico).
 - **Supersede**: nada (decisión nueva).
+- **Superseded by**: ADR-0022 (Frontend principal — Next.js + React + TypeScript strict + App Router). Mariano autorizó 2026-11-30 el cambio a Next.js, aceptando esfuerzo adicional de migración. El scaffold `frontend-new/` se preserva hasta paridad validada en Next.js; después se retira. Ver `docs/engineering/migration-frontend-nextjs-plan.md` para el inventario de clasificación.
 - **Relacionado**: ADR-011 (bundle budget), ADR-013 (piloto solo-lectura), ADR-015 (CWV mobile-first).
 
 ## Contexto
