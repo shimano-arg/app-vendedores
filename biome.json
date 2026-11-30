@@ -24,7 +24,8 @@
       "!scripts/count_*.js",
       "!scripts/find_*.js",
       "!scripts/query_*.js",
-      "!scripts/replay_*.js"
+      "!scripts/replay_*.js",
+      "!modern/**"
     ]
   },
   "formatter": {

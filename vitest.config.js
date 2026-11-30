@@ -10,6 +10,9 @@
 // locales (ej. tmp-hosting-staging/). vitest resolvia 263+ tests dentro de
 // ese espejo y hacia fallar el pre-push hook, forzando SKIP_PREPUSH=1.
 // La exclusion es prefix-based para cubrir cualquier tmp-<slug>/ futuro.
+// 2026-11-30 (R11 §10): sumado modern/** — scaffold Next.js + Hono con su
+// propio pnpm workspace y vitest config. No lo ejecuta el vitest root del
+// repo; vive bajo `pnpm -r run test` desde modern/.
 import { defineConfig } from 'vitest/config';
 
 export default defineConfig({
@@ -22,6 +25,7 @@ export default defineConfig({
       '.claude/worktrees/**',
       'frontend-new/**',
       'tmp-*/**',
+      'modern/**',
     ],
   },
 });

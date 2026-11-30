@@ -233,3 +233,30 @@ post-deploy-checks-*.ps1
 
 # R10 Firebase Hosting staging legacy — build output
 _site/
+
+# ============================================================================
+# R11 §10 (2026-11-30): modern/ scaffold Next.js + Hono + PostgreSQL local.
+# Workspace pnpm aislado. Nunca commitear binarios/builds/credenciales locales.
+# Frontend legacy (index.html + app.bundle.js) queda intacto en root.
+# ============================================================================
+modern/node_modules/
+modern/**/node_modules/
+modern/.next/
+modern/**/.next/
+modern/.pgdata/
+modern/**/.pgdata/
+modern/**/*.tsbuildinfo
+modern/**/.cache/
+modern/**/dist/
+modern/**/build/
+modern/**/*.env
+modern/**/*.env.local
+modern/**/.env.local
+modern/**/.env.*.local
+modern/playwright-report/
+modern/**/playwright-report/
+modern/test-results/
+modern/**/test-results/
+modern/**/*.log
+modern/apps/web/next-env.d.ts
+modern/**/*.pid

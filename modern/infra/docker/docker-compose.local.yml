@@ -1,0 +1,71 @@
+# docker-compose para desarrollo LOCAL.
+# NO usar en staging/prod (Cloud Run + Cloud SQL manejan eso).
+#
+# Uso:
+#   cd nextjs_scaffold
+#   docker compose -f infra/docker/docker-compose.local.yml up -d
+#   pnpm --filter @shimano/db run migrate
+#   open http://localhost:3000
+
+name: shimano-vendedores-local
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: shimano-postgres-local
+    environment:
+      POSTGRES_DB: shimano_vendedores
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: change_me_local_only
+      POSTGRES_HOST_AUTH_METHOD: scram-sha-256
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d shimano_vendedores"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  api:
+    build:
+      context: ../..
+      dockerfile: infra/docker/Dockerfile.api
+    container_name: shimano-api-local
+    environment:
+      NODE_ENV: production
+      APP_ENV: dev
+      API_PORT: 8787
+      API_HOST: 0.0.0.0
+      API_CORS_ORIGIN: http://localhost:3000
+      LOG_LEVEL: debug
+      POSTGRES_HOST: postgres
+      POSTGRES_PORT: 5432
+      POSTGRES_DB: shimano_vendedores
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: change_me_local_only
+    ports:
+      - "8787:8787"
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  web:
+    build:
+      context: ../..
+      dockerfile: infra/docker/Dockerfile.web
+    container_name: shimano-web-local
+    environment:
+      NODE_ENV: production
+      NEXT_PUBLIC_APP_ENV: dev
+      NEXT_PUBLIC_API_BASE_URL: http://api:8787
+      PORT: 3000
+    ports:
+      - "3000:3000"
+    depends_on:
+      - api
+
+volumes:
+  pgdata:
+    driver: local
