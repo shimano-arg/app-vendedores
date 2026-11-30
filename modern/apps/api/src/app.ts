@@ -9,6 +9,7 @@ import { productosRoute } from './routes/productos.js';
 import { clientesRoute } from './routes/clientes.js';
 import { catalogRoute } from './routes/catalog.js';
 import { vendedorSecureRoute } from './routes/vendedor-secure.js';
+import { transaccionalRoute } from './routes/transaccional.js';
 import { env } from './env.js';
 import type { AuthVariables } from './middleware/auth.js';
 
@@ -48,6 +49,10 @@ export function buildApp() {
   // Modulo Catalogo + endpoints sensibles (CON auth).
   app.route('/', catalogRoute);
   app.route('/', vendedorSecureRoute);
+
+  // R14 Bloque B — rutas transaccionales (Pedidos tx + Stock + ASIG + BO + Waitlist + Reparto).
+  // Todas bajo /tx/* y requieren auth.
+  app.route('/', transaccionalRoute);
 
   // Endpoint de metricas (solo admin). No expone datos de negocio.
   app.get('/metrics', (c) => {
