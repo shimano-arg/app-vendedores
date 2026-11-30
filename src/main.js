@@ -264,6 +264,16 @@ import {
   mergeWaitlistIntoOrderLines,
 } from './pure/review-guard-unify.js';
 import { matchesAllTokens } from './pure/search.js';
+// R11 §6 PERF-BOOT-01 (2026-11-30): estado visual de stat-cards del header
+// (Localidades / Clientes en SAP / LEADS / Tiendas). Diferencia LOADING vs
+// EMPTY vs READY vs ERROR — evita que el VDE lea "0" como dato confirmado
+// mientras todavía no se completó la consulta.
+import {
+  applyStatCardState,
+  buildStatCardView,
+  classifyStatCardState,
+  renderStatCard,
+} from './pure/stat-card-state.js';
 import {
   getStockBreakdown,
   invalidateStockBreakdownCache,
@@ -274,9 +284,11 @@ import {
 // syncSapStock y el badge del header (_updateSapHealthBadge).
 import {
   buildFreshness as buildStockFreshness,
+  buildSyncingFreshness,
   classifyFreshness as classifyStockFreshness,
   describeFreshness as describeStockFreshness,
   humanizeAge as humanizeStockAge,
+  isSyncing as isStockSyncing,
   FRESHNESS_THRESHOLDS as STOCK_FRESHNESS_THRESHOLDS,
   SOURCE_PRIORITY as STOCK_SOURCE_PRIORITY,
   shouldApplyStockUpdate,
@@ -780,13 +792,24 @@ const phase0 = {
     //  - _updateSapHealthBadge (header): texto + color según status.
     stockFreshness: {
       buildFreshness: buildStockFreshness,
+      buildSyncingFreshness,
       classifyFreshness: classifyStockFreshness,
       describeFreshness: describeStockFreshness,
       humanizeAge: humanizeStockAge,
+      isSyncing: isStockSyncing,
       shouldApplyStockUpdate,
       toMsEpoch: toMsEpochStock,
       FRESHNESS_THRESHOLDS: STOCK_FRESHNESS_THRESHOLDS,
       SOURCE_PRIORITY: STOCK_SOURCE_PRIORITY,
+    },
+    // R11 §6 PERF-BOOT-01 (2026-11-30): estado visual stat-cards del header.
+    // Usado por index.html updateStats para evitar mostrar "0" como dato
+    // confirmado antes del primer server snapshot (ver stat-card-state.js).
+    statCardState: {
+      applyStatCardState,
+      buildStatCardView,
+      classifyStatCardState,
+      renderStatCard,
     },
     // Tarea L (v1457 2026-10-25) — "entrada del backorder" (filas rojas) +
     // Excel idéntico. Pure + espejo. Textos UI aparte en L_BO_ENTRY_TEXTS.
