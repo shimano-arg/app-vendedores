@@ -33,11 +33,10 @@ on:
         type: boolean
         required: false
         default: false
-      sl_insecure:
-        description: 'Deshabilitar verify SSL en Service Layer (solo si el cert falla)'
-        type: boolean
-        required: false
-        default: false
+      # 2026-11-30 (Resolución Nº 4 §5): input `sl_insecure` REMOVIDO del
+      # workflow productivo como fail-closed. SL_INSECURE queda solo como env
+      # var opcional en entornos locales de debug (helper sl_ca_bundle.py); el
+      # workflow NO lo expone ni lo acepta. Fix TLS correcto: SL_CA_BUNDLE.
       max_items:
         description: 'Cap de items para test (0 = sin cap)'
         required: false
@@ -102,7 +101,8 @@ jobs:
           FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
           SAP_SL_PASSWORD: ${{ secrets.SAP_SL_PASSWORD }}
           DRY_RUN: ${{ inputs.dry_run }}
-          SL_INSECURE: ${{ inputs.sl_insecure }}
+          # 2026-11-30 (Resolución Nº 4 §5): SL_INSECURE REMOVIDO del workflow
+          # productivo. Fail-closed: el único mecanismo TLS válido es SL_CA_BUNDLE.
           SL_MAX_ITEMS: ${{ inputs.max_items }}
           # 2026-11-30 Fix P0 B2 (CA bundle TLS): el runner Ubuntu no tiene
           # el root de la cadena del SL en su CA store, por eso el handshake
