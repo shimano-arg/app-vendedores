@@ -13,13 +13,13 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "@hono/node-server": "^1.13.7",
+    "@hono/node-server": "^2.1.6",
     "@hono/zod-validator": "^0.4.1",
     "@shimano/db": "workspace:*",
     "@shimano/shared": "workspace:*",
     "hono": "^4.6.10",
-    "kysely": "^0.27.4",
-    "zod": "^3.23.8"
+    "kysely": "^0.28.17",
+    "zod": "^4.6.6"
   },
   "devDependencies": {
     "@eslint/js": "^9.14.0",
@@ -28,6 +28,6 @@
     "tsx": "^4.19.2",
     "typescript": "^5.6.3",
     "typescript-eslint": "^8.14.0",
-    "vitest": "^2.1.4"
+    "vitest": "^4.1.11"
   }
 }
