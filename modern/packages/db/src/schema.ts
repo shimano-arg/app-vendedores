@@ -73,6 +73,146 @@ export interface ProductoTable {
   updated_at: ColumnType<Date, string | undefined, string>;
 }
 
+// ------------------------------------------------------------
+// R15 §9 Bloque C (1) — Buyer
+// ------------------------------------------------------------
+export interface ClientBuyerStatsTable {
+  card_code: string;
+  card_name: string | null;
+  provincia: string | null;
+  localidad: string | null;
+  direccion: string | null;
+  last_run_at: ColumnType<Date | null, string | null | undefined, string | null>;
+  created_at: ColumnType<Date, string | undefined, never>;
+  updated_at: ColumnType<Date, string | undefined, string>;
+}
+
+export interface ClientBuyerStatsWindowTable {
+  card_code: string;
+  window_months: 3 | 6 | 12 | 24;
+  monto_total: ColumnType<string, number | string, number | string>;
+  monto_bruto: ColumnType<string, number | string, number | string>;
+  notas_credito_ars: ColumnType<string, number | string, number | string>;
+  notas_credito_count: number;
+  facturas_count: number;
+  monto_promedio: ColumnType<string, number | string, number | string>;
+  primera_compra: ColumnType<Date | null, string | null | undefined, string | null>;
+  ultima_compra: ColumnType<Date | null, string | null | undefined, string | null>;
+  frecuencia_dias: ColumnType<string | null, number | string | null | undefined, number | string | null>;
+  facturas_por_mes: ColumnType<string, number | string, number | string>;
+  dias_desde_ultima: number | null;
+  created_at: ColumnType<Date, string | undefined, never>;
+  updated_at: ColumnType<Date, string | undefined, string>;
+}
+
+export interface ClientBuyerStatsTopSkuTable {
+  card_code: string;
+  window_months: 3 | 6 | 12 | 24;
+  rank_pos: number;
+  sku: string;
+  nombre: string;
+  qty: ColumnType<string, number | string, number | string>;
+  monto: ColumnType<string, number | string, number | string>;
+  pct_monto: ColumnType<string, number | string, number | string>;
+  categoria: string;
+  created_at: ColumnType<Date, string | undefined, never>;
+}
+
+export interface ClientBuyerStatsTopCategoriaTable {
+  card_code: string;
+  window_months: 3 | 6 | 12 | 24;
+  rank_pos: number;
+  categoria: string;
+  monto: ColumnType<string, number | string, number | string>;
+  pct_monto: ColumnType<string, number | string, number | string>;
+  created_at: ColumnType<Date, string | undefined, never>;
+}
+
+// ------------------------------------------------------------
+// R15 §9 Bloque C (2) — Forecast
+// ------------------------------------------------------------
+export interface ForecastRunTable {
+  version_id: string;
+  approach: string;
+  generated_at: ColumnType<Date, string, string>;
+  is_current: boolean;
+  wape_median: ColumnType<string | null, number | string | null | undefined, number | string | null>;
+  n_subfamilias: number;
+  n_wape_lt_03: number;
+  n_wape_lt_05: number;
+  created_at: ColumnType<Date, string | undefined, never>;
+  updated_at: ColumnType<Date, string | undefined, string>;
+}
+
+export interface ForecastSubfamiliaOutputTable {
+  version_id: string;
+  subfamilia_slug: string;
+  subfamilia: string;
+  wape: ColumnType<string | null, number | string | null | undefined, number | string | null>;
+  bias: ColumnType<string | null, number | string | null | undefined, number | string | null>;
+  mae: ColumnType<string | null, number | string | null | undefined, number | string | null>;
+  n_obs: number;
+  horizon: number;
+  backtest_h: number | null;
+  backtest_windows: number | null;
+  approach: string;
+  created_at: ColumnType<Date, string | undefined, never>;
+  updated_at: ColumnType<Date, string | undefined, string>;
+}
+
+export interface ForecastPointTable {
+  version_id: string;
+  subfamilia_slug: string;
+  ds: ColumnType<Date, string, string>;
+  h: number;
+  y_hat: number;
+  pi_lo: number | null;
+  pi_hi: number | null;
+  model: string;
+  alpha: ColumnType<string | null, number | string | null | undefined, number | string | null>;
+  created_at: ColumnType<Date, string | undefined, never>;
+}
+
+export interface ForecastConfigTable {
+  bucket: 'multipliers' | 'discontinued_skus';
+  key: string;
+  value_numeric: ColumnType<string | null, number | string | null | undefined, number | string | null>;
+  value_boolean: boolean | null;
+  value_text: string | null;
+  updated_by: string | null;
+  created_at: ColumnType<Date, string | undefined, never>;
+  updated_at: ColumnType<Date, string | undefined, string>;
+}
+
+// ------------------------------------------------------------
+// R15 §9 Bloque C (3) — Targets
+// ------------------------------------------------------------
+export interface TargetsTable {
+  vendedor_id: string;
+  year: number;
+  month: number;
+  target_ars: ColumnType<string, number | string, number | string>;
+  target_reel: ColumnType<string | null, number | string | null | undefined, number | string | null>;
+  target_canas: ColumnType<string | null, number | string | null | undefined, number | string | null>;
+  target_lineas: ColumnType<string | null, number | string | null | undefined, number | string | null>;
+  target_visitas: number | null;
+  updated_by: string | null;
+  updated_by_email: string | null;
+  legacy_doc_id: string | null;
+  created_at: ColumnType<Date, string | undefined, never>;
+  updated_at: ColumnType<Date, string | undefined, string>;
+}
+
+export interface TargetAltasTable {
+  vendedor_id: string;
+  year: number;
+  month: number;
+  alta_ids: string[];
+  updated_by: string | null;
+  created_at: ColumnType<Date, string | undefined, never>;
+  updated_at: ColumnType<Date, string | undefined, string>;
+}
+
 /**
  * R14 §10 Bloque A — Usuarios.
  * Equivalente conceptual a Firestore /roles/{uid}. Roles normalizados
@@ -123,4 +263,14 @@ export interface Database {
   productos: ProductoTable;
   users: UserTable;
   permissions: PermissionTable;
+  client_buyer_stats: ClientBuyerStatsTable;
+  client_buyer_stats_window: ClientBuyerStatsWindowTable;
+  client_buyer_stats_top_sku: ClientBuyerStatsTopSkuTable;
+  client_buyer_stats_top_categoria: ClientBuyerStatsTopCategoriaTable;
+  forecast_run: ForecastRunTable;
+  forecast_subfamilia_output: ForecastSubfamiliaOutputTable;
+  forecast_point: ForecastPointTable;
+  forecast_config: ForecastConfigTable;
+  targets: TargetsTable;
+  target_altas: TargetAltasTable;
 }

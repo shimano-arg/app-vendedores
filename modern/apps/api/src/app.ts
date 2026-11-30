@@ -12,6 +12,9 @@ import { vendedorSecureRoute } from './routes/vendedor-secure.js';
 import { usersRoute } from './routes/users.js';
 import { permissionsRoute } from './routes/permissions.js';
 import { transaccionalRoute } from './routes/transaccional.js';
+import { buyerRoute } from './routes/buyer.js';
+import { forecastRoute } from './routes/forecast.js';
+import { targetsRoute } from './routes/targets.js';
 import { env } from './env.js';
 import type { AuthVariables } from './middleware/auth.js';
 
@@ -59,6 +62,11 @@ export function buildApp() {
   // R14 Bloque B — rutas transaccionales (Pedidos tx + Stock + ASIG + BO + Waitlist + Reparto).
   // Todas bajo /tx/* y requieren auth.
   app.route('/', transaccionalRoute);
+
+  // R15 §9 Bloque C (1-3): Buyer + Forecast + Targets (CON auth).
+  app.route('/', buyerRoute);
+  app.route('/', forecastRoute);
+  app.route('/', targetsRoute);
 
   // Endpoint de metricas (solo admin). No expone datos de negocio.
   app.get('/metrics', (c) => {
