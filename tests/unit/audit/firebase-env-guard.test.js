@@ -65,12 +65,12 @@ describe('R12 §3 — evaluateFirebaseEnvGuard: casos felices', () => {
     });
     expect(r.verdict).toBe('ok');
   });
-  it('OK: dev host + cualquier projectId conocido', () => {
-    expect(
-      evaluateFirebaseEnvGuard({ hostname: 'localhost', projectId: PROD_PROJECT_ID }).verdict
-    ).toBe('ok');
+  it('R13 §3: dev host + staging projectId = OK (uso autorizado dev)', () => {
     expect(
       evaluateFirebaseEnvGuard({ hostname: '127.0.0.1', projectId: STAGING_PROJECT_ID }).verdict
+    ).toBe('ok');
+    expect(
+      evaluateFirebaseEnvGuard({ hostname: 'localhost', projectId: STAGING_PROJECT_ID }).verdict
     ).toBe('ok');
   });
 });
@@ -102,27 +102,61 @@ describe('R12 §3 — evaluateFirebaseEnvGuard: casos de falla (el bug a preveni
   });
 });
 
-describe('R12 §3 — evaluateFirebaseEnvGuard: warnings (no cortar user)', () => {
-  it('WARN: prod host + staging projectId (misdeploy)', () => {
+describe('R13 §3 — evaluateFirebaseEnvGuard: cruces desplegados = fail', () => {
+  it('FAIL: prod host + staging projectId (R13 §3 — antes warn)', () => {
     const r = evaluateFirebaseEnvGuard({
       hostname: 'shimano-arg.github.io',
       projectId: STAGING_PROJECT_ID,
     });
-    expect(r.verdict).toBe('warn');
+    expect(r.verdict).toBe('fail');
     expect(r.reason).toBe('prod-hostname-with-staging-projectId');
   });
-  it('WARN: prod host + projectId desconocido (preview channel?)', () => {
+  it('FAIL: prod host + projectId desconocido (R13 §3 — antes warn)', () => {
     const r = evaluateFirebaseEnvGuard({
       hostname: 'shimano-arg.github.io',
       projectId: 'random-other-project',
     });
-    expect(r.verdict).toBe('warn');
+    expect(r.verdict).toBe('fail');
     expect(r.reason).toBe('prod-hostname-with-unknown-projectId');
+  });
+  it('FAIL: staging host + projectId desconocido', () => {
+    const r = evaluateFirebaseEnvGuard({
+      hostname: 'app-legacy-staging.web.app',
+      projectId: 'random-other-project',
+    });
+    expect(r.verdict).toBe('fail');
+    expect(r.reason).toBe('staging-hostname-with-unknown-projectId');
+  });
+});
+
+describe('R13 §3 — dev/unknown hostnames generan warn', () => {
+  it('WARN: dev (localhost) + prod projectId', () => {
+    const r = evaluateFirebaseEnvGuard({
+      hostname: 'localhost',
+      projectId: PROD_PROJECT_ID,
+    });
+    expect(r.verdict).toBe('warn');
+    expect(r.reason).toBe('dev-hostname-with-prod-projectId');
+  });
+  it('OK: dev (localhost) + staging projectId', () => {
+    const r = evaluateFirebaseEnvGuard({
+      hostname: 'localhost',
+      projectId: STAGING_PROJECT_ID,
+    });
+    expect(r.verdict).toBe('ok');
+  });
+  it('WARN: hostname unknown (preview channel) + staging projectId', () => {
+    const r = evaluateFirebaseEnvGuard({
+      hostname: 'preview-xyz-shimano.web.app',
+      projectId: STAGING_PROJECT_ID,
+    });
+    expect(r.verdict).toBe('warn');
+    expect(r.reason).toBe('unknown-hostname-staging');
   });
 });
 
 describe('R12 §3 — enforceFirebaseEnvGuard: comportamiento', () => {
-  it('lanza cuando el verdict es fail', () => {
+  it('lanza cuando el verdict es fail (staging + prod)', () => {
     expect(() =>
       enforceFirebaseEnvGuard({
         hostname: 'app-legacy-staging.web.app',
@@ -130,15 +164,23 @@ describe('R12 §3 — enforceFirebaseEnvGuard: comportamiento', () => {
       })
     ).toThrow(/staging-hostname-with-prod-projectId/);
   });
-  it('invoca onWarn en warn y NO lanza', () => {
+  it('R13 §3: lanza cuando prod host + staging projectId', () => {
+    expect(() =>
+      enforceFirebaseEnvGuard({
+        hostname: 'shimano-arg.github.io',
+        projectId: STAGING_PROJECT_ID,
+      })
+    ).toThrow(/prod-hostname-with-staging-projectId/);
+  });
+  it('invoca onWarn en warn (dev + prod) y NO lanza', () => {
     const onWarn = vi.fn();
     const r = enforceFirebaseEnvGuard(
-      { hostname: 'shimano-arg.github.io', projectId: STAGING_PROJECT_ID },
+      { hostname: 'localhost', projectId: PROD_PROJECT_ID },
       { onWarn }
     );
     expect(r.verdict).toBe('warn');
     expect(onWarn).toHaveBeenCalledOnce();
-    expect(onWarn.mock.calls[0][0]).toContain('prod-hostname-with-staging-projectId');
+    expect(onWarn.mock.calls[0][0]).toContain('dev-hostname-with-prod-projectId');
   });
   it('no-op en ok', () => {
     const onWarn = vi.fn();
