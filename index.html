@@ -37923,7 +37923,16 @@ function ensureListenerWithFallback(name, refBuilder, applyFn, options) {
     && _policyMod.shouldReadFromServer(_policyPath);
   const _onSnapshotOpts = _isCriticalPath ? { includeMetadataChanges: true } : undefined;
   const _snapHandler = (snap) => {
-    const wasZombie = !state.firedAt;
+    // R14 §4 H4 (2026-11-30): detener polling SIEMPRE que un listener real
+    // fire valido, no solo cuando `wasZombie`. El check previo era:
+    //    const wasZombie = !state.firedAt;
+    //    if (wasZombie && state.pollInterval) clearInterval(...);
+    // Pero el `pollInterval` callback setea `state.firedAt = Date.now()` cada
+    // 3s (line ~37975), asi que cuando el listener finalmente revive,
+    // `state.firedAt` ya esta seteado por el poll y `wasZombie = false` →
+    // el polling NUNCA se limpia, quedando en 3s indefinidamente y
+    // duplicando fetches con el listener. Fix: si tenemos un fire real del
+    // listener y existe pollInterval, cortarlo.
     // v1501 §103 (2026-10-27): decisión offline-aware delegada al helper global.
     if (_isCriticalPath && snap && snap.metadata && typeof window._applyReadPolicyDecision === 'function') {
       if (!window._applyReadPolicyDecision(_policyPath, snap.metadata)) {
@@ -37931,10 +37940,10 @@ function ensureListenerWithFallback(name, refBuilder, applyFn, options) {
       }
     }
     state.firedAt = Date.now();
-    if (wasZombie && state.pollInterval) {
+    if (state.pollInterval) {
       clearInterval(state.pollInterval);
       state.pollInterval = null;
-      console.log('[' + name + '] listener revivio — polling detenido');
+      console.log('[' + name + '] listener fire real — polling detenido');
     }
     try { applyFn(snap, 'listener'); }
     catch (e) { console.error('[' + name + '] applyFn error:', e); }
