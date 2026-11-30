@@ -29,6 +29,10 @@ Env vars requeridas:
                             Firestore. Se guarda como GitHub Secret.
 Env vars opcionales:
   DRY_RUN                   'true' -> no escribe a Firestore (para test)
+  SL_CA_BUNDLE              path a bundle PEM custom para cerrar la cadena
+                            TLS contra el server SAP SL (equivalente al
+                            NODE_EXTRA_CA_CERTS que usa la CF Node en
+                            produccion). Default: CA store del sistema.
   SL_INSECURE               'true' -> desactiva verify de cert SSL (solo si
                             el SL tiene cert self-signed y falla el verify)
   SL_MAX_ITEMS              cap de items para test (default: sin cap)
@@ -47,6 +51,13 @@ from datetime import datetime, timezone
 
 import requests
 from urllib3.exceptions import InsecureRequestWarning
+
+# Helper TLS verify (SL_CA_BUNDLE / SL_INSECURE). Aislado para que los tests
+# unit NO dependan de firebase-admin (ver scripts/sl_ca_bundle.py).
+_SCRIPTS_DIR = os.path.dirname(os.path.abspath(__file__))
+if _SCRIPTS_DIR not in sys.path:
+    sys.path.insert(0, _SCRIPTS_DIR)
+from sl_ca_bundle import configure_session_verify, SlCaBundleError
 
 # firebase_admin viene de firebase-admin package
 try:
@@ -1446,13 +1457,17 @@ def main() -> int:
     # ALWAYS ON. Antes: si SL respondia con SSLError, el sync silenciosamente
     # reintentaba con verify=False y REENVIABA las creds SAP al endpoint no
     # verificado. Textbook "make it work" antipattern. Ahora fail fast en
-    # SSL error - el operador tiene que resolver la causa real. SL_INSECURE=true
-    # sigue disponible solo para debug local con warning ruidoso.
-    verify_ssl = os.environ.get('SL_INSECURE', '').lower() != 'true'
-    session.verify = verify_ssl
-    if not verify_ssl:
-        requests.packages.urllib3.disable_warnings(InsecureRequestWarning)
-        log('[SL] WARNING verify SSL DESHABILITADO explicitamente (SL_INSECURE=true) - solo debug local')
+    # SSL error - el operador tiene que resolver la causa real.
+    #
+    # 2026-11-30 Fix P0 B2 (CA bundle): SL_CA_BUNDLE=<path> permite inyectar
+    # un bundle PEM custom analogo al NODE_EXTRA_CA_CERTS que usa la CF Node
+    # productiva. SL_INSECURE=true sigue disponible solo para debug local.
+    # Ver scripts/sl_ca_bundle.py para precedencia y fail-closed.
+    try:
+        configure_session_verify(session, log=log)
+    except SlCaBundleError as exc:
+        log(f'[FATAL] {exc}')
+        sys.exit(6)
 
     # Fail fast en SSL error - ver comment v928 arriba.
     sl_login(sl_cfg, session)
