@@ -15,6 +15,8 @@ import { transaccionalRoute } from './routes/transaccional.js';
 import { buyerRoute } from './routes/buyer.js';
 import { forecastRoute } from './routes/forecast.js';
 import { targetsRoute } from './routes/targets.js';
+import { seguimientoRoute } from './routes/seguimiento.js';
+import { notificationsRoute } from './routes/notifications.js';
 import { env } from './env.js';
 import type { AuthVariables } from './middleware/auth.js';
 
@@ -67,6 +69,10 @@ export function buildApp() {
   app.route('/', buyerRoute);
   app.route('/', forecastRoute);
   app.route('/', targetsRoute);
+
+  // R15 §9 Bloque C — Seguimiento comercial + Notificaciones (CON auth).
+  app.route('/', seguimientoRoute);
+  app.route('/', notificationsRoute);
 
   // Endpoint de metricas (solo admin). No expone datos de negocio.
   app.get('/metrics', (c) => {

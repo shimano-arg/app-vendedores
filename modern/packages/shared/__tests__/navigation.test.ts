@@ -68,10 +68,16 @@ describe('filterNavForRole', () => {
     expect(hrefs).not.toContain('/vendedor');
   });
 
-  it('con set vacio solo deja Inicio', () => {
+  it('con set vacio deja solo items resource=null (Inicio + R15 Bloque C)', () => {
+    // Inicio + /seguimiento + /notifications son resource=null post-R15 §9.
     const items = filterNavForRole(NAV_ITEMS, []);
-    expect(items.length).toBe(1);
-    expect(items[0]?.href).toBe('/');
+    const hrefs = items.map((i) => i.href);
+    expect(hrefs).toContain('/');
+    expect(hrefs).toContain('/seguimiento');
+    expect(hrefs).toContain('/notifications');
+    for (const i of items) {
+      expect(i.resource).toBeNull();
+    }
   });
 });
 

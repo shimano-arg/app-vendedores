@@ -252,6 +252,102 @@ export interface PermissionTable {
 }
 
 /**
+ * R15 §9 Bloque C — Modulo 6 Seguimiento comercial.
+ */
+export interface VisitTable {
+  id: Generated<string>;
+  cliente_id: string;
+  vendedor_id: string;
+  interaction_type: 'visita' | 'contacto';
+  forma_contacto: string | null;
+  owner_uid: string;
+  created_by_uid: string;
+  on_behalf_of: boolean;
+  // DATE column. Comparamos como string YYYY-MM-DD (safe para ISO).
+  fecha: ColumnType<Date | string, string, string>;
+  tienda: string;
+  provincia: string | null;
+  localidad: string | null;
+  comentario: string | null;
+  gps_status: 'ok' | 'denied' | 'skipped-quick' | 'error' | 'unavailable' | null;
+  gps_lat: number | null;
+  gps_lon: number | null;
+  gps_accuracy_m: number | null;
+  gps_captured_at: ColumnType<Date, string | undefined, string> | null;
+  gps_distance_m: number | null;
+  gps_ref_lat: number | null;
+  gps_ref_lon: number | null;
+  gps_ref_source: string | null;
+  gps_error: string | null;
+  created_at: ColumnType<Date, string | undefined, never>;
+  updated_at: ColumnType<Date, string | undefined, string>;
+}
+
+export interface VisitPhotoTable {
+  id: Generated<string>;
+  visit_id: string;
+  storage_path: string;
+  bucket: string;
+  mime_type: 'image/jpeg' | 'image/png' | 'image/webp' | 'image/heic';
+  size_bytes: number;
+  captured_at: ColumnType<Date, string | undefined, string> | null;
+  sha256: string | null;
+  created_at: ColumnType<Date, string | undefined, never>;
+}
+
+export interface TaskTable {
+  id: Generated<string>;
+  vendedor_id: string;
+  cliente_id: string | null;
+  visit_id: string | null;
+  title: string;
+  notes: string | null;
+  state: 'pending' | 'in_progress' | 'done' | 'cancelled';
+  priority: 'low' | 'normal' | 'high';
+  due_date: ColumnType<Date | string, string, string> | null;
+  completed_at: ColumnType<Date, string | undefined, string> | null;
+  created_by_uid: string;
+  created_at: ColumnType<Date, string | undefined, never>;
+  updated_at: ColumnType<Date, string | undefined, string>;
+}
+
+/**
+ * R15 §9 Bloque C — Modulo 7 Notificaciones.
+ */
+export interface NotificationTable {
+  id: Generated<string>;
+  idempotency_key: string;
+  type:
+    | 'waitlist_new'
+    | 'waitlist_resolved'
+    | 'pedido_confirmed'
+    | 'pedido_pending_aged'
+    | 'pedido_cancelled'
+    | 'rendicion_approved'
+    | 'rendicion_rejected'
+    | 'alta_cliente_approved'
+    | 'alta_cliente_rejected'
+    | 'stock_asig_released'
+    | 'task_assigned'
+    | 'task_due_soon'
+    | 'generic';
+  channel: 'email' | 'in_app' | 'push';
+  target_uid: string;
+  target_email: string | null;
+  from_uid: string;
+  from_email: string | null;
+  title: string;
+  body: string | null;
+  payload: unknown | null; // jsonb
+  state: 'queued' | 'sent' | 'failed' | 'skipped';
+  sent_at: ColumnType<Date, string | undefined, string> | null;
+  read_at: ColumnType<Date, string | undefined, string> | null;
+  attempts: number;
+  created_at: ColumnType<Date, string | undefined, never>;
+  updated_at: ColumnType<Date, string | undefined, string>;
+}
+
+/**
  * Database interface agregada. Pasar a Kysely<Database>.
  */
 export interface Database {
@@ -261,6 +357,7 @@ export interface Database {
   pedido_lineas: PedidoLineaTable;
   stock_snapshots: StockSnapshotTable;
   productos: ProductoTable;
+  // R14 §10 Bloque A — Usuarios + Permisos.
   users: UserTable;
   permissions: PermissionTable;
   client_buyer_stats: ClientBuyerStatsTable;
@@ -273,4 +370,10 @@ export interface Database {
   forecast_config: ForecastConfigTable;
   targets: TargetsTable;
   target_altas: TargetAltasTable;
+  // R15 Bloque C — Modulo 6 Seguimiento comercial.
+  visits: VisitTable;
+  visit_photos: VisitPhotoTable;
+  tasks: TaskTable;
+  // R15 Bloque C — Modulo 7 Notificaciones.
+  notifications: NotificationTable;
 }

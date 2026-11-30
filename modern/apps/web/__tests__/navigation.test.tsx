@@ -83,25 +83,51 @@ describe('Navigation role-based filtering', () => {
     expect(screen.getByRole('link', { name: 'Clientes' })).toBeInTheDocument();
   });
 
-  it('visibleResources=[] solo deja Inicio', () => {
+  it('visibleResources=[] deja Inicio + items resource=null (R15 Bloque C)', () => {
+    // Inicio + Seguimiento + Notificaciones son resource=null, siempre visibles.
     render(<Navigation visibleResources={[]} role={null} />);
     const links = screen.getAllByRole('link');
-    expect(links.length).toBe(1);
-    expect(links[0]?.getAttribute('href')).toBe('/');
+    const hrefs = links.map((l) => l.getAttribute('href'));
+    expect(hrefs).toContain('/');
+    expect(hrefs).toContain('/seguimiento');
+    expect(hrefs).toContain('/notifications');
   });
 
-  it('sin props (anonimo) solo deja Inicio', () => {
+  it('sin props (anonimo) muestra solo items resource=null', () => {
     render(<Navigation />);
     const links = screen.getAllByRole('link');
-    expect(links.length).toBe(1);
-    expect(links[0]?.getAttribute('href')).toBe('/');
+    const hrefs = links.map((l) => l.getAttribute('href'));
+    expect(hrefs).toContain('/');
+    expect(hrefs).toContain('/seguimiento');
+    expect(hrefs).toContain('/notifications');
+    // No incluye recursos que requieren permisos.
+    expect(hrefs).not.toContain('/catalog');
+    expect(hrefs).not.toContain('/usuarios');
     const nav = screen.getByRole('navigation');
     expect(nav.getAttribute('data-role')).toBe('anonymous');
   });
 
-  it('visibleResources=null tratado como anonimo', () => {
+  it('visibleResources=null tratado como anonimo (items resource=null visibles)', () => {
     render(<Navigation visibleResources={null} role={null} />);
     const links = screen.getAllByRole('link');
-    expect(links.length).toBe(1);
+    const hrefs = links.map((l) => l.getAttribute('href'));
+    expect(hrefs).toContain('/');
+    expect(hrefs).toContain('/seguimiento');
+    expect(hrefs).toContain('/notifications');
+  });
+});
+
+// R15 §9 Bloque C — Seguimiento + Notificaciones.
+describe('Navigation items R15 Bloque C', () => {
+  it('incluye item Seguimiento con href /seguimiento', () => {
+    render(<Navigation visibleResources={ALL_RESOURCES} role="admin" />);
+    const link = screen.getByRole('link', { name: /Seguimiento/i });
+    expect(link.getAttribute('href')).toBe('/seguimiento');
+  });
+
+  it('incluye item Notificaciones con href /notifications', () => {
+    render(<Navigation visibleResources={ALL_RESOURCES} role="admin" />);
+    const link = screen.getByRole('link', { name: /Notificaciones/i });
+    expect(link.getAttribute('href')).toBe('/notifications');
   });
 });

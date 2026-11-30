@@ -20,6 +20,8 @@ import type {
   ForecastConfigEntry,
 } from './forecast.js';
 import type { Target, TargetAltas } from './targets.js';
+import type { Visit, Task } from './seguimiento.js';
+import type { Notification } from './notification.js';
 
 export const FIXTURE_VENDEDORES: readonly Vendedor[] = [
   {
@@ -208,6 +210,134 @@ export const FIXTURE_USERS: readonly User[] = [
 ];
 
 /**
+ * Fixtures R15 §9 Bloque C — Modulo 6 Seguimiento comercial.
+ *
+ * NO contienen datos reales. UIDs sinteticos (`uid-user-*`), tiendas
+ * ficticias ("Tienda Demo *"), timestamps ISO fijos para garantizar
+ * tests deterministas. Dos visitas por vendedor para probar paginacion
+ * + filtros por fecha. Fotos NO incluidas (storage path real queda a
+ * cargo del ADR R6 §6).
+ */
+export const FIXTURE_VISITS: readonly Visit[] = [
+  {
+    id: 'visit-1',
+    clienteId: 'cliente-a',
+    vendedorId: 'vendedor-1',
+    interactionType: 'visita',
+    formaContacto: null,
+    ownerUid: 'uid-user-vendedor-1',
+    createdByUid: 'uid-user-vendedor-1',
+    onBehalfOf: false,
+    fecha: '2026-11-15',
+    tienda: 'Tienda Demo Alpha',
+    provincia: 'Buenos Aires',
+    localidad: 'CABA',
+    comentario: 'Visita presencial. Dejamos catalogo 2027. Interes en reeles.',
+    gps: {
+      status: 'ok',
+      lat: -34.6,
+      lon: -58.4,
+      accuracyM: 15,
+      capturedAt: '2026-11-15T14:30:00.000Z',
+      distanceM: 120,
+      refLat: -34.601,
+      refLon: -58.401,
+      refSource: 'sap',
+      error: null,
+    },
+    photos: [],
+    createdAt: '2026-11-15T14:35:00.000Z',
+    updatedAt: '2026-11-15T14:35:00.000Z',
+  },
+  {
+    id: 'visit-2',
+    clienteId: 'cliente-b',
+    vendedorId: 'vendedor-1',
+    interactionType: 'contacto',
+    formaContacto: 'QUICK',
+    ownerUid: 'uid-user-vendedor-1',
+    createdByUid: 'uid-user-vendedor-1',
+    onBehalfOf: false,
+    fecha: '2026-11-20',
+    tienda: 'Tienda Demo Beta',
+    provincia: 'Buenos Aires',
+    localidad: 'San Isidro',
+    comentario: 'Llamada corta. Confirma pedido para la semana.',
+    gps: null,
+    photos: [],
+    createdAt: '2026-11-20T10:05:00.000Z',
+    updatedAt: '2026-11-20T10:05:00.000Z',
+  },
+  {
+    id: 'visit-3',
+    clienteId: 'cliente-c',
+    vendedorId: 'vendedor-2',
+    interactionType: 'visita',
+    formaContacto: null,
+    ownerUid: 'uid-user-vendedor-2',
+    createdByUid: 'uid-user-vendedor-2',
+    onBehalfOf: false,
+    fecha: '2026-11-22',
+    tienda: 'Tienda Demo Gamma',
+    provincia: 'Cordoba',
+    localidad: 'Cordoba Capital',
+    comentario: null,
+    gps: null,
+    photos: [],
+    createdAt: '2026-11-22T11:00:00.000Z',
+    updatedAt: '2026-11-22T11:00:00.000Z',
+  },
+];
+
+export const FIXTURE_TASKS: readonly Task[] = [
+  {
+    id: 'task-1',
+    vendedorId: 'vendedor-1',
+    clienteId: 'cliente-a',
+    visitId: 'visit-1',
+    title: 'Enviar catalogo 2027 por mail',
+    notes: 'Cliente pidio la version PDF.',
+    state: 'pending',
+    priority: 'normal',
+    dueDate: '2026-12-02',
+    completedAt: null,
+    createdByUid: 'uid-user-vendedor-1',
+    createdAt: '2026-11-15T14:40:00.000Z',
+    updatedAt: '2026-11-15T14:40:00.000Z',
+  },
+  {
+    id: 'task-2',
+    vendedorId: 'vendedor-1',
+    clienteId: 'cliente-b',
+    visitId: null,
+    title: 'Reagendar visita noviembre',
+    notes: null,
+    state: 'in_progress',
+    priority: 'high',
+    dueDate: '2026-11-30',
+    completedAt: null,
+    createdByUid: 'uid-user-vendedor-1',
+    createdAt: '2026-11-18T09:00:00.000Z',
+    updatedAt: '2026-11-19T15:00:00.000Z',
+  },
+  {
+    id: 'task-3',
+    vendedorId: 'vendedor-2',
+    clienteId: null,
+    visitId: null,
+    title: 'Revisar backorder abiertos',
+    notes: 'Priorizar los de mas de 15 dias.',
+    state: 'done',
+    priority: 'low',
+    dueDate: null,
+    completedAt: '2026-11-21T18:00:00.000Z',
+    createdByUid: 'uid-user-vendedor-2',
+    createdAt: '2026-11-20T12:00:00.000Z',
+    updatedAt: '2026-11-21T18:00:00.000Z',
+  },
+];
+
+/**
  * R14 §10 Bloque A — Permisos default (grid cerrado).
  * Debe mantenerse en sync con 004_users.sql seed.
  */
@@ -262,11 +392,6 @@ export const FIXTURE_PERMISSIONS: readonly Permission[] = (() => {
 // ------------------------------------------------------------
 // R15 §9 Bloque C (1) — Buyer fixtures
 // ------------------------------------------------------------
-// 3 cardCodes sinteticos cubriendo casos:
-//   - BUYER-FX-001: comprador frecuente, con topSkus en varias ventanas.
-//   - BUYER-FX-002: comprador moderado, sin ventanas de 3m.
-//   - BUYER-FX-003: inactivo, solo ventana de 24m con 0 facturas.
-// Ningun cardCode corresponde a un cliente real.
 export const FIXTURE_BUYER_STATS: readonly BuyerStats[] = [
   {
     cardCode: 'BUYER-FX-001',
@@ -564,5 +689,87 @@ export const FIXTURE_TARGET_ALTAS: readonly TargetAltas[] = [
     month: 11,
     altaIds: ['cliente-b'],
     updatedBy: null,
+  },
+];
+
+/**
+ * Fixtures R15 §9 Bloque C — Modulo 7 Notificaciones.
+ */
+export const FIXTURE_NOTIFICATIONS: readonly Notification[] = [
+  {
+    id: 'notif-1',
+    idempotencyKey: 'waitlist_new:wl-abc:uid-user-vendedor-1',
+    type: 'waitlist_new',
+    channel: 'email',
+    targetUid: 'uid-user-vendedor-1',
+    targetEmail: 'vendedor1@example.test',
+    fromUid: 'uid-user-system',
+    fromEmail: 'system@example.test',
+    title: 'Nueva waitlist cargada por VDE',
+    body: 'Un VDE pareja cargo una revision pendiente de aprobacion.',
+    payload: { waitlistId: 'wl-abc', clientName: 'Cliente A (demo)' },
+    state: 'queued',
+    sentAt: null,
+    readAt: null,
+    attempts: 0,
+    createdAt: '2026-11-25T10:00:00.000Z',
+    updatedAt: '2026-11-25T10:00:00.000Z',
+  },
+  {
+    id: 'notif-2',
+    idempotencyKey: 'pedido_confirmed:ped-123:uid-user-vendedor-1',
+    type: 'pedido_confirmed',
+    channel: 'in_app',
+    targetUid: 'uid-user-vendedor-1',
+    targetEmail: null,
+    fromUid: 'uid-user-system',
+    fromEmail: null,
+    title: 'Pedido ORDEN-123 confirmado',
+    body: null,
+    payload: { pedidoId: 'ped-123', orderNumber: 123 },
+    state: 'sent',
+    sentAt: '2026-11-26T10:05:00.000Z',
+    readAt: null,
+    attempts: 1,
+    createdAt: '2026-11-26T10:00:00.000Z',
+    updatedAt: '2026-11-26T10:05:00.000Z',
+  },
+  {
+    id: 'notif-3',
+    idempotencyKey: 'rendicion_approved:rend-9:uid-user-vendedor-2',
+    type: 'rendicion_approved',
+    channel: 'email',
+    targetUid: 'uid-user-vendedor-2',
+    targetEmail: 'vendedor2@example.test',
+    fromUid: 'uid-user-admin',
+    fromEmail: 'admin@example.test',
+    title: 'Rendicion aprobada',
+    body: 'Tu rendicion de noviembre fue aprobada.',
+    payload: { rendicionId: 'rend-9', approvedBy: 'uid-user-admin' },
+    state: 'sent',
+    sentAt: '2026-11-27T12:00:00.000Z',
+    readAt: '2026-11-27T13:00:00.000Z',
+    attempts: 1,
+    createdAt: '2026-11-27T11:59:00.000Z',
+    updatedAt: '2026-11-27T13:00:00.000Z',
+  },
+  {
+    id: 'notif-4',
+    idempotencyKey: 'waitlist_new:wl-def:uid-user-vendedor-1',
+    type: 'waitlist_new',
+    channel: 'email',
+    targetUid: 'uid-user-vendedor-1',
+    targetEmail: 'vendedor1@example.test',
+    fromUid: 'uid-user-system',
+    fromEmail: null,
+    title: 'Waitlist skip (not_vde)',
+    body: null,
+    payload: { reason: 'not_vde' },
+    state: 'skipped',
+    sentAt: null,
+    readAt: null,
+    attempts: 0,
+    createdAt: '2026-11-28T09:00:00.000Z',
+    updatedAt: '2026-11-28T09:00:00.000Z',
   },
 ];
