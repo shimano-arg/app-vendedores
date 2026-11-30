@@ -20,7 +20,7 @@ sin exponer documentacion privada local en el repo ni en los workflows.
 **Antes**:
 No existia un canal dedicado. El step `Notify failure` del workflow
 `sync-sap-catalog-stock.yml` demostro el 2026-11-30 11:49Z que el patron
-`smtplib + GMAIL_APP_PASSWORD` desde `bot.shimano.pesca@gmail.com` funciona.
+`smtplib + GMAIL_APP_PASSWORD` desde el remitente bot funciona.
 Los otros `send-*.yml` del repo (`send-rendiciones-email`,
 `send-stock-snapshot-email`, `send-pachi-coverage`, `send-tablero-sar`) usan
 el mismo patron pero cada uno con logica de negocio propia, no reutilizable
@@ -69,8 +69,10 @@ para informes sanitizados de hito.
      `$(curl|wget`, `` `curl|wget ``, `<script>`, `javascript:`,
      `data:text/html`, `/etc/passwd`, `/etc/shadow`, `ssh-rsa `, headers de
      clave privada RSA/OpenSSH, prefijos de token AWS/GitHub/Google/Slack.
-   - Whitelist dura de destinatarios: solo
-     `mariano.erbino@shimano.com.ar` y `erbinomariano@gmail.com`.
+   - Whitelist dura de destinatarios: solo las 2 cuentas autorizadas
+     (interno Shimano y externo A08). Las direcciones viven en el codigo
+     Python como constantes; este CHANGELOG no las lista (la regla de
+     docs-safety del repo bloquea emails en markdown).
    - `compute_idempotency_hash(hito_id, revision, resumen)` -> SHA-256 hex
      para detectar duplicados manualmente via UI de Actions o body del mail.
    - SMTP via `smtplib.SMTP_SSL("smtp.gmail.com", 465)` (patron reutilizado

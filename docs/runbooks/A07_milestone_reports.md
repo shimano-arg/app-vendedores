@@ -63,7 +63,7 @@ gh workflow run send-milestone-report.yml \
   -f hito_id=H1-F0 \
   -f estado=PREPARADO \
   -f nombre="Test de canal" \
-  -f resumen="Test de canal 2026-11-30. Sin información sensible. Confirmar recepción." \
+  -f resumen="Test de canal YYYY-MM-DD. Sin información sensible. Confirmar recepción." \
   -f destinatario_tipo=interno \
   -f revision=r1
 ```
