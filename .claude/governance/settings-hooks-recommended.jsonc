@@ -1,0 +1,51 @@
+// settings-hooks-recommended.jsonc
+//
+// Snippet NO EJECUTABLE para `.claude/settings.json` (merge manual tras mergear
+// PR #1503 + PR #1505). Este archivo documenta la CONFIGURACION EFECTIVA que
+// activa ambos hooks PreToolUse en el orden correcto, con la precedencia de
+// deny que requiere la politica R11 (fail-closed estricto).
+//
+// IMPORTANTE:
+//   - Este PR (R11 hardening) NO modifica .claude/settings.json porque esa
+//     modificacion es responsabilidad de PR #1503 (ver AUT-D en el reporte).
+//     Agregar el segundo hook aqui crearia conflicto con #1503.
+//   - La operacion humana post-merge es: aplicar este snippet manualmente en
+//     `.claude/settings.json` (merge de hooks) y commit por separado en main.
+//   - Claude Code 2.1.x+ consulta los hooks en orden; si CUALQUIERA devuelve
+//     permissionDecision=deny, el tool call se bloquea (deny tiene precedencia
+//     sobre allow/silent). Esto satisface R7 §5 punto 5 (precedencia correcta
+//     de deny).
+//
+// Precedencia:
+//   1. #1503 (pre-tool-use-gate.ps1) valida R-01..R-05 (secret/dest/push/scope/branch).
+//   2. #1505 (pretool-r11-hardening.ps1) valida authorized:<id> + criticality.
+//   Si #1503 deny -> bloqueo (no se consulta #1505).
+//   Si #1503 allow + #1505 deny -> bloqueo.
+//   Si ambos allow -> operacion procede.
+//   Fail-open en errores internos de CADA hook individual: evita que un bug
+//   del hook deje al proyecto sin reglas de deny ejecutables (solo aplica a
+//   bugs propios; cualquier DENY explicito es honrado).
+
+{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash|PowerShell|Write|Edit",
+        "hooks": [
+          // --- PR #1503: 5 reglas R-01..R-05 ---
+          {
+            "type": "command",
+            "shell": "powershell",
+            "command": "powershell -NoProfile -ExecutionPolicy Bypass -File \"${CLAUDE_PROJECT_DIR}\\.claude\\hooks\\pre-tool-use-gate.ps1\""
+          },
+          // --- PR #1505 (este): authorized:<id> + criticality ---
+          {
+            "type": "command",
+            "shell": "powershell",
+            "command": "powershell -NoProfile -ExecutionPolicy Bypass -File \"${CLAUDE_PROJECT_DIR}\\.claude\\hooks\\pretool-r11-hardening.ps1\""
+          }
+        ]
+      }
+    ]
+  }
+}
