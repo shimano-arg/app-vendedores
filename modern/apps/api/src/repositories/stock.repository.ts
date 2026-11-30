@@ -203,6 +203,32 @@ export function createStockRepository(deps: StockRepoDeps = {}) {
     },
 
     /**
+     * Listado snapshot de todos los niveles de stock (para exports).
+     * En fixture mode usa el mapa en memoria.
+     * En DB mode filtra por deposito.
+     */
+    async list(deposito: string): Promise<readonly StockLevels[]> {
+      if (!db) {
+        return Array.from(fixtureState.values())
+          .filter((l) => l.deposito === deposito)
+          .map((l) => ({ ...l }));
+      }
+      const rows = await db
+        .selectFrom('stock_snapshots')
+        .selectAll()
+        .where('deposito', '=', deposito)
+        .orderBy('sku', 'asc')
+        .execute();
+      return rows.map((r) => ({
+        sku: r.sku,
+        deposito: r.deposito,
+        libre: r.libre,
+        reservado: r.reservado,
+        libreTransito: r.libre_transito,
+      }));
+    },
+
+    /**
      * Fixture-only: helper para tests que necesitan inyectar stock inicial.
      * No-op en modo DB real.
      */

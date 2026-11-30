@@ -10,6 +10,8 @@ import { clientesRoute } from './routes/clientes.js';
 import { catalogRoute } from './routes/catalog.js';
 import { vendedorSecureRoute } from './routes/vendedor-secure.js';
 import { transaccionalRoute } from './routes/transaccional.js';
+import { plannerRoute } from './routes/planner.js';
+import { exportsRoute } from './routes/exports.js';
 import { env } from './env.js';
 import type { AuthVariables } from './middleware/auth.js';
 
@@ -53,6 +55,10 @@ export function buildApp() {
   // R14 Bloque B — rutas transaccionales (Pedidos tx + Stock + ASIG + BO + Waitlist + Reparto).
   // Todas bajo /tx/* y requieren auth.
   app.route('/', transaccionalRoute);
+
+  // R15 Bloque C §9 — Planner Kanban + Exportaciones. Requieren auth.
+  app.route('/', plannerRoute);
+  app.route('/', exportsRoute);
 
   // Endpoint de metricas (solo admin). No expone datos de negocio.
   app.get('/metrics', (c) => {

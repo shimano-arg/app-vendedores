@@ -6,3 +6,5 @@ export * from './producto.js';
 export * from './fixtures.js';
 export * from './transaccional.js';
 export * from './split.js';
+export * from './planner.js';
+export * from './exports.js';
