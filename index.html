@@ -6365,7 +6365,7 @@ _logT('script start');
 // Se loguea apenas arranca el script asi en F12 -> Console se ve clarito
 // que version esta corriendo. Tambien chequeamos contra la version del SW
 // para detectar desync (HTML nuevo + SW viejo o viceversa).
-const APP_VERSION = 'v1589';
+const APP_VERSION = 'v1590';
 window.APP_VERSION = APP_VERSION;
 
 // v1581 (2026-11-25): helper debounce global para buscadores pesados.
@@ -15074,6 +15074,19 @@ function _renderPcpList(query){
     return `<li data-name="${safe(c.name)}" data-tipo="${c.tipo}" data-province="${safe(c.province)}" data-loc="${safe(c.locName)}" onclick="_selectPedidoCliente(this)" role="option">${escapeHtml(c.name)} <span style="color:var(--text-muted);font-size:11px">- ${escapeHtml(c.locName)}</span>${tag}</li>`;
   }).join('');
 }
+// v1590 (F2.5 — cobertura full buscadores): wrapper global para el oninput
+// del #pcp-search. _renderPcpList recibe (query) y se llamaba desde un
+// oninput inline con this.value, patrón que el batch debounced de v1581
+// no puede wrapear (no es un nombre de función en window; es inline). Al
+// extraer event.target.value acá, envolvemos window.onPcpSearchInput con
+// _perfDebounce(200ms) y cubrimos el único buscador grande que quedaba
+// fuera del batch v1581.
+// Rollback: revert del commit; para restaurar manual, cambiar oninput del
+// #pcp-search a _renderPcpList(this.value) (patrón previo a v1590).
+window.onPcpSearchInput = function(ev){
+  const v = (ev && ev.target && typeof ev.target.value === 'string') ? ev.target.value : '';
+  _renderPcpList(v);
+};
 function _selectPedidoCliente(el){
   // v432: acepta el <li> con dataset. Cierra picker y abre el menu de cliente
   // existente (openClientMenu) que ya tiene "Crear pedido" + "Cargar Excel".
@@ -40073,6 +40086,15 @@ if ('serviceWorker' in navigator) {
     ['_taRender', 200],                  // #ta-search
     ['onCarteraSearchChange', 200],      // #cartera-search
     ['fsOnInput', 200],                  // #vf-localidad-search + #vf-tienda-search
+    // v1590 (F2.5 §3.1 — closure cobertura full buscadores):
+    ['onPcpSearchInput', 200],           // #pcp-search picker Pedidos > Crear
+    // revalidateReviewSilently: trailing 150ms. 8 inputs form review
+    // (rv-transp-*, rv-cliente-*, rv-retiro-*, rv-sucursal-*) + 2 callees
+    // internos (onFormaPagoChange, onFormaEntregaChange). La función es
+    // read-only sobre el DOM + un showReviewError('') si todo OK; NO dispara
+    // writes a Firestore ni Cloud Functions → trailing debounce es seguro
+    // (la UX es "limpiar banner cuando todo está OK"; el último call gana).
+    ['revalidateReviewSilently', 150],   // 8 inputs oninput modal review
   ];
   for (var i = 0; i < _targets.length; i++) {
     var _name = _targets[i][0];
@@ -40234,7 +40256,7 @@ if ('serviceWorker' in navigator) {
       <button class="pcp-close" onclick="closePedidoClientePicker()" aria-label="Cerrar">&times;</button>
     </div>
     <div class="pcp-search-wrap">
-      <input type="search" id="pcp-search" class="pcp-search" placeholder="Buscar por nombre..." autocomplete="off" oninput="_renderPcpList(this.value)"/>
+      <input type="search" id="pcp-search" class="pcp-search" placeholder="Buscar por nombre..." autocomplete="off" oninput="onPcpSearchInput(event)"/>
     </div>
     <ul id="pcp-list" class="pcp-list" role="listbox"></ul>
   </div>
