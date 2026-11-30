@@ -1,3 +1,4 @@
+import { createHmac } from 'node:crypto';
 import { describe, it, expect } from 'vitest';
 import { signTestJwt, verifyTestJwt, JwtError, verifyFirebaseIdToken } from '../src/auth/jwt';
 
@@ -65,8 +66,7 @@ describe('verifyTestJwt', () => {
       .replace(/=/g, '')
       .replace(/\+/g, '-')
       .replace(/\//g, '_');
-    // Firma correcta pero claims invalidas.
-    const { createHmac } = require('node:crypto') as typeof import('node:crypto');
+    // Firma correcta pero claims invalidas (createHmac importado arriba, R13 §8).
     const sig = createHmac('sha256', SECRET).update(`${header}.${body}`).digest();
     const sigB64 = sig.toString('base64').replace(/=/g, '').replace(/\+/g, '-').replace(/\//g, '_');
     const token = `${header}.${body}.${sigB64}`;

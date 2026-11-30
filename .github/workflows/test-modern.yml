@@ -79,6 +79,15 @@ jobs:
         # Idem, cada workspace define "typecheck": "tsc --noEmit".
         run: pnpm -r typecheck
 
+      - name: Build packages/shared + packages/db (pre-test)
+        # R13 §8 nota: packages/shared y packages/db exportan via "exports"
+        # con paths relativos a `dist/` (ver packages/shared/package.json).
+        # Como `apps/api` + `apps/web` importan `@shimano/shared` y
+        # `@shimano/db`, vitest no puede resolver los subpaths si el dist
+        # no existe (pre-existe-en-scaffold). Construir packages/* antes de
+        # correr tests resuelve el `Failed to resolve entry for package`.
+        run: pnpm --filter "./packages/*" build
+
       - name: Unit tests (vitest)
         # api: 61+ tests (auth-hardening-r11, auth, catalog, clientes, ...).
         # web: 2 tests (navigation, page).
@@ -86,8 +95,9 @@ jobs:
         # db: --passWithNoTests (migraciones no se testean aqui).
         run: pnpm -r test
 
-      - name: Build
-        # api: tsc build. web: next build. shared/db: tsc build.
+      - name: Build apps/*
+        # api: tsc build. web: next build.
+        # (packages/* ya construidos arriba.)
         # Falla si hay type errors que typecheck no detecto (next build
         # ejerce ts strict en app/ y server components).
         #
@@ -95,7 +105,7 @@ jobs:
         # standalone output (el build Docker vive en infra/, no en CI).
         env:
           NEXT_STANDALONE: '0'
-        run: pnpm -r build
+        run: pnpm --filter "./apps/*" build
 
       - name: Security audit (high+)
         # pnpm audit falla si hay vulnerabilidades high o critical.
