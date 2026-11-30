@@ -42,9 +42,20 @@ function Invoke-Hook {
   $psi.RedirectStandardError = $true
   $psi.UseShellExecute = $false
   $psi.CreateNoWindow = $true
+  # Intentar fijar encoding UTF-8 (solo PS 7+ expone estas propiedades). Si fallan
+  # porque el host no las tiene, seguimos con default y usamos StreamWriter abajo.
+  try { $psi.StandardInputEncoding  = New-Object System.Text.UTF8Encoding $false } catch {}
+  try { $psi.StandardOutputEncoding = New-Object System.Text.UTF8Encoding $false } catch {}
+  try { $psi.StandardErrorEncoding  = New-Object System.Text.UTF8Encoding $false } catch {}
   $proc = [System.Diagnostics.Process]::Start($psi)
-  $proc.StandardInput.Write($json)
-  $proc.StandardInput.Close()
+  # Escritura explicita UTF-8 via StreamWriter sobre BaseStream: garantiza que el child
+  # reciba bytes UTF-8 sin importar el encoding default del host. Evita que en CI con
+  # PS 5.1 el StandardInput se escriba en UTF-16 por defecto y el child vea JSON corrupto.
+  $utf8NoBom = New-Object System.Text.UTF8Encoding $false
+  $writer = New-Object System.IO.StreamWriter($proc.StandardInput.BaseStream, $utf8NoBom)
+  $writer.Write($json)
+  $writer.Flush()
+  $writer.Close()
   $stdout = $proc.StandardOutput.ReadToEnd()
   $stderr = $proc.StandardError.ReadToEnd()
   $proc.WaitForExit()
@@ -71,6 +82,9 @@ function Assert-Deny {
   if ([string]::IsNullOrWhiteSpace($Result.Stdout)) {
     $failed = $true
     $details += "stdout vacio (esperaba JSON con permissionDecision=deny)"
+    if (-not [string]::IsNullOrWhiteSpace($Result.Stderr)) {
+      $details += ("stderr: " + $Result.Stderr.Substring(0, [Math]::Min(200, $Result.Stderr.Length)))
+    }
   } else {
     try {
       $parsed = $Result.Stdout | ConvertFrom-Json -ErrorAction Stop
@@ -204,19 +218,23 @@ try {
 
   # -----------------------------------------------------------------------------
   # TEST 2 (R-03): git push sin Goal Contract activo => deny R-03.
-  # Simulamos removiendo temporalmente el fixture.
+  # Para aislarnos de concurrencia en CI (otros tests pueden tener fixtures activos),
+  # pasamos un cwd a un directorio temporal vacio donde el hook no encontrara contratos.
   # -----------------------------------------------------------------------------
-  Remove-Item -LiteralPath $fixtureContract -Force
-  $res = Invoke-Hook -Payload @{
-    hook_event_name = 'PreToolUse'
-    tool_name       = 'Bash'
-    tool_input      = @{ command = 'git push origin feat/x' }
-    session_id      = 'test-session-002'
-    cwd             = $repoRoot
+  $tmpNoContract = Join-Path ([System.IO.Path]::GetTempPath()) ("r11-nocontract-" + [guid]::NewGuid().ToString('N'))
+  New-Item -ItemType Directory -Path $tmpNoContract -Force | Out-Null
+  try {
+    $res = Invoke-Hook -Payload @{
+      hook_event_name = 'PreToolUse'
+      tool_name       = 'Bash'
+      tool_input      = @{ command = 'git push origin feat/x' }
+      session_id      = 'test-session-002'
+      cwd             = $tmpNoContract
+    }
+    Assert-Deny -Name 'T2 R-03: git push sin Goal Contract activo' -Result $res -ExpectedRuleId 'R-03'
+  } finally {
+    Remove-Item -LiteralPath $tmpNoContract -Recurse -Force -ErrorAction SilentlyContinue
   }
-  Assert-Deny -Name 'T2 R-03: git push sin Goal Contract activo' -Result $res -ExpectedRuleId 'R-03'
-  # Restaurar fixture.
-  $contractYaml | Set-Content -LiteralPath $fixtureContract -Encoding UTF8
 
   # -----------------------------------------------------------------------------
   # TEST 3 (R-04): Write a path fuera de in_scope => deny R-04.
