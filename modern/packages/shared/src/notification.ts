@@ -81,7 +81,7 @@ export type NotificationState = z.infer<typeof NotificationStateSchema>;
  * Nota: NO guardar PII sensible aqui (ver CLAUDE.md §70).
  */
 export const NotificationPayloadSchema = z
-  .record(z.union([z.string().max(1024), z.number(), z.boolean(), z.null()]))
+  .record(z.string(), z.union([z.string().max(1024), z.number(), z.boolean(), z.null()]))
   .refine((v) => Object.keys(v).length <= 32, {
     message: 'payload cannot exceed 32 keys',
   });
