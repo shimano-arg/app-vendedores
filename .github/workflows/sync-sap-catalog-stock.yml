@@ -48,7 +48,9 @@ permissions:
   contents: write
 
 concurrency:
-  group: sync-sap-catalog-stock
+  # v1591 R6 §1.4: lock compartido con sync-stock.yml para evitar que un
+  # snapshot antiguo sobrescriba uno mas reciente de otro workflow.
+  group: stock-json-write
   cancel-in-progress: false
 
 jobs:
@@ -79,6 +81,42 @@ jobs:
         uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.4.0 (v937 MED-11 SHA pin)
         with:
           python-version: '3.11'
+
+      # ATAQUE 8 (adversarial): fail-closed si SYNC_BOT_PAT ausente.
+      # Sin PAT el PR auto-sync no triggerea test-and-lint.yml (GITHUB_TOKEN
+      # anti-loop), checks nunca corren, watcher timeoutea y PR se cierra.
+      # Mejor abortar explicito al inicio.
+      - name: R6 Assert SYNC_BOT_PAT present
+        if: ${{ inputs.dry_run != true }}
+        env:
+          HAVE_PAT: ${{ secrets.SYNC_BOT_PAT != '' }}
+        run: |
+          if [ "$HAVE_PAT" != "true" ]; then
+            echo "::error::SYNC_BOT_PAT ausente. PR-flow requiere PAT para triggerear checks CI (GITHUB_TOKEN no triggerea por anti-loop)."
+            exit 1
+          fi
+          echo "R6 PAT presence check OK"
+
+      # R6.1.1 PRE-SYNC (QA optimization): fail antes de cargar SAP si
+      # max_items > 0 produciria snapshot parcial. Ahorra API calls.
+      # ATAQUE 10 adversarial: normalizar input (trim whitespace).
+      - name: R6.1.1 Guard against partial snapshot (max_items > 0) PRE-sync
+        if: ${{ inputs.dry_run != true }}
+        env:
+          MAX_ITEMS_RAW: ${{ inputs.max_items }}
+        run: |
+          raw="${MAX_ITEMS_RAW:-0}"
+          num=$(printf '%s' "$raw" | tr -d ' ' | grep -E '^-?[0-9]+$' || echo "")
+          if [ -z "$num" ]; then
+            echo "::warning::R6.1.1 max_items='$raw' no es numero valido, tratando como 0"
+            num=0
+          fi
+          if [ "$num" != "0" ]; then
+            echo "::error::R6.1.1 max_items=$num produce snapshot parcial. Prohibido publicar en main."
+            echo "::notice::Para pruebas controladas usa max_items=0 (sin cap) o dry_run=true (sin commit)."
+            exit 1
+          fi
+          echo "R6.1.1 max_items=0 OK (sin cap)"
 
       - name: Install deps
         # v610 (2026-08-24): pin google-cloud-firestore<2.29.0. La 2.29.0
@@ -158,29 +196,238 @@ jobs:
           print(f"notify email enviado a {os.environ.get('MAIL_TO','')}")
           PY
 
-      - name: Commit stock.json if changed
-        # stock.json es consumido por el Google Sheet "Inventario-Bot" via
-        # GitHub Pages (shimano-arg.github.io/app-vendedores/stock.json). Si
-        # el sync detecto cambios, commiteamos y pusheamos.
-        # No corre en dry-run.
+      # v1591 PR-flow refactor R6 §1: creamos branch temporal + PR + check test
+      # gate + merge squash sin bypass. Cubre 13 contemplados + 6 barreras R6:
+      # (R6.1.1) anti-snapshot-parcial PRE-sync (ya aplicado arriba),
+      # (R6.1.2) integridad completa 12 puntos (aqui),
+      # (R6.1.3) compatibilidad warehouse (sync-stock.yml),
+      # (R6.1.4) lock cross-workflow (concurrency.group),
+      # (R6.1.5) check test efectivo pre-merge, (R6.1.6) rollback dual.
+      - name: R6.1.2 Integrity validation stock.json
         if: ${{ inputs.dry_run != true }}
+        id: scope
         run: |
           if [ ! -f .stock_json_changed ]; then
-            echo "::notice::stock.json no cambio, no commit"
+            echo "::notice::stock.json no cambio, skip PR flow"
+            echo "has_changes=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
+          changed=$(git status --porcelain | awk '{print $2}')
+          if [ -z "$changed" ]; then
+            echo "::notice::.stock_json_changed existe pero git no ve diff - skip"
+            echo "has_changes=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [ "$changed" != "stock.json" ]; then
+            echo "::error::R6.1.2.5 sync script modifico archivos fuera de scope: $changed"
+            exit 1
+          fi
+          # Validacion profunda 12 puntos
+          python - <<'PY'
+          import json, sys, os, datetime
+          with open('stock.json','r',encoding='utf-8') as f:
+              new = json.load(f)
+          # Leer version previa desde git HEAD (origin/main checkout)
+          import subprocess
+          try:
+              prev_raw = subprocess.check_output(['git','show','HEAD:stock.json'], stderr=subprocess.DEVNULL).decode('utf-8')
+              prev = json.loads(prev_raw)
+          except Exception:
+              prev = None
+          errors = []
+          # P1 Schema: keys esperadas
+          expected_keys = {'updatedAt','source','warehouse','totalSkus','withStock','withoutStock','stock'}
+          missing = expected_keys - set(new.keys())
+          if missing:
+              errors.append(f'R6.1.2.1 schema missing keys: {missing}')
+          # P2 source
+          if new.get('source') != 'SAP_ServiceLayer':
+              errors.append(f'R6.1.2.2 source inesperado: {new.get("source")} (esperado SAP_ServiceLayer)')
+          # P3 warehouse
+          if new.get('warehouse') != 'ALL_SALES':
+              errors.append(f'R6.1.2.3 warehouse inesperado: {new.get("warehouse")} (esperado ALL_SALES)')
+          # P4 timestamp parseable
+          try:
+              new_ts = datetime.datetime.fromisoformat(new['updatedAt'].replace('Z','+00:00'))
+              age_s = (datetime.datetime.now(datetime.timezone.utc) - new_ts).total_seconds()
+              if age_s > 3600:
+                  errors.append(f'R6.1.2.4 timestamp antiguo: {age_s:.0f}s (max 3600s)')
+          except Exception as e:
+              errors.append(f'R6.1.2.4 timestamp no parseable: {e}')
+          # P5 totalSkus > 0 (ATAQUE 4 adversarial: ademas piso absoluto)
+          total = new.get('totalSkus', 0)
+          MIN_SKUS = 500  # PESCA real ronda ~700-1000; umbral anti-paginacion-interrumpida
+          if total <= 0:
+              errors.append(f'R6.1.2.5 totalSkus <= 0: {total}')
+          elif total < MIN_SKUS:
+              errors.append(f'R6.1.2.5b totalSkus {total} debajo del piso ({MIN_SKUS}); posible paginacion interrumpida')
+          # P6 withStock > 0
+          with_stock = new.get('withStock', 0)
+          if with_stock <= 0:
+              errors.append(f'R6.1.2.6 withStock <= 0: {with_stock}')
+          # P7 consistencia: withStock + withoutStock == totalSkus
+          without = new.get('withoutStock', 0)
+          if with_stock + without != total:
+              errors.append(f'R6.1.2.7 inconsistencia: {with_stock}+{without} != {total}')
+          # P8 stock dict len == totalSkus
+          stock = new.get('stock', {})
+          if len(stock) != total:
+              errors.append(f'R6.1.2.8 len(stock)={len(stock)} != totalSkus={total}')
+          # P9 duplicados: imposible en dict pero validamos tipo
+          if not isinstance(stock, dict):
+              errors.append(f'R6.1.2.9 stock no es dict: {type(stock).__name__}')
+          # P10 valores bool
+          non_bool = [k for k,v in list(stock.items())[:50] if not isinstance(v, bool)]
+          if non_bool:
+              errors.append(f'R6.1.2.10 valores no-bool detectados (primeros 50): {non_bool[:5]}')
+          # P11 antigüedad vs anterior (anti-regresion)
+          if prev:
+              try:
+                  prev_ts = datetime.datetime.fromisoformat(prev['updatedAt'].replace('Z','+00:00'))
+                  if new_ts <= prev_ts:
+                      errors.append(f'R6.1.2.11 REGRESION: new {new_ts} <= prev {prev_ts}')
+              except Exception: pass
+              # P12 variacion anomala totalSkus (+/-20%)
+              prev_total = prev.get('totalSkus', total)
+              if prev_total > 0:
+                  delta_pct = abs(total - prev_total) / prev_total * 100
+                  if delta_pct > 20:
+                      errors.append(f'R6.1.2.12 variacion anomala totalSkus {prev_total}->{total} ({delta_pct:.1f}%)')
+          if errors:
+              print('::error::' + '\n::error::'.join(errors))
+              sys.exit(1)
+          print(f'R6.1.2 integrity OK: {total} SKUs, {with_stock} withStock, source={new.get("source")}, warehouse={new.get("warehouse")}')
+          with open(os.environ['GITHUB_OUTPUT'],'a',encoding='utf-8') as f:
+              f.write(f'total={total}\n')
+              f.write(f'with_stock={with_stock}\n')
+          PY
+          timestamp=$(date -u +%Y-%m-%dT%H:%MZ)
+          echo "has_changes=true" >> "$GITHUB_OUTPUT"
+          echo "timestamp=$timestamp" >> "$GITHUB_OUTPUT"
+
+      - name: Check idempotency (no open auto-sync PR)
+        if: ${{ inputs.dry_run != true && steps.scope.outputs.has_changes == 'true' }}
+        id: idemp
+        env:
+          GH_TOKEN: ${{ secrets.SYNC_BOT_PAT || secrets.GITHUB_TOKEN }}
+        run: |
+          # ATAQUE 2 adversarial: fail-closed si gh pr list falla
+          if ! open_json=$(gh pr list --state open --search "head:auto-sync/stock- in:head" --json number 2>&1); then
+            echo "::error::idempotency check fallo: $open_json - abortando por seguridad (fail-closed)"
+            exit 1
+          fi
+          open_count=$(printf '%s' "$open_json" | jq 'length')
+          if [ "${open_count:-0}" -gt 0 ]; then
+            echo "::warning::ya existe PR auto-sync abierto ($open_count), saltando este run para evitar duplicados"
+            echo "duplicate=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "duplicate=false" >> "$GITHUB_OUTPUT"
+
+      - name: Create temp branch + commit + push + PR
+        if: ${{ inputs.dry_run != true && steps.scope.outputs.has_changes == 'true' && steps.idemp.outputs.duplicate == 'false' }}
+        id: create_pr
+        env:
+          GH_TOKEN: ${{ secrets.SYNC_BOT_PAT || secrets.GITHUB_TOKEN }}
+          # ATAQUE 6 adversarial: pasar valores dinamicos por env, no
+          # por interpolacion directa en run (previene workflow injection).
+          GH_RUN_ID: ${{ github.run_id }}
+          GH_EVENT: ${{ github.event_name }}
+          GH_ACTOR: ${{ github.actor }}
+        run: |
+          branch="auto-sync/stock-${GH_RUN_ID}"
+          timestamp="${{ steps.scope.outputs.timestamp }}"
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -b "$branch"
           git add stock.json
           if git diff --cached --quiet; then
-            echo "::notice::git dice que no hay diff en stock.json (safety net), no commit"
+            echo "::warning::sin diff staged - safety net abort"
+            echo "aborted=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          git commit -m "stock.json: auto-sync $(date -u +%Y-%m-%dT%H:%MZ)"
-          # Pull + rebase por si hubo pushes concurrentes (poco probable pero
-          # como corremos cada 30 min, si alguien commiteo justo se evita el
-          # non-fast-forward error).
-          git pull --rebase origin main || true
-          git push
-          echo "::notice::stock.json actualizado y pusheado"
+          git commit -m "chore(stock): auto-sync $timestamp"
+          # Push via PAT (SYNC_BOT_PAT): un PR creado con PAT SI triggerea workflows.
+          # GITHUB_TOKEN no triggerea otros workflows por diseno antiloops.
+          git push -u origin "$branch"
+          body=$(printf 'Auto-generated by Sync SAP Catalog + Stock workflow.\n\n- Workflow run: %s\n- Trigger: %s by %s\n- Timestamp: %s\n- Scope: only stock.json (validated)\n\nMerge espera a que test + security-tests + functions-with-emulator + e2e-tests pasen por nombre explicito.\n' \
+            "$GH_RUN_ID" "$GH_EVENT" "$GH_ACTOR" "$timestamp")
+          pr_url=$(gh pr create \
+            --base main --head "$branch" \
+            --title "chore(stock): auto-sync $timestamp" \
+            --body "$body")
+          pr_number=$(printf '%s' "$pr_url" | grep -oE '/pull/[0-9]+' | grep -oE '[0-9]+')
+          echo "::notice::PR creada: $pr_url (#$pr_number) en branch $branch"
+          echo "pr_number=$pr_number" >> "$GITHUB_OUTPUT"
+          echo "branch=$branch" >> "$GITHUB_OUTPUT"
+          echo "aborted=false" >> "$GITHUB_OUTPUT"
           rm -f .stock_json_changed
+
+      - name: Wait for ALL required checks + merge squash
+        if: ${{ inputs.dry_run != true && steps.scope.outputs.has_changes == 'true' && steps.idemp.outputs.duplicate == 'false' && steps.create_pr.outputs.aborted == 'false' }}
+        env:
+          GH_TOKEN: ${{ secrets.SYNC_BOT_PAT || secrets.GITHUB_TOKEN }}
+        run: |
+          pr="${{ steps.create_pr.outputs.pr_number }}"
+          branch="${{ steps.create_pr.outputs.branch }}"
+          # ATAQUE 1 adversarial: NO confiar en --required (NOP si ruleset
+          # no tiene required_status_checks). Enumeramos checks por nombre
+          # y esperamos individualmente. Funciona con o sin ruleset.
+          # ATAQUE 18 adversarial: 20 min timeout (jobs internos hasta 15 min).
+          REQUIRED_CHECKS="test security-tests functions-with-emulator e2e-tests"
+          DEADLINE=$(( $(date +%s) + 1200 ))
+          echo "::notice::esperando checks [$REQUIRED_CHECKS] en PR #$pr (deadline 1200s)"
+          while true; do
+            now=$(date +%s)
+            if [ $now -gt $DEADLINE ]; then
+              echo "::error::timeout esperando checks (>1200s)"
+              gh pr close "$pr" --delete-branch --comment "timeout esperando checks; auto-sync abortado." || true
+              exit 1
+            fi
+            # Obtener status actual de checks
+            checks_json=$(gh pr checks "$pr" --json name,state,conclusion 2>&1) || {
+              echo "::warning::gh pr checks fallo: $checks_json - retry en 15s"
+              sleep 15
+              continue
+            }
+            all_ok=true
+            any_fail=false
+            for name in $REQUIRED_CHECKS; do
+              state=$(printf '%s' "$checks_json" | jq -r --arg n "$name" '.[] | select(.name==$n) | .state' | head -1)
+              conclusion=$(printf '%s' "$checks_json" | jq -r --arg n "$name" '.[] | select(.name==$n) | .conclusion' | head -1)
+              if [ "$conclusion" = "SUCCESS" ]; then
+                : # OK
+              elif [ "$conclusion" = "FAILURE" ] || [ "$conclusion" = "CANCELLED" ] || [ "$conclusion" = "TIMED_OUT" ]; then
+                any_fail=true
+                echo "::error::check '$name' concluyo con $conclusion"
+              else
+                all_ok=false
+              fi
+            done
+            if [ "$any_fail" = "true" ]; then
+              gh pr close "$pr" --delete-branch --comment "check fallo; auto-sync abortado." || true
+              exit 1
+            fi
+            if [ "$all_ok" = "true" ]; then
+              echo "::notice::todos los checks requeridos PASS"
+              break
+            fi
+            echo "esperando... ($(( DEADLINE - now ))s restantes)"
+            sleep 15
+          done
+          if ! gh pr merge "$pr" --squash --delete-branch; then
+            echo "::error::merge fallo en PR #$pr - cerrando y borrando rama"
+            gh pr close "$pr" --delete-branch --comment "merge fallo; auto-sync abortado." || true
+            exit 1
+          fi
+          echo "::notice::PR #$pr mergeada squash, rama $branch eliminada; stock.json actualizado en main"
+
+      - name: Cleanup orphan branch on failure
+        if: failure() && steps.create_pr.outputs.branch != ''
+        env:
+          GH_TOKEN: ${{ secrets.SYNC_BOT_PAT || secrets.GITHUB_TOKEN }}
+        run: |
+          branch="${{ steps.create_pr.outputs.branch }}"
+          echo "::warning::intentando limpiar rama huerfana $branch"
+          git push origin --delete "$branch" 2>/dev/null \
+            || echo "::notice::rama $branch ya no existe en remoto (ya fue limpiada)"
