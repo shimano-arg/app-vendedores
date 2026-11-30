@@ -38,6 +38,9 @@ importers:
       kysely:
         specifier: ^0.27.4
         version: 0.27.6
+      pg:
+        specifier: ^8.13.1
+        version: 8.23.1
       zod:
         specifier: ^3.23.8
         version: 3.25.76
@@ -48,6 +51,9 @@ importers:
       '@types/node':
         specifier: ^20.11.0
         version: 20.19.43
+      '@types/pg':
+        specifier: ^8.11.10
+        version: 8.23.1
       eslint:
         specifier: ^9.14.0
         version: 9.39.5
