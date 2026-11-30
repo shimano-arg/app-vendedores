@@ -56,7 +56,11 @@ concurrency:
 jobs:
   sync:
     runs-on: ubuntu-latest
-    timeout-minutes: 15    # Sync completo suele tardar 3-5 min. Con margen.
+    # R10 §2: job timeout alineado con watcher PR-flow.
+    # Sync 3-5 min + Install deps 1-2 min + validate 30s + create PR 30s +
+    # watcher hasta 20 min (1200s) + merge squash 30s + cleanup orphan 30s.
+    # Total pico ~27 min; margen 3 min para variabilidad GHA.
+    timeout-minutes: 30
     steps:
       # v937 (2026-09-14, SecAudit Sprint 2 MED-11 VULN-520): pin a SHA
       # explicito. Este workflow tiene `contents: write` + PAT admin
@@ -422,12 +426,27 @@ jobs:
           fi
           echo "::notice::PR #$pr mergeada squash, rama $branch eliminada; stock.json actualizado en main"
 
-      - name: Cleanup orphan branch on failure
-        if: failure() && steps.create_pr.outputs.branch != ''
+      # R10 §2: cleanup garantizado incluso si el job entero se cancela por
+      # timeout (always() en lugar de failure()).
+      - name: Cleanup orphan branch on failure/cancellation
+        if: ${{ always() && steps.create_pr.outputs.branch != '' && steps.create_pr.outputs.aborted != 'true' }}
         env:
           GH_TOKEN: ${{ secrets.SYNC_BOT_PAT || secrets.GITHUB_TOKEN }}
         run: |
           branch="${{ steps.create_pr.outputs.branch }}"
-          echo "::warning::intentando limpiar rama huerfana $branch"
+          # Verificar si la rama ya fue consumida por un merge exitoso.
+          # Si gh pr merge --delete-branch funciono, la rama ya no existe.
+          if ! git ls-remote --exit-code --heads origin "$branch" >/dev/null 2>&1; then
+            echo "::notice::rama $branch ya no existe en remoto (merge exitoso o cleanup previo)"
+            exit 0
+          fi
+          # Rama huerfana: cerrar PR asociada si existe y borrar branch.
+          pr="${{ steps.create_pr.outputs.pr_number }}"
+          if [ -n "$pr" ]; then
+            gh pr close "$pr" --delete-branch --comment "cleanup R10.2: job cancelado o falla antes de merge" 2>/dev/null \
+              && { echo "::notice::PR #$pr cerrada + rama $branch eliminada"; exit 0; }
+          fi
+          # Fallback: borrar rama directamente.
           git push origin --delete "$branch" 2>/dev/null \
-            || echo "::notice::rama $branch ya no existe en remoto (ya fue limpiada)"
+            && echo "::notice::rama huerfana $branch eliminada directamente" \
+            || echo "::warning::no se pudo eliminar rama $branch; revisar manualmente"
