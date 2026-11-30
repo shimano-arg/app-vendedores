@@ -18,8 +18,9 @@ el contexto, la decisión y las consecuencias de un cambio estructural.
 | 0001 | [Modelo de datos de pedidos + líneas + reservas en PostgreSQL](./0001-modelo-datos-pedidos-pg.md) | Accepted | 2026-11-26 |
 | 0002 | (informal — ver CLAUDE.md §56-§107) | — | — |
 | 0003 | Ambiente staging separado (ver guía PENDIENTE_HUMANO) | Accepted (project `app-vendedores-staging`) | 2026-11-26 |
-| 0004 | [Frontend React + TypeScript (Vite)](./0004-frontend-react-typescript-vite.md) | Accepted | 2026-11-26 |
+| 0004 | [Frontend React + TypeScript (Vite)](./0004-frontend-react-typescript-vite.md) | **Superseded by 0022** | 2026-11-26 |
 | 0005-0007 | (informales previos) | — | — |
+| 0022 | [Frontend principal — Next.js + React + TypeScript strict + App Router](./0022-frontend-nextjs.md) | Proposed | 2026-11-30 |
 | 0008 | [Estrategia de migración sin downtime](./0008-migracion-no-downtime.md) | Proposed (PR #1472) | 2026-11-26 |
 | 0009 | [Gobernanza de feature flags](./0009-feature-flags.md) | Accepted | 2026-11-25 |
 | 0010 | [Versionado API commitPedidoCF](./0010-versionado-api-commit-pedido.md) | Proposed (PR #1472) | 2026-11-26 |
