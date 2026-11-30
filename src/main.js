@@ -269,6 +269,19 @@ import {
   invalidateStockBreakdownCache,
   STOCK_LABELS,
 } from './pure/stock-breakdown.js';
+// R8 §3 (2026-11-30): freshness de STOCK_MAP + anti-regresión.
+// Expuesto a index.html para loadStockSnapshot, _applyStockSnapshotDoc,
+// syncSapStock y el badge del header (_updateSapHealthBadge).
+import {
+  buildFreshness as buildStockFreshness,
+  classifyFreshness as classifyStockFreshness,
+  describeFreshness as describeStockFreshness,
+  humanizeAge as humanizeStockAge,
+  FRESHNESS_THRESHOLDS as STOCK_FRESHNESS_THRESHOLDS,
+  SOURCE_PRIORITY as STOCK_SOURCE_PRIORITY,
+  shouldApplyStockUpdate,
+  toMsEpoch as toMsEpochStock,
+} from './pure/stock-freshness.js';
 import {
   getStockDesglose,
   getStockPorCliente,
@@ -743,6 +756,22 @@ const phase0 = {
       getReadOptionsForPath,
       shouldIgnoreCachedSnapshot,
       shouldAcceptSnapshot,
+    },
+    // R8 §3 (2026-11-30): estado de frescura de STOCK_MAP + anti-regresión.
+    // Usado por index.html para:
+    //  - loadStockSnapshot (fetch stock.json): no sobrescribe fuente más nueva.
+    //  - _applyStockSnapshotDoc (listener Firestore): fuente primaria.
+    //  - syncSapStock (admin SL manual): fuente intermedia.
+    //  - _updateSapHealthBadge (header): texto + color según status.
+    stockFreshness: {
+      buildFreshness: buildStockFreshness,
+      classifyFreshness: classifyStockFreshness,
+      describeFreshness: describeStockFreshness,
+      humanizeAge: humanizeStockAge,
+      shouldApplyStockUpdate,
+      toMsEpoch: toMsEpochStock,
+      FRESHNESS_THRESHOLDS: STOCK_FRESHNESS_THRESHOLDS,
+      SOURCE_PRIORITY: STOCK_SOURCE_PRIORITY,
     },
     // Tarea L (v1457 2026-10-25) — "entrada del backorder" (filas rojas) +
     // Excel idéntico. Pure + espejo. Textos UI aparte en L_BO_ENTRY_TEXTS.

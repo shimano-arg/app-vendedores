@@ -6784,6 +6784,24 @@ window._updateSapHealthBadge = function _updateSapHealthBadge() {
     const el = document.getElementById('sap-health-badge');
     const lbl = document.getElementById('sap-health-label');
     if (!el || !lbl) return;
+    // R8 §3 (2026-11-30): si STOCK_FRESHNESS está disponible (post-wire del
+    // pure stock-freshness.js), usar describeFreshness que distingue fuente
+    // y estado real (FRESH/STALE_KNOWN/OUTDATED/UNAVAILABLE). El VDE ve
+    // "Stock desactualizado: hace 2 d (verificá SAP)" en lugar de un simple
+    // "Sync stock: 2 d 3 h" ambiguo.
+    const _sf = window.__phase0 && window.__phase0.pure && window.__phase0.pure.stockFreshness;
+    const _state = window.STOCK_FRESHNESS || (typeof STOCK_FRESHNESS !== 'undefined' ? STOCK_FRESHNESS : null);
+    if (_sf && _state) {
+      const d = _sf.describeFreshness(_state, Date.now());
+      el.className = 'hdr-info-badge ' + d.css;
+      lbl.textContent = d.label;
+      el.title = d.title +
+        '\n\nUmbrales R8 §3: FRESH <10 min, STALE_KNOWN <1 dia, OUTDATED >=1 dia.' +
+        '\n\nFuente activa indica el origen del dato en memoria. La prioridad' +
+        '\nde escritura es: firestore (CF) > syncSapStock (admin SL manual) > stock.json (fallback repo).';
+      return;
+    }
+    // Fallback legacy (sin stockFreshness pure cargado): comportamiento previo.
     const at = (typeof window.STOCK_UPDATED_AT === 'string') ? window.STOCK_UPDATED_AT
              : (typeof STOCK_UPDATED_AT === 'string') ? STOCK_UPDATED_AT : null;
     if (!at) {
@@ -7003,6 +7021,17 @@ const EXCHANGE_RATE = 1500.0;
 // Las cantidades reales se exponen cuando la app quede conectada al Service
 // Layer de SAP B1.
 let STOCK_MAP = {};
+// R8 §3 (2026-11-30): estado de frescura del STOCK_MAP. Fuente única para el
+// badge del header + guard anti-regresión en todas las escrituras.
+// Shape: { source: 'firestore' | 'syncSapStock' | 'stockJson' | 'unknown',
+//          updatedAt: number | null (ms epoch),
+//          status: 'FRESH' | 'STALE_KNOWN' | 'OUTDATED' | 'UNAVAILABLE' }
+// Se calcula via window.__phase0.pure.stockFreshness.buildFreshness(source, ms, Date.now()).
+// Se actualiza en loadStockSnapshot, _applyStockSnapshotDoc, syncSapStock.
+// Lo lee _updateSapHealthBadge (header). NO reemplaza a STOCK_UPDATED_AT
+// (compat con código legacy que lo lee directo); se mantiene sincronizado.
+var STOCK_FRESHNESS = null;
+window.STOCK_FRESHNESS = STOCK_FRESHNESS;
 // Cantidad exacta por SKU cargada del snapshot Firestore (nuevo desde v253).
 // Nos permite mostrarle la cantidad al vendedor sin que tenga que hacer login
 // SL desde el browser (que requiere password en sapConfigCache, admin-only).
@@ -7295,12 +7324,41 @@ async function loadStockSnapshot(){
     const r = await fetch('./stock.json?ts=' + Date.now(), {cache: 'no-store'});
     if (!r.ok) throw new Error('HTTP ' + r.status);
     const data = await r.json();
+    // R8 §3 (2026-11-30): guard anti-regresión. Antes de pisar STOCK_MAP, comparar
+    // data.updatedAt contra STOCK_FRESHNESS.updatedAt. Si el listener Firestore
+    // ya trajo algo más nuevo, NO sobrescribir (preserva verdad más fresca).
+    const _sf = window.__phase0 && window.__phase0.pure && window.__phase0.pure.stockFreshness;
+    const incomingMs = _sf ? _sf.toMsEpoch(data.updatedAt) : (data.updatedAt ? Date.parse(data.updatedAt) : null);
+    if (_sf) {
+      const decision = _sf.shouldApplyStockUpdate(STOCK_FRESHNESS, {
+        source: 'stockJson',
+        updatedAtMs: incomingMs,
+      });
+      if (!decision.apply) {
+        console.warn('::warning::[stock] stock.json ignorado por guard anti-regresión: ' +
+          'incoming=' + (data.updatedAt || 'null') + ' current=' + (STOCK_FRESHNESS && STOCK_FRESHNESS.updatedAt ? new Date(STOCK_FRESHNESS.updatedAt).toISOString() : 'null') +
+          ' reason=' + decision.reason);
+        // Re-clasificar el estado actual con el reloj de ahora (puede haber
+        // envejecido: FRESH→STALE_KNOWN sin recibir update real).
+        if (STOCK_FRESHNESS && STOCK_FRESHNESS.updatedAt != null) {
+          STOCK_FRESHNESS = _sf.buildFreshness(STOCK_FRESHNESS.source, STOCK_FRESHNESS.updatedAt, Date.now());
+          window.STOCK_FRESHNESS = STOCK_FRESHNESS;
+          try { window._updateSapHealthBadge && window._updateSapHealthBadge(); } catch(_e) {}
+        }
+        return;
+      }
+    }
     STOCK_MAP = data.stock || {};
     STOCK_UPDATED_AT = data.updatedAt || null;
+    if (_sf) {
+      STOCK_FRESHNESS = _sf.buildFreshness('stockJson', incomingMs, Date.now());
+      window.STOCK_FRESHNESS = STOCK_FRESHNESS;
+    }
     _markStockMapLoaded();
     const total = Object.keys(STOCK_MAP).length;
     const withStock = Object.values(STOCK_MAP).filter(v => v).length;
     console.log('[stock] cargado: ' + total + ' SKUs (' + withStock + ' con stock). updatedAt=' + STOCK_UPDATED_AT);
+    try { window._updateSapHealthBadge && window._updateSapHealthBadge(); } catch(_e) {}
     if (typeof renderProductPicker === 'function' && document.getElementById('pm-products')) {
       try { renderProductPicker(); } catch(e){}
     }
@@ -33259,9 +33317,19 @@ window.syncSapStock = async function(){
       syncBatchId: 'SYNC-STOCK-' + Date.now(),
     });
     // Aplicar en memoria inmediatamente para que el usuario vea el cambio.
+    // R8 §3: syncSapStock escribe Firestore y luego aplica in-memory. El
+    // listener en otros tabs recibirá el update por Firestore con el mismo
+    // timestamp — la prioridad firestore>syncSapStock lo deja consistente.
     STOCK_MAP = r.stockMap;
-    STOCK_UPDATED_AT = new Date().toISOString();
+    const _nowMs = Date.now();
+    STOCK_UPDATED_AT = new Date(_nowMs).toISOString();
+    const _sfSync = window.__phase0 && window.__phase0.pure && window.__phase0.pure.stockFreshness;
+    if (_sfSync) {
+      STOCK_FRESHNESS = _sfSync.buildFreshness('syncSapStock', _nowMs, _nowMs);
+      window.STOCK_FRESHNESS = STOCK_FRESHNESS;
+    }
     _markStockMapLoaded();
+    try { window._updateSapHealthBadge && window._updateSapHealthBadge(); } catch(_e) {}
     setStatus('&#10003; Stock actualizado: ' + totalItems.toLocaleString('es-AR') + ' SKUs (' + (r.withStock || 0).toLocaleString('es-AR') + ' con stock) - ' + new Date().toLocaleString('es-AR'));
     showSyncTag('Stock sincronizado: ' + (r.withStock || 0) + ' SKUs con stock');
     try { logOp('sap_stock_sync', 'app_config/stock_snapshot', 'service_layer', {totalItems, withStock: r.withStock}); } catch(e){}
@@ -33690,6 +33758,25 @@ function _parseSnapshotMemoized(d) {
 
 function _applyStockSnapshotDoc(d, source) {
   if (!d) return;
+  // R8 §3 (2026-11-30): guard anti-regresión también acá. El listener Firestore
+  // es la fuente primaria y suele ser la más nueva, pero el stream puede
+  // re-emitir snapshots cached (fromCache=true) con timestamp viejo tras una
+  // reconexión. shouldApplyStockUpdate con prioridad firestore>stockJson evita
+  // perder una actualización por syncSapStock del mismo updatedAt.
+  const _sf = window.__phase0 && window.__phase0.pure && window.__phase0.pure.stockFreshness;
+  const incomingMs = _sf ? _sf.toMsEpoch(d.updatedAt) : null;
+  if (_sf) {
+    const decision = _sf.shouldApplyStockUpdate(STOCK_FRESHNESS, {
+      source: 'firestore',
+      updatedAtMs: incomingMs,
+    });
+    if (!decision.apply) {
+      console.warn('::warning::[stock] snapshot Firestore ignorado por guard anti-regresión: ' +
+        'incoming_ms=' + incomingMs + ' current_ms=' + (STOCK_FRESHNESS && STOCK_FRESHNESS.updatedAt) +
+        ' source=' + source + ' reason=' + decision.reason);
+      return;
+    }
+  }
   // v1582 §PERF2: invalidar memo de getStockBreakdown porque el snapshot
   // cambió. Sin esto, renders post-snapshot siguen leyendo el cache stale
   // hasta que `globalPedidos` también se re-emita.
@@ -33784,6 +33871,12 @@ function _applyStockSnapshotDoc(d, source) {
     window._stockAgregadosConfirmadasBySku = {};
   }
   STOCK_UPDATED_AT = (d.updatedAt && d.updatedAt.toDate) ? d.updatedAt.toDate().toISOString() : null;
+  // R8 §3 (2026-11-30): sincroniza STOCK_FRESHNESS con el write que acaba de
+  // aplicarse. _sf fue resuelto arriba al entrar al guard.
+  if (_sf) {
+    STOCK_FRESHNESS = _sf.buildFreshness('firestore', incomingMs, Date.now());
+    window.STOCK_FRESHNESS = STOCK_FRESHNESS;
+  }
   try { window._updateSapHealthBadge && window._updateSapHealthBadge(); } catch(e) {}
   try { if (typeof _updateBackorderButtonCounts === 'function') _updateBackorderButtonCounts(); } catch(e) {}
   try { if (typeof _diagBackorderOverlap === 'function') _diagBackorderOverlap('sap-source-update'); } catch(e) {}
