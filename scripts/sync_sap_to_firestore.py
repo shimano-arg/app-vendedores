@@ -58,6 +58,7 @@ _SCRIPTS_DIR = os.path.dirname(os.path.abspath(__file__))
 if _SCRIPTS_DIR not in sys.path:
     sys.path.insert(0, _SCRIPTS_DIR)
 from sl_ca_bundle import configure_session_verify, SlCaBundleError
+from sl_extraction_integrity import validate_extraction_complete
 
 # firebase_admin viene de firebase-admin package
 try:
@@ -271,8 +272,9 @@ def sl_fetch_items_and_stock(cfg: dict, session: requests.Session, max_items: in
     """
     Itera Items del grupo PESCA (filtrado server-side) con
     ?$select=ItemCode,ItemName,ItemWarehouseInfoCollection paginando.
-    Devuelve (items, stock_map, qty_map, whs_map, price_map, pre_lanzamiento_map,
-              scanned, with_stock, with_price, with_pre_lanzamiento) donde:
+    Devuelve (items, stock_map, qty_map, whs_map, whs_committed_map, price_map,
+              pre_lanzamiento_map, scanned, with_stock, with_price,
+              with_pre_lanzamiento, page_count) donde:
       items:               lista de {code, desc}
       stock_map:           dict {ItemCode: bool}
       qty_map:             dict {ItemCode: int} total stock
@@ -438,7 +440,9 @@ def sl_fetch_items_and_stock(cfg: dict, session: requests.Session, max_items: in
                 with_stock += 1
             if max_items and scanned >= max_items:
                 log(f'[SL] cap de {max_items} alcanzado (test)')
-                return items, stock_map, qty_map, whs_map, whs_committed_map, price_map, pre_lanzamiento_map, scanned, with_stock, with_price, with_pre_lanzamiento
+                # R8 §5: incluir page_count en el return para que main() pueda
+                # pasar pages_count a validate_extraction_complete.
+                return items, stock_map, qty_map, whs_map, whs_committed_map, price_map, pre_lanzamiento_map, scanned, with_stock, with_price, with_pre_lanzamiento, page_count
 
         page_count += 1
         # Progress log cada 5 segundos
@@ -463,7 +467,9 @@ def sl_fetch_items_and_stock(cfg: dict, session: requests.Session, max_items: in
             sys.exit(8)
 
     log(f'[SL] termino: {scanned} items, {with_stock} con stock, {with_price} con precio, {with_pre_lanzamiento} en PRE LANZAMIENTO, {page_count} paginas')
-    return items, stock_map, qty_map, whs_map, whs_committed_map, price_map, pre_lanzamiento_map, scanned, with_stock, with_price, with_pre_lanzamiento
+    # R8 §5: incluir page_count en el return para que main() pueda
+    # pasar pages_count a validate_extraction_complete.
+    return items, stock_map, qty_map, whs_map, whs_committed_map, price_map, pre_lanzamiento_map, scanned, with_stock, with_price, with_pre_lanzamiento, page_count
 
 
 def load_local_categorization_from_html() -> dict:
@@ -1506,11 +1512,28 @@ def main() -> int:
     if max_items < 0:
         log(f'[FATAL] SL_MAX_ITEMS={max_items} negativo (invalido). abortando.')
         sys.exit(9)
-    items, stock_map, qty_map, whs_map, whs_committed_map, price_map, pre_lanzamiento_map, scanned, with_stock, with_price, with_pre_lanzamiento = sl_fetch_items_and_stock(sl_cfg, session, max_items=max_items)
+    items, stock_map, qty_map, whs_map, whs_committed_map, price_map, pre_lanzamiento_map, scanned, with_stock, with_price, with_pre_lanzamiento, page_count = sl_fetch_items_and_stock(sl_cfg, session, max_items=max_items)
 
     if scanned == 0:
         log('[FATAL] SL devolvio 0 items. No escribo nada para no pisar datos buenos.')
         return 5
+
+    # R8 §5 (Mariano adversarial): validación INTEGRAL de completitud ANTES
+    # de la PRIMERA mutación a Firestore. Los guards previos (R7 §2) protegían
+    # SOLO stock.json que se escribía ÚLTIMO; los 3 writes anteriores
+    # (write_catalog, write_stock_snapshot, write_price_list) mutaban prod
+    # antes de que el guard de stock.json pudiera disparar. Esta llamada
+    # usa sys.exit(<codigo>) con códigos únicos 20-26 por motivo. Ver
+    # scripts/sl_extraction_integrity.py.
+    validate_extraction_complete(
+        scanned=scanned,
+        pages_count=page_count,
+        items_len=len(items),
+        stock_map_len=len(stock_map),
+        with_stock=with_stock,
+        max_items=max_items,
+        log=log,
+    )
 
     # Catalogo: fuente primaria de categorizacion = CSV inline en index.html.
     # Fallback = product_catalog en Firestore (por si alguien clasifico items
