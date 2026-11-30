@@ -1,5 +1,5 @@
 {
-  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$schema": "http://json-schema.org/draft-07/schema#",
   "$id": "https://shimano-arg/app-vendedores/.claude/schemas/authorization-runtime.schema.json",
   "title": "AuthorizationRuntime",
   "description": "Esquema del registro runtime de autorizaciones consultado por el hook PreToolUse R11 hardening. Cada entrada representa un authorized:id emitido para una operacion concreta, con alcance, actor, vigencia y criticidad.",
@@ -25,13 +25,13 @@
       "description": "Mapa de id -> entrada. El id es el valor literal que aparece en '# authorized:<id>' en el comando o en el PR body.",
       "patternProperties": {
         "^[A-Za-z0-9][A-Za-z0-9._\\-]{2,63}$": {
-          "$ref": "#/$defs/entry"
+          "$ref": "#/definitions/entry"
         }
       },
       "additionalProperties": false
     }
   },
-  "$defs": {
+  "definitions": {
     "entry": {
       "type": "object",
       "required": ["criticality", "scope", "actor", "valid_until", "reason"],

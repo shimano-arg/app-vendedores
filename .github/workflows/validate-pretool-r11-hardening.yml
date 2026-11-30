@@ -76,11 +76,23 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: "20"
-      - name: Install ajv-cli
-        run: npm install -g ajv-cli@5 ajv-formats@3
-      - name: Validate registry against schema
+      - name: Install ajv + ajv-formats locally for validation
+        run: npm install --no-save ajv@8 ajv-formats@3
+      - name: Validate registry against schema (draft-07 via ajv Node API)
         run: |
-          ajv validate -c ajv-formats \
-            -s .claude/schemas/authorization-runtime.schema.json \
-            -d .claude/governance/authorizations-runtime.json \
-            --strict=false
+          node -e "
+          const Ajv = require('ajv');
+          const addFormats = require('ajv-formats');
+          const schema = require('./.claude/schemas/authorization-runtime.schema.json');
+          const data = require('./.claude/governance/authorizations-runtime.json');
+          const ajv = new Ajv({ allErrors: true, strict: false });
+          addFormats(ajv);
+          const validate = ajv.compile(schema);
+          const ok = validate(data);
+          if (!ok) {
+            console.error('INVALID');
+            console.error(JSON.stringify(validate.errors, null, 2));
+            process.exit(1);
+          }
+          console.log('OK registry valido vs schema (draft-07)');
+          "
