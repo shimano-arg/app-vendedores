@@ -1,0 +1,86 @@
+name: Validate PreToolUse R11 Hardening
+
+on:
+  pull_request:
+    paths:
+      - ".claude/hooks/pretool-r11-hardening.ps1"
+      - ".claude/hooks/lib/authorized-id-validator.ps1"
+      - ".claude/governance/authorizations-runtime.json"
+      - ".claude/schemas/authorization-runtime.schema.json"
+      - "tests/powershell/governance/pretool-r11-hardening.tests.ps1"
+      - ".github/workflows/validate-pretool-r11-hardening.yml"
+  push:
+    branches:
+      - main
+    paths:
+      - ".claude/hooks/pretool-r11-hardening.ps1"
+      - ".claude/hooks/lib/authorized-id-validator.ps1"
+      - ".claude/governance/authorizations-runtime.json"
+      - ".claude/schemas/authorization-runtime.schema.json"
+      - "tests/powershell/governance/pretool-r11-hardening.tests.ps1"
+
+permissions:
+  contents: read
+
+jobs:
+  selftests-windows:
+    name: R11 hardening self-tests (Windows PS 5.1)
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Run hardening tests
+        shell: powershell
+        run: |
+          powershell -NoProfile -ExecutionPolicy Bypass -File tests/powershell/governance/pretool-r11-hardening.tests.ps1
+
+  ast-parse-linux:
+    name: Static AST parse (Linux pwsh)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Parse hook + validator with pwsh
+        shell: pwsh
+        run: |
+          $files = @(
+            '.claude/hooks/pretool-r11-hardening.ps1',
+            '.claude/hooks/lib/authorized-id-validator.ps1',
+            'tests/powershell/governance/pretool-r11-hardening.tests.ps1'
+          )
+          $errorsFound = 0
+          foreach ($f in $files) {
+            $parseErrors = $null
+            $tokens = $null
+            [System.Management.Automation.Language.Parser]::ParseFile($f, [ref]$tokens, [ref]$parseErrors) | Out-Null
+            if ($parseErrors -and $parseErrors.Count -gt 0) {
+              Write-Output "::error file=$f::parse errors found"
+              foreach ($pe in $parseErrors) { Write-Output "  - $($pe.Message) at line $($pe.Extent.StartLineNumber)" }
+              $errorsFound += $parseErrors.Count
+            } else {
+              Write-Output "OK parse: $f"
+            }
+          }
+          if ($errorsFound -gt 0) { exit 1 } else { exit 0 }
+
+  schema-validate-registry:
+    name: Validate authorizations-runtime.json against schema
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - name: Install ajv-cli
+        run: npm install -g ajv-cli@5 ajv-formats@3
+      - name: Validate registry against schema
+        run: |
+          ajv validate -c ajv-formats \
+            -s .claude/schemas/authorization-runtime.schema.json \
+            -d .claude/governance/authorizations-runtime.json \
+            --strict=false
