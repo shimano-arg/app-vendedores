@@ -1,0 +1,18 @@
+{
+  "$schema": "https://json.schemastore.org/claude-code-settings.json",
+  "_comment": "F1.3 Sistema Operativo Claude Code (2026-11-30): registro del hook PostToolUse para logging estructurado + sanitizado. El hook esta en .claude/hooks/post-tool-use-log.ps1. Nunca bloquea operaciones (fire-and-forget).",
+  "hooks": {
+    "PostToolUse": [
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "command",
+            "shell": "powershell",
+            "command": "powershell -NoProfile -File \"$env:USERPROFILE\\Desktop\\APP VENDEDORES\\.claude\\hooks\\post-tool-use-log.ps1\""
+          }
+        ]
+      }
+    ]
+  }
+}

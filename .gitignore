@@ -37,7 +37,18 @@ scripts/query_*.py
 scripts/replay_*.py
 
 # Claude Code - configuracion local del proyecto (permisos, etc)
-.claude/
+# F1.3 (2026-11-30): ignoramos contenido de .claude/ con patrones por archivo
+# para poder versionar explicitamente los artefactos de gobernanza
+# (schemas, hooks, contracts, settings.json). Todo lo demas de .claude/ queda ignorado.
+.claude/*
+!.claude/schemas/
+!.claude/hooks/
+!.claude/contracts/
+!.claude/settings.json
+# Dentro de las carpetas versionadas, aplicamos ignores granulares si hace falta.
+.claude/contracts/active/
+!.claude/contracts/examples/
+.claude/logs/
 
 # Marker temporal usado por el workflow sync-sap-catalog-stock para decidir
 # si commitear stock.json - lo escribe/borra el mismo script/workflow.

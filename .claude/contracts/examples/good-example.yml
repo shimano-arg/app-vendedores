@@ -1,0 +1,61 @@
+# Ejemplo de Goal Contract VALIDO. Usado por tests del validador F1.3.
+task_id: TASK-20261130-01
+version: 1
+created_at: 2026-11-30T12:00:00Z
+base_commit: 5c364353
+application: app-vendedores-shimano
+problem: |
+  Falta un validador ejecutable para los Goal Contracts que gobiernan las tareas
+  de la modernizacion. Hoy los contratos viven como documentos sueltos sin gate.
+current_behavior: |
+  Los contratos se escriben manualmente en archivos .md sin estructura obligatoria.
+  No hay forma automatica de detectar campos faltantes o inconsistencias antes de autorizar.
+expected_behavior: |
+  Cada contrato activo bajo .claude/contracts/active/*.yml debe cumplir un JSON Schema
+  explicito. Un validador Node ejecuta la verificacion y falla con exit != 0 cuando
+  cualquier contrato esta incompleto o malformado.
+in_scope:
+  - .claude/schemas/goal-contract.schema.json
+  - scripts/governance/validate-goal-contract.mjs
+  - .github/workflows/validate-goal-contracts.yml
+out_of_scope:
+  - "no tocar codigo funcional del repo"
+  - "no habilitar branch protection"
+business_rule_ids:
+  - "§29"
+  - "§30"
+invariants:
+  - "ningun contrato activo entra a main sin pasar el validador"
+  - "el hook PostToolUse nunca bloquea operaciones"
+impact_map:
+  - archivo: .claude/schemas/goal-contract.schema.json
+    función: schema R12
+    consumidores: 1
+risks:
+  - id: R-F1.3-01
+    desc: "dependencias ajv/js-yaml pueden fallar en Windows"
+    sev: P2
+open_questions: []
+acceptance:
+  - criterio: "validator exit 0 contra good-example.yml"
+    evidencia_requerida: "comando + exit code + stdout sanitizado"
+  - criterio: "validator exit != 0 contra bad-example.yml"
+    evidencia_requerida: "comando + exit code + errores especificos"
+required_tests:
+  - unit: tests/unit/governance/validate-goal-contract.test.mjs
+agent_plan:
+  - rol: implementador
+    agente: claude-code
+  - rol: qa_independiente
+    agente: shimano-qa
+rollback:
+  tipo: revert_commit
+  comando: "git revert <sha>"
+  tiempo_estimado: "2 min"
+authorizations:
+  - tipo: autorizacion_individual
+    id: A-F1.3-01
+    aprobador: Mariano
+    fecha: 2026-11-30
+status: draft
+owner_agent: orquestador
