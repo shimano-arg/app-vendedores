@@ -323,6 +323,14 @@ import {
   nextWaitlistQty,
   parseWaitlistQtyInput,
 } from './pure/waitlist-qty-stepper.js';
+// R10 §11 Opt 8 (2026-11-30): query builder para filtrar closedAt==null server-side.
+// Feature flag OFF por default — prototipo aislado. Ver pure/waitlist-query-builder.js.
+import {
+  applyClientFilter as applyWaitlistClientFilter,
+  buildWaitlistQuery,
+  isWaitlistClosedFilterEnabled,
+  WAITLIST_CLOSED_FILTER_FLAG,
+} from './pure/waitlist-query-builder.js';
 import {
   buildExcludedPedidoIdsForRepetido,
   filterYaEnOtroPedidoForLine,
@@ -532,6 +540,13 @@ const phase0 = {
     suggestForSku,
     passesTypeFilter,
     shouldIncludeWaitlistDoc,
+    // R10 §11 Opt 8 (2026-11-30): expose query builder + flag reader.
+    waitlistQueryBuilder: {
+      buildWaitlistQuery,
+      isWaitlistClosedFilterEnabled,
+      applyClientFilter: applyWaitlistClientFilter,
+      WAITLIST_CLOSED_FILTER_FLAG,
+    },
     computeHasExceed,
     // v1538 APP-03: control [−][n][+] de Pedido original (modal Pedido en espera).
     waitlistQtyStepper: { nextWaitlistQty, parseWaitlistQtyInput, isWaitlistQtyMinusDisabled },
