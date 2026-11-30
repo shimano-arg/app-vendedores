@@ -132,6 +132,12 @@
   // window.applySentryUserContext desde el bloque de assignments del
   // script principal (buscar "Fase 0 E2.b" en este archivo).
 </script>
+<!-- R12 §3 (2026-11-30): config Firebase inyectado por el build pipeline.
+     Define window.__FIREBASE_CONFIG__ con los valores del ambiente activo
+     (BUILD_ENV=prod|staging). Debe cargar ANTES del bundle para que el
+     firebase env-guard tenga acceso al projectId al evaluar el hostname.
+     Si no existe, el bundle usa FIREBASE_PROD_FALLBACK_CONFIG (legacy). -->
+<script src="./firebase-config-active.js"></script>
 <!-- Fase 0 E2.b: bundle con funciones puras + sentry helper + sap-client.
      Blocking (no defer) porque el <script> principal más abajo depende de
      window.__phase0 desde su primera línea de assignments. Regenerar con
@@ -30215,14 +30221,52 @@ setTimeout(() => {
 // ============================================================
 // FIREBASE: auth + Firestore sync (multi-dispositivo + sugerencias globales)
 // ============================================================
-const firebaseConfig = {
+// R12 §3 (2026-11-30): el config NO es un literal hard-coded. Viene inyectado
+// por el build pipeline (scripts/pages/build-pages-site.mjs) via el script
+// previo `./firebase-config-active.js`, que escribe window.__FIREBASE_CONFIG__
+// con los valores del ambiente correspondiente (BUILD_ENV=prod|staging).
+//
+// El build elegimos cual config publicar; aca solo consumimos. Si no hay
+// config inyectado (ej. local dev sin pasar por build-pages-site), caemos al
+// config PROD legacy — mismo comportamiento que antes del fix. El guard
+// evaluaFirebaseEnvGuard aborta si el hostname es staging y el config es prod
+// (el bug R11 §6 que este fix elimina).
+const FIREBASE_PROD_FALLBACK_CONFIG = Object.freeze({
+  env: 'prod',
   apiKey: "AIzaSyAU9WhHZK6MQ01VJpdj-ZwGDRfjH6HEAFM",
   authDomain: "app-vendedores-shimano.firebaseapp.com",
   projectId: "app-vendedores-shimano",
   storageBucket: "app-vendedores-shimano.firebasestorage.app",
   messagingSenderId: "746111030735",
   appId: "1:746111030735:web:1d1cd24bc5a6bbe171eeba"
-};
+});
+const firebaseConfig = (typeof window !== 'undefined' && window.__FIREBASE_CONFIG__)
+  ? window.__FIREBASE_CONFIG__
+  : FIREBASE_PROD_FALLBACK_CONFIG;
+try {
+  const guard = (window.__phase0 && window.__phase0.firebaseEnvGuard)
+    || (typeof evaluateFirebaseEnvGuardInline === 'function' ? { evaluateFirebaseEnvGuard: evaluateFirebaseEnvGuardInline } : null);
+  const hostname = (typeof location !== 'undefined' && location.hostname) ? location.hostname : '';
+  // Inline fallback (no depende del bundle): evita boot con staging host + prod projectId.
+  const STAGING_HOSTS = ['app-legacy-staging.web.app', 'app-vendedores-staging.web.app', 'app-vendedores-staging.firebaseapp.com'];
+  const isStagingHost = STAGING_HOSTS.indexOf(String(hostname).toLowerCase()) >= 0;
+  if (isStagingHost && firebaseConfig.projectId === 'app-vendedores-shimano') {
+    throw new Error('[GUARD] staging hostname + prod projectId; refusing to boot (R12 §3).');
+  }
+  // Warning informativo si el bundle usa fallback en prod (no critico).
+  if (!window.__FIREBASE_CONFIG__ && hostname === 'shimano-arg.github.io') {
+    console.warn('[firebase-config] window.__FIREBASE_CONFIG__ ausente; usando FIREBASE_PROD_FALLBACK_CONFIG. Build sin BUILD_ENV=prod?');
+  }
+  // Guard estructurado adicional via bundle (si cargo a tiempo): logs no fatales.
+  if (guard && guard.evaluateFirebaseEnvGuard) {
+    const result = guard.evaluateFirebaseEnvGuard({ hostname, projectId: firebaseConfig.projectId });
+    if (result.verdict === 'fail') throw new Error('[GUARD] ' + result.reason + ' (hostname=' + result.hostname + ', projectId=' + result.projectId + ')');
+    if (result.verdict === 'warn') console.warn('[firebase-env-guard]', result);
+  }
+} catch (err) {
+  console.error('[firebase-env-guard] boot aborted:', err && err.message);
+  throw err;
+}
 firebase.initializeApp(firebaseConfig);
 // === App Check (reCAPTCHA v3) ===
 // Verifica que cada request a Firebase venga del browser del usuario en
@@ -30265,7 +30309,16 @@ function activateAppCheckOnce() {
     }
   } catch(_e) {}
   try {
-    const APP_CHECK_SITE_KEY = '6Ld7ghktAAAAALHkv0-D3YFHqMiq_6zMD3yXsci-';
+    // R12 §3: site key tomada del config inyectado por el build; fallback a la
+    // de prod (preserva comportamiento legacy si window.__FIREBASE_CONFIG__ no
+    // existe o si el ambiente no define su propia site key).
+    const APP_CHECK_SITE_KEY = (firebaseConfig && firebaseConfig.appCheckSiteKey)
+      || '6Ld7ghktAAAAALHkv0-D3YFHqMiq_6zMD3yXsci-';
+    if (!APP_CHECK_SITE_KEY) {
+      console.log('[AppCheck] desactivado por config (env=' + (firebaseConfig && firebaseConfig.env) + ')');
+      _appCheckActivated = true;
+      return;
+    }
     firebase.appCheck().activate(
       new firebase.appCheck.ReCaptchaV3Provider(APP_CHECK_SITE_KEY),
       true // isTokenAutoRefreshEnabled

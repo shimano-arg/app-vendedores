@@ -70,6 +70,18 @@ import {
 } from './pure/ficha-cliente-labels.js';
 import { buildFichaClienteMaster } from './pure/ficha-cliente-master.js';
 import { passesTypeFilter } from './pure/filters.js';
+// R12 §3 (2026-11-30): guard anti-cross-environment para firebaseConfig.
+// Previene el bug R11 §6 (bundle con projectId prod servido desde staging host).
+import {
+  classifyHostname,
+  DEV_HOSTNAMES as FBG_DEV_HOSTNAMES,
+  enforceFirebaseEnvGuard,
+  evaluateFirebaseEnvGuard,
+  PROD_HOSTNAMES as FBG_PROD_HOSTNAMES,
+  PROD_PROJECT_ID,
+  STAGING_HOSTNAMES as FBG_STAGING_HOSTNAMES,
+  STAGING_PROJECT_ID,
+} from './pure/firebase-env-guard.js';
 // v1499 §98 (2026-10-27): política de lectura Firestore server vs cache.
 // Fuente única de qué colecciones críticas siempre van a server.
 import {
@@ -872,6 +884,20 @@ const phase0 = {
   },
   sentry: { applySentryUserContext },
   sap: { createSapClient },
+  // R12 §3 (2026-11-30): guard de ambiente Firebase. index.html lo usa post-boot
+  // (si cargó a tiempo) para loguear estructurado + hard-fail en el caso
+  // hostname staging + projectId prod. El bundle también incluye el guard
+  // inline en index.html como safety net si el import tardío no estuvo listo.
+  firebaseEnvGuard: {
+    classifyHostname,
+    evaluateFirebaseEnvGuard,
+    enforceFirebaseEnvGuard,
+    PROD_PROJECT_ID,
+    STAGING_PROJECT_ID,
+    PROD_HOSTNAMES: FBG_PROD_HOSTNAMES,
+    STAGING_HOSTNAMES: FBG_STAGING_HOSTNAMES,
+    DEV_HOSTNAMES: FBG_DEV_HOSTNAMES,
+  },
 };
 
 if (typeof window !== 'undefined') {

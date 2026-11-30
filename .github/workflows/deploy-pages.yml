@@ -44,7 +44,12 @@ jobs:
         with:
           node-version: '22'
 
-      - name: Armar sitio (allowlist)
+      - name: Armar sitio (allowlist) — BUILD_ENV=prod
+        # R12 §3 (2026-11-30): BUILD_ENV ahora es obligatorio. Produccion =
+        # project `app-vendedores-shimano`. El build inyecta
+        # `firebase-config-active.js` con window.__FIREBASE_CONFIG__.
+        env:
+          BUILD_ENV: prod
         run: node scripts/pages/build-pages-site.mjs _site
 
       - name: Upload artifact
