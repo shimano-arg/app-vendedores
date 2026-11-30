@@ -15,26 +15,38 @@
 import { test, expect } from '@playwright/test';
 
 test.describe('R14 §7 — navegacion cross-page', () => {
+  // Scope a `<main>` para distinguir del `<nav>` que repite los mismos nombres.
+  // La nav global tiene {"Inicio", "Catalogo (auth)", "Productos (legacy)",
+  // "Clientes", "Vendedores"}; la landing body tiene {"Catalogo", "Clientes",
+  // "Vendedores"}. Playwright strict-mode rechaza el locator ambiguo.
   test('landing -> link a /productos navega y muestra h1', async ({ page }) => {
     await page.goto('/');
-    await page.getByRole('link', { name: /Catalogo/i }).click();
+    await page
+      .getByRole('main')
+      .getByRole('link', { name: /^Catalogo/i })
+      .click();
     await expect(page).toHaveURL(/\/productos/);
-    // La pagina productos tiene un h1 (ver apps/web/app/productos/page.tsx).
-    await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
+    await expect(page.getByRole('main').getByRole('heading', { level: 1 })).toBeVisible();
   });
 
   test('landing -> link a /clientes navega y muestra h1', async ({ page }) => {
     await page.goto('/');
-    await page.getByRole('link', { name: /Clientes/i }).click();
+    await page
+      .getByRole('main')
+      .getByRole('link', { name: /^Clientes$/ })
+      .click();
     await expect(page).toHaveURL(/\/clientes/);
-    await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
+    await expect(page.getByRole('main').getByRole('heading', { level: 1 })).toBeVisible();
   });
 
   test('landing -> link a /vendedor navega al listado', async ({ page }) => {
     await page.goto('/');
-    await page.getByRole('link', { name: /^Vendedores$/i }).click();
+    await page
+      .getByRole('main')
+      .getByRole('link', { name: /^Vendedores$/ })
+      .click();
     await expect(page).toHaveURL(/\/vendedor/);
-    await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
+    await expect(page.getByRole('main').getByRole('heading', { level: 1 })).toBeVisible();
   });
 });
 
