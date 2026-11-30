@@ -457,10 +457,10 @@ def sl_fetch_items_and_stock(cfg: dict, session: requests.Session, max_items: in
         else:
             path = '/b1s/v1/' + next_link
 
-        # Safety cap absoluto
+        # Safety cap absoluto (ATAQUE 4 adversarial: exit fatal, no break silencioso)
         if scanned > 50000:
-            log('[SL] safety cap 50k alcanzado, cortando iteracion')
-            break
+            log('[FATAL] SL safety cap 50k alcanzado - aborto para evitar snapshot inconsistente')
+            sys.exit(8)
 
     log(f'[SL] termino: {scanned} items, {with_stock} con stock, {with_price} con precio, {with_pre_lanzamiento} en PRE LANZAMIENTO, {page_count} paginas')
     return items, stock_map, qty_map, whs_map, whs_committed_map, price_map, pre_lanzamiento_map, scanned, with_stock, with_price, with_pre_lanzamiento
@@ -1472,7 +1472,15 @@ def main() -> int:
     # Fail fast en SSL error - ver comment v928 arriba.
     sl_login(sl_cfg, session)
 
-    max_items = int(os.environ.get('SL_MAX_ITEMS', '0') or 0)
+    # ATAQUE 11 adversarial: defense-in-depth. Rechazar max_items negativo.
+    try:
+        max_items = int(os.environ.get('SL_MAX_ITEMS', '0') or 0)
+    except ValueError as exc:
+        log(f'[FATAL] SL_MAX_ITEMS invalido: {exc}. abortando.')
+        sys.exit(9)
+    if max_items < 0:
+        log(f'[FATAL] SL_MAX_ITEMS={max_items} negativo (invalido). abortando.')
+        sys.exit(9)
     items, stock_map, qty_map, whs_map, whs_committed_map, price_map, pre_lanzamiento_map, scanned, with_stock, with_price, with_pre_lanzamiento = sl_fetch_items_and_stock(sl_cfg, session, max_items=max_items)
 
     if scanned == 0:
