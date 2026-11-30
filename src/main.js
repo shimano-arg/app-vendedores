@@ -74,12 +74,12 @@ import { passesTypeFilter } from './pure/filters.js';
 // Previene el bug R11 §6 (bundle con projectId prod servido desde staging host).
 import {
   classifyHostname,
-  DEV_HOSTNAMES as FBG_DEV_HOSTNAMES,
   enforceFirebaseEnvGuard,
   evaluateFirebaseEnvGuard,
+  DEV_HOSTNAMES as FBG_DEV_HOSTNAMES,
   PROD_HOSTNAMES as FBG_PROD_HOSTNAMES,
-  PROD_PROJECT_ID,
   STAGING_HOSTNAMES as FBG_STAGING_HOSTNAMES,
+  PROD_PROJECT_ID,
   STAGING_PROJECT_ID,
 } from './pure/firebase-env-guard.js';
 // v1499 §98 (2026-10-27): política de lectura Firestore server vs cache.
