@@ -157,3 +157,72 @@ deshabilitar el workflow desde Actions UI. Los `send-*.yml` existentes no se
 ven afectados. Si se quiere eliminar completamente, un `git revert` del PR
 borra los 6 archivos nuevos sin impactar codigo existente (no se modifico
 ningun archivo del repo, todos son adiciones).
+
+---
+
+### Follow-up: idempotencia persistente entre runs (R8 §12, 2026-11-30)
+
+**Archivos nuevos**:
+- `scripts/governance/milestone_idempotency.py` (modulo + CLI 3 subcomandos)
+- `tests/python/test_milestone_idempotency.py` (29 tests stdlib)
+
+**Archivos modificados**:
+- `.github/workflows/send-milestone-report.yml` (+5 steps: compute-key,
+  cache-restore, check, write-marker, cache-save + summary)
+- `docs/runbooks/A07_milestone_reports.md` (seccion "Idempotencia" ampliada
+  a 3 capas).
+
+**Problema identificado**:
+Entre invocaciones del workflow, el runner GHA es efimero. Las capas
+existentes (hash en el mail + concurrency group) protegen contra duplicados
+simultaneos pero NO contra re-envios secuenciales: doble click, retries
+manuales, auto-dispatch con los mismos inputs. Riesgo real: duplicacion de
+mails de hito a Mariano.
+
+**Alternativas evaluadas**:
+1. Firestore `notification_idempotency`: el secret `FIREBASE_SERVICE_ACCOUNT`
+   es de PROD; escribir markers de gobierno a una coleccion prod viola la
+   restriccion R8 "NO conectar a datos reales".
+2. GH artifacts con nombre fijo: no son indexables por key; requieren
+   descarga + parse manual via API. Mas codigo, menos robusto.
+3. **Elegido: GH Actions cache** (`actions/cache`). Nativo, persistente
+   entre runs (TTL 7d por inactividad), indexable por key deterministica,
+   zero credenciales extra, zero costo operativo.
+
+**Diseno**:
+- `compute-key` deriva `milestone-<16hex(SHA256(hito|rev|resumen))>-<YYYYMMDD-UTC>`.
+- Marker file JSON en `$RUNNER_TEMP/milestone-marker.json` con metadata
+  (NO contiene el resumen completo — solo hash para preservar privacidad).
+- `check` lee marker y devuelve exit 42 si existe y tiene <24h (`skip=true`).
+- `write` crea marker post-envio OK (atomic via `os.replace`).
+- Step de write tiene `if: steps.send.outcome == 'success'` — no escribe
+  marker si el envio fallo, permitiendo retry seguro.
+
+**Prueba local**:
+- 29 unit tests nuevos (`test_milestone_idempotency.py`): compute-key
+  (9), check (8), write (5), CLI E2E (7). Stdlib unittest + subprocess.
+- 40 tests originales de `test_send_milestone_report.py`: sin regresion.
+- Ejecutado: `python3 tests/python/test_milestone_idempotency.py` → OK en
+  ~2s con 29/29 PASS.
+
+**Compatibilidad hacia atras**:
+- Si `actions/cache` esta deshabilitado en el repo, el step restore
+  simplemente no materializa el marker → `check` devuelve `skip=false` →
+  envio procede normalmente. Degradacion elegante.
+- El hash en el mail (capa 1) sigue funcionando sin cambios para
+  deduplicacion manual.
+
+**Limitaciones conocidas**:
+- Ventana crítica: entre SMTP OK y cache-save hay 1-3 segundos donde dos
+  runs secuenciales podrian duplicar. El `concurrency.group` cierra esto
+  para runs simultaneos. En practica, un humano no clickea dos veces en
+  <3s sin darse cuenta.
+- La rotacion por dia UTC implica que el MISMO payload enviado el
+  2026-11-30 23:59Z y el 2026-12-01 00:01Z genera DOS mails — por diseño,
+  para permitir re-envios diarios sin cambiar la revision. Si se quiere
+  bloquear tambien cross-day, bumpear TTL a 7d y setear
+  `date_bucket_hours=168`.
+
+**Rollback del follow-up**:
+Revertir los 3 archivos a su version previa (2 nuevos + 1 modificado).
+El flujo vuelve a correr sin la capa 3 sin otros side-effects.

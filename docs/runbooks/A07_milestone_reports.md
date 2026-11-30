@@ -86,6 +86,8 @@ El script `validate_milestone_inputs.py` falla con exit 2 si:
 
 ## Idempotencia
 
+### Capa 1 — Hash en el mail
+
 El script calcula `SHA-256(hito_id | revision | resumen)` y lo imprime como
 `idempotency_hash` en el log del step de envío. También aparece como línea
 `Idempotency: <hash>` en el cuerpo del mail.
@@ -97,8 +99,45 @@ Para detectar duplicados manualmente:
    hash será idéntico.
 3. Para re-enviar con ajustes, bumpear `revision` (`r1` → `r2`).
 
+### Capa 2 — Concurrencia en vuelo
+
 `concurrency.group` en el workflow bloquea envíos concurrentes de la misma
 tripleta `hito_id + revision + destinatario_tipo` (safety contra doble-click).
+Aplica SOLO a runs simultáneos, no a secuenciales.
+
+### Capa 3 — Persistencia entre runs (R8 §12)
+
+El runner GHA es efímero: entre invocaciones del workflow no persiste nada
+automáticamente. Para evitar que dos invocaciones consecutivas con los
+mismos inputs envíen el mail dos veces, usamos **GitHub Actions cache**
+(`actions/cache`) como store persistente ligero:
+
+1. **Compute key**: `milestone-<16hex-hash>-<YYYYMMDD>` donde el hash es
+   `SHA-256(hito_id|revision|resumen)[:16]` y la fecha es UTC. La key rota
+   diariamente — si querés forzar re-envío al día siguiente con los mismos
+   inputs, no hace falta bumpear la revisión.
+2. **Restore**: antes de enviar, `actions/cache/restore` intenta materializar
+   un "marker file" JSON en `$RUNNER_TEMP/milestone-marker.json`.
+3. **Check**: el script `milestone_idempotency.py check` lee el marker. Si
+   existe y tiene menos de 24h, devuelve exit 42 → el workflow marca
+   `skip=true` y el step de envío se omite.
+4. **Write + Save**: post-envío OK, se escribe el marker + se guarda al
+   cache (`actions/cache/save`).
+
+**Por qué NO Firestore**: el secret `FIREBASE_SERVICE_ACCOUNT` es de
+producción (R8 restricción "NO conectar a datos reales"). GH cache es
+nativo, persistente entre runs, no requiere credenciales extra, y el TTL
+automático de inactividad (7 días) es suficiente para esta carga.
+
+**Comportamiento ante fallos**: si el envío SMTP falla, el step de "Write
+marker" tiene `if: steps.send.outcome == 'success'` — NO escribe marker →
+el próximo retry puede enviar sin bloqueo (retry seguro).
+
+**Ventana crítica**: entre el envío SMTP OK y el write del marker, hay
+unos segundos de riesgo donde un retry simultáneo podría re-enviar. El
+`concurrency.group` (capa 2) cierra esa ventana para runs simultáneos. Dos
+clicks secuenciales con delta < 1-2s también están protegidos por el
+`actions/cache/save` que es rápido.
 
 ## Diseño anti-exposición
 
