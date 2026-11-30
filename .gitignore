@@ -230,3 +230,6 @@ deploy-cierre-*.ps1
 deploy-rules-cierre-*.ps1
 deploy-pr-*.ps1
 post-deploy-checks-*.ps1
+
+# R10 Firebase Hosting staging legacy — build output
+_site/

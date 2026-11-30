@@ -7,6 +7,9 @@
       "hosting": {
         "app2-staging": [
           "app-vendedores-staging"
+        ],
+        "app-legacy-staging": [
+          "app-legacy-staging"
         ]
       }
     }
