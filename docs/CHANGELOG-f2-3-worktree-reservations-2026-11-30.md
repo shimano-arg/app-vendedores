@@ -152,3 +152,70 @@ las reservas).
   `scope_files` queda como hint humano.
 - Store compartido por red: atomicidad depende del FS remoto.
 - Agente malicioso: mecanismo es cooperativo, no de seguridad.
+
+---
+
+## Follow-up: integracion con orquestador Claude Code (R8 §12, 2026-11-30)
+
+**Archivos nuevos**:
+- `scripts/governance/check-worktree-reservation.ps1` (bridge PowerShell;
+  vive en governance porque `.claude/` esta gitignored en el repo hasta
+  que PR #1505 habilite el versionado de `.claude/hooks/`).
+- `tests/python/test_worktree_orchestrator_integration.py` (26 tests
+  stdlib unittest + multiprocessing).
+
+**Archivos modificados**:
+- `scripts/governance/wt_lock.py`: 3 subcomandos nuevos
+  (`parse-worktree-cmd`, `check-path`, `check-command`) +
+  `_parse_worktree_add` helper.
+- `docs/runbooks/F2_3_worktree_reservations.md`: seccion "Integracion con
+  el orquestador Claude Code".
+
+**Motivacion** (Mariano R7 §4, R8 §12):
+El API y CLI de F2.3 eran stand-alone. Para completar el requisito
+"integracion efectiva con el orquestador", hace falta un camino para
+que los hooks PreToolUse de Claude Code (PR #1503) honren las reservas
+automaticamente al detectar `git worktree add`.
+
+**Diseno**:
+- **Opcion elegida: alternativa minimal**. Agregamos primitives CLI
+  (`parse-worktree-cmd` + `check-command`) y un bridge PowerShell que
+  los invoca. No modificamos `pre-tool-use-gate.ps1` (vive en PR #1503,
+  no interferimos con ese worktree). El consumer en #1503 lo adapta
+  cuando mergee.
+- **Tests multi-proceso reales**: ampliamos la cobertura mas alla del
+  T5 de threading (intra-proceso). Ahora
+  `MultiProcessMutualExclusionTests` lanza 10 workers via
+  `multiprocessing.Pool` (contexto spawn, Windows-compatible), todos
+  compitiendo por la misma reservation sincronizada via sentinel file.
+  Solo 1 gana; el resto obtiene `CONFLICT`. Repite tambien a traves
+  del BINARIO `wt_lock.py` para validar la ruta que usan los hooks.
+- **Own-agent allowance**: `check-path --agent-id <own>` no bloquea si
+  la reservation existente pertenece al mismo `agent_id`. Permite el
+  flujo "agente reserva, agente ejecuta git worktree add" sin
+  self-conflict.
+
+**Nuevos exit codes del CLI**:
+- `parse-worktree-cmd`: exit 10 = no es `git worktree add` (NO_MATCH).
+- `check-path`: exit 2 = conflicto.
+- `check-command`: exit 0 safe, exit 2 conflict.
+
+**Verificacion local**:
+- 26 tests nuevos PASS en ~7s: 11 parse, 7 check-path, 4 check-command,
+  3 multi-proceso, 1 end-to-end flow.
+- 15 tests originales (`test_worktree_reservations.py`): sin regresion.
+- Bridge PowerShell probado manualmente con reserva real + conflicto
+  detectado + exit 2 propagado correctamente.
+
+**Lo que NO hacemos** (fuera de scope F2.3 followup):
+- Modificar `pre-tool-use-gate.ps1` de PR #1503. Esa PR aun esta DRAFT
+  en otra rama y adaptara su R-05 para llamar al bridge cuando mergee.
+- Agregar hook SessionEnd/PostToolUse que libere automaticamente. El
+  orquestador debe llamar `release` explicito o `cleanup --check-pid`
+  periodicamente.
+- Reemplazar git worktree lock nativo. El mecanismo es cooperativo,
+  acumulable con `git worktree lock`.
+
+**Rollback**:
+Revertir los 4 archivos (2 nuevos + 1 modificado + 1 doc). El API de
+reservas queda intacto; los hooks siguen sin consultar el store.

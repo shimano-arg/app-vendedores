@@ -134,7 +134,113 @@ Las pruebas viven en `tests/python/test_worktree_reservations.py`. Cubren:
 
 Ejecutar:
 
-    python -m pytest tests/python/test_worktree_reservations.py -v
+    python tests/python/test_worktree_reservations.py
+
+**Tests de integracion con el orquestador** (R8 §12, ver mas abajo):
+`tests/python/test_worktree_orchestrator_integration.py`. Cubren CLI
+parse-worktree-cmd, check-path, check-command, y mutual exclusion REAL
+inter-proceso (via `multiprocessing.Pool` + via binario CLI
+concurrente).
+
+    python tests/python/test_worktree_orchestrator_integration.py
+
+## Integracion con el orquestador Claude Code (R8 §12)
+
+El API y el CLI stand-alone (ver arriba) son los primitives. Para que los
+subagentes de Claude Code honren las reservas automaticamente al crear
+nuevos worktrees, los **hooks PreToolUse** (ver PR #1503,
+`.claude/hooks/pre-tool-use-gate.ps1`) pueden consultar el store ANTES de
+ejecutar un `git worktree add`.
+
+### Flujo integrado
+
+1. Subagente planea ejecutar `git worktree add <path> <branch>`.
+2. El hook PreToolUse de Claude Code recibe el `tool_input.command`.
+3. El hook llama al **bridge PowerShell** (ver "Bridge" abajo), que
+   delega al CLI Python `wt_lock.py check-command`.
+4. Si el path esta reservado por OTRO agente (no coincide `agent_id`):
+   bridge devuelve exit 2; el hook emite `permissionDecision=deny` con
+   motivo R-05 (branch/path reservado).
+5. Si el path esta libre (o el dueño es el propio agente): bridge devuelve
+   exit 0; el hook permite ejecucion.
+6. Al terminar el subagente, debe invocar `wt_lock.py release --id <uuid>`
+   explicitamente. La politica de "cleanup implicito al exit" queda para
+   `cleanup --check-pid` corrido por el orquestador cada N minutos.
+
+### Bridge PowerShell
+
+Archivo: `scripts/governance/check-worktree-reservation.ps1`.
+
+Es un wrapper delgado que:
+
+* Recibe `-Command <string>` y opcional `-AgentId <uuid>` + `-StorePath`.
+* Invoca `python scripts/governance/wt_lock.py check-command --command <cmd>`.
+* Propaga el exit code (0=allow, 2=deny) y el JSON de salida.
+* Si el CLI no existe o python no se encuentra, devuelve exit 10 y el
+  hook principal debe tratarlo como "fail-open" (no bloquear por bugs
+  propios), consistente con la politica de PR #1503.
+
+### Comandos CLI para el hook
+
+Dos subcomandos nuevos del `wt_lock.py` (2026-11-30):
+
+    # Parsea un string shell. Devuelve JSON {path, branch, detached}
+    # si matchea `git worktree add`. Exit 0 ok, 10 no-match.
+    python scripts/governance/wt_lock.py parse-worktree-cmd \
+      --command "git worktree add ../foo feat/bar"
+
+    # One-shot: parse + check-path. Exit 0 safe, 2 conflict.
+    python scripts/governance/wt_lock.py check-command \
+      --command "git worktree add ../foo feat/bar" \
+      --agent-id <optional-own-agent-uuid>
+
+    # Check puro por path. Exit 0 libre, 2 conflicto.
+    python scripts/governance/wt_lock.py check-path \
+      --path "C:/.../wt1" \
+      --branch "feat/bar" \
+      --agent-id <optional>
+
+### Propiedades garantizadas por el patron integrado
+
+* **Mutual exclusion real inter-proceso**: validada por
+  `MultiProcessMutualExclusionTests` en los tests. Con 10 workers via
+  `multiprocessing.Pool` (spawn context, Windows-compatible) competiendo
+  por el mismo `(path, branch)`, **exactamente 1 gana**. Los otros 9
+  obtienen `ReservationConflict`. Repite tambien via subprocess de CLI
+  (no API Python directa) para cubrir la ruta real de los hooks.
+* **Own-agent allowance**: si el agente propio ya tiene la reservation,
+  el check no es conflicto. Soporta el caso de un agente que hace el
+  `reserve` y despues ejecuta `git worktree add` dentro de la misma
+  sesion.
+* **Fail-open ante bugs**: si el bridge PS falla (python missing, CLI
+  roto), devuelve exit 10 que el hook trata como no-decidir -> permite.
+  Preferimos UN worktree duplicado accidental antes que bloquear todas
+  las operaciones si el store se rompe.
+* **Compatibilidad con PR #1503**: el R-05 original de
+  `pre-tool-use-gate.ps1` lee un formato legacy (`scripts/governance/
+  reservations.json`). El bridge nuevo usa el store oficial de F2.3
+  (`<RESPUESTAS>/MODERNIZACION_MASTER/registry/active_reservations.json`).
+  Cuando PR #1503 mergee, se puede adaptar su R-05 para llamar al
+  bridge en vez de parsear JSON legacy.
+
+### Ejemplo de invocacion desde el hook
+
+```powershell
+if ($toolName -eq 'Bash' -or $toolName -eq 'PowerShell') {
+  if ($command -match '(?i)\bgit\s+worktree\s+add\b') {
+    # Bridge vive en scripts/governance/ porque .claude/ esta gitignored.
+    $bridgePath = Join-Path $repoRoot 'scripts\governance\check-worktree-reservation.ps1'
+    $ownId = $env:CLAUDE_AGENT_ID
+    & $bridgePath -Command $command -AgentId $ownId
+    $rc = $LASTEXITCODE
+    if ($rc -eq 2) {
+      Write-DenyDecision -RuleId 'R-05' -Reason "worktree ocupado por otro agente"
+      exit 0
+    }
+    # rc=10 -> fail-open: bug interno del bridge no debe bloquear.
+  }
+}
+```
 
 ## Limitaciones conocidas
 
@@ -159,3 +265,4 @@ Ejecutar:
 | Fecha | Version | Cambio |
 |-------|---------|--------|
 | 2026-11-30 | v1 | Primera implementacion (F2.3 resolucion Mariano). |
+| 2026-11-30 | v1.1 | Integracion con orquestador: subcomandos CLI `parse-worktree-cmd`, `check-path`, `check-command`. Bridge PowerShell `scripts/governance/check-worktree-reservation.ps1`. Tests multi-proceso (R8 §12). |
