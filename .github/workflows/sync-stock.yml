@@ -71,9 +71,13 @@ jobs:
           except Exception as e:
               print(f'::error::R6.1.3 timestamp canonico no parseable: {e}; fail-closed')
               sys.exit(1)
-          if cur_source == 'SAP_ServiceLayer' and cur_warehouse == 'ALL_SALES' and age_days < 7:
-              print(f'::error::R6.1.3 stock.json canonico es SAP_ServiceLayer/ALL_SALES fresco ({age_days}d). Legacy CSV warehouse 07 NO puede sobrescribir.')
-              print(f'::notice::Si realmente necesitas refrescar via CSV, primero retira manualmente el snapshot SL via PR en main.')
+          # R7 §2: warehouse 07 (legacy CSV) JAMAS sobrescribe ALL_SALES
+          # automaticamente. Quita el bypass por 7 dias de antiguedad.
+          # Solo retira manualmente via PR el snapshot SL si realmente
+          # necesitas usar legacy.
+          if cur_source == 'SAP_ServiceLayer' and cur_warehouse == 'ALL_SALES':
+              print(f'::error::R6.1.3 stock.json canonico es SAP_ServiceLayer/ALL_SALES (edad={age_days}d). Legacy CSV warehouse 07 NO puede sobrescribir, independiente del tiempo.')
+              print(f'::notice::Si realmente necesitas refrescar via CSV legacy, primero retira manualmente el snapshot SL via PR en main.')
               sys.exit(1)
           print(f'R6.1.3 compat OK: canonico source={cur_source}, warehouse={cur_warehouse}, edad={age_days}d; legacy puede proceder')
           PY

@@ -245,6 +245,17 @@ def main() -> None:
     info(f"  con stock: {total_with_stock}")
     info(f"  sin stock: {without_stock}")
 
+    # R7 §2 PRE-WRITE guard anti-parcial (legacy CSV)
+    MIN_SKUS_LEGACY_ABS = 100
+    if total < MIN_SKUS_LEGACY_ABS:
+        import sys as _sys
+        info(f"[FATAL R7.2] legacy CSV total={total} SKUs < piso {MIN_SKUS_LEGACY_ABS}. Abortando escritura stock.json.")
+        _sys.exit(11)
+    if total_with_stock <= 0:
+        import sys as _sys
+        info(f"[FATAL R7.2] legacy CSV withStock=0. CSV con todos cantidad=0 sospechoso. Abortando escritura.")
+        _sys.exit(12)
+
     # Solo reescribir si cambio (para no inflar el historial git)
     existing = None
     if STOCK_JSON.exists():

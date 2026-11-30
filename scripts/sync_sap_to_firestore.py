@@ -810,10 +810,35 @@ def write_stock_json_for_bot(stock_map: dict, with_stock: int) -> bool:
     misma que Firestore -> SAP Service Layer -> stock por SKU sumado en todos
     los warehouses vendibles (no solo W07 que era el motivo de que quedara
     'withStock: 2' historico).
+
+    R7 §2 defense-in-depth: guard pre-escritura. Si SL_MAX_ITEMS > 0, el
+    workflow deberia haber abortado antes de llegar aqui (R6.1.1), pero
+    NO confiamos solo en validaciones posteriores. Si llegamos aqui con
+    max_items > 0, rechazamos escribir stock.json con snapshot parcial.
     """
     if os.environ.get('DRY_RUN', '').lower() == 'true':
         log(f'[DRY_RUN] escribiria stock.json con {len(stock_map)} SKUs')
         return False
+
+    # R7 §2 PRE-WRITE guard anti-parcial
+    try:
+        max_items_env = int(os.environ.get('SL_MAX_ITEMS', '0') or 0)
+    except ValueError:
+        max_items_env = 0
+    if max_items_env > 0:
+        log(f'[FATAL R7.2] SL_MAX_ITEMS={max_items_env} > 0 pero se intento escribir stock.json. Snapshot parcial prohibido. Abortando sin escribir.')
+        sys.exit(10)
+
+    # R7 §2 anti-paginacion-interrumpida: piso absoluto SKUs aqui en el script
+    MIN_SKUS_ABS = 500
+    if len(stock_map) < MIN_SKUS_ABS:
+        log(f'[FATAL R7.2] stock_map tiene {len(stock_map)} SKUs < piso MIN_SKUS_ABS={MIN_SKUS_ABS}. Posible paginacion interrumpida. Abortando escritura stock.json.')
+        sys.exit(11)
+
+    if with_stock <= 0:
+        log(f'[FATAL R7.2] with_stock={with_stock} <= 0. Snapshot sospechoso. Abortando escritura stock.json.')
+        sys.exit(12)
+
     repo_root = os.path.abspath(os.path.join(os.path.dirname(__file__), '..'))
     stock_json_path = os.path.join(repo_root, 'stock.json')
 
