@@ -160,6 +160,11 @@ jobs:
       - name: Install Playwright chromium
         run: pnpm --filter @shimano/web exec playwright install --with-deps chromium
 
+      - name: Build packages/* (pre-web build)
+        # packages/shared y packages/db exportan dist/ via "exports".
+        # apps/web importa @shimano/shared → next build falla sin el dist/.
+        run: pnpm --filter "./packages/*" build
+
       - name: Build web (produccion-like)
         env:
           NEXT_STANDALONE: '0'
