@@ -1,0 +1,12 @@
+[
+  { "id": "CLI-SIM-0001", "cardCode": "CARD-0001", "razonSocial": "CLIENTE-SIM-0001", "cuit": "30-71234567-8", "provincia": "BUENOS AIRES",  "localidad": "LOC-A", "vendedorId": "VEND-SIM-01", "updatedAt": "2026-11-01T10:00:00Z" },
+  { "id": "CLI-SIM-0002", "cardCode": "CARD-0002", "razonSocial": "CLIENTE-SIM-0002", "cuit": "20712345671",  "provincia": "SANTA FE",       "localidad": "LOC-B", "vendedorId": "VEND-SIM-01", "updatedAt": "2026-11-02T10:00:00Z" },
+  { "id": "CLI-SIM-0003", "cardCode": "CARD-0003", "razonSocial": "CLIENTE-SIM-0003", "cuit": "27712345673",  "provincia": "CORDOBA",        "localidad": "LOC-C", "vendedorId": "VEND-SIM-02", "updatedAt": "2026-11-03T10:00:00Z" },
+  { "id": "CLI-SIM-0004", "cardCode": "CARD-0004", "razonSocial": "CLIENTE-SIM-0004", "cuit": null,           "provincia": "MENDOZA",        "localidad": "LOC-D", "vendedorId": "VEND-SIM-02", "updatedAt": "2026-11-04T10:00:00Z" },
+  { "id": "CLI-SIM-0005", "cardCode": "CARD-0005", "razonSocial": "CLIENTE-SIM-0005", "cuit": "30712345674",  "provincia": "BUENOS AIRES",   "localidad": "LOC-E", "vendedorId": "VEND-SIM-03", "updatedAt": "2026-11-05T10:00:00Z" },
+  { "id": "CLI-SIM-0006", "cardCode": "CARD-0002", "razonSocial": "CLIENTE-SIM-0002-DUP-OLD", "cuit": "20712345671", "provincia": "SANTA FE", "localidad": "LOC-B", "vendedorId": "VEND-SIM-01", "updatedAt": "2026-10-01T10:00:00Z" },
+  { "id": "CLI-SIM-0007", "cardCode": null, "razonSocial": "CLIENTE-SIM-0007-NO-CARDCODE", "cuit": "20712345675", "provincia": "LA PAMPA", "localidad": "LOC-F", "vendedorId": "VEND-SIM-03", "updatedAt": "2026-11-07T10:00:00Z" },
+  { "id": "CLI-SIM-0008", "cardCode": "CARD-0008", "razonSocial": "CLIENTE-SIM-0008", "cuit": "30712345676",  "provincia": "SALTA",          "localidad": "LOC-G", "vendedorId": "VEND-SIM-01", "updatedAt": "2026-11-08T10:00:00Z" },
+  { "id": "CLI-SIM-0009", "cardCode": "CARD-0009", "razonSocial": "CLIENTE-SIM-0009", "cuit": "30712345677",  "provincia": "TUCUMAN",        "localidad": "LOC-H", "vendedorId": null, "updatedAt": "2026-11-09T10:00:00Z" },
+  { "id": "CLI-SIM-0010", "cardCode": "CARD-0010", "razonSocial": "CLIENTE-SIM-0010", "cuit": "30712345678",  "provincia": "NEUQUEN",        "localidad": "LOC-I", "vendedorId": "VEND-SIM-02", "updatedAt": "2026-11-10T10:00:00Z" }
+]
