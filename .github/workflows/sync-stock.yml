@@ -24,7 +24,8 @@ permissions:
   contents: write              # necesario para commitear stock.json
 
 concurrency:
-  group: sync-stock
+  # v1591 R6 §1.4: lock compartido con sync-sap-catalog-stock.yml
+  group: stock-json-write
   cancel-in-progress: false
 
 jobs:
@@ -49,9 +50,36 @@ jobs:
           SAP_STOCK_CSV_URL: ${{ secrets.SAP_STOCK_CSV_URL }}
         run: python scripts/sync_stock.py
 
-      # v1591 PR-flow refactor: mismo patron que sync-sap-catalog-stock.yml.
-      # Branch temporal + PR + check test gate + merge squash sin bypass.
-      - name: Validate scope (only stock.json changed)
+      # v1591 PR-flow refactor R6 §1.3: mismo patron + guards para evitar que
+      # un CSV legacy (warehouse 07) sobrescriba un snapshot SAP_ServiceLayer
+      # (ALL_SALES) mas completo y mas reciente.
+      - name: R6.1.3 Guard legacy no sobrescribe SAP_ServiceLayer fresco
+        id: compat
+        run: |
+          python - <<'PY'
+          import json, sys, datetime
+          try:
+              with open('stock.json','r',encoding='utf-8') as f:
+                  cur = json.load(f)
+          except Exception as e:
+              print(f'::warning::stock.json actual no legible: {e}; permitir legacy proceder')
+              sys.exit(0)
+          cur_source = cur.get('source','')
+          cur_warehouse = cur.get('warehouse','')
+          try:
+              cur_ts = datetime.datetime.fromisoformat(cur.get('updatedAt','').replace('Z','+00:00'))
+              age_days = (datetime.datetime.now(datetime.timezone.utc) - cur_ts).days
+          except Exception:
+              age_days = 999
+          # Si actual es SAP_ServiceLayer + ALL_SALES + <7 dias => legacy NO toca
+          if cur_source == 'SAP_ServiceLayer' and cur_warehouse == 'ALL_SALES' and age_days < 7:
+              print(f'::error::R6.1.3 stock.json actual es SAP_ServiceLayer/ALL_SALES fresco ({age_days}d). Legacy CSV warehouse 07 NO puede sobrescribir.')
+              print(f'::notice::Si realmente necesitas refrescar via CSV, primero retira manualmente el snapshot SL.')
+              sys.exit(1)
+          print(f'R6.1.3 compat OK: actual source={cur_source}, warehouse={cur_warehouse}, edad={age_days}d; legacy puede proceder')
+          PY
+
+      - name: R6.1.2 Validate scope + integrity (legacy)
         id: scope
         run: |
           changed=$(git status --porcelain | awk '{print $2}')
@@ -61,9 +89,32 @@ jobs:
             exit 0
           fi
           if [ "$changed" != "stock.json" ]; then
-            echo "::error::sync_stock.py modifico archivos fuera de scope: $changed"
+            echo "::error::R6.1.2.5 sync_stock.py modifico archivos fuera de scope: $changed"
             exit 1
           fi
+          # Validacion simplificada: legacy no puede garantizar todos los 12 puntos
+          # (ej. warehouse debe ser "07" no ALL_SALES), pero chequeamos minimos
+          python - <<'PY'
+          import json, sys, datetime
+          with open('stock.json','r',encoding='utf-8') as f:
+              new = json.load(f)
+          errors = []
+          expected_keys = {'updatedAt','source','warehouse','totalSkus','stock'}
+          missing = expected_keys - set(new.keys())
+          if missing:
+              errors.append(f'R6.1.2.1 legacy schema missing: {missing}')
+          if new.get('source') != 'SAP':
+              errors.append(f'R6.1.2.2 legacy source esperado "SAP", got {new.get("source")}')
+          if new.get('totalSkus', 0) <= 0:
+              errors.append(f'R6.1.2.5 legacy totalSkus <= 0')
+          stock = new.get('stock', {})
+          if not isinstance(stock, dict):
+              errors.append(f'R6.1.2.9 legacy stock no es dict')
+          if errors:
+              print('::error::' + '\n::error::'.join(errors))
+              sys.exit(1)
+          print(f'R6.1.2 legacy integrity OK: {new.get("totalSkus")} SKUs')
+          PY
           timestamp=$(date -u +%Y-%m-%dT%H:%MZ)
           echo "has_changes=true" >> "$GITHUB_OUTPUT"
           echo "timestamp=$timestamp" >> "$GITHUB_OUTPUT"
