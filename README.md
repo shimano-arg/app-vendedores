@@ -27,3 +27,5 @@ exportaciones de producción a código, documentación, issues o pull requests.
 - Reportar cualquier exposición potencial por un canal interno restringido.
 
 Las pautas para colaboradores y asistentes están en [CLAUDE.md](CLAUDE.md).
+
+<!-- R12 §2 F1.5 ruleset validation PR dummy 2026-11-30; no funcional -->
