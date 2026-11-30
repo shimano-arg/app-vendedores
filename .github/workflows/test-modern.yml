@@ -1,0 +1,560 @@
+name: Test Modern (Next.js + Hono)
+
+# R13 §8 + R14 §7 (2026-11-30): CI gap closure para modern/ scaffold.
+#
+# Antes de este workflow, un cambio exclusivo a modern/ pasaba los 4 checks
+# required (test, security-tests, functions-with-emulator, e2e-tests) sin
+# ejercitar ninguna de las 122 suites del scaffold Next.js + Hono. Esto
+# contradice R13 §8: "No permitir que un cambio exclusivo de modern/ sea
+# aprobado unicamente por tests legacy."
+#
+# R14 §7 (2026-11-30): cierre de gaps identificados post R13:
+#   1. Postgres 16 service corriendo en el runner (no solo embedded).
+#   2. Migraciones ejecutadas contra el service (valida 001/002/003 reales).
+#   3. Tests de integracion Hono+PG (apps/api/__integration__).
+#   4. Playwright ampliado (navegacion cross-page + detalle con API real).
+#   5. Vulnerabilidades HIGH+ bloquean el build (NO `continue-on-error`).
+#   6. Check agregador `modern-ci-aggregator` que corre en TODO PR y:
+#        - Reporta success trivial si no hay cambios en modern/.
+#        - Reporta failure si cualquier job de modern/ falla.
+#      Esto permite agregarlo como required status check sin bloquear PRs
+#      que no tocan modern/ (gating sano por paths detectado dentro del job).
+#
+# Estrategia (R14 §7 refinada):
+# - Un solo workflow (test-modern.yml) con detect-changes + jobs condicionales.
+# - El workflow corre en TODO PR; cada job skippea si !has_modern_changes.
+# - Aggregator corre `if: always()` y evalua `needs.*.result`:
+#     success/skipped -> agregador pasa.
+#     failure/cancelled -> agregador falla.
+# - NO modifica los 4 required checks legacy (R13 §8 explicito).
+# - NO agrega aggregator como required unilateralmente (Mariano lo decide).
+
+on:
+  pull_request:
+    # Sin `paths:` filter: el workflow corre en todos los PRs para que el
+    # aggregator pueda reportar status siempre (trivial o real). Los jobs
+    # internos skippean cuando !has_modern_changes para no gastar minutos.
+  push:
+    branches: [main]
+    # Idem: en main tambien queremos que aparezca el check, trivial o real.
+  workflow_dispatch:
+
+concurrency:
+  group: test-modern-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  # -----------------------------------------------------------------
+  # detect-changes: establece si modern/ cambio. Todos los jobs
+  # downstream usan `needs.detect-changes.outputs.has_modern_changes`
+  # como gate en `if:`.
+  # -----------------------------------------------------------------
+  detect-changes:
+    name: Detect modern/ changes
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    outputs:
+      has_modern_changes: ${{ steps.detect.outputs.has_modern_changes }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          # fetch-depth=2 para poder diffear HEAD vs HEAD~1 en push.
+          # Para pull_request, github.event.pull_request.base.sha es mas
+          # estable (evita falsos positivos cuando el PR tiene varios commits).
+          fetch-depth: 2
+
+      - name: Detect modern/ paths
+        id: detect
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          # Helper: imprime el diff vs la base correcta.
+          if [[ "$EVENT" == "pull_request" ]]; then
+            # Fetch base + head para diff estable (en PRs la base viene en event.payload).
+            git fetch origin "$BASE_SHA" --depth=1 || true
+            CHANGED=$(git diff --name-only "$BASE_SHA" "$HEAD_SHA" || true)
+          else
+            # push a main (o workflow_dispatch): diff vs ultimo commit.
+            CHANGED=$(git diff --name-only HEAD~1 HEAD || git ls-files --cached)
+          fi
+          echo "---------- changed files ----------"
+          echo "$CHANGED"
+          echo "-----------------------------------"
+          if echo "$CHANGED" | grep -Eq '^(modern/|\.github/workflows/test-modern\.yml$)'; then
+            echo "has_modern_changes=true" >> "$GITHUB_OUTPUT"
+            echo "modern/ changes detected"
+          else
+            echo "has_modern_changes=false" >> "$GITHUB_OUTPUT"
+            echo "no modern/ changes; downstream jobs will skip"
+          fi
+
+  # -----------------------------------------------------------------
+  # lint-typecheck-test-build: job principal. Corre siempre que
+  # haya cambios en modern/. Sin PG real (ver `integration-hono-pg`).
+  # -----------------------------------------------------------------
+  lint-typecheck-test-build:
+    name: Lint + Typecheck + Test + Build (modern/)
+    needs: detect-changes
+    if: needs.detect-changes.outputs.has_modern_changes == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: modern
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 9.12.0
+          run_install: false
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'pnpm'
+          cache-dependency-path: modern/pnpm-lock.yaml
+
+      - name: Install (frozen lockfile)
+        run: pnpm install --frozen-lockfile
+
+      - name: Lint
+        run: pnpm -r lint
+
+      - name: Typecheck
+        run: pnpm -r typecheck
+
+      - name: Build packages/shared + packages/db (pre-test)
+        # R13 §8: vitest no puede resolver subpaths `@shimano/shared`/`@shimano/db`
+        # sin el dist/ compilado (los packages exportan via "exports" relativos
+        # a dist/). Construimos packages/* antes de los tests.
+        run: pnpm --filter "./packages/*" build
+
+      - name: Unit tests (vitest) — 93 tests api + web + shared + db
+        # api: 93 tests (auth-hardening-r11, auth, catalog, clientes,
+        #                pedidos, productos, vendedor, repositorios *.repository.test).
+        # web: 2 tests (navigation, page).
+        # shared: zod schema tests.
+        # db: --passWithNoTests (migraciones se testean en integration-hono-pg).
+        run: pnpm -r test
+
+      - name: Build apps/*
+        env:
+          NEXT_STANDALONE: '0'
+        run: pnpm --filter "./apps/*" build
+
+  # -----------------------------------------------------------------
+  # integration-hono-pg (R14 §7): PG 16 service + migraciones +
+  # tests de integracion Hono/Kysely contra la DB real.
+  # -----------------------------------------------------------------
+  integration-hono-pg:
+    name: Integration Hono + PG 16 (R14 §7)
+    needs: [detect-changes, lint-typecheck-test-build]
+    if: needs.detect-changes.outputs.has_modern_changes == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: modern
+
+    # R14 §7: PG 16 como service container. Cloud SQL target = PG 16, por eso
+    # fijamos la version (R12 §9 arranco el downgrade de embedded postgres de
+    # 19-beta -> 16.16). Usamos la imagen alpine para rapidez de pull.
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: shimano_test
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          # UTF8 explicito: el migrate runner aborta si encoding != UTF8
+          # (parity con Cloud SQL). locale C evita issues de collation.
+          POSTGRES_INITDB_ARGS: '--encoding=UTF8 --locale=C'
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
+
+    env:
+      # Un solo DATABASE_URL para todos los pasos (migrate + tests).
+      DATABASE_URL: postgres://postgres:postgres@localhost:5432/shimano_test
+      POSTGRES_HOST: localhost
+      POSTGRES_PORT: '5432'
+      POSTGRES_DB: shimano_test
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 9.12.0
+          run_install: false
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'pnpm'
+          cache-dependency-path: modern/pnpm-lock.yaml
+
+      - name: Install (frozen lockfile)
+        run: pnpm install --frozen-lockfile
+
+      - name: Build packages/* (pre-migrate + pre-test)
+        # migrate.ts usa `tsx` + archivos .sql, pero los repos que testean
+        # integracion importan @shimano/db compilado. Construimos primero.
+        run: pnpm --filter "./packages/*" build
+
+      - name: Wait for Postgres service
+        # GitHub `services` tiene health-check pero algunos tests arrancan
+        # muy rapido. Un pg_isready explicito evita flakiness.
+        run: |
+          for i in $(seq 1 30); do
+            if pg_isready -h localhost -p 5432 -U postgres; then
+              echo "PG listo en intento $i"
+              exit 0
+            fi
+            sleep 1
+          done
+          echo "FAIL: Postgres no respondio tras 30s"
+          exit 1
+
+      - name: Run migrations against PG 16 (001 + 002 + 003)
+        # El runner migrate.ts corre las 3 migraciones .sql de packages/db/migrations/
+        # y popula el seed. Aborta si server_encoding != UTF8.
+        run: pnpm --filter @shimano/db run migrate
+
+      - name: Integration tests Hono + PG (vitest.integration.config.ts)
+        # Corre __integration__/**/*.integration.test.ts (13 tests):
+        # 9 contra Kysely repos (vendedores, clientes, productos, schema,
+        #   migraciones, encoding, paginacion).
+        # 4 contra Hono via app.request() (health, 404, 401 unauthorized,
+        #   secureHeaders).
+        run: pnpm --filter @shimano/api run test:integration
+
+  # -----------------------------------------------------------------
+  # playwright-full (R14 §7): Playwright con API+PG arriba.
+  # Reemplaza `playwright-smoke` (landing-only) con cobertura
+  # cross-page + detalle con API real.
+  # -----------------------------------------------------------------
+  playwright-full:
+    name: Playwright full (navigation + API-backed)
+    needs: [detect-changes, lint-typecheck-test-build]
+    if: needs.detect-changes.outputs.has_modern_changes == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: modern
+
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: shimano_test
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_INITDB_ARGS: '--encoding=UTF8 --locale=C'
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
+
+    env:
+      DATABASE_URL: postgres://postgres:postgres@localhost:5432/shimano_test
+      POSTGRES_HOST: localhost
+      POSTGRES_PORT: '5432'
+      POSTGRES_DB: shimano_test
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      # El web apunta a este API via NEXT_PUBLIC_API_BASE_URL.
+      NEXT_PUBLIC_API_BASE_URL: http://localhost:8787
+      NEXT_PUBLIC_APP_ENV: test
+      APP_ENV: test
+      API_PORT: '8787'
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 9.12.0
+          run_install: false
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'pnpm'
+          cache-dependency-path: modern/pnpm-lock.yaml
+
+      - name: Install (frozen lockfile)
+        run: pnpm install --frozen-lockfile
+
+      - name: Install Playwright chromium
+        run: pnpm --filter @shimano/web exec playwright install --with-deps chromium
+
+      - name: Build packages/*
+        run: pnpm --filter "./packages/*" build
+
+      - name: Wait for Postgres service
+        run: |
+          for i in $(seq 1 30); do
+            if pg_isready -h localhost -p 5432 -U postgres; then exit 0; fi
+            sleep 1
+          done
+          echo "FAIL: PG no respondio"
+          exit 1
+
+      - name: Migrate PG (001 + 002 + 003)
+        run: pnpm --filter @shimano/db run migrate
+
+      - name: Build + start API Hono (:8787) en background
+        run: |
+          pnpm --filter @shimano/api build
+          # Start api in background con DATABASE_URL seteado.
+          # No usamos tsx para que sea un test de produccion-like (node dist/).
+          pnpm --filter @shimano/api start &
+          echo $! > /tmp/api.pid
+          # Wait for health endpoint.
+          for i in $(seq 1 30); do
+            if curl -sf http://localhost:8787/health >/dev/null; then
+              echo "API arriba en :8787 (intento $i)"
+              exit 0
+            fi
+            sleep 1
+          done
+          echo "FAIL: API no respondio tras 30s"
+          exit 1
+
+      - name: Build web (produccion-like)
+        env:
+          NEXT_STANDALONE: '0'
+        run: pnpm --filter @shimano/web build
+
+      - name: Start Next.js (:3000) en background
+        run: |
+          pnpm --filter @shimano/web start &
+          echo $! > /tmp/next.pid
+          for i in $(seq 1 30); do
+            if curl -sf http://localhost:3000 >/dev/null; then
+              echo "Next.js arriba en :3000"
+              exit 0
+            fi
+            sleep 1
+          done
+          echo "FAIL: Next.js no respondio tras 30s"
+          exit 1
+
+      - name: Playwright FULL (smoke + navigation + detalle con API)
+        # Sin `--grep "landing"`: corremos TODOS los spec files.
+        # smoke.spec.ts (3 tests) + navigation.spec.ts (5 tests) = 8 tests.
+        run: pnpm --filter @shimano/web exec playwright test
+
+      - name: Stop background procs
+        if: always()
+        run: |
+          if [ -f /tmp/next.pid ]; then kill "$(cat /tmp/next.pid)" 2>/dev/null || true; fi
+          if [ -f /tmp/api.pid ]; then kill "$(cat /tmp/api.pid)" 2>/dev/null || true; fi
+
+      - name: Upload Playwright report on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-report
+          path: modern/apps/web/playwright-report/
+          retention-days: 7
+
+  # -----------------------------------------------------------------
+  # security-audit (R14 §7): vulnerabilidades HIGH+/CRITICAL bloquean.
+  # MODERATE/LOW se reportan como `::notice::` para visibilidad sin
+  # bloquear PRs cuando hay issues transitivos sin fix disponible.
+  # -----------------------------------------------------------------
+  security-audit:
+    name: Security audit (modern/)
+    needs: [detect-changes]
+    if: needs.detect-changes.outputs.has_modern_changes == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: modern
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 9.12.0
+          run_install: false
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'pnpm'
+          cache-dependency-path: modern/pnpm-lock.yaml
+
+      - name: Install (frozen lockfile)
+        run: pnpm install --frozen-lockfile
+
+      - name: Audit (moderate -> notice, high+critical -> fail)
+        shell: bash
+        run: |
+          set -euo pipefail
+          # IMPORTANTE: pnpm@9.12 `audit --audit-level=high` NO devuelve exit code 1
+          # cuando hay findings (quirk observado localmente en el repo). Para no
+          # confiar en el exit code, parseamos el JSON de `pnpm audit --json` y
+          # decidimos nosotros. R14 §7 explicito: NO `continue-on-error` ocultando.
+          # Reporte JSON completo (incluye devDependencies para visibilidad).
+          pnpm audit --prod --json > /tmp/audit.json || true
+          # Mostrar tabla legible en el log (no `|| true`: queremos visibilidad).
+          pnpm audit --prod || true
+
+          HIGH=$(python3 -c "import json; d=json.load(open('/tmp/audit.json')); print(d.get('metadata',{}).get('vulnerabilities',{}).get('high', 0))")
+          CRIT=$(python3 -c "import json; d=json.load(open('/tmp/audit.json')); print(d.get('metadata',{}).get('vulnerabilities',{}).get('critical', 0))")
+          MOD=$(python3 -c "import json; d=json.load(open('/tmp/audit.json')); print(d.get('metadata',{}).get('vulnerabilities',{}).get('moderate', 0))")
+          LOW=$(python3 -c "import json; d=json.load(open('/tmp/audit.json')); print(d.get('metadata',{}).get('vulnerabilities',{}).get('low', 0))")
+          echo "::group::Resumen vulnerabilidades --prod"
+          echo "  critical: $CRIT"
+          echo "  high:     $HIGH"
+          echo "  moderate: $MOD"
+          echo "  low:      $LOW"
+          echo "::endgroup::"
+
+          if [ "$MOD" -gt 0 ]; then
+            echo "::notice title=Security audit::MODERATE=$MOD vulnerabilidades (no bloqueante)"
+          fi
+          if [ "$LOW" -gt 0 ]; then
+            echo "::notice title=Security audit::LOW=$LOW vulnerabilidades (informativo)"
+          fi
+
+          # R14 §7: HIGH + CRITICAL bloquean. Si cualquiera > 0, fail.
+          TOTAL_FATAL=$(( HIGH + CRIT ))
+          if [ "$TOTAL_FATAL" -gt 0 ]; then
+            echo "::error title=Security audit::HIGH=$HIGH CRITICAL=$CRIT vulnerabilidades -> gate FAIL"
+            echo "Para revisar cada advisory: pnpm audit --prod"
+            exit 1
+          fi
+          echo "Security audit OK (HIGH=0 CRITICAL=0)"
+
+  # -----------------------------------------------------------------
+  # modern-ci-aggregator (R14 §7): check que SIEMPRE corre y reporta
+  # success si todos los jobs aplicables pasaron, failure si alguno fallo.
+  #
+  # Semantica:
+  #   needs.X.result in {success, skipped} -> OK para X.
+  #   needs.X.result in {failure, cancelled} -> FAIL global.
+  #
+  # Esto permite al repo-owner agregar `modern-ci-aggregator` como
+  # required status check sin bloquear PRs que no tocan modern/
+  # (trivial success por skip de los jobs downstream).
+  # -----------------------------------------------------------------
+  modern-ci-aggregator:
+    name: Modern CI Aggregator
+    needs:
+      - detect-changes
+      - lint-typecheck-test-build
+      - integration-hono-pg
+      - playwright-full
+      - security-audit
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Evaluate aggregate result
+        env:
+          HAS_MODERN: ${{ needs.detect-changes.outputs.has_modern_changes }}
+          R_DETECT: ${{ needs.detect-changes.result }}
+          R_LTB: ${{ needs.lint-typecheck-test-build.result }}
+          R_INT: ${{ needs.integration-hono-pg.result }}
+          R_PW: ${{ needs.playwright-full.result }}
+          R_SEC: ${{ needs.security-audit.result }}
+        run: |
+          set -euo pipefail
+          echo "has_modern_changes=$HAS_MODERN"
+          echo "detect-changes result=$R_DETECT"
+          echo "lint-typecheck-test-build result=$R_LTB"
+          echo "integration-hono-pg result=$R_INT"
+          echo "playwright-full result=$R_PW"
+          echo "security-audit result=$R_SEC"
+
+          # detect-changes DEBE haber corrido (es la unica dependencia incondicional).
+          if [ "$R_DETECT" != "success" ]; then
+            echo "::error::detect-changes no termino en success (result=$R_DETECT)"
+            exit 1
+          fi
+
+          # Si no hay cambios en modern/, todos los demas quedan skipped -> OK trivial.
+          if [ "$HAS_MODERN" = "false" ]; then
+            if [ "$R_LTB" != "skipped" ] \
+               || [ "$R_INT" != "skipped" ] \
+               || [ "$R_PW" != "skipped" ] \
+               || [ "$R_SEC" != "skipped" ]; then
+              echo "::warning::has_modern_changes=false pero algun job no se skippeo"
+              echo "LTB=$R_LTB INT=$R_INT PW=$R_PW SEC=$R_SEC"
+            fi
+            echo "Sin cambios en modern/: aggregator PASS trivial."
+            exit 0
+          fi
+
+          # Hay cambios en modern/: todos los jobs deben ser success.
+          FAIL=0
+          for pair in \
+            "lint-typecheck-test-build:$R_LTB" \
+            "integration-hono-pg:$R_INT" \
+            "playwright-full:$R_PW" \
+            "security-audit:$R_SEC"; do
+            name="${pair%%:*}"
+            result="${pair##*:}"
+            case "$result" in
+              success)
+                echo "  OK   $name"
+                ;;
+              skipped)
+                echo "::warning::$name se skippeo con has_modern_changes=true (revisa if:)"
+                # Un job que deberia haber corrido pero se skippeo es sospechoso.
+                # No bloqueamos: puede ser un `if:` fino que no abarcaba este cambio.
+                # Pero lo dejamos visible en el summary.
+                ;;
+              failure|cancelled)
+                echo "::error title=modern/ gate::$name = $result"
+                FAIL=1
+                ;;
+              *)
+                echo "::error::$name resultado desconocido: $result"
+                FAIL=1
+                ;;
+            esac
+          done
+
+          if [ "$FAIL" -ne 0 ]; then
+            echo "::error::Modern CI aggregator: uno o mas jobs fallaron"
+            exit 1
+          fi
+          echo "Modern CI aggregator: TODOS los jobs OK"

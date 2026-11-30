@@ -14,6 +14,7 @@
  *   - Rechazo por defecto si cualquier verify falla.
  */
 
+import { createHmac } from 'node:crypto';
 import { describe, it, expect } from 'vitest';
 import { buildApp } from '../src/app';
 import { bearer, TEST_SECRET } from './_helpers/jwt';
@@ -173,7 +174,7 @@ describe('R11 §10 — verifyTestJwt unit tests (iss/aud/iat/sub)', () => {
     const body = Buffer.from(
       JSON.stringify({ sub: '', email: null, role: 'vendedor', vendorKey: 'v1', iat: now, exp: now + 3600 }),
     ).toString('base64').replace(/=/g, '').replace(/\+/g, '-').replace(/\//g, '_');
-    const { createHmac } = require('node:crypto') as typeof import('node:crypto');
+    // createHmac importado arriba (R13 §8: no-require-imports).
     const sig = createHmac('sha256', SECRET).update(`${header}.${body}`).digest();
     const sigB64 = sig.toString('base64').replace(/=/g, '').replace(/\+/g, '-').replace(/\//g, '_');
     const token = `${header}.${body}.${sigB64}`;
@@ -193,7 +194,7 @@ describe('R11 §10 — verifyTestJwt unit tests (iss/aud/iat/sub)', () => {
     const body = Buffer.from(
       JSON.stringify({ email: null, role: 'vendedor', vendorKey: 'v1', iat: now, exp: now + 3600 }),
     ).toString('base64').replace(/=/g, '').replace(/\+/g, '-').replace(/\//g, '_');
-    const { createHmac } = require('node:crypto') as typeof import('node:crypto');
+    // createHmac importado arriba (R13 §8: no-require-imports).
     const sig = createHmac('sha256', SECRET).update(`${header}.${body}`).digest();
     const sigB64 = sig.toString('base64').replace(/=/g, '').replace(/\+/g, '-').replace(/\//g, '_');
     const token = `${header}.${body}.${sigB64}`;
@@ -213,7 +214,7 @@ describe('R11 §10 — verifyTestJwt unit tests (iss/aud/iat/sub)', () => {
     const body = Buffer.from(
       JSON.stringify({ sub: 'u1', email: null, vendorKey: 'v1', iat: now, exp: now + 3600 }),
     ).toString('base64').replace(/=/g, '').replace(/\+/g, '-').replace(/\//g, '_');
-    const { createHmac } = require('node:crypto') as typeof import('node:crypto');
+    // createHmac importado arriba (R13 §8: no-require-imports).
     const sig = createHmac('sha256', SECRET).update(`${header}.${body}`).digest();
     const sigB64 = sig.toString('base64').replace(/=/g, '').replace(/\+/g, '-').replace(/\//g, '_');
     const token = `${header}.${body}.${sigB64}`;
@@ -282,7 +283,7 @@ describe('R11 §10 — HTTP integration: middleware aplica hardening', () => {
         aud: 'shimano-vendedores-api',
       }),
     ).toString('base64').replace(/=/g, '').replace(/\+/g, '-').replace(/\//g, '_');
-    const { createHmac } = require('node:crypto') as typeof import('node:crypto');
+    // createHmac importado arriba (R13 §8: no-require-imports).
     const sig = createHmac('sha256', TEST_SECRET).update(`${header}.${body}`).digest();
     const sigB64 = sig.toString('base64').replace(/=/g, '').replace(/\+/g, '-').replace(/\//g, '_');
     const token = `${header}.${body}.${sigB64}`;
@@ -309,7 +310,7 @@ describe('R11 §10 — HTTP integration: middleware aplica hardening', () => {
         aud: 'shimano-vendedores-api',
       }),
     ).toString('base64').replace(/=/g, '').replace(/\+/g, '-').replace(/\//g, '_');
-    const { createHmac } = require('node:crypto') as typeof import('node:crypto');
+    // createHmac importado arriba (R13 §8: no-require-imports).
     const sig = createHmac('sha256', TEST_SECRET).update(`${header}.${body}`).digest();
     const sigB64 = sig.toString('base64').replace(/=/g, '').replace(/\+/g, '-').replace(/\//g, '_');
     const token = `${header}.${body}.${sigB64}`;
