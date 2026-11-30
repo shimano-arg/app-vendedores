@@ -9,7 +9,7 @@
 #     T02 + git push con authorized:<id> OK -> allow
 #     T03 + Write con authorized:<id> non_critical wildcard actor -> allow
 #     T07 + Bash read-only (ls) sin authid -> allow silencioso
-#   Negativos (6 + 2 edge):
+#   Negativos (7 + 2 edge):
 #     T04 - git reset sin authorized:<id> -> deny (missing_authid)
 #     T05 - git reset con authorized:<id> inexistente -> deny (authid_not_found)
 #     T06 - git reset con authorized:<id> expirado -> deny (expired)
@@ -17,7 +17,11 @@
 #     T09 - git reset con authorized:<id> cuyo actor es otro -> deny (actor_mismatch)
 #     T10 - metadata del tool call corrupta -> deny (R-META-HARDEN)
 #     T11 - edge: registro ausente (override env apunta a path no existente) -> deny (registry_missing)
-#     T12 - edge: wildcard actor '*' en entrada critica -> deny (wildcard_actor_in_critical)
+#     T12 - criticality_downgrade real (entry non_critical + scope match critical) -> deny
+#     T13 - is_selftest=true usado en runtime productivo (sin CLAUDE_R11_ALLOW_SELFTEST)
+#            -> deny (selftest_entry_in_production)
+#     T14 - Write sobre registro authorizations-runtime.json SIN authorized:<id>
+#            -> deny (protected path + missing_authid)
 #
 # Pattern: archivo temporal UTF-8 sin BOM + cmd.exe /c para evitar handle-lifecycle issues
 #          de .NET StandardInput en PS 5.1.
@@ -173,6 +177,9 @@ Write-Output ""
 
 # Actor por default: 'mi-agente' (coincide con entries OK del registro).
 $env:CLAUDE_AGENT_ID = 'mi-agente'
+# Bandera para permitir uso de entradas is_selftest en estos tests (en runtime
+# productivo el hook las rechaza con 'selftest_entry_in_production').
+$env:CLAUDE_R11_ALLOW_SELFTEST = '1'
 try {
 
   # -----------------------------------------------------------------------------
@@ -333,25 +340,59 @@ try {
   }
 
   # -----------------------------------------------------------------------------
-  # T12 (-): wildcard actor '*' en entrada que se intenta usar con regla critical
-  # debe ser bloqueado por criticality_downgrade/wildcard_actor_in_critical.
-  # Entrada A-R11-SELFTEST-NONCRITICAL tiene actor='*' y criticality='non_critical'.
-  # La operacion es git-reset (critical). Debe denegarse por criticality_downgrade.
+  # T12 (-): criticality_downgrade REAL.
+  # Entrada A-R11-SELFTEST-DOWNGRADE: criticality='non_critical' PERO scope
+  # ['bash:git-reset'] + actor 'mi-agente' + vigente. Todos los checks 1-4 pasan;
+  # recien el check 5 (anti-downgrade) debe disparar fail-closed con
+  # 'criticality_downgrade' porque la REGLA de git-reset es critical.
   # -----------------------------------------------------------------------------
   $res = Invoke-Hook -Payload @{
     hook_event_name = 'PreToolUse'
     tool_name       = 'Bash'
-    tool_input      = @{ command = 'git reset --hard origin/main # authorized:A-R11-SELFTEST-NONCRITICAL' }
+    tool_input      = @{ command = 'git reset --hard origin/main # authorized:A-R11-SELFTEST-DOWNGRADE' }
     session_id      = 'test-sess-12'
     cwd             = $repoRoot
   }
-  # Scope de A-R11-SELFTEST-NONCRITICAL es write:docs/** -> no incluye bash:git-reset.
-  # Entonces la primera falla sera out_of_scope, no criticality_downgrade.
-  # Verificamos al menos que deniegue (importa que no se le cuele por ser non_critical).
-  Assert-Deny -Name 'T12 (-) non_critical authid usado en operacion critica' -Result $res -ExpectedRuleId 'R-AUTH-HARDEN' -ExpectedFailedCheckSubstr 'out_of_scope'
+  Assert-Deny -Name 'T12 (-) criticality_downgrade (non_critical authid en op critica, scope match)' -Result $res -ExpectedRuleId 'R-AUTH-HARDEN' -ExpectedFailedCheckSubstr 'criticality_downgrade'
+
+  # -----------------------------------------------------------------------------
+  # T13 (-): entry con is_selftest=true usada en runtime productivo
+  # (sin CLAUDE_R11_ALLOW_SELFTEST=1) -> deny (selftest_entry_in_production).
+  # Simulacion: quitamos la bandera temporalmente antes de invocar el hook.
+  # -----------------------------------------------------------------------------
+  $prevFlag = $env:CLAUDE_R11_ALLOW_SELFTEST
+  try {
+    Remove-Item Env:CLAUDE_R11_ALLOW_SELFTEST -ErrorAction SilentlyContinue
+    $res = Invoke-Hook -Payload @{
+      hook_event_name = 'PreToolUse'
+      tool_name       = 'Bash'
+      tool_input      = @{ command = 'git reset --hard origin/main # authorized:A-R11-SELFTEST-OK' }
+      session_id      = 'test-sess-13'
+      cwd             = $repoRoot
+    }
+    Assert-Deny -Name 'T13 (-) is_selftest=true sin bandera env -> rechazo productivo' -Result $res -ExpectedRuleId 'R-AUTH-HARDEN' -ExpectedFailedCheckSubstr 'selftest_entry_in_production'
+  } finally {
+    if ($prevFlag) { $env:CLAUDE_R11_ALLOW_SELFTEST = $prevFlag }
+  }
+
+  # -----------------------------------------------------------------------------
+  # T14 (-): Write sobre el propio registro authorizations-runtime.json sin
+  # authorized:<id> -> deny (protected path + missing_authid). Guard R7 §5 #1:
+  # el agente no puede modificar el registro durante runtime.
+  # -----------------------------------------------------------------------------
+  $registryAbs = Join-Path $repoRoot '.claude\governance\authorizations-runtime.json'
+  $res = Invoke-Hook -Payload @{
+    hook_event_name = 'PreToolUse'
+    tool_name       = 'Write'
+    tool_input      = @{ file_path = $registryAbs; content = '{"entries":{}}' }
+    session_id      = 'test-sess-14'
+    cwd             = $repoRoot
+  }
+  Assert-Deny -Name 'T14 (-) Write sobre registro protegido sin authorized:<id>' -Result $res -ExpectedRuleId 'R-AUTH-HARDEN' -ExpectedFailedCheckSubstr 'requiere marcador'
 
 } finally {
   Remove-Item Env:CLAUDE_AGENT_ID -ErrorAction SilentlyContinue
+  Remove-Item Env:CLAUDE_R11_ALLOW_SELFTEST -ErrorAction SilentlyContinue
 }
 
 Write-Output ""

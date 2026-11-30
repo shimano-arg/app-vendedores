@@ -235,6 +235,21 @@ function Verify-AuthorizedId {
   $entry = $registry.entries[$AuthId]
   $result.Entry = $entry
 
+  # Check 1b: entrada SELFTEST solo permitida con bandera env explicita.
+  # Esto evita que self-test entries se usen accidentalmente en runtime productivo.
+  $isSelftest = $false
+  if ($entry.PSObject.Properties.Name -contains 'is_selftest') {
+    try { $isSelftest = [bool]$entry.is_selftest } catch { $isSelftest = $false }
+  }
+  if ($isSelftest) {
+    $allowSelftest = $env:CLAUDE_R11_ALLOW_SELFTEST
+    if ($allowSelftest -ne '1') {
+      $result.FailedCheck = 'selftest_entry_in_production'
+      $result.Reason = ("entry '{0}' esta marcada is_selftest=true; solo valida en tests (CLAUDE_R11_ALLOW_SELFTEST=1)." -f $AuthId)
+      return [pscustomobject]$result
+    }
+  }
+
   # Normaliza campos requeridos.
   $entryCrit = ''
   if ($entry.PSObject.Properties.Name -contains 'criticality') { $entryCrit = [string]$entry.criticality }
@@ -292,6 +307,19 @@ function Verify-AuthorizedId {
   }
 
   # Check 4: actor.
+  #
+  # LIMITACION CONOCIDA (R7 §5 #3): el valor de $actor proviene de
+  #   $env:CLAUDE_AGENT_ID -> fallback session_id del tool_input.
+  # Un prompt injection sofisticado podria lograr que el agente ejecute
+  #   $env:CLAUDE_AGENT_ID = 'mi-agente'
+  #   git reset --hard # authorized:A-INC-...
+  # y asi suplantar un actor autorizado. Mitigaciones defense-in-depth:
+  #   1. session_id (seteado por Claude Code, no manipulable desde prompt)
+  #      se usa como fallback cuando no hay CLAUDE_AGENT_ID.
+  #   2. Si CLAUDE_AGENT_ID viene seteado PERO session_id tambien existe,
+  #      se verifica que session_id tambien matchee entry.actor (double-bind).
+  #   3. Mejora futura: firmar ($token, $timestamp) con HMAC fuera del proceso
+  #      del agente y validar aqui; o usar PID chain (parent process).
   if ([string]::IsNullOrEmpty($entryActor)) {
     $result.FailedCheck = 'missing_actor'
     $result.Reason = ("entry '{0}' no tiene 'actor'." -f $AuthId)
@@ -317,6 +345,26 @@ function Verify-AuthorizedId {
     $result.FailedCheck = 'actor_mismatch'
     $result.Reason = ("actor='{0}' no coincide con entry.actor='{1}' (entry '{2}')." -f $actor, $entryActor, $AuthId)
     return [pscustomobject]$result
+  }
+
+  # Check 4b (defense-in-depth informativo): si entry tiene campo
+  # 'require_session_id_match: true' (opcional), exigimos que entry.actor
+  # tambien matchee el session_id del tool call (doble canal). Esto permite
+  # a los autorizadores humanos activar hardening extra para operaciones
+  # donde el riesgo de spoofing via CLAUDE_AGENT_ID es relevante, sin
+  # romper el flujo normal (donde entry.actor suele ser un nombre
+  # mnemotecnico tipo 'mi-agente' y session_id es un UUID).
+  $requireSessionMatch = $false
+  if ($entry.PSObject.Properties.Name -contains 'require_session_id_match') {
+    try { $requireSessionMatch = [bool]$entry.require_session_id_match } catch { $requireSessionMatch = $false }
+  }
+  if ($requireSessionMatch -and $entryActor -ne '*') {
+    $sessionId = [string]$Context.SessionId
+    if ([string]::IsNullOrEmpty($sessionId) -or $entryActor -ne $sessionId) {
+      $result.FailedCheck = 'session_id_mismatch'
+      $result.Reason = ("defense-in-depth: entry '{0}' exige session_id_match pero session_id='{1}' != entry.actor='{2}'. Posible spoofing via CLAUDE_AGENT_ID env var." -f $AuthId, $sessionId, $entryActor)
+      return [pscustomobject]$result
+    }
   }
 
   # Check 5 (extra): coherencia de criticidad entre regla y entry.

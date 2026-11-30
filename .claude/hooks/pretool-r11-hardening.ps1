@@ -166,6 +166,24 @@ try {
   # Deriva operation_kind.
   $opKind = Get-OperationKind -ToolName $toolName -ToolInput $toolInput -RepoRoot $cwd
 
+  # Guard registro: Write/Edit sobre el propio registro de autorizaciones
+  # o sobre el hook/validator/schema SIEMPRE requiere authorized:<id> CRITICAL.
+  # Esto previene que el agente edite el registro durante runtime (task R7 §5 #1).
+  $protectedRelPaths = @(
+    '.claude/governance/authorizations-runtime.json',
+    '.claude/hooks/pretool-r11-hardening.ps1',
+    '.claude/hooks/lib/authorized-id-validator.ps1',
+    '.claude/schemas/authorization-runtime.schema.json'
+  )
+  $isProtectedWrite = $false
+  if ($toolName -eq 'Write' -or $toolName -eq 'Edit') {
+    $relForGuard = ''
+    if ($opKind -match '^(write|edit):(.+)$') { $relForGuard = $Matches[2] }
+    foreach ($pp in $protectedRelPaths) {
+      if ($relForGuard -eq $pp) { $isProtectedWrite = $true; break }
+    }
+  }
+
   # Actor: CLAUDE_AGENT_ID > session_id.
   $actor = $env:CLAUDE_AGENT_ID
   if ([string]::IsNullOrEmpty($actor)) { $actor = $sessionId }
@@ -214,6 +232,11 @@ try {
     '^bash:(git-push|git-merge|firebase-deploy|vercel-deploy|npm-publish|gh-pr-merge)$' { $requiresAuth = $true; break }
     default { }
   }
+  # Protected paths: Write/Edit sobre registro/hook/validator/schema son criticos.
+  if ($isProtectedWrite) {
+    $requiresAuth = $true
+    $criticality = 'critical'
+  }
   # Write/Edit: no requiere authorized:id siempre. Solo si viene con marcador se valida.
   $hasAuth = -not [string]::IsNullOrEmpty($authId)
 
@@ -222,6 +245,8 @@ try {
       RepoRoot      = $cwd
       OperationKind = $opKind
       Actor         = $actor
+      EnvActor      = $env:CLAUDE_AGENT_ID
+      SessionId     = $sessionId
       Now           = (Get-Date).ToUniversalTime()
       Criticality   = $criticality
     }

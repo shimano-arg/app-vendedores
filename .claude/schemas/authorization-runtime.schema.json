@@ -78,6 +78,14 @@
           "type": ["string", "null"],
           "description": "task_id del Goal Contract en .claude/contracts/active/ al que corresponde, si aplica.",
           "maxLength": 128
+        },
+        "is_selftest": {
+          "type": "boolean",
+          "description": "Opcional. Si true, la entrada SOLO puede ser usada durante los self-tests PowerShell (requiere env var CLAUDE_R11_ALLOW_SELFTEST=1). En runtime productivo el hook las rechaza con FailedCheck='selftest_entry_in_production'. Las entradas reales no deben llevar este campo o deben ponerlo en false."
+        },
+        "require_session_id_match": {
+          "type": "boolean",
+          "description": "Opcional, defense-in-depth. Si true, el hook exige que entry.actor tambien matchee el session_id del tool call (no solo CLAUDE_AGENT_ID). Util cuando la entrada autoriza una operacion especifica a un unico session_id conocido, bloqueando spoofing via env var CLAUDE_AGENT_ID. Default: false (compat: entry.actor matchea solo CLAUDE_AGENT_ID o session_id como fallback)."
         }
       }
     }
