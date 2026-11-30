@@ -17,6 +17,8 @@ import { forecastRoute } from './routes/forecast.js';
 import { targetsRoute } from './routes/targets.js';
 import { seguimientoRoute } from './routes/seguimiento.js';
 import { notificationsRoute } from './routes/notifications.js';
+import { plannerRoute } from './routes/planner.js';
+import { exportsRoute } from './routes/exports.js';
 import { env } from './env.js';
 import type { AuthVariables } from './middleware/auth.js';
 
@@ -73,6 +75,10 @@ export function buildApp() {
   // R15 §9 Bloque C — Seguimiento comercial + Notificaciones (CON auth).
   app.route('/', seguimientoRoute);
   app.route('/', notificationsRoute);
+
+  // R15 Bloque C §9 — Planner Kanban + Exportaciones. Requieren auth.
+  app.route('/', plannerRoute);
+  app.route('/', exportsRoute);
 
   // Endpoint de metricas (solo admin). No expone datos de negocio.
   app.get('/metrics', (c) => {
