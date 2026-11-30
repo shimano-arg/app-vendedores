@@ -1,0 +1,63 @@
+import { z } from 'zod';
+import { ResourceEnum, type Resource } from './permission.js';
+import { UserRoleEnum, type UserRole } from './user.js';
+
+/**
+ * R14 §10 Bloque A — Navegacion.
+ *
+ * Catalogo de items que la nav global sabe renderizar. El set es
+ * cerrado (resource) y se filtra en tiempo de render por el rol del
+ * usuario (vease resourcesVisibleToRole en permission.ts).
+ *
+ * Replica el sidebar legacy `index.html` pero formalizado como un
+ * array versionado.
+ */
+export const NavItemSchema = z.object({
+  href: z.string().regex(/^\/[A-Za-z0-9\-/]*$/),
+  label: z.string().min(1).max(64),
+  resource: ResourceEnum.nullable(),
+});
+export type NavItem = z.infer<typeof NavItemSchema>;
+
+/**
+ * NAV_ITEMS core. `resource: null` significa que el item esta
+ * siempre visible (p. ej. Inicio). El resto se filtra por el grid
+ * de permisos.
+ */
+export const NAV_ITEMS: readonly NavItem[] = [
+  { href: '/', label: 'Inicio', resource: null },
+  { href: '/catalog', label: 'Catalogo', resource: 'catalog' },
+  { href: '/productos', label: 'Productos', resource: 'productos' },
+  { href: '/clientes', label: 'Clientes', resource: 'clientes' },
+  { href: '/vendedor', label: 'Vendedores', resource: 'vendedores' },
+  { href: '/usuarios', label: 'Usuarios', resource: 'usuarios' },
+  { href: '/permisos', label: 'Permisos', resource: 'permisos' },
+];
+
+/**
+ * Filtra NAV_ITEMS por un set de recursos visibles al rol.
+ * Items con resource=null pasan siempre.
+ */
+export function filterNavForRole(
+  items: readonly NavItem[],
+  visibleResources: readonly Resource[],
+): readonly NavItem[] {
+  const vis = new Set(visibleResources);
+  return items.filter((i) => i.resource === null || vis.has(i.resource));
+}
+
+/**
+ * Shortcut para el caso "sin autenticar" / "rol desconocido": solo
+ * Inicio. Nunca falla cerrado a nada; rules del backend siguen
+ * siendo la fuente de verdad.
+ */
+export function navForAnonymous(items: readonly NavItem[] = NAV_ITEMS): readonly NavItem[] {
+  return items.filter((i) => i.resource === null);
+}
+
+/**
+ * Por conveniencia exporto el union type del rol aqui tambien,
+ * sin duplicar runtime (re-export).
+ */
+export type { UserRole };
+export { UserRoleEnum };

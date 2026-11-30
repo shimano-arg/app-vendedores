@@ -9,6 +9,8 @@ import { productosRoute } from './routes/productos.js';
 import { clientesRoute } from './routes/clientes.js';
 import { catalogRoute } from './routes/catalog.js';
 import { vendedorSecureRoute } from './routes/vendedor-secure.js';
+import { usersRoute } from './routes/users.js';
+import { permissionsRoute } from './routes/permissions.js';
 import { env } from './env.js';
 import type { AuthVariables } from './middleware/auth.js';
 
@@ -48,6 +50,10 @@ export function buildApp() {
   // Modulo Catalogo + endpoints sensibles (CON auth).
   app.route('/', catalogRoute);
   app.route('/', vendedorSecureRoute);
+
+  // R14 §10 Bloque A: Usuarios + Permisos (CON auth).
+  app.route('/', usersRoute);
+  app.route('/', permissionsRoute);
 
   // Endpoint de metricas (solo admin). No expone datos de negocio.
   app.get('/metrics', (c) => {
