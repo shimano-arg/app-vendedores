@@ -34,35 +34,35 @@ function Invoke-Hook {
     [Parameter(Mandatory)][hashtable]$Payload
   )
   $json = ($Payload | ConvertTo-Json -Compress -Depth 10)
-  $psi = New-Object System.Diagnostics.ProcessStartInfo
-  $psi.FileName = 'powershell.exe'
-  $psi.Arguments = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $hookPath) -join ' '
-  $psi.RedirectStandardInput = $true
-  $psi.RedirectStandardOutput = $true
-  $psi.RedirectStandardError = $true
-  $psi.UseShellExecute = $false
-  $psi.CreateNoWindow = $true
-  # Intentar fijar encoding UTF-8 (solo PS 7+ expone estas propiedades). Si fallan
-  # porque el host no las tiene, seguimos con default y usamos StreamWriter abajo.
-  try { $psi.StandardInputEncoding  = New-Object System.Text.UTF8Encoding $false } catch {}
-  try { $psi.StandardOutputEncoding = New-Object System.Text.UTF8Encoding $false } catch {}
-  try { $psi.StandardErrorEncoding  = New-Object System.Text.UTF8Encoding $false } catch {}
-  $proc = [System.Diagnostics.Process]::Start($psi)
-  # Escritura explicita UTF-8 via StreamWriter sobre BaseStream: garantiza que el child
-  # reciba bytes UTF-8 sin importar el encoding default del host. Evita que en CI con
-  # PS 5.1 el StandardInput se escriba en UTF-16 por defecto y el child vea JSON corrupto.
+  # Estrategia robusta CI/local: archivo temporal UTF-8 sin BOM + cmd.exe /c
+  # "type file | powershell -File hook". Esto evita los issues de encoding/handle
+  # de .NET StandardInput en PS 5.1 que vimos fallar en CI windows-latest.
   $utf8NoBom = New-Object System.Text.UTF8Encoding $false
-  $writer = New-Object System.IO.StreamWriter($proc.StandardInput.BaseStream, $utf8NoBom)
-  $writer.Write($json)
-  $writer.Flush()
-  $writer.Close()
-  $stdout = $proc.StandardOutput.ReadToEnd()
-  $stderr = $proc.StandardError.ReadToEnd()
-  $proc.WaitForExit()
-  [pscustomobject]@{
-    ExitCode = $proc.ExitCode
-    Stdout   = $stdout.Trim()
-    Stderr   = $stderr.Trim()
+  $tmpIn  = [System.IO.Path]::Combine([System.IO.Path]::GetTempPath(), "r11-in-$([guid]::NewGuid().ToString('N')).json")
+  $tmpOut = [System.IO.Path]::Combine([System.IO.Path]::GetTempPath(), "r11-out-$([guid]::NewGuid().ToString('N')).txt")
+  $tmpErr = [System.IO.Path]::Combine([System.IO.Path]::GetTempPath(), "r11-err-$([guid]::NewGuid().ToString('N')).txt")
+  try {
+    [System.IO.File]::WriteAllBytes($tmpIn, $utf8NoBom.GetBytes($json))
+    # cmd /c "type ... | powershell -NoProfile -File ... > out 2> err"
+    $cmdLine = 'type "{0}" | powershell.exe -NoProfile -ExecutionPolicy Bypass -File "{1}" > "{2}" 2> "{3}"' -f $tmpIn, $hookPath, $tmpOut, $tmpErr
+    $psi = New-Object System.Diagnostics.ProcessStartInfo
+    $psi.FileName = 'cmd.exe'
+    $psi.Arguments = '/c ' + $cmdLine
+    $psi.UseShellExecute = $false
+    $psi.CreateNoWindow = $true
+    $proc = [System.Diagnostics.Process]::Start($psi)
+    $proc.WaitForExit()
+    $stdout = ''
+    $stderr = ''
+    if (Test-Path -LiteralPath $tmpOut) { $stdout = (Get-Content -LiteralPath $tmpOut -Raw -Encoding UTF8) }
+    if (Test-Path -LiteralPath $tmpErr) { $stderr = (Get-Content -LiteralPath $tmpErr -Raw -Encoding UTF8) }
+    [pscustomobject]@{
+      ExitCode = $proc.ExitCode
+      Stdout   = if ($stdout) { $stdout.Trim() } else { '' }
+      Stderr   = if ($stderr) { $stderr.Trim() } else { '' }
+    }
+  } finally {
+    Remove-Item -LiteralPath $tmpIn, $tmpOut, $tmpErr -Force -ErrorAction SilentlyContinue
   }
 }
 

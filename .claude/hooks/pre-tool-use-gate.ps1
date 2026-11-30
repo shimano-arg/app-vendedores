@@ -199,8 +199,18 @@ function Get-ReservedBranches {
 # --- Main ---
 
 try {
-  $raw = [Console]::In.ReadToEnd()
+  # Leer stdin como stream explicito UTF-8 (en vez de [Console]::In.ReadToEnd()
+  # que puede usar encoding del host). Resuelve CI Windows PS 5.1 donde el default
+  # era CP1252 y payloads JSON llegaban corruptos.
+  $utf8NoBom = New-Object System.Text.UTF8Encoding $false
+  $stdinStream = [Console]::OpenStandardInput()
+  $reader = New-Object System.IO.StreamReader($stdinStream, $utf8NoBom)
+  $raw = $reader.ReadToEnd()
+  $reader.Close()
+
   if ([string]::IsNullOrWhiteSpace($raw)) {
+    # Diagnostico CI: loguea stdin vacio para debug.
+    Log-Decision -Decision 'skip' -RuleId 'EMPTY_STDIN' -ToolName '' -SessionId '' -Summary 'stdin vacio al arrancar el hook'
     exit 0
   }
 
