@@ -104,6 +104,15 @@ jobs:
           DRY_RUN: ${{ inputs.dry_run }}
           SL_INSECURE: ${{ inputs.sl_insecure }}
           SL_MAX_ITEMS: ${{ inputs.max_items }}
+          # 2026-11-30 Fix P0 B2 (CA bundle TLS): el runner Ubuntu no tiene
+          # el root de la cadena del SL en su CA store, por eso el handshake
+          # falla con "self-signed certificate in certificate chain". La CF
+          # Node productiva (syncSapCatalogStockCF) resuelve esto con
+          # NODE_EXTRA_CA_CERTS=/workspace/certs/godaddy_bundle.pem. Para el
+          # script Python usamos SL_CA_BUNDLE con el mismo bundle (ver
+          # scripts/sl_ca_bundle.py). Path relativo al repo root (working
+          # dir del step).
+          SL_CA_BUNDLE: functions/certs/godaddy_bundle.pem
           # §63 Fase 3 Capa 1 (2026-10-23): source field para distinguir
           # origen durante rollout paralelo con syncSapCatalogStockCF.
           SYNC_SOURCE: ${{ github.event_name == 'schedule' && 'gha-cron' || 'manual-dispatch' }}
