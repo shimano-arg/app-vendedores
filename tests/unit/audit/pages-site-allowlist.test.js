@@ -28,7 +28,9 @@ let published = [];
 
 beforeAll(() => {
   outDir = mkdtempSync(join(tmpdir(), 'pages-site-'));
-  published = buildSite(join(outDir, '_site'));
+  // R12 §3 (2026-11-30): BUILD_ENV ahora es obligatorio. Para los tests que
+  // validan la allowlist, fijamos 'prod' (el ambiente default historico).
+  published = buildSite(join(outDir, '_site'), { env: 'prod' });
 });
 afterAll(() => {
   if (outDir) rmSync(outDir, { recursive: true, force: true });

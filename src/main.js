@@ -70,6 +70,18 @@ import {
 } from './pure/ficha-cliente-labels.js';
 import { buildFichaClienteMaster } from './pure/ficha-cliente-master.js';
 import { passesTypeFilter } from './pure/filters.js';
+// R12 §3 (2026-11-30): guard anti-cross-environment para firebaseConfig.
+// Previene el bug R11 §6 (bundle con projectId prod servido desde staging host).
+import {
+  classifyHostname,
+  enforceFirebaseEnvGuard,
+  evaluateFirebaseEnvGuard,
+  DEV_HOSTNAMES as FBG_DEV_HOSTNAMES,
+  PROD_HOSTNAMES as FBG_PROD_HOSTNAMES,
+  STAGING_HOSTNAMES as FBG_STAGING_HOSTNAMES,
+  PROD_PROJECT_ID,
+  STAGING_PROJECT_ID,
+} from './pure/firebase-env-guard.js';
 // v1499 §98 (2026-10-27): política de lectura Firestore server vs cache.
 // Fuente única de qué colecciones críticas siempre van a server.
 import {
@@ -264,16 +276,6 @@ import {
   mergeWaitlistIntoOrderLines,
 } from './pure/review-guard-unify.js';
 import { matchesAllTokens } from './pure/search.js';
-// R11 §6 PERF-BOOT-01 (2026-11-30): estado visual de stat-cards del header
-// (Localidades / Clientes en SAP / LEADS / Tiendas). Diferencia LOADING vs
-// EMPTY vs READY vs ERROR — evita que el VDE lea "0" como dato confirmado
-// mientras todavía no se completó la consulta.
-import {
-  applyStatCardState,
-  buildStatCardView,
-  classifyStatCardState,
-  renderStatCard,
-} from './pure/stat-card-state.js';
 import {
   getStockBreakdown,
   invalidateStockBreakdownCache,
@@ -284,11 +286,9 @@ import {
 // syncSapStock y el badge del header (_updateSapHealthBadge).
 import {
   buildFreshness as buildStockFreshness,
-  buildSyncingFreshness,
   classifyFreshness as classifyStockFreshness,
   describeFreshness as describeStockFreshness,
   humanizeAge as humanizeStockAge,
-  isSyncing as isStockSyncing,
   FRESHNESS_THRESHOLDS as STOCK_FRESHNESS_THRESHOLDS,
   SOURCE_PRIORITY as STOCK_SOURCE_PRIORITY,
   shouldApplyStockUpdate,
@@ -792,24 +792,13 @@ const phase0 = {
     //  - _updateSapHealthBadge (header): texto + color según status.
     stockFreshness: {
       buildFreshness: buildStockFreshness,
-      buildSyncingFreshness,
       classifyFreshness: classifyStockFreshness,
       describeFreshness: describeStockFreshness,
       humanizeAge: humanizeStockAge,
-      isSyncing: isStockSyncing,
       shouldApplyStockUpdate,
       toMsEpoch: toMsEpochStock,
       FRESHNESS_THRESHOLDS: STOCK_FRESHNESS_THRESHOLDS,
       SOURCE_PRIORITY: STOCK_SOURCE_PRIORITY,
-    },
-    // R11 §6 PERF-BOOT-01 (2026-11-30): estado visual stat-cards del header.
-    // Usado por index.html updateStats para evitar mostrar "0" como dato
-    // confirmado antes del primer server snapshot (ver stat-card-state.js).
-    statCardState: {
-      applyStatCardState,
-      buildStatCardView,
-      classifyStatCardState,
-      renderStatCard,
     },
     // Tarea L (v1457 2026-10-25) — "entrada del backorder" (filas rojas) +
     // Excel idéntico. Pure + espejo. Textos UI aparte en L_BO_ENTRY_TEXTS.
@@ -895,6 +884,20 @@ const phase0 = {
   },
   sentry: { applySentryUserContext },
   sap: { createSapClient },
+  // R12 §3 (2026-11-30): guard de ambiente Firebase. index.html lo usa post-boot
+  // (si cargó a tiempo) para loguear estructurado + hard-fail en el caso
+  // hostname staging + projectId prod. El bundle también incluye el guard
+  // inline en index.html como safety net si el import tardío no estuvo listo.
+  firebaseEnvGuard: {
+    classifyHostname,
+    evaluateFirebaseEnvGuard,
+    enforceFirebaseEnvGuard,
+    PROD_PROJECT_ID,
+    STAGING_PROJECT_ID,
+    PROD_HOSTNAMES: FBG_PROD_HOSTNAMES,
+    STAGING_HOSTNAMES: FBG_STAGING_HOSTNAMES,
+    DEV_HOSTNAMES: FBG_DEV_HOSTNAMES,
+  },
 };
 
 if (typeof window !== 'undefined') {
