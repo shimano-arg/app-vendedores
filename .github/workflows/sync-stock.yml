@@ -34,14 +34,14 @@ jobs:
     timeout-minutes: 15
     steps:
       - name: Checkout repo
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           # v1591: PAT para que el push del branch temporal triggerea workflows.
           # GITHUB_TOKEN no triggerea pull_request por anti-loop.
           token: ${{ secrets.SYNC_BOT_PAT || secrets.GITHUB_TOKEN }}
 
       - name: Setup Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7
         with:
           python-version: '3.11'
 
