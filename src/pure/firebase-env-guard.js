@@ -76,12 +76,17 @@ export function classifyHostname(hostname) {
 /**
  * Chequea coherencia hostname vs config. No tira; devuelve verdict.
  *
- * Reglas:
- *   - hostname staging + projectId prod  → 'fail' (el bug a prevenir).
+ * Reglas (R13 §3 ampliado: AMBOS cruces entre entornos desplegados = fail):
+ *   - hostname staging + projectId prod    → 'fail' (bug R11 §6).
  *   - hostname staging + projectId staging → 'ok'.
- *   - hostname prod    + projectId staging → 'warn' (preview o misdeploy; no cortar al usuario).
- *   - hostname prod    + projectId prod   → 'ok'.
- *   - hostname dev/unknown → 'ok' (no juzgamos entornos no catalogados).
+ *   - hostname staging + projectId unknown → 'fail'.
+ *   - hostname prod    + projectId prod    → 'ok'.
+ *   - hostname prod    + projectId staging → 'fail' (R13 §3 — antes warn).
+ *   - hostname prod    + projectId unknown → 'fail' (R13 §3 — antes warn).
+ *   - hostname dev     + projectId staging → 'ok' (dev contra staging autorizado).
+ *   - hostname dev     + projectId prod    → 'warn' (dev local debug; log explicito).
+ *   - hostname dev     + projectId unknown → 'warn' (preview o custom).
+ *   - hostname unknown + cualquier config  → 'warn' (preview channels no catalogados).
  *   - config faltante o sin projectId      → 'fail'.
  *
  * @param {{ hostname: string, projectId?: string|null }} input
@@ -106,6 +111,7 @@ export function evaluateFirebaseEnvGuard(input) {
         ? 'staging'
         : 'unknown';
 
+  // R11 §6 bug: staging URL servido con projectId prod (ya existia).
   if (hostEnv === 'staging' && configEnv === 'prod') {
     return {
       verdict: 'fail',
@@ -114,17 +120,21 @@ export function evaluateFirebaseEnvGuard(input) {
       projectId,
     };
   }
+  // R13 §3: prod URL con projectId staging tambien debe ser fail (antes warn).
   if (hostEnv === 'prod' && configEnv === 'staging') {
     return {
-      verdict: 'warn',
+      verdict: 'fail',
       reason: 'prod-hostname-with-staging-projectId',
       hostname,
       projectId,
     };
   }
+  // R13 §3: prod URL con projectId no catalogado tambien fail. El bundle
+  // productivo DEBE tener un projectId conocido; permitir unknown en prod
+  // significaria aceptar cualquier config inyectado.
   if (hostEnv === 'prod' && configEnv === 'unknown') {
     return {
-      verdict: 'warn',
+      verdict: 'fail',
       reason: 'prod-hostname-with-unknown-projectId',
       hostname,
       projectId,
@@ -134,6 +144,34 @@ export function evaluateFirebaseEnvGuard(input) {
     return {
       verdict: 'fail',
       reason: 'staging-hostname-with-unknown-projectId',
+      hostname,
+      projectId,
+    };
+  }
+  // R13 §3: dev + prod projectId = warn (dev local debug legitimate).
+  if (hostEnv === 'dev' && configEnv === 'prod') {
+    return {
+      verdict: 'warn',
+      reason: 'dev-hostname-with-prod-projectId',
+      hostname,
+      projectId,
+    };
+  }
+  // R13 §3: dev + unknown = warn (custom / preview sin catalogar).
+  if (hostEnv === 'dev' && configEnv === 'unknown') {
+    return {
+      verdict: 'warn',
+      reason: 'dev-hostname-with-unknown-projectId',
+      hostname,
+      projectId,
+    };
+  }
+  // R13 §3: hostname unknown (preview channels dinamicos, dominios custom
+  // nuevos) + cualquier config conocido = warn (preserva flexibilidad; log).
+  if (hostEnv === 'unknown') {
+    return {
+      verdict: 'warn',
+      reason: 'unknown-hostname-' + configEnv,
       hostname,
       projectId,
     };
