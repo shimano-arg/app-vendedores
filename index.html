@@ -1476,6 +1476,19 @@ body.role-vendedor .vfilt-vendor-only,body.role-unassigned .vfilt-vendor-only{di
 .stats-bar-left .stat-box .sub{font-size:7px;color:var(--text-muted);margin-top:0;line-height:1.2;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .stats-bar-left .slft-stat-fact .num{color:var(--color-success)}
 .stats-bar-left .slft-stat-cumpl .num{color:var(--text-primary)}
+/* R11 §6 PERF-BOOT-01 (2026-11-30): estados visuales para stat-cards del
+   header (Localidades / Clientes en SAP / LEADS / Tiendas). Presentación-only.
+   - is-loading: skeleton shimmer, el "0" NO se muestra como dato confirmado.
+   - is-error: badge rojo, tooltip "Reintentando…".
+   Ver src/pure/stat-card-state.js para la state machine. */
+.stat-box.is-loading .num{display:inline-block;min-width:2ch;background:linear-gradient(90deg,rgba(0,0,0,.08) 25%,rgba(0,0,0,.14) 50%,rgba(0,0,0,.08) 75%);background-size:200% 100%;animation:statCardShimmer 1.5s linear infinite;color:transparent !important;border-radius:3px}
+.stat-box.is-error .num{color:var(--color-danger,#dc2626) !important}
+.stat-box.is-error{border-color:var(--color-danger,#dc2626)}
+@keyframes statCardShimmer{0%{background-position:200% 0}100%{background-position:-200% 0}}
+/* Respeta prefers-reduced-motion: no animation, solo opacity atenuada. */
+@media (prefers-reduced-motion: reduce){
+  .stat-box.is-loading .num{animation:none;background:rgba(0,0,0,.08);color:transparent !important}
+}
 /* Grid 3x3 de botones con colores por fila. */
 .slft-btns{display:grid;grid-template-columns:1fr 1fr 1fr;gap:6px}
 @media (min-width: 901px) { .controls-right-group .moved-to-sidebar-left{display:none !important} }
@@ -3155,10 +3168,13 @@ body.can-revision .pm-back-to-waitlist{display:inline-flex}
     </div>
   </div>
   <div class="stats-bar" id="stats-bar-header">
-    <div class="stat-box"><div class="num js-stat-loc" id="stat-loc">0</div><div class="lbl">Localidades</div></div>
-    <div class="stat-box"><div class="num js-stat-c" id="stat-c" style="color:#10b981">0</div><div class="lbl">Clientes en SAP</div></div>
-    <div class="stat-box"><div class="num js-stat-p" id="stat-p" style="color:var(--color-warning)">0</div><div class="lbl">Leads</div></div>
-    <div class="stat-box"><div class="num js-stat-t" id="stat-t">0</div><div class="lbl">Tiendas</div></div>
+    <!-- R11 §6 PERF-BOOT-01: is-loading inicial + "—" en lugar de "0" para
+         no comunicar "0" como dato confirmado antes del primer server snapshot.
+         updateStats() limpia is-loading al renderizar valores reales. -->
+    <div class="stat-box is-loading"><div class="num js-stat-loc" id="stat-loc" title="Cargando datos…">—</div><div class="lbl">Localidades</div></div>
+    <div class="stat-box is-loading"><div class="num js-stat-c" id="stat-c" style="color:#10b981" title="Cargando datos…">—</div><div class="lbl">Clientes en SAP</div></div>
+    <div class="stat-box is-loading"><div class="num js-stat-p" id="stat-p" style="color:var(--color-warning)" title="Cargando datos…">—</div><div class="lbl">Leads</div></div>
+    <div class="stat-box is-loading"><div class="num js-stat-t" id="stat-t" title="Cargando datos…">—</div><div class="lbl">Tiendas</div></div>
   </div>
   <div class="user-info" id="user-info" style="display:none">
     <span id="user-email"></span>
@@ -5240,10 +5256,12 @@ body.can-revision .pm-back-to-waitlist{display:inline-flex}
          original (en el header) se oculta via CSS en desktop. En mobile
          se invierte: la del header queda y esta clone se esconde. -->
     <div class="stats-bar" id="stats-bar-sidebar">
-      <div class="stat-box"><div class="num js-stat-loc">0</div><div class="lbl">Localidades</div></div>
-      <div class="stat-box"><div class="num js-stat-c" style="color:#10b981">0</div><div class="lbl">Clientes en SAP</div></div>
-      <div class="stat-box"><div class="num js-stat-p" style="color:var(--color-warning)">0</div><div class="lbl">Leads</div></div>
-      <div class="stat-box"><div class="num js-stat-t">0</div><div class="lbl">Tiendas</div></div>
+      <!-- R11 §6 PERF-BOOT-01: is-loading inicial + "—" (copia sidebar).
+           updateStats() limpia is-loading al renderizar valores reales. -->
+      <div class="stat-box is-loading"><div class="num js-stat-loc" title="Cargando datos…">—</div><div class="lbl">Localidades</div></div>
+      <div class="stat-box is-loading"><div class="num js-stat-c" style="color:#10b981" title="Cargando datos…">—</div><div class="lbl">Clientes en SAP</div></div>
+      <div class="stat-box is-loading"><div class="num js-stat-p" style="color:var(--color-warning)" title="Cargando datos…">—</div><div class="lbl">Leads</div></div>
+      <div class="stat-box is-loading"><div class="num js-stat-t" title="Cargando datos…">—</div><div class="lbl">Tiendas</div></div>
     </div>
     <div id="main-tabs">
       <div class="tabs">
@@ -7030,7 +7048,19 @@ let STOCK_MAP = {};
 // Se actualiza en loadStockSnapshot, _applyStockSnapshotDoc, syncSapStock.
 // Lo lee _updateSapHealthBadge (header). NO reemplaza a STOCK_UPDATED_AT
 // (compat con código legacy que lo lee directo); se mantiene sincronizado.
+// R11 §6 PERF-BOOT-01 (2026-11-30): valor inicial SYNCING en vez de null.
+// Antes: null → describeFreshness devolvía 'UNAVAILABLE' y, si loadStockSnapshot
+// arrancaba antes del listener, mostraba la edad de stock.json stale del repo
+// (ej. "Sync stock: hace 2 h") como si fuera dato actual. Ahora el badge muestra
+// "Sincronizando…" en la primera fase del boot, antes del primer server snapshot.
+// Se re-wirea a null solo si el pure stock-freshness no está cargado (fallback legacy).
 var STOCK_FRESHNESS = null;
+try {
+  var _sfInit = window.__phase0 && window.__phase0.pure && window.__phase0.pure.stockFreshness;
+  if (_sfInit && typeof _sfInit.buildSyncingFreshness === 'function') {
+    STOCK_FRESHNESS = _sfInit.buildSyncingFreshness();
+  }
+} catch(_e) {}
 window.STOCK_FRESHNESS = STOCK_FRESHNESS;
 // Cantidad exacta por SKU cargada del snapshot Firestore (nuevo desde v253).
 // Nos permite mostrarle la cantidad al vendedor sin que tenga que hacer login
@@ -11070,14 +11100,27 @@ function updateStats(pts){
     // localidades que tienen al menos una tienda del tipo seleccionado.
     _statLocVal = locsConTiendas + (typeof sapLocs !== 'undefined' && sapLocs ? sapLocs.size : 0);
   }
+  // R11 §6 PERF-BOOT-01 (2026-11-30): si el pure stat-card-state está wireado,
+  // usarlo para remover is-loading + manejar EMPTY/READY/ERROR coherentemente.
+  // Fallback legacy (`el.textContent = value`) se mantiene por compat si el
+  // bundle aún no cargó.
+  const _scs = window.__phase0 && window.__phase0.pure && window.__phase0.pure.statCardState;
   document.querySelectorAll('.js-stat-loc').forEach(el => {
-    el.textContent = _statLocVal;
+    if (_scs && _scs.renderStatCard) {
+      _scs.renderStatCard(el, { loaded: true, value: _statLocVal });
+    } else {
+      el.textContent = _statLocVal;
+    }
     // v926: tooltip descriptivo — clarifica que la card no siempre suma con las otras.
     const box = el.closest('.stat-box');
     if (box) box.title = 'Localidades: ' + _statLocVal + ' (POINTS con tiendas + localidades de altas SAP huerfanas). Solo cuenta las que tienen al menos 1 tienda del filtro actual.';
   });
   document.querySelectorAll('.js-stat-c').forEach(el => {
-    el.textContent = habilitados;
+    if (_scs && _scs.renderStatCard) {
+      _scs.renderStatCard(el, { loaded: true, value: habilitados });
+    } else {
+      el.textContent = habilitados;
+    }
     const box = el.closest('.stat-box');
     if (box) box.title = 'Clientes en SAP: ' + habilitados + '. Clientes con cardCode SAP + direccion + geo (isSapConfirmed), o clientes de POINTs marcados como contactados. Ver "Habilitados" en Tiendas para el desglose.';
   });
@@ -11121,7 +11164,11 @@ function updateStats(pts){
   // v395: LEADS card = 0 cuando el sub-filtro esta en CLIENTE EN SAP.
   const _provisoriosCount = (stateFilter === 'confirmados') ? 0 : _leadsFiltered.length;
   document.querySelectorAll('.js-stat-p').forEach(el => {
-    el.textContent = _provisoriosCount;
+    if (_scs && _scs.renderStatCard) {
+      _scs.renderStatCard(el, { loaded: true, value: _provisoriosCount });
+    } else {
+      el.textContent = _provisoriosCount;
+    }
     const box = el.closest('.stat-box');
     if (box) box.title = 'LEADs: ' + _provisoriosCount + '. Altas rapidas pendientes de cargar a SAP (manualSapPending && !cardCodeSap).';
   });
@@ -11132,7 +11179,11 @@ function updateStats(pts){
   // + K sin cargar = TOTAL" para que el user pueda ver por que no suman.
   const _sinCargarNoLead = Math.max(total - habilitados - _provisoriosCount, 0);
   document.querySelectorAll('.js-stat-t').forEach(el => {
-    el.textContent = total;
+    if (_scs && _scs.renderStatCard) {
+      _scs.renderStatCard(el, { loaded: true, value: total });
+    } else {
+      el.textContent = total;
+    }
     const box = el.closest('.stat-box');
     if (box) {
       let breakdown = habilitados + ' habilitados';
@@ -30201,6 +30252,17 @@ drawMarkers();
 // Snapshot de stock SAP (deposito 07). Lo cargamos en background para que
 // no bloquee el render principal. El picker de productos se re-renderiza
 // solo cuando los datos llegan.
+// R11 §6 PERF-BOOT-01 (2026-11-30): si STOCK_FRESHNESS aún es null (bundle
+// cargó post-declaración legacy) wire SYNCING antes del primer fetch. Así el
+// badge muestra "Sincronizando…" en vez de "hace 2 h" basado en stock.json.
+try {
+  var _sfBoot = window.__phase0 && window.__phase0.pure && window.__phase0.pure.stockFreshness;
+  if (_sfBoot && typeof _sfBoot.buildSyncingFreshness === 'function' && STOCK_FRESHNESS == null) {
+    STOCK_FRESHNESS = _sfBoot.buildSyncingFreshness();
+    window.STOCK_FRESHNESS = STOCK_FRESHNESS;
+    try { window._updateSapHealthBadge && window._updateSapHealthBadge(); } catch(_e) {}
+  }
+} catch(_e) {}
 loadStockSnapshot();
 // Refrescar cada 15 min mientras la app esta abierta (el JSON del repo se
 // actualiza cada 30 min; con 15 min de polling capturamos cambios rapido).

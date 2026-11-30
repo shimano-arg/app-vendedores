@@ -50,13 +50,38 @@ export const SOURCE_PRIORITY = {
 
 /**
  * @typedef {'firestore' | 'syncSapStock' | 'stockJson' | 'unknown'} StockSource
- * @typedef {'FRESH' | 'STALE_KNOWN' | 'OUTDATED' | 'UNAVAILABLE'} FreshnessStatus
+ * @typedef {'FRESH' | 'STALE_KNOWN' | 'OUTDATED' | 'UNAVAILABLE' | 'SYNCING'} FreshnessStatus
  *
  * @typedef {Object} StockFreshness
  * @property {StockSource} source
- * @property {number | null} updatedAt  // ms epoch, null cuando UNAVAILABLE
+ * @property {number | null} updatedAt  // ms epoch, null cuando UNAVAILABLE/SYNCING
  * @property {FreshnessStatus} status
  */
+
+/**
+ * Construye un estado SYNCING inicial. Se usa como valor de arranque de
+ * STOCK_FRESHNESS en el primer boot ANTES de que llegue el primer server
+ * snapshot — así el badge del header muestra "Sincronizando…" en lugar de
+ * un "hace 2 h" basado en stock.json stale del repo (fix R11 §6 PERF-BOOT-01).
+ *
+ * @returns {StockFreshness}
+ */
+export function buildSyncingFreshness() {
+  return {
+    source: 'unknown',
+    updatedAt: null,
+    status: 'SYNCING',
+  };
+}
+
+/**
+ * ¿El estado es el bootstrap SYNCING (pre-primer-snapshot)?
+ * @param {StockFreshness | null} f
+ * @returns {boolean}
+ */
+export function isSyncing(f) {
+  return !!(f && f.status === 'SYNCING');
+}
 
 /**
  * Normaliza inputs heterogéneos de timestamp a ms epoch.
@@ -200,6 +225,19 @@ export function buildFreshness(source, updatedAtMs, nowMs) {
  * @returns {{ label: string, title: string, css: 'sap-ok' | 'sap-warn' | 'sap-err' | 'sap-unknown' }}
  */
 export function describeFreshness(f, nowMs) {
+  // R11 §6 PERF-BOOT-01 (2026-11-30): estado SYNCING inicial mientras aún no
+  // llegó el primer server snapshot. Antes de este fix, el badge mostraba el
+  // ageMs computado contra stock.json stale del repo (ej. "hace 2 h"), lo que
+  // sugería al VDE que ese era el dato actual. Ahora se diferencia la fase
+  // de bootstrap de un dato real aunque viejo.
+  if (f && f.status === 'SYNCING') {
+    return {
+      label: 'Sincronizando…',
+      title:
+        'Esperando el primer snapshot de stock desde el server. Si el badge no cambia en ~30s puede haber un throttle de AppCheck o un corte de conexion.',
+      css: 'sap-unknown',
+    };
+  }
   if (!f || f.status === 'UNAVAILABLE') {
     return {
       label: 'Sin fuente de stock',
