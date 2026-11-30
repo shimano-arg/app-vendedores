@@ -24,6 +24,38 @@ async function ensureMigrationsTable(pool: Pool): Promise<void> {
   `);
 }
 
+/**
+ * Chequea encoding + version del cluster target. R12 §9: aborta si el
+ * server_encoding no es UTF8 (parity con Cloud SQL PG 16). Imprime version
+ * + encoding + collate/ctype en el log para auditabilidad.
+ *
+ * Se consulta `pg_database` (no `pg_settings`) porque es la fuente
+ * autoritativa de encoding/collate per-database — pg_settings refleja la
+ * sesion actual y puede no coincidir con el default de la DB.
+ */
+async function assertServerContract(pool: Pool): Promise<void> {
+  const { rows: ver } = await pool.query<{ version: string }>('SELECT version();');
+  const { rows: db } = await pool.query<{
+    encoding: string;
+    datcollate: string;
+    datctype: string;
+  }>(
+    "SELECT pg_encoding_to_char(encoding) AS encoding, datcollate, datctype " +
+      'FROM pg_database WHERE datname = current_database();',
+  );
+  const encoding = db[0]?.encoding ?? 'unknown';
+  const collate = db[0]?.datcollate ?? 'unknown';
+  const ctype = db[0]?.datctype ?? 'unknown';
+  console.log(`[migrate] server: ${ver[0]?.version ?? 'unknown'}`);
+  console.log(`[migrate] encoding=${encoding} datcollate=${collate} datctype=${ctype}`);
+  if (encoding !== 'UTF8') {
+    throw new Error(
+      `[migrate] encoding='${encoding}' != 'UTF8'. Target Cloud SQL PG 16 es UTF8. ` +
+        'Borra el datadir local y re-inicializa con initdbFlags=["--encoding=UTF8","--locale=C"].',
+    );
+  }
+}
+
 async function getApplied(pool: Pool): Promise<Set<string>> {
   const { rows } = await pool.query<{ name: string }>(
     'SELECT name FROM _migrations ORDER BY name ASC',
@@ -56,6 +88,7 @@ async function main(): Promise<void> {
     password: process.env.POSTGRES_PASSWORD ?? 'change_me_local_only',
   });
 
+  await assertServerContract(pool);
   await ensureMigrationsTable(pool);
   const applied = await getApplied(pool);
 
