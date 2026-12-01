@@ -41,18 +41,18 @@ ls -la _site/stock.json
 ```bash
 # H1 — Crear sitio en PROD (ejecuta un autorizado en workstation segura)
 firebase hosting:sites:create app-legacy-prod \
-  --project app-vendedores-shimano
+  --project <PROJECT_ID>
 # Respuesta esperada:
 #   Site "app-legacy-prod" created successfully
 #   Web address: https://app-legacy-prod.web.app
 
 # H2 — Verificar que se creó
-firebase hosting:sites:list --project app-vendedores-shimano | grep app-legacy-prod
+firebase hosting:sites:list --project <PROJECT_ID> | grep app-legacy-prod
 
 # H3 — Registrar el target en .firebaserc (CI hace esto después)
 # Se actualiza automáticamente tras firebase deploy PROD, o manual:
 firebase target:apply hosting app-legacy app-legacy-prod \
-  --project app-vendedores-shimano
+  --project <PROJECT_ID>
 ```
 
 ### Fase 2: Validación Pre-deploy
@@ -84,7 +84,7 @@ fi
 ```bash
 # H7 — Deploy sólo hosting PROD (NUNCA genérico 'firebase deploy')
 firebase deploy --only hosting:app-legacy \
-  --project app-vendedores-shimano \
+  --project <PROJECT_ID> \
   --message "R17 F4 corte GitHub Pages → Firebase Hosting PROD"
 
 # Esperado en logs:

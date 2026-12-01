@@ -31,7 +31,7 @@ export const getUsersDirectoryCF = onCall(
 );
 ```
 
-**Estado confirmado:** Deployed a `app-vendedores-shimano` (southamerica-east1).
+**Estado confirmado:** Deployed a `<PROJECT_ID>` (southamerica-east1).
 
 **Consumers ya migrados (R17 Frente C):**
 - `index.html` — `loadVdiPartnerUsers` (rama vendedor)

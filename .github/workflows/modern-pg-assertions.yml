@@ -1,0 +1,131 @@
+name: Modern PG Assertions (R19 §5)
+
+# R19 Frente D: workflow dedicado para las 29 assertions de certificacion PG.
+#
+# Problema R18 identificado:
+#   Las 17 PG cert assertions de R18 Frente E vivian dentro de test-modern.yml
+#   pero dependian de que el describe.skip() no se dispare. Con REQUIRE_PG unset
+#   silently skipea => "pasa" sin ejercitar.
+#
+# Solucion R19:
+#   - Workflow dedicado que SIEMPRE exporta REQUIRE_PG=1.
+#   - Si el env unset en el test, el helper `requirePgEnv()` tira (fail-fast).
+#   - Expose como check `pg-assertions` para que el ruleset pueda hacerlo
+#     required (ver R19_RULESET_CHANGES_REQUEST.md).
+#
+# Diferencia test-modern.yml / modern-ci-aggregator:
+#   - test-modern.yml sigue corriendo el bloque de unit tests sin PG real.
+#   - Este workflow corre SOLO los 29 PG assertions.
+#   - El aggregator (modern-ci-aggregator.yml) depende de ESTE check tambien.
+
+on:
+  pull_request:
+    paths:
+      - 'modern/packages/db/**'
+      - 'modern/packages/db/__tests__/**'
+      - 'modern/packages/db/migrations/**'
+      - '.github/workflows/modern-pg-assertions.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'modern/packages/db/**'
+      - 'modern/packages/db/__tests__/**'
+      - 'modern/packages/db/migrations/**'
+      - '.github/workflows/modern-pg-assertions.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: modern-pg-assertions-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  pg-assertions:
+    name: pg-assertions
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: modern
+
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: shimano_test
+          POSTGRES_USER: postgres
+          # Password fijo solo para el service container efimero del runner.
+          # No es un secret productivo y no se usa fuera de este workflow.
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_INITDB_ARGS: '--encoding=UTF8 --locale=C'
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
+
+    env:
+      # REQUIRE_PG=1 es obligatorio: el helper db-setup.ts.requirePgEnv() tira
+      # si falta. El describe.skip() del test file sigue valido local, pero el
+      # workflow CI lo setea siempre.
+      REQUIRE_PG: '1'
+      POSTGRES_HOST: localhost
+      POSTGRES_PORT: '5432'
+      POSTGRES_DB: shimano_test
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 9.12.0
+          run_install: false
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'pnpm'
+          cache-dependency-path: modern/pnpm-lock.yaml
+
+      - name: Install (frozen lockfile)
+        run: pnpm install --frozen-lockfile
+
+      - name: Build packages/* (pre-tests)
+        run: pnpm --filter "./packages/*" build
+
+      - name: Wait for Postgres service
+        run: |
+          for i in $(seq 1 30); do
+            if pg_isready -h localhost -p 5432 -U postgres; then
+              echo "PG listo (intento $i)"; exit 0
+            fi
+            sleep 1
+          done
+          echo "FAIL: PG no respondio"; exit 1
+
+      - name: Run 29 PG assertions (REQUIRE_PG=1)
+        # Target filter: solo la carpeta pg-assertions/. El resto de los tests
+        # del paquete `db` corre en test-modern.yml.
+        working-directory: modern/packages/db
+        run: |
+          pnpm exec vitest run __tests__/pg-assertions/ \
+            --reporter=default \
+            --reporter=junit \
+            --outputFile.junit=../../pg-assertions-junit.xml
+
+      - name: Upload junit artifact on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pg-assertions-junit
+          path: modern/pg-assertions-junit.xml
+          retention-days: 7

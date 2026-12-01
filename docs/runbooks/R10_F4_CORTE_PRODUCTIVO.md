@@ -59,7 +59,7 @@ Antes de iniciar F4:
 
 ## 3. Alta del sitio Firebase Hosting productivo
 
-El project productivo (`app-vendedores-shimano`) hoy no tiene un sitio
+El project productivo (`<PROJECT_ID>`) hoy no tiene un sitio
 Firebase Hosting para el legacy. El procedimiento para crearlo es:
 
 ```bash

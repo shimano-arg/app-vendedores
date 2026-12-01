@@ -49,6 +49,103 @@ targetsRoute.use(
   requireRole(['admin', 'vendedor', 'vde']),
 );
 
+/**
+ * R19 Frente D — POST /targets.
+ *
+ * Variante "ergonomica" para clientes externos (incl. E2E). Acepta payload:
+ *   { vendedorId: string, periodo: 'YYYY-MM', montoMeta: number }
+ * Internamente mapea a TargetUpsertSchema (year/month derivados de periodo).
+ *
+ * Regla auth equivalente al PUT per-vendedor/year/month:
+ *   - admin crea para cualquier vendedor.
+ *   - vendedor/vde solo puede crear el suyo (assertVendorScope).
+ *   - Lo demas devuelve 403.
+ *
+ * Returns:
+ *   - 201 target creado (o upsert sobre existente).
+ *   - 400 validation_failed.
+ *   - 403 vendor_scope_violation.
+ *   - 409 si el payload esta vacio (segun regla v1335 -> delete seria el PUT).
+ */
+const PostTargetBodySchema = z.object({
+  vendedorId: z.string().min(1).max(64),
+  periodo: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/, 'periodo debe ser YYYY-MM'),
+  montoMeta: z.number().int().nonnegative().max(999_999_999_999),
+  targetByFamily: z
+    .object({
+      REEL: z.number().int().nullable().optional(),
+      CANAS: z.number().int().nullable().optional(),
+      LINEAS: z.number().int().nullable().optional(),
+    })
+    .optional(),
+  targetVisitas: z.number().int().nonnegative().nullable().optional(),
+});
+
+targetsRoute.post('/targets', zValidator('json', PostTargetBodySchema), async (c) => {
+  const body = c.req.valid('json');
+  const auth = c.get('auth');
+
+  if (
+    (auth.role === 'vendedor' || auth.role === 'vde') &&
+    !assertVendorScope(auth, body.vendedorId)
+  ) {
+    return c.json(
+      {
+        error: 'forbidden',
+        code: 'vendor_scope_violation',
+        requested: body.vendedorId,
+        allowed: auth.vendorKey,
+      },
+      403,
+    );
+  }
+
+  // Parse periodo YYYY-MM -> year + month (0-11 por convencion del schema).
+  const [yearStr, monthStr] = body.periodo.split('-');
+  const year = Number(yearStr);
+  const month = Number(monthStr) - 1; // schema usa 0-11.
+
+  // Mapear a payload del upsert interno.
+  // montoMeta se distribuye por default a REEL (ajustable via body.targetByFamily).
+  const fam = body.targetByFamily ?? {};
+  const payload = {
+    year,
+    month,
+    targetByFamily: {
+      REEL: fam.REEL ?? body.montoMeta,
+      CANAS: fam.CANAS ?? null,
+      LINEAS: fam.LINEAS ?? null,
+    },
+    targetVisitas: body.targetVisitas ?? null,
+    updatedBy: auth.userId ?? null,
+    updatedByEmail: null,
+  };
+
+  const parsed = TargetUpsertSchema.safeParse(payload);
+  if (!parsed.success) {
+    return c.json(
+      {
+        error: 'bad_request',
+        code: 'validation_failed',
+        issues: parsed.error.issues,
+      },
+      400,
+    );
+  }
+
+  const repo = createTargetsRepository({});
+  const result = await repo.upsertTarget(body.vendedorId, parsed.data);
+  if (result === null) {
+    // Regla v1335: payload vacio -> delete. Para POST esto es un 409:
+    // no tiene sentido "crear" un target vacio.
+    return c.json(
+      { error: 'conflict', code: 'empty_payload_for_post' },
+      409,
+    );
+  }
+  return c.json(result, 201);
+});
+
 targetsRoute.get('/targets', zValidator('query', TargetQuerySchema), async (c) => {
   const query = c.req.valid('query');
   const auth = c.get('auth');

@@ -1,0 +1,163 @@
+name: Modern CI Aggregator (R19 §5)
+
+# R19 Frente D: aggregator CROSS-WORKFLOW que depende de los 5 gates reales:
+#   - test                     (test-and-lint.yml -> job `test`)
+#   - security-tests           (test-and-lint.yml -> job `security-tests`)
+#   - functions-with-emulator  (test-and-lint.yml -> job `functions-with-emulator`)
+#   - e2e-tests                (test-and-lint.yml -> job `e2e-tests`)
+#   - pg-assertions            (modern-pg-assertions.yml -> job `pg-assertions`)
+#
+# Problema R18 Frente A:
+#   El aggregator de `test-modern.yml` solo validaba jobs del propio workflow;
+#   los 4 checks required legacy y pg-assertions corren en OTROS workflows.
+#   Un PR podia ser aceptado via ruleset con los 4 legacy ok y el resto roto.
+#
+# Solucion R19:
+#   - Workflow dedicado que espera a los 5 check runs por nombre, usando el
+#     Checks API (gh api). Timeout generoso (25 min) para cubrir el peor
+#     caso (e2e-tests + pg-assertions concurrentes).
+#   - Reporta como check `modern-ci-aggregator`. Si cualquiera falla ->
+#     aggregator FAIL. Si cualquiera no aparece tras el timeout -> FAIL.
+#   - NO se aplica al ruleset unilateralmente. La authorization vive en
+#     R19_RULESET_CHANGES_REQUEST.md.
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: modern-ci-aggregator-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  checks: read
+  actions: read
+
+jobs:
+  modern-ci-aggregator:
+    name: modern-ci-aggregator
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Resolve SHA to inspect
+        id: sha
+        env:
+          EVENT: ${{ github.event_name }}
+          PR_SHA: ${{ github.event.pull_request.head.sha }}
+          PUSH_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT" = "pull_request" ]; then
+            echo "sha=$PR_SHA" >> "$GITHUB_OUTPUT"
+          else
+            echo "sha=$PUSH_SHA" >> "$GITHUB_OUTPUT"
+          fi
+          echo "Evaluating aggregate status for SHA: ${PR_SHA:-$PUSH_SHA}"
+
+      - name: Wait for 5 required checks and evaluate aggregate
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          SHA: ${{ steps.sha.outputs.sha }}
+          # Lista de checks obligatorios. Cualquier agregacion futura al
+          # ruleset debe actualizarse aqui tambien.
+          REQUIRED: 'test security-tests functions-with-emulator e2e-tests pg-assertions'
+        run: |
+          set -euo pipefail
+
+          # Poll check runs del SHA. GitHub tarda unos segundos en registrar
+          # los checks tras el push del commit. Hacemos retry con backoff.
+          # Aborta si pasa el timeout (25 min).
+          MAX_SECS=$(( 25 * 60 ))
+          START=$(date +%s)
+          INTERVAL=20
+          ATTEMPT=0
+
+          evaluate_once() {
+            # Lee todos los check runs para el SHA (paginado). Devuelve 0 si
+            # el agregado es success, 1 si fail, 2 si todavia pending.
+            local tmp=/tmp/checks.json
+            gh api --paginate \
+              "repos/${GH_REPO}/commits/${SHA}/check-runs?per_page=100" \
+              > "$tmp"
+
+            # Para cada check requerido, buscar el ultimo run.
+            local missing=()
+            local failed=()
+            local pending=()
+            local ok=()
+
+            for name in $REQUIRED; do
+              # Filtrar por nombre exacto, tomar el mas reciente (started_at desc)
+              # porque un workflow puede haber reintentado.
+              local info
+              info=$(jq -c \
+                --arg n "$name" \
+                '.check_runs | map(select(.name==$n)) | sort_by(.started_at) | last' \
+                "$tmp")
+              if [ "$info" = "null" ] || [ -z "$info" ]; then
+                missing+=("$name")
+                continue
+              fi
+              local status conclusion
+              status=$(echo "$info"   | jq -r '.status')
+              conclusion=$(echo "$info" | jq -r '.conclusion')
+              if [ "$status" != "completed" ]; then
+                pending+=("$name($status)")
+                continue
+              fi
+              case "$conclusion" in
+                success|neutral|skipped) ok+=("$name") ;;
+                failure|cancelled|timed_out|action_required|stale)
+                  failed+=("$name($conclusion)")
+                  ;;
+                *) failed+=("$name($conclusion:unknown)") ;;
+              esac
+            done
+
+            echo "--- iteration ${ATTEMPT} ---"
+            echo "ok:      ${ok[*]:-<none>}"
+            echo "pending: ${pending[*]:-<none>}"
+            echo "failed:  ${failed[*]:-<none>}"
+            echo "missing: ${missing[*]:-<none>}"
+
+            # Si hay failed -> fail inmediato (no esperamos a que los
+            # pending terminen si ya se rompio algo). NOTA: si queremos
+            # comportamiento "report at the end", quitar esta short-circuit.
+            if [ "${#failed[@]}" -gt 0 ]; then
+              return 1
+            fi
+            # Si no hay pending ni missing -> success.
+            if [ "${#pending[@]}" -eq 0 ] && [ "${#missing[@]}" -eq 0 ]; then
+              return 0
+            fi
+            # Caso contrario -> pending (seguir polling).
+            return 2
+          }
+
+          while :; do
+            ATTEMPT=$(( ATTEMPT + 1 ))
+            set +e
+            evaluate_once
+            rc=$?
+            set -e
+            if [ "$rc" = "0" ]; then
+              echo "::notice title=Modern CI Aggregator::Todos los 5 checks required pasaron"
+              exit 0
+            fi
+            if [ "$rc" = "1" ]; then
+              echo "::error title=Modern CI Aggregator::Al menos un check required fallo"
+              exit 1
+            fi
+            # rc == 2 -> pending/missing: continuar polling.
+            NOW=$(date +%s)
+            ELAPSED=$(( NOW - START ))
+            if [ "$ELAPSED" -ge "$MAX_SECS" ]; then
+              echo "::error title=Modern CI Aggregator::Timeout ${MAX_SECS}s esperando checks"
+              exit 1
+            fi
+            sleep "$INTERVAL"
+          done
