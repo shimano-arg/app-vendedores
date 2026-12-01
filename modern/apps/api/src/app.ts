@@ -3,6 +3,7 @@ import { cors } from 'hono/cors';
 import { secureHeaders } from 'hono/secure-headers';
 import { structuredLogger, log, snapshotMetrics } from './middleware/logger.js';
 import { healthRoute } from './routes/health.js';
+import { meRoute } from './routes/me.js';
 import { vendedorRoute } from './routes/vendedor.js';
 import { pedidosRoute } from './routes/pedidos.js';
 import { productosRoute } from './routes/productos.js';
@@ -53,6 +54,8 @@ export function buildApp() {
 
   // Rutas publicas (health) + fixtures legacy sin auth (tests existentes).
   app.route('/', healthRoute);
+  // R19 Frente A: /me y /api/me (auth switch prod/dev-emulator).
+  app.route('/', meRoute);
   app.route('/', vendedorRoute);
   app.route('/', pedidosRoute);
   app.route('/', productosRoute);
