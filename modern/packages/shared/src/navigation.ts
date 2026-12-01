@@ -29,6 +29,7 @@ export const NAV_ITEMS: readonly NavItem[] = [
   { href: '/catalog', label: 'Catalogo', resource: 'catalog' },
   { href: '/productos', label: 'Productos', resource: 'productos' },
   { href: '/clientes', label: 'Clientes', resource: 'clientes' },
+  { href: '/pedidos', label: 'Pedidos', resource: 'pedidos' },
   { href: '/vendedor', label: 'Vendedores', resource: 'vendedores' },
   { href: '/usuarios', label: 'Usuarios', resource: 'usuarios' },
   { href: '/permisos', label: 'Permisos', resource: 'permisos' },
@@ -38,6 +39,15 @@ export const NAV_ITEMS: readonly NavItem[] = [
   // handlers). Extender ResourceEnum queda para un bloque futuro.
   { href: '/seguimiento', label: 'Seguimiento', resource: null },
   { href: '/notifications', label: 'Notificaciones', resource: null },
+  // R17 Frente B — Pantallas transaccionales operativas.
+  // Mismo tratamiento que seguimiento/notifications: resource=null + gating
+  // server-side en el API (requireRole + vendor scope). Ampliar
+  // ResourceEnum queda para un bloque futuro.
+  { href: '/stock-asignado', label: 'Stock Asignado', resource: null },
+  { href: '/backorder', label: 'Backorder', resource: null },
+  { href: '/lista-de-espera', label: 'Lista de espera', resource: null },
+  { href: '/reparto', label: 'Reparto', resource: null },
+  { href: '/admin', label: 'Admin', resource: null },
 ];
 
 /**

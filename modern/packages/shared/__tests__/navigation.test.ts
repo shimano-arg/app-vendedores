@@ -21,10 +21,12 @@ describe('NAV_ITEMS', () => {
     expect(home?.resource).toBeNull();
   });
 
-  it('contiene los 7 recursos esperados', () => {
+  it('contiene los recursos esperados en nav', () => {
     const resources = NAV_ITEMS.filter((i) => i.resource !== null).map((i) => i.resource);
     const uniq = new Set(resources);
-    expect(uniq.size).toBe(6); // catalog, productos, clientes, vendedores, usuarios, permisos (NO pedidos en nav)
+    // R17 Frente B: catalog, productos, clientes, pedidos, vendedores, usuarios, permisos
+    expect(uniq.size).toBe(7);
+    expect(uniq.has('pedidos')).toBe(true);
   });
 
   it('hrefs son unicos', () => {
