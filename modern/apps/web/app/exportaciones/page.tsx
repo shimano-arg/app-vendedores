@@ -181,7 +181,7 @@ export default async function ExportacionesPage() {
         <strong>Nota R18 §11:</strong> el formato CSV es el default por tamaño y
         compat con pipelines ML downstream. El XLSX se preserva para reportes
         de contabilidad / BI que lo requieren. Los números NO se abrevian
-        (feedback Mariano: "QuilGym nunca abreviar montos", regla propagada a
+        (feedback Mariano: &ldquo;QuilGym nunca abreviar montos&rdquo;, regla propagada a
         app-vendedores).
       </footer>
     </section>
