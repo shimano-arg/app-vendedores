@@ -3,6 +3,7 @@ import type { PlannerBoard, PlannerCard, PlannerColumn } from '@shimano/shared';
 import { fetchApi } from '../../lib/api-client';
 import { getAuthToken } from '../../lib/auth-token';
 import { ErrorPanel, Empty } from '../components/Feedback';
+import { DragDropBoard } from './DragDropBoard';
 
 /**
  * R18 §11 — Pantalla /planner (Server Component).
@@ -46,6 +47,8 @@ interface PlannerPageSearch {
   readonly vendedor?: string;
   readonly from?: string;
   readonly to?: string;
+  // R20 §11: ?dnd=1 activa drag-drop client-side desde navegador.
+  readonly dnd?: string;
 }
 
 function CardTile({ card }: { readonly card: PlannerCard }) {
@@ -147,7 +150,12 @@ export default async function PlannerPage({
         </form>
       </header>
 
-      {board.total === 0 ? (
+      {sp.dnd === '1' ? (
+        <DragDropBoard
+          initialColumns={board.columns as Record<PlannerColumn, readonly PlannerCard[]>}
+          apiBaseUrl={process.env.NEXT_PUBLIC_API_BASE_URL ?? 'http://localhost:8787'}
+        />
+      ) : board.total === 0 ? (
         <Empty>No hay pedidos para mostrar con los filtros actuales.</Empty>
       ) : (
         <div

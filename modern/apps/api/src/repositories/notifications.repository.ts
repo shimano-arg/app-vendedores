@@ -208,6 +208,48 @@ export function createNotificationsRepository(deps: NotificationsRepoDeps = {}) 
     },
 
     /**
+     * R20 Frente C §11 — marca una notificacion como leida por el target.
+     *
+     * Reglas:
+     *   - Solo el target puede marcar (API-layer check via targetUid auth).
+     *   - Idempotente: markAsRead sobre una ya leida devuelve el mismo
+     *     registro sin cambiar readAt.
+     *
+     * Returns null si la notificacion no existe.
+     */
+    async markAsRead(id: string, targetUid: string): Promise<Notification | null> {
+      const now = new Date().toISOString();
+      if (!db) {
+        const idx = mutable.findIndex((n) => n.id === id);
+        if (idx === -1) return null;
+        const existing = mutable[idx]!;
+        if (existing.targetUid !== targetUid) {
+          // Scope violation — caller debe manejar 403 via esta return null.
+          return null;
+        }
+        if (existing.readAt) {
+          // Idempotente: ya leida.
+          return existing;
+        }
+        const updated: Notification = {
+          ...existing,
+          readAt: now,
+          updatedAt: now,
+        };
+        mutable[idx] = updated;
+        return updated;
+      }
+      const row = await db
+        .updateTable('notifications')
+        .set({ read_at: now })
+        .where('id', '=', id)
+        .where('target_uid', '=', targetUid)
+        .returningAll()
+        .executeTakeFirst();
+      return row ? rowToNotification(row) : null;
+    },
+
+    /**
      * Crea un registro en `queued`. NO envia nada real.
      * Idempotency: (targetUid, idempotencyKey) unique:
      *   - Si ya existe, retorna el existente con `created=false`.
