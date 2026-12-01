@@ -169,6 +169,7 @@ export default async function PedidosPage({
       ) : (
         <div style={{ overflowX: 'auto' }}>
           <table style={{ width: '100%', borderCollapse: 'collapse', marginTop: '1rem' }}>
+            <caption className="sv-visually-hidden">Lista de pedidos filtrada</caption>
             <thead>
               <tr style={{ borderBottom: '2px solid #333' }}>
                 <th style={{ textAlign: 'left', padding: '0.5rem' }}>ID</th>
