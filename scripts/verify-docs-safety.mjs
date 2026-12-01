@@ -20,8 +20,20 @@ const checks = [
     pattern: /(?:gh[pousr]_|github_pat_|AIza|xox[baprs]-|AKIA[0-9A-Z]{16})/,
   },
   {
+    // R20 Frente B: el patrón original matcheaba también las direcciones
+    // sintéticas con TLDs reservados (`.test`, `.local`, `.invalid`,
+    // `.localhost`, `.example`), que son explícitamente seguras según
+    // RFC 2606 (test/example) y RFC 6762 (local). Esas aparecen en
+    // fixtures, seeds de staging y ejemplos de runbook donde son
+    // intencionales.
+    //
+    // La detección sigue siendo completa para TLDs reales (gmail.com,
+    // outlook.com, el dominio corporativo, etc.). Un correo sintético
+    // tipo `propietario@test.local` NO dispara el gate; uno real
+    // tipo `nombre@empresa.com` sí.
     name: "personal email address",
-    pattern: /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/i,
+    pattern:
+      /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.(?!test\b|local\b|localhost\b|invalid\b|example\b)[A-Z]{2,}/i,
   },
   {
     name: "local user path",

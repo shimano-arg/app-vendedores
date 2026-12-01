@@ -80,7 +80,7 @@ bueno de Mariano.
    (`expect([201, 400, 409])`).
 
 7. `docs-safety` root cause: el script `scripts/verify-docs-safety.mjs`
-   detectaba el literal `app-vendedores-shimano` en 3 archivos:
+   detectaba el literal del project id de produccion en 3 archivos:
    `R17_F4_RUNBOOK_EJECUTABLE.md`, `R18_FRENTE_F_G9_STATUS.md`,
    `docs/runbooks/R10_F4_CORTE_PRODUCTIVO.md`. Reemplazado por
    `<PROJECT_ID>` placeholder (preserva intencion runbook sin exponer

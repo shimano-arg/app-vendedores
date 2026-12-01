@@ -1,6 +1,8 @@
-name: Modern PG Assertions (R19 §5)
+name: Modern PG Assertions (R19 §5 / R20 §7)
 
 # R19 Frente D: workflow dedicado para las 29 assertions de certificacion PG.
+# R20 Frente B §7: agrega el job `pg-sap-outbox` para ejercitar los 4 tests
+# PG real del SAP outbox worker (describePg en sap-outbox-real.behavior.test.ts).
 #
 # Problema R18 identificado:
 #   Las 17 PG cert assertions de R18 Frente E vivian dentro de test-modern.yml
@@ -13,9 +15,17 @@ name: Modern PG Assertions (R19 §5)
 #   - Expose como check `pg-assertions` para que el ruleset pueda hacerlo
 #     required (ver R19_RULESET_CHANGES_REQUEST.md).
 #
+# R20 Frente B §7:
+#   - Mismo workflow suma `pg-sap-outbox` corriendo los 4 PG tests del SAP
+#     outbox worker con PG real + REQUIRE_PG=1. Ejercita:
+#       * FOR UPDATE SKIP LOCKED con 2 workers paralelos.
+#       * UNIQUE (aggregate_type, aggregate_id, event_type).
+#       * Idempotency via uq_sap_outbox_idempotency.
+#       * Cold-restart recovery via inflightTtlMs.
+#
 # Diferencia test-modern.yml / modern-ci-aggregator:
 #   - test-modern.yml sigue corriendo el bloque de unit tests sin PG real.
-#   - Este workflow corre SOLO los 29 PG assertions.
+#   - Este workflow corre SOLO los 29 PG assertions + 4 PG SAP outbox.
 #   - El aggregator (modern-ci-aggregator.yml) depende de ESTE check tambien.
 
 on:
@@ -24,6 +34,9 @@ on:
       - 'modern/packages/db/**'
       - 'modern/packages/db/__tests__/**'
       - 'modern/packages/db/migrations/**'
+      - 'modern/apps/api/src/sap/**'
+      - 'modern/apps/api/src/workers/sap-outbox-worker.ts'
+      - 'modern/apps/api/__tests__/behavior/sap-outbox**'
       - '.github/workflows/modern-pg-assertions.yml'
   push:
     branches: [main]
@@ -31,6 +44,9 @@ on:
       - 'modern/packages/db/**'
       - 'modern/packages/db/__tests__/**'
       - 'modern/packages/db/migrations/**'
+      - 'modern/apps/api/src/sap/**'
+      - 'modern/apps/api/src/workers/sap-outbox-worker.ts'
+      - 'modern/apps/api/__tests__/behavior/sap-outbox**'
       - '.github/workflows/modern-pg-assertions.yml'
   workflow_dispatch:
 
@@ -128,4 +144,97 @@ jobs:
         with:
           name: pg-assertions-junit
           path: modern/pg-assertions-junit.xml
+          retention-days: 7
+
+  pg-sap-outbox:
+    name: pg-sap-outbox
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: modern
+
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: shimano_test
+          POSTGRES_USER: postgres
+          # Password fijo del container efimero (parity con el job de arriba).
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_INITDB_ARGS: '--encoding=UTF8 --locale=C'
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
+
+    env:
+      # REQUIRE_PG=1 habilita el `describePg` de sap-outbox-real.behavior.test.ts.
+      REQUIRE_PG: '1'
+      POSTGRES_HOST: localhost
+      POSTGRES_PORT: '5432'
+      POSTGRES_DB: shimano_test
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      DATABASE_URL: postgres://postgres:postgres@localhost:5432/shimano_test
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 9.12.0
+          run_install: false
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'pnpm'
+          cache-dependency-path: modern/pnpm-lock.yaml
+
+      - name: Install (frozen lockfile)
+        run: pnpm install --frozen-lockfile
+
+      - name: Build packages/* (pre-tests)
+        run: pnpm --filter "./packages/*" build
+
+      - name: Wait for Postgres service
+        run: |
+          for i in $(seq 1 30); do
+            if pg_isready -h localhost -p 5432 -U postgres; then
+              echo "PG listo (intento $i)"; exit 0
+            fi
+            sleep 1
+          done
+          echo "FAIL: PG no respondio"; exit 1
+
+      - name: Run migrations (001..N) against PG 16
+        # El runner migrate.ts corre todas las migraciones .sql en orden
+        # (idempotentes). Esto deja la DB con el schema que los tests PG
+        # SAP esperan (tablas pedidos, sap_outbox, triggers notify, etc).
+        run: pnpm --filter @shimano/db run migrate
+
+      - name: Run PG SAP outbox tests (REQUIRE_PG=1)
+        # Ejercita los 4 tests describePg del archivo:
+        #   __tests__/behavior/sap-outbox-real.behavior.test.ts
+        # Mas el bloque fixture-mode (siempre corre, orienta como gate adicional).
+        working-directory: modern/apps/api
+        run: |
+          pnpm exec vitest run __tests__/behavior/sap-outbox-real.behavior.test.ts \
+            --reporter=default \
+            --reporter=junit \
+            --outputFile.junit=../../pg-sap-outbox-junit.xml
+
+      - name: Upload junit artifact on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pg-sap-outbox-junit
+          path: modern/pg-sap-outbox-junit.xml
           retention-days: 7
