@@ -475,8 +475,12 @@ jobs:
   # required status check sin bloquear PRs que no tocan modern/
   # (trivial success por skip de los jobs downstream).
   # -----------------------------------------------------------------
-  modern-ci-aggregator:
-    name: Modern CI Aggregator
+  # R19 Frente D: renombrado a `test-modern-aggregator` para que no colisione
+  # con el workflow repo-wide `modern-ci-aggregator.yml` (que agrega los 5
+  # gates required). Este sigue siendo util como gate interno del propio
+  # workflow test-modern.yml.
+  test-modern-aggregator:
+    name: test-modern-aggregator
     needs:
       - detect-changes
       - lint-typecheck-test-build

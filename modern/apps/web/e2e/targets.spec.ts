@@ -26,14 +26,14 @@ test.describe('[E2E Targets] admin crea + altas + read', () => {
         montoMeta: 1000000,
       },
     });
-    // R18 Frente A: POST /targets aun no expuesto en Hono main @ 9fd0dca8.
-    // Aceptar 404 hasta que R18 implemente el endpoint (ver R17 §4 PR-025).
-    expect([201, 400, 404, 409]).toContain(created.status());
+    // R19 Frente D: POST /targets implementado en modern/apps/api/src/routes/targets.ts.
+    // Ya no aceptamos 404: si vuelve 404, es regresion.
+    expect([201, 400, 409]).toContain(created.status());
 
     const list = await apiClient.get('/targets', {
       headers: { Authorization: `Bearer ${adminToken}` },
     });
-    expect([200, 404]).toContain(list.status());
+    expect([200]).toContain(list.status());
   });
 
   test('admin puede agregar altas a target existente', async ({
