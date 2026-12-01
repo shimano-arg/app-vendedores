@@ -1,5 +1,5 @@
 -- ============================================================
--- 034_pedido_lineas_fifo.sql
+-- 036_pedido_lineas_fifo.sql
 -- R19 Frente B — FIFO BO→ASIG persistido.
 --
 -- Contexto:

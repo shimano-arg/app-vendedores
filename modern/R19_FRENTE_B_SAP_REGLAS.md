@@ -45,8 +45,8 @@ PG-mode tests (gated por REQUIRE_PG=1):
 
 ## Migrations nuevas
 
-- `033_planner_positions.sql` — tabla overlay `(user_uid, pedido_id)` UNIQUE + índice `(user_uid, column_override, position_index)`.
-- `034_pedido_lineas_fifo.sql` — `ALTER TABLE pedido_lineas ADD COLUMN fifo_index BIGINT` + índice parcial `WHERE estado='backorder'` + CHECK `fifo_index > 0`.
+- `035_planner_positions.sql` — tabla overlay `(user_uid, pedido_id)` UNIQUE + índice `(user_uid, column_override, position_index)`.
+- `036_pedido_lineas_fifo.sql` — `ALTER TABLE pedido_lineas ADD COLUMN fifo_index BIGINT` + índice parcial `WHERE estado='backorder'` + CHECK `fifo_index > 0`.
 
 ## Verificaciones
 
@@ -88,8 +88,8 @@ PG-mode tests (gated por REQUIRE_PG=1):
 - `modern/apps/api/__tests__/behavior/auto-confirm-pg.behavior.test.ts`
 - `modern/apps/api/__tests__/behavior/planner-positions.behavior.test.ts`
 - `modern/apps/api/__tests__/behavior/stock-dep-breakdown-rule.behavior.test.ts`
-- `modern/packages/db/migrations/033_planner_positions.sql`
-- `modern/packages/db/migrations/034_pedido_lineas_fifo.sql`
+- `modern/packages/db/migrations/035_planner_positions.sql`
+- `modern/packages/db/migrations/036_pedido_lineas_fifo.sql`
 
 ### Modificados
 - `modern/apps/api/package.json` (+ `exceljs ^4.4.0`)

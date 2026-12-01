@@ -1,5 +1,5 @@
 -- ============================================================
--- 033_planner_positions.sql
+-- 035_planner_positions.sql
 -- R19 Frente B — Planner Kanban drag-drop persistido.
 --
 -- Contexto:
