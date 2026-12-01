@@ -540,6 +540,7 @@ export function createPedidosTxRepository(deps: PedidosTxRepoDeps = {}) {
 
   async function getByIdWithTrx(
     // biome-ignore lint/suspicious/noExplicitAny: Kysely trx typing
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
     trx: any,
     id: string,
   ): Promise<PedidoWithLines | null> {
@@ -562,6 +563,7 @@ export function createPedidosTxRepository(deps: PedidosTxRepoDeps = {}) {
       confirmedAt: pedido.confirmed_at ? pedido.confirmed_at.toISOString() : null,
       createdAt: pedido.created_at.toISOString(),
       // biome-ignore lint/suspicious/noExplicitAny: Kysely row typing
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
       lineas: lineas.map((l: any) => ({
         id: l.id,
         sku: l.sku,

@@ -124,10 +124,10 @@ CREATE TRIGGER trg_sap_outbox_notify AFTER INSERT ON sap_outbox
   FOR EACH ROW EXECUTE FUNCTION notify_sap_outbox_pending();
 
 -- ============================================================
--- Tabla migration_quarantine (R18 §10.4 ref-healing).
+-- Tabla ref_healing_quarantine (R18 §10.4 ref-healing).
 -- No destructiva: filas con refs invalidas se MUEVEN aqui.
 -- ============================================================
-CREATE TABLE IF NOT EXISTS migration_quarantine (
+CREATE TABLE IF NOT EXISTS ref_healing_quarantine (
   id                 UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   source_table       TEXT NOT NULL CHECK (char_length(source_table) BETWEEN 1 AND 64),
   source_row_id      TEXT NOT NULL CHECK (char_length(source_row_id) BETWEEN 1 AND 128),
@@ -145,12 +145,12 @@ CREATE TABLE IF NOT EXISTS migration_quarantine (
   updated_at         TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
-CREATE INDEX IF NOT EXISTS idx_migration_quarantine_source
-  ON migration_quarantine(source_table, source_row_id);
-CREATE INDEX IF NOT EXISTS idx_migration_quarantine_unresolved
-  ON migration_quarantine(created_at)
+CREATE INDEX IF NOT EXISTS idx_ref_healing_quarantine_source
+  ON ref_healing_quarantine(source_table, source_row_id);
+CREATE INDEX IF NOT EXISTS idx_ref_healing_quarantine_unresolved
+  ON ref_healing_quarantine(created_at)
   WHERE resolved_at IS NULL;
 
-DROP TRIGGER IF EXISTS trg_migration_quarantine_updated_at ON migration_quarantine;
-CREATE TRIGGER trg_migration_quarantine_updated_at BEFORE UPDATE ON migration_quarantine
+DROP TRIGGER IF EXISTS trg_ref_healing_quarantine_updated_at ON ref_healing_quarantine;
+CREATE TRIGGER trg_ref_healing_quarantine_updated_at BEFORE UPDATE ON ref_healing_quarantine
   FOR EACH ROW EXECUTE FUNCTION set_updated_at();

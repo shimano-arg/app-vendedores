@@ -2,7 +2,7 @@ import type { Kysely, Transaction } from 'kysely';
 import type { Database, QuarantineReason } from '@shimano/db';
 
 /**
- * R18 Frente C §10.4 — repo del `migration_quarantine`.
+ * R18 Frente C §10.4 — repo del `ref_healing_quarantine`.
  *
  * Uso NO destructivo: cuando ref-healing detecta un SKU inexistente,
  * renombrado, o pedido huerfano, se MUEVE la fila a este log + se marca
@@ -62,7 +62,7 @@ export function createQuarantineRepository(deps: { db?: Kysely<Database> } = {})
       return rec;
     }
     const row = await executor
-      .insertInto('migration_quarantine')
+      .insertInto('ref_healing_quarantine')
       .values({
         source_table: input.sourceTable,
         source_row_id: input.sourceRowId,
@@ -87,7 +87,7 @@ export function createQuarantineRepository(deps: { db?: Kysely<Database> } = {})
         })
         .slice(0, limit);
     }
-    let qb = db.selectFrom('migration_quarantine').selectAll().orderBy('created_at', 'desc');
+    let qb = db.selectFrom('ref_healing_quarantine').selectAll().orderBy('created_at', 'desc');
     if (opts.resolved === true) qb = qb.where('resolved_at', 'is not', null);
     if (opts.resolved === false) qb = qb.where('resolved_at', 'is', null);
     const rows = await qb.limit(limit).execute();
@@ -109,7 +109,7 @@ export function createQuarantineRepository(deps: { db?: Kysely<Database> } = {})
       return updated;
     }
     const row = await db
-      .updateTable('migration_quarantine')
+      .updateTable('ref_healing_quarantine')
       .set({ resolved_at: now, resolved_by: by })
       .where('id', '=', id)
       .returningAll()

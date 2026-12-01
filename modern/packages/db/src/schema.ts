@@ -518,7 +518,10 @@ export interface SapOutboxTable {
 }
 
 // ------------------------------------------------------------
-// R18 Frente C — migration_quarantine (ref-healing + F8).
+// R18 Frente C — ref_healing_quarantine.
+// Nota: migracion 030 ya creo `migration_quarantine` con shape distinto
+// (run_id, entity, source_doc_id, raw_json) para flows F8. R18 usa una
+// tabla separada `ref_healing_quarantine` para no colisionar.
 // ------------------------------------------------------------
 export type QuarantineReason =
   | 'ref_healing_ambiguous'
@@ -527,7 +530,7 @@ export type QuarantineReason =
   | 'ref_healing_orphan_pedido'
   | 'other';
 
-export interface MigrationQuarantineTable {
+export interface RefHealingQuarantineTable {
   id: Generated<string>;
   source_table: string;
   source_row_id: string;
@@ -577,7 +580,7 @@ export interface Database {
   factura_referencias: FacturaReferenciaTable;
   target_altas_items: TargetAltasItemTable;
   sync_runs: SyncRunTable;
-  // R18 Frente C — SAP Outbox + Quarantine.
+  // R18 Frente C — SAP Outbox + Ref-healing Quarantine.
   sap_outbox: SapOutboxTable;
-  migration_quarantine: MigrationQuarantineTable;
+  ref_healing_quarantine: RefHealingQuarantineTable;
 }
