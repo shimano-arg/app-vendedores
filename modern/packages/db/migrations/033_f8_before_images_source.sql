@@ -57,11 +57,7 @@ END$$;
 
 -- 4. Comentarios para auditoria.
 COMMENT ON COLUMN migration_before_images.source IS
-  'R19 Frente C §6 problema 4: discriminador de escritura. Valor canonico ' ||
-  '"f8-migration" (rollback filtra por este). Permite ops comerciales ' ||
-  'convivir en la misma tabla si alguna vez se amplia el uso.';
+  'R19 Frente C problema 4: discriminador de escritura. Valor canonico "f8-migration" (rollback filtra por este). Permite ops comerciales convivir en la misma tabla si alguna vez se amplia el uso.';
 
 COMMENT ON INDEX uq_mbi_run_table_pk IS
-  'R19 Frente C §6 problema 3: una sola before-image por (run_id, pk). ' ||
-  'captureBeforeImages usa INSERT ... ON CONFLICT DO NOTHING; multiples ' ||
-  'UPDATES del mismo run preservan el estado PRE-primer-update.';
+  'R19 Frente C problema 3: una sola before-image por (run_id, pk). captureBeforeImages usa INSERT ON CONFLICT DO NOTHING; multiples UPDATES del mismo run preservan el estado PRE-primer-update.';
