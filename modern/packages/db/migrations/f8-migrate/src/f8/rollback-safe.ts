@@ -18,7 +18,7 @@
  *   6. Reconciliacion incluida: el caller puede comparar reporte antes/despues.
  */
 
-import type { Pool, PoolClient } from 'pg';
+import type { Pool } from 'pg';
 import type { QuarantineRow } from '../quarantine.js';
 import { checkBeforeImagesAvailability, F8_BEFORE_IMAGE_SOURCE } from './before-images-writer.js';
 

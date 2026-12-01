@@ -163,9 +163,11 @@ jobs:
       - name: Seed emulator with synthetic fixtures
         # Script minimo: carga fixtures JSON en el emulator via REST API.
         # Los tests ya tienen fixtures sinteticos (CARD-9xxx, PED-SYN-xxx, VIS-SYN-xxx).
+        #
+        # NOTA: defaults.run.working-directory=modern. El cd es relativo a modern.
         run: |
           # Cargar firebase-admin dinamicamente y hacer seed.
-          cd modern/packages/db/migrations/f8-migrate
+          cd packages/db/migrations/f8-migrate
           cat > /tmp/seed.cjs <<'EOF'
           const admin = require('firebase-admin');
           const fs = require('fs');
@@ -205,12 +207,13 @@ jobs:
       - name: Install firebase-admin for emulator-reader (opt-in dep)
         # El reader usa dynamic import catch -> null. Para que el test
         # emulator funcione, agregamos firebase-admin al scope del paquete
-        # sin modificar package.json (install --prod ignored because it's
-        # devDep here).
+        # sin persistir en lockfile (lo removemos despues).
+        #
+        # working-directory=modern, asi que rutas son relativas a modern/.
         run: |
           pnpm --filter @shimano/db-f8-migrate add --save-dev firebase-admin@12 || true
           echo "--- node_modules/firebase-admin presence check:"
-          ls modern/packages/db/migrations/f8-migrate/node_modules/firebase-admin/package.json || true
+          ls packages/db/migrations/f8-migrate/node_modules/firebase-admin/package.json || true
 
       - name: Run F8 E2E emulator tests
         run: |
