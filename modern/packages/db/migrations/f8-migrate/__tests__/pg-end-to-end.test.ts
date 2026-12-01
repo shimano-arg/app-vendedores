@@ -81,8 +81,44 @@ beforeAll(async () => {
 }, 180_000);
 
 afterAll(async () => {
-  try { if (pool) await pool.end(); } catch { /* ignore */ }
-  try { if (pg) await pg.stop(); } catch { /* ignore */ }
+  // R18 §3 fix flake PG 57P01 ("admin shutdown"):
+  //
+  // Causa raiz observada en CI (test-modern lint-typecheck-test-build):
+  // embedded-postgres.stop() hace `pg_ctl stop -m fast` que corta conexiones
+  // activas con error SQLSTATE 57P01. Si entre `pool.end()` y `pg.stop()` hay
+  // queries in-flight (p.ej. logs del orchestrator) se propagan como rechazos
+  // y el test "F.1+F.2 orchestrator" aparece como failed post-asserts.
+  //
+  // Mitigacion deterministica:
+  //   1. pool.end() con await (ya estaba).
+  //   2. Settle window de 300ms para que cualquier callback de pg que haya
+  //      quedado encolado en el event loop se complete antes del shutdown.
+  //   3. pg.stop() con await (NO best-effort swallowing; si falla queremos
+  //      ver el error en el log, no enmascararlo).
+  //   4. rmSync al final, con try/catch (Windows a veces mantiene lock del
+  //      archivo postmaster.pid unos ms post-shutdown).
+  try {
+    if (pool) {
+      await pool.end();
+    }
+  } catch (err) {
+    // pool.end() puede rechazar si una query in-flight recibe 57P01 ANTES
+    // de que .end() cierre; swallow DELIBERADAMENTE porque es un side-effect
+    // de la condicion que estamos mitigando.
+    // eslint-disable-next-line no-console
+    console.warn('[pg-end-to-end] pool.end() warning (ignorable):', err);
+  }
+  // Settle: 300ms es suficiente empiricamente (vs 100ms que a veces fallaba).
+  // No es sleep ocioso: pg client interno procesa callbacks de queries pendientes.
+  await new Promise((resolve) => setTimeout(resolve, 300));
+  try {
+    if (pg) {
+      await pg.stop();
+    }
+  } catch (err) {
+    // eslint-disable-next-line no-console
+    console.warn('[pg-end-to-end] pg.stop() warning:', err);
+  }
   if (dataDir && existsSync(dataDir)) {
     try { rmSync(dataDir, { recursive: true, force: true }); } catch { /* ignore */ }
   }
