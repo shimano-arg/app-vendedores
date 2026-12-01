@@ -23,7 +23,8 @@
     "staging:local:stop": "node scripts/staging-local-launcher.mjs stop",
     "staging:local:reset": "node scripts/staging-local-launcher.mjs reset",
     "staging:local:create-user": "pnpm --filter @shimano/db exec tsx ../../scripts/staging-local-create-user.ts",
-    "staging:local:seed": "pnpm --filter @shimano/db exec tsx ../../scripts/staging-seed-synthetic.ts"
+    "staging:local:seed": "pnpm --filter @shimano/db exec tsx ../../scripts/staging-seed-synthetic.ts",
+    "test:e2e:20-modulos": "pnpm --filter @shimano/web run test:e2e:20-modulos"
   },
   "devDependencies": {
     "@types/node": "^20.11.0",

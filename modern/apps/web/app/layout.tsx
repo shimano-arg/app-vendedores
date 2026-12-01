@@ -1,6 +1,7 @@
 import type { Metadata, Viewport } from 'next';
 import type { ReactNode } from 'react';
 import { Navigation } from './components/Navigation';
+import { Providers } from './components/Providers';
 import { SwRegister } from './components/SwRegister';
 import './globals.css';
 
@@ -38,9 +39,11 @@ export default function RootLayout({
         >
           Saltar al contenido principal
         </a>
-        <Navigation />
-        <main id="main">{children}</main>
-        <SwRegister />
+        <Providers>
+          <Navigation />
+          <main id="main">{children}</main>
+          <SwRegister />
+        </Providers>
       </body>
     </html>
   );

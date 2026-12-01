@@ -19,6 +19,7 @@ import { NextRequest, NextResponse } from 'next/server';
  */
 
 const PROTECTED_PREFIXES = [
+  '/inicio',
   '/pedidos',
   '/stock-asignado',
   '/backorder',
@@ -35,6 +36,9 @@ const PROTECTED_PREFIXES = [
   '/catalog', // sera redirigido, pero el gate aplica igual
   '/permisos',
   '/usuarios',
+  '/planner',
+  '/exportaciones',
+  '/productos',
 ] as const;
 
 function isProtected(pathname: string): boolean {
@@ -71,6 +75,10 @@ export function middleware(req: NextRequest): NextResponse {
  */
 export const config = {
   matcher: [
-    '/((?!_next/static|_next/image|favicon.ico|manifest.json|sw.js|icons/|robots.txt).*)',
+    // R20: excluir /api/* (Route Handlers propios del Next.js como
+    // /api/session no requieren sv_token todavia — justamente lo
+    // setean). El Hono API corre en otro puerto y tiene su propio
+    // middleware de auth (requireAuth / devAuthMiddleware).
+    '/((?!_next/static|_next/image|favicon.ico|manifest.json|sw.js|icons/|robots.txt|api/).*)',
   ],
 };

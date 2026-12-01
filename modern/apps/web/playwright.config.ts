@@ -39,6 +39,7 @@ export default defineConfig({
     {
       name: 'e2e-stub-auth',
       use: { ...devices['Desktop Chrome'] },
+      testIgnore: /smoke-20-modulos\.spec\.ts$/,
     },
     {
       name: 'mobile-android',
@@ -57,6 +58,24 @@ export default defineConfig({
       name: 'e2e-prod-auth',
       use: { ...devices['Desktop Chrome'] },
       testMatch: /__disabled__/,
+    },
+    /**
+     * R20 Frente A — proyecto `e2e-live`.
+     *
+     * Dedicado a `smoke-20-modulos.spec.ts`: requiere staging local
+     * completo (Postgres + API Hono + Next.js + Firebase Auth Emulator)
+     * ya corriendo via `pnpm staging:local`.
+     *
+     * No mezcla con `e2e-stub-auth` para evitar interferencias de cookie
+     * stub con el flow real de Firebase Auth.
+     */
+    {
+      name: 'e2e-live',
+      use: {
+        ...devices['Desktop Chrome'],
+        baseURL: 'http://localhost:3000',
+      },
+      testMatch: /smoke-20-modulos\.spec\.ts$/,
     },
   ],
 });

@@ -50,6 +50,11 @@ export NEXT_PUBLIC_API_BASE_URL="http://localhost:${API_PORT}"
 export NEXT_PUBLIC_APP_ENV=dev
 export NEXT_PUBLIC_WEB_URL="http://localhost:${WEB_PORT}"
 export API_BASE_URL="http://localhost:${API_PORT}"
+# R20 Frente A: variables que el client-side necesita para conectarse al
+# Firebase Auth Emulator en lugar de prod.
+export NEXT_PUBLIC_AUTH_EMULATOR_HOST="127.0.0.1:${AUTH_PORT}"
+export NEXT_PUBLIC_FIREBASE_PROJECT_ID=shimano-vendedores-local-demo
+export NEXT_PUBLIC_FIREBASE_API_KEY=fake-api-key
 
 step() { printf '\033[36m[staging-local] %s\033[0m\n' "$*"; }
 ok()   { printf '\033[32m[staging-local] OK %s\033[0m\n' "$*"; }
