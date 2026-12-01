@@ -14,7 +14,7 @@ import type { Server } from 'http';
  */
 
 describe('G8 — XLSX Export', () => {
-  let server: Server;
+  let _server: Server | undefined;
   const API_BASE = process.env.API_BASE ?? 'http://localhost:3001';
 
   beforeAll(async () => {
