@@ -18,7 +18,12 @@
     "pg:start": "pnpm --filter @shimano/db run pg:start",
     "pg:stop": "pnpm --filter @shimano/db run pg:stop",
     "docker:up": "docker compose -f infra/docker/docker-compose.local.yml up -d",
-    "docker:down": "docker compose -f infra/docker/docker-compose.local.yml down"
+    "docker:down": "docker compose -f infra/docker/docker-compose.local.yml down",
+    "staging:local": "node scripts/staging-local-launcher.mjs start",
+    "staging:local:stop": "node scripts/staging-local-launcher.mjs stop",
+    "staging:local:reset": "node scripts/staging-local-launcher.mjs reset",
+    "staging:local:create-user": "pnpm --filter @shimano/db exec tsx ../../scripts/staging-local-create-user.ts",
+    "staging:local:seed": "pnpm --filter @shimano/db exec tsx ../../scripts/staging-seed-synthetic.ts"
   },
   "devDependencies": {
     "@types/node": "^20.11.0",

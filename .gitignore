@@ -262,3 +262,6 @@ modern/**/test-results/
 modern/**/*.log
 modern/apps/web/next-env.d.ts
 modern/**/*.pid
+# R19 Frente A: staging local artifacts (logs y PIDs runtime).
+modern/scripts/logs/
+modern/scripts/.staging-local.pids
