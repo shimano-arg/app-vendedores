@@ -19,6 +19,7 @@ export type ReasonCode =
   | 'dup_natural_key'
   | 'event_too_old'
   | 'unknown_shape'
+  | 'rollback_conflict'
   | 'other';
 
 export interface QuarantineRow {

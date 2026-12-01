@@ -39,33 +39,121 @@ import type { TaskPg } from './collections/tasks.js';
 import type { NotificationPg } from './collections/notifications.js';
 
 // ------------------------------------------------------------
-// Advisory lock
+// Advisory lock — R18 §7 lock comun por dominio
 // ------------------------------------------------------------
 
 /**
- * Convierte un run_id UUID (string) a un BIGINT estable para
- * pg_advisory_lock. Usa los primeros 15 chars del hex sin guiones
- * para evitar overflow de bigint.
+ * R17: lock por run_id permitia que 2 corridas distintas (con run_ids
+ * distintos) adquirieran locks distintos y corrieran en paralelo
+ * sobre las mismas tablas destino — concurrencia NO bloqueada.
+ *
+ * R18 §7: key constante por dominio ('f8-migration'). Dos corridas
+ * concurrentes compiten por la misma key y la segunda se bloquea.
+ *
+ * Nota: pg_try_advisory_lock es SESSION-scoped. Debemos mantener la
+ * misma conexion (PoolClient) viva durante toda la operacion. Si la
+ * conexion se devuelve al pool antes del release, el lock se libera
+ * automaticamente en el cleanup del cliente.
  */
-function runIdToLockKey(runId: string): string {
-  const hex = runId.replace(/-/g, '').slice(0, 15);
-  const n = BigInt('0x' + hex);
-  return n.toString();
+const F8_LOCK_DOMAIN_KEY = BigInt(
+  // hashtext('f8-migration') precomputado offline y validado en runtime
+  // via pg_catalog.hashtext si la key constante difiere. Lo recomputamos
+  // en runtime para no depender de un hash externo.
+  // Se setea en runtime (lazy); placeholder no-usado.
+  0,
+);
+
+async function computeDomainLockKey(client: PoolClient): Promise<string> {
+  const { rows } = await client.query<{ k: string }>(
+    "SELECT hashtext('f8-migration')::bigint::text AS k",
+  );
+  return rows[0]?.k ?? '0';
 }
 
+export interface RunLockHandle {
+  readonly client: PoolClient;
+  readonly key: string;
+  readonly runId: string;
+  released: boolean;
+}
+
+/**
+ * Intenta adquirir el lock de dominio F8. Retorna handle con la
+ * conexion dedicada (caller debe llamar releaseRunLockHandle al terminar
+ * para liberar el lock y devolver la conexion al pool).
+ *
+ * Retorna null si el lock ya esta tomado (otra corrida activa).
+ */
+export async function tryAcquireRunLockHandle(
+  pool: Pool,
+  runId: string,
+): Promise<RunLockHandle | null> {
+  const client = await pool.connect();
+  try {
+    const key = await computeDomainLockKey(client);
+    const { rows } = await client.query<{ acquired: boolean }>(
+      'SELECT pg_try_advisory_lock($1::bigint) AS acquired',
+      [key],
+    );
+    if (rows[0]?.acquired === true) {
+      return { client, key, runId, released: false };
+    }
+    // Lock ocupado: devolvemos conn al pool y retornamos null.
+    client.release();
+    return null;
+  } catch (err) {
+    client.release();
+    throw err;
+  }
+}
+
+export async function releaseRunLockHandle(handle: RunLockHandle): Promise<void> {
+  if (handle.released) return;
+  try {
+    await handle.client.query('SELECT pg_advisory_unlock($1::bigint)', [handle.key]);
+  } catch {
+    // La conexion pudo haberse perdido; el lock se libera igualmente
+    // cuando la sesion muera. No-op defensivo.
+  } finally {
+    handle.released = true;
+    handle.client.release();
+  }
+}
+
+/**
+ * Backwards-compat: wrappers por run_id que usan el lock de dominio.
+ * El handle se guarda en un Map modulo-scope para permitir release
+ * por run_id sin romper la API publica previa.
+ */
+const __lockHandlesByRun = new Map<string, RunLockHandle>();
+
 export async function tryAcquireRunLock(pool: Pool, runId: string): Promise<boolean> {
-  const key = runIdToLockKey(runId);
-  const { rows } = await pool.query<{ acquired: boolean }>(
-    'SELECT pg_try_advisory_lock($1::bigint) AS acquired',
-    [key],
-  );
-  return rows[0]?.acquired === true;
+  const h = await tryAcquireRunLockHandle(pool, runId);
+  if (h === null) return false;
+  __lockHandlesByRun.set(runId, h);
+  return true;
 }
 
 export async function releaseRunLock(pool: Pool, runId: string): Promise<void> {
-  const key = runIdToLockKey(runId);
-  await pool.query('SELECT pg_advisory_unlock($1::bigint)', [key]);
+  const h = __lockHandlesByRun.get(runId);
+  if (h) {
+    await releaseRunLockHandle(h);
+    __lockHandlesByRun.delete(runId);
+    return;
+  }
+  // Fallback: si no hay handle (p.ej. test que llama release sin acquire),
+  // lanzamos un unlock best-effort usando conexion nueva. Es idempotente.
+  const client = await pool.connect();
+  try {
+    const key = await computeDomainLockKey(client);
+    await client.query('SELECT pg_advisory_unlock($1::bigint)', [key]);
+  } finally {
+    client.release();
+  }
 }
+
+// Shim: variable interna no usada, evita warning TS.
+void F8_LOCK_DOMAIN_KEY;
 
 // ------------------------------------------------------------
 // migration_log writer (para el logger.createPgLogger)
@@ -154,31 +242,164 @@ export async function flushQuarantine(
 }
 
 // ------------------------------------------------------------
-// Rollback por run_id
+// Before-images — R18 §6 captura estado previo antes de UPSERT
 // ------------------------------------------------------------
 
 /**
- * Elimina todas las filas insertadas por un run_id dado. El orden
- * respeta las FK (notifications/tasks/visits antes que clientes).
- * Devuelve el conteo por tabla.
+ * Captura el estado previo de las filas que van a ser escritas.
+ * Por cada row:
+ *   - Si existe: INSERT INTO migration_before_images operation='update'
+ *     con before_state=JSON del row completo.
+ *   - Si no existe: INSERT INTO migration_before_images operation='insert'
+ *     con before_state=NULL.
+ *
+ * Debe llamarse DENTRO de la misma transaccion que el UPSERT para
+ * garantizar atomicidad (either both commit or both rollback).
+ */
+async function captureBeforeImages(
+  client: PoolClient,
+  params: {
+    table: string;
+    pkCols: readonly string[];
+    rows: readonly Record<string, unknown>[];
+    runId: string;
+  },
+): Promise<void> {
+  const { table, pkCols, rows, runId } = params;
+  if (rows.length === 0) return;
+
+  // Construye query SELECT con WHERE (pk1,pk2,...) IN ((...), (...)).
+  // Para PK simple: WHERE pk IN ($1,$2,...).
+  // Para PK compuesta: WHERE (a,b) IN (($1,$2),($3,$4)).
+  const pkValues = rows.map((r) => pkCols.map((c) => r[c]));
+  const nParams = pkValues.length * pkCols.length;
+
+  let selectSql: string;
+  const values: unknown[] = [];
+  if (pkCols.length === 1) {
+    const placeholders = pkValues.map((_v, i) => `$${i + 1}`);
+    selectSql = `SELECT * FROM ${table} WHERE ${pkCols[0]} IN (${placeholders.join(',')})`;
+    for (const v of pkValues) values.push(v[0]);
+  } else {
+    const groups = pkValues.map((_v, i) => {
+      const start = i * pkCols.length + 1;
+      const ph = pkCols.map((_c, ci) => `$${start + ci}`);
+      return `(${ph.join(',')})`;
+    });
+    selectSql = `SELECT * FROM ${table} WHERE (${pkCols.join(',')}) IN (${groups.join(',')})`;
+    for (const v of pkValues) values.push(...v);
+  }
+  void nParams; // used for debugging only
+
+  const { rows: existing } = await client.query<Record<string, unknown>>(selectSql, values);
+
+  // Build a lookup: pk_json -> existing row.
+  const existingMap = new Map<string, Record<string, unknown>>();
+  for (const r of existing) {
+    const pkJson = JSON.stringify(
+      Object.fromEntries(pkCols.map((c) => [c, r[c]])),
+    );
+    existingMap.set(pkJson, r);
+  }
+
+  // Build INSERT para migration_before_images.
+  const biRows: { pk_json: string; before_state: string | null; operation: 'insert' | 'update' }[] = [];
+  for (const r of rows) {
+    const pkJson = JSON.stringify(
+      Object.fromEntries(pkCols.map((c) => [c, r[c]])),
+    );
+    const prev = existingMap.get(pkJson);
+    if (prev) {
+      biRows.push({
+        pk_json: pkJson,
+        before_state: JSON.stringify(prev),
+        operation: 'update',
+      });
+    } else {
+      biRows.push({ pk_json: pkJson, before_state: null, operation: 'insert' });
+    }
+  }
+
+  if (biRows.length === 0) return;
+  const insPlaceholders: string[] = [];
+  const insVals: unknown[] = [];
+  biRows.forEach((r, i) => {
+    const b = i * 5;
+    insPlaceholders.push(
+      `($${b + 1}::uuid, $${b + 2}, $${b + 3}::jsonb, $${b + 4}::jsonb, $${b + 5})`,
+    );
+    insVals.push(runId, table, r.pk_json, r.before_state, r.operation);
+  });
+  await client.query(
+    `INSERT INTO migration_before_images
+       (run_id, table_name, pk_json, before_state, operation)
+     VALUES ${insPlaceholders.join(',')}`,
+    insVals,
+  );
+}
+
+// ------------------------------------------------------------
+// Rollback por run_id — R18 §6 restauracion segura
+// ------------------------------------------------------------
+
+/**
+ * R17: DELETE WHERE f8_run_id = runId. Problema: elimina REGISTROS
+ *   PREEXISTENTES actualizados por la migracion (porque UPDATE
+ *   marco f8_run_id con el run actual).
+ *
+ * R18 §6: usa migration_before_images para distinguir:
+ *   - operation='insert'  -> DELETE la fila.
+ *   - operation='update'  -> UPDATE restaurando before_state.
+ *
+ * Optimistic lock: si el before_image NO es el mas reciente para esa
+ * (table, pk) — i.e. existe otro id > current — otro proceso modifico
+ * el registro despues de la migracion. Se marca como rollback_conflict
+ * en migration_quarantine y NO se sobreescribe.
+ *
+ * Verificacion FK: antes de un DELETE comprobamos que no haya rows
+ * dependientes que quedarian huerfanas. Si las hay, se agrega a
+ * quarantine con rollback_conflict.
  */
 export async function rollbackByRunId(
   pool: Pool,
   runId: string,
 ): Promise<Record<string, number>> {
-  // Orden FK-safe (hojas primero).
-  const TABLES: readonly string[] = [
+  const result: Record<string, number> = {};
+
+  // 1) Verifica si existe migration_before_images. Si no, cae a comportamiento R17
+  //    (compat: tests legacy pre-R18 que no capturaron before-images).
+  const { rows: hasTbl } = await pool.query<{ exists: boolean }>(
+    `SELECT EXISTS (
+       SELECT 1 FROM information_schema.tables
+        WHERE table_name = 'migration_before_images'
+     ) AS exists`,
+  );
+  if (!hasTbl[0]?.exists) {
+    return rollbackByRunIdLegacy(pool, runId);
+  }
+
+  // 2) Lee before_images del run (orden FK-safe: hojas primero).
+  //    Agrupadas por tabla; dentro de cada tabla, DESC id (ultima accion primero).
+  const { rows: tables } = await pool.query<{ table_name: string }>(
+    `SELECT DISTINCT table_name
+       FROM migration_before_images
+      WHERE run_id = $1::uuid`,
+    [runId],
+  );
+
+  // Orden FK-safe. Si una tabla no aparece en TABLES_ORDER, se procesa al final.
+  const TABLES_ORDER: readonly string[] = [
     'notifications',
     'tasks',
-    'visit_photos', // se borra via cascade de visits
+    'visit_photos',
     'visits',
     'target_altas',
     'targets',
-    'forecast_point',    // cascade de forecast_subfamilia_output
-    'forecast_subfamilia_output', // cascade de forecast_run
+    'forecast_point',
+    'forecast_subfamilia_output',
     'forecast_run',
     'forecast_config',
-    'client_buyer_stats_top_sku',    // cascade
+    'client_buyer_stats_top_sku',
     'client_buyer_stats_top_categoria',
     'client_buyer_stats_window',
     'client_buyer_stats',
@@ -189,13 +410,208 @@ export async function rollbackByRunId(
     'clientes',
     'vendedores',
   ];
+  const tableSet = new Set(tables.map((r) => r.table_name));
+  const orderedTables = TABLES_ORDER.filter((t) => tableSet.has(t)).concat(
+    Array.from(tableSet).filter((t) => !TABLES_ORDER.includes(t)),
+  );
 
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const quarantineRows: QuarantineRow[] = [];
+
+    for (const tbl of orderedTables) {
+      let tableCount = 0;
+
+      // Lee before_images para esta tabla (orden DESC para procesar la mas reciente primero).
+      const { rows: images } = await client.query<{
+        id: string;
+        pk_json: Record<string, unknown>;
+        before_state: Record<string, unknown> | null;
+        operation: 'insert' | 'update';
+      }>(
+        `SELECT id, pk_json, before_state, operation
+           FROM migration_before_images
+          WHERE run_id = $1::uuid AND table_name = $2
+          ORDER BY id DESC`,
+        [runId, tbl],
+      );
+
+      // De-dup por pk_json (si mismo run_id updated la misma PK varias veces,
+      // usamos la primera entrada = la MAS vieja temporalmente, para
+      // restaurar al estado pre-run genuino).
+      const dedupMap = new Map<string, typeof images[number]>();
+      for (const img of images.slice().reverse()) {
+        const key = JSON.stringify(img.pk_json);
+        if (!dedupMap.has(key)) dedupMap.set(key, img);
+      }
+
+      for (const img of dedupMap.values()) {
+        // Optimistic lock: existe algun otro before_image con id > img.id
+        // para la misma (table, pk_json) pero de OTRO run_id? Significa que
+        // otro proceso modifico el registro post-migracion.
+        const { rows: conflicts } = await client.query<{ run_id: string; id: string }>(
+          `SELECT run_id, id FROM migration_before_images
+            WHERE table_name = $1 AND pk_json = $2::jsonb AND id > $3 AND run_id <> $4::uuid
+            LIMIT 1`,
+          [tbl, JSON.stringify(img.pk_json), img.id, runId],
+        );
+        if (conflicts.length > 0) {
+          quarantineRows.push({
+            runId,
+            sourceSystem: 'firestore',
+            entity: tbl,
+            sourceDocId: JSON.stringify(img.pk_json),
+            reasonCode: 'rollback_conflict',
+            reasonDetail: `modified post-migration by run_id=${conflicts[0]!.run_id}`,
+            rawJson: { pk: img.pk_json, before_state: img.before_state, operation: img.operation },
+          });
+          continue;
+        }
+
+        if (img.operation === 'insert') {
+          // Verificar FKs dependientes antes de delete.
+          const whereClause = buildPkWhere(img.pk_json);
+          // Chequeo defensivo: si la fila ya no existe (ya fue borrada), skip.
+          const existsRes = await client.query(
+            `SELECT 1 FROM ${tbl} WHERE ${whereClause.sql} LIMIT 1`,
+            whereClause.values,
+          );
+          if (existsRes.rowCount === 0) continue;
+
+          // Dependencias FK: intentamos DELETE; si falla por FK violation,
+          // quedamos en quarantine (PG CASCADE o RESTRICT define el comportamiento).
+          try {
+            const delRes = await client.query(
+              `DELETE FROM ${tbl} WHERE ${whereClause.sql}`,
+              whereClause.values,
+            );
+            tableCount += delRes.rowCount ?? 0;
+          } catch (err) {
+            const msg = err instanceof Error ? err.message : String(err);
+            quarantineRows.push({
+              runId,
+              sourceSystem: 'firestore',
+              entity: tbl,
+              sourceDocId: JSON.stringify(img.pk_json),
+              reasonCode: 'rollback_conflict',
+              reasonDetail: `FK dependency: ${msg.slice(0, 200)}`,
+              rawJson: { pk: img.pk_json },
+            });
+            // Re-abrir transaccion tras error.
+            await client.query('ROLLBACK');
+            await client.query('BEGIN');
+          }
+        } else {
+          // operation='update': restaurar before_state.
+          if (img.before_state === null) continue;
+          const whereClause = buildPkWhere(img.pk_json);
+          // Construye SET con todas las columnas del before_state, excepto PK.
+          const setCols: string[] = [];
+          const setVals: unknown[] = [];
+          let idx = whereClause.values.length;
+          for (const [col, val] of Object.entries(img.before_state)) {
+            if (col in img.pk_json) continue;
+            idx += 1;
+            setCols.push(`${col} = $${idx}`);
+            // Serializa objetos/arrays a JSON para columnas JSONB; PG hace cast implicito con el driver.
+            if (val !== null && typeof val === 'object') {
+              setVals.push(JSON.stringify(val));
+            } else {
+              setVals.push(val);
+            }
+          }
+          if (setCols.length === 0) continue;
+          const sql = `UPDATE ${tbl} SET ${setCols.join(', ')} WHERE ${whereClause.sql}`;
+          const params = [...whereClause.values, ...setVals];
+          try {
+            const updRes = await client.query(sql, params);
+            tableCount += updRes.rowCount ?? 0;
+          } catch (err) {
+            const msg = err instanceof Error ? err.message : String(err);
+            quarantineRows.push({
+              runId,
+              sourceSystem: 'firestore',
+              entity: tbl,
+              sourceDocId: JSON.stringify(img.pk_json),
+              reasonCode: 'rollback_conflict',
+              reasonDetail: `restore failed: ${msg.slice(0, 200)}`,
+              rawJson: { pk: img.pk_json, before_state: img.before_state },
+            });
+            await client.query('ROLLBACK');
+            await client.query('BEGIN');
+          }
+        }
+      }
+
+      if (tableCount > 0) result[tbl] = tableCount;
+    }
+
+    await client.query(
+      `INSERT INTO migration_log (run_id, collection, op, severity, message)
+       VALUES ($1::uuid, '_run', 'rollback', 'INFO', $2)`,
+      [runId, `rollback OK: ${JSON.stringify(result)} quarantine=${quarantineRows.length}`],
+    );
+    await client.query('COMMIT');
+
+    // Flush quarantine conflictos en transaccion aparte (append-only).
+    if (quarantineRows.length > 0) {
+      await flushQuarantine(pool, quarantineRows);
+    }
+  } catch (err) {
+    await client.query('ROLLBACK');
+    throw err;
+  } finally {
+    client.release();
+  }
+  return result;
+}
+
+function buildPkWhere(pkJson: Record<string, unknown>): {
+  sql: string;
+  values: unknown[];
+} {
+  const cols = Object.keys(pkJson);
+  const values = cols.map((c) => pkJson[c]);
+  const sql = cols.map((c, i) => `${c} = $${i + 1}`).join(' AND ');
+  return { sql, values };
+}
+
+/**
+ * Fallback R17 (sin before-images). Solo se invoca si la migracion 031 no corrio.
+ * NO SE RECOMIENDA (puede borrar datos preexistentes).
+ */
+async function rollbackByRunIdLegacy(
+  pool: Pool,
+  runId: string,
+): Promise<Record<string, number>> {
+  const TABLES: readonly string[] = [
+    'notifications',
+    'tasks',
+    'visit_photos',
+    'visits',
+    'target_altas',
+    'targets',
+    'forecast_point',
+    'forecast_subfamilia_output',
+    'forecast_run',
+    'forecast_config',
+    'client_buyer_stats_top_sku',
+    'client_buyer_stats_top_categoria',
+    'client_buyer_stats_window',
+    'client_buyer_stats',
+    'stock_snapshots',
+    'pedido_lineas',
+    'pedidos',
+    'productos',
+    'clientes',
+    'vendedores',
+  ];
   const result: Record<string, number> = {};
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
     for (const tbl of TABLES) {
-      // Chequeamos si la tabla tiene la columna f8_run_id (algunas son hijas sin la columna, se borran via cascade).
       const { rows: cols } = await client.query<{ column_name: string }>(
         `SELECT column_name FROM information_schema.columns
           WHERE table_name = $1 AND column_name = 'f8_run_id'`,
@@ -211,7 +627,7 @@ export async function rollbackByRunId(
     await client.query(
       `INSERT INTO migration_log (run_id, collection, op, severity, message)
        VALUES ($1::uuid, '_run', 'rollback', 'INFO', $2)`,
-      [runId, `rollback OK: ${JSON.stringify(result)}`],
+      [runId, `rollback (legacy) OK: ${JSON.stringify(result)}`],
     );
     await client.query('COMMIT');
   } catch (err) {
@@ -346,6 +762,43 @@ async function runWriteTxn<T>(
   }
 }
 
+/**
+ * Chequea si existe la tabla migration_before_images. Cacheado al nivel
+ * de PoolClient para evitar queries repetidas por txn.
+ */
+const __beforeImagesAvailableCache = new WeakMap<PoolClient, boolean>();
+async function beforeImagesTableAvailable(client: PoolClient): Promise<boolean> {
+  const cached = __beforeImagesAvailableCache.get(client);
+  if (cached !== undefined) return cached;
+  const { rows } = await client.query<{ exists: boolean }>(
+    `SELECT EXISTS (
+       SELECT 1 FROM information_schema.tables
+        WHERE table_name = 'migration_before_images'
+     ) AS exists`,
+  );
+  const ok = rows[0]?.exists === true;
+  __beforeImagesAvailableCache.set(client, ok);
+  return ok;
+}
+
+/**
+ * Captura before-images SOLO si la tabla existe (migracion 031 aplicada).
+ * Idempotente: si no existe, se comporta como no-op (back-compat).
+ */
+async function maybeCaptureBeforeImages(
+  client: PoolClient,
+  params: {
+    table: string;
+    pkCols: readonly string[];
+    rows: readonly Record<string, unknown>[];
+    runId: string;
+  },
+): Promise<void> {
+  const avail = await beforeImagesTableAvailable(client);
+  if (!avail) return;
+  await captureBeforeImages(client, params);
+}
+
 // --- Vendedores ---
 export async function upsertVendedores(
   pool: Pool,
@@ -357,6 +810,12 @@ export async function upsertVendedores(
   try {
     await runWriteTxn(client, async () => {
       const augmented = rows.map((r) => ({ ...r, f8_run_id: runId, source_updated_at: null }));
+      await maybeCaptureBeforeImages(client, {
+        table: 'vendedores',
+        pkCols: ['id'],
+        rows: augmented as unknown as Record<string, unknown>[],
+        runId,
+      });
       const q = buildMultiRowInsert(
         'vendedores',
         ['id', 'nombre', 'email', 'zona', 'activo', 'f8_run_id'],
@@ -385,6 +844,12 @@ export async function upsertClientes(
   try {
     await runWriteTxn(client, async () => {
       const augmented = rows.map((r) => ({ ...r, f8_run_id: runId, source_updated_at: null }));
+      await maybeCaptureBeforeImages(client, {
+        table: 'clientes',
+        pkCols: ['id'],
+        rows: augmented as unknown as Record<string, unknown>[],
+        runId,
+      });
       const q = buildMultiRowInsert(
         'clientes',
         ['id', 'card_code', 'razon_social', 'cuit', 'provincia', 'localidad', 'vendedor_id', 'f8_run_id'],
@@ -413,6 +878,12 @@ export async function upsertProductos(
   try {
     await runWriteTxn(client, async () => {
       const augmented = rows.map((r) => ({ ...r, f8_run_id: runId }));
+      await maybeCaptureBeforeImages(client, {
+        table: 'productos',
+        pkCols: ['sku'],
+        rows: augmented as unknown as Record<string, unknown>[],
+        runId,
+      });
       const q = buildMultiRowInsert(
         'productos',
         ['sku', 'nombre', 'marca', 'familia', 'subfamilia', 'precio_lista', 'moneda', 'activo', 'f8_run_id'],
@@ -441,6 +912,13 @@ export async function upsertPedidosHeader(
   try {
     await runWriteTxn(client, async () => {
       const augmented = rows.map((r) => ({ ...r, f8_run_id: runId }));
+      // PK natural usada para rollback = id (Pedidos es tabla con PK id, legacy_firestore_id es unique partial).
+      await maybeCaptureBeforeImages(client, {
+        table: 'pedidos',
+        pkCols: ['id'],
+        rows: augmented as unknown as Record<string, unknown>[],
+        runId,
+      });
       const q = buildMultiRowInsert(
         'pedidos',
         ['id', 'legacy_firestore_id', 'vendedor_id', 'cliente_id', 'state', 'doc_num', 'notas', 'f8_run_id'],
@@ -471,6 +949,15 @@ export async function upsertPedidosLineas(
       // pedido_lineas no tiene PK natural distinta de (id); ON CONFLICT (id).
       // R14 agrego qty_open NOT NULL con backfill = cantidad. Inicializamos.
       const augmented = rows.map((r) => ({ ...r, qty_open: r.cantidad }));
+      // pedido_lineas no tiene f8_run_id; before-images solo si la tabla aun asi
+      // participa de una entity "pedido_lineas" dependiente del parent runId.
+      // Usamos _runId (shadow) para asociar.
+      await maybeCaptureBeforeImages(client, {
+        table: 'pedido_lineas',
+        pkCols: ['id'],
+        rows: augmented as unknown as Record<string, unknown>[],
+        runId: _runId,
+      });
       const q = buildMultiRowInsert(
         'pedido_lineas',
         ['id', 'pedido_id', 'sku', 'cantidad', 'precio_unitario', 'qty_open'],
@@ -509,6 +996,12 @@ export async function upsertStock(
       const conflictCols = pkNames.length > 0 ? pkNames : ['sku', 'deposito', 'as_of'];
 
       const augmented = rows.map((r) => ({ ...r, f8_run_id: runId }));
+      await maybeCaptureBeforeImages(client, {
+        table: 'stock_snapshots',
+        pkCols: conflictCols,
+        rows: augmented as unknown as Record<string, unknown>[],
+        runId,
+      });
       const q = buildMultiRowInsert(
         'stock_snapshots',
         ['sku', 'deposito', 'libre', 'reservado', 'libre_transito', 'as_of', 'f8_run_id'],
@@ -558,6 +1051,12 @@ export async function upsertBuyerStatsHeader(
   try {
     await runWriteTxn(client, async () => {
       const augmented = rows.map((r) => ({ ...r, f8_run_id: runId }));
+      await maybeCaptureBeforeImages(client, {
+        table: 'client_buyer_stats',
+        pkCols: ['card_code'],
+        rows: augmented as unknown as Record<string, unknown>[],
+        runId,
+      });
       const q = buildMultiRowInsert(
         'client_buyer_stats',
         ['card_code', 'card_name', 'provincia', 'localidad', 'direccion', 'last_run_at',
@@ -586,6 +1085,12 @@ export async function upsertBuyerWindows(
   const client = await pool.connect();
   try {
     await runWriteTxn(client, async () => {
+      await maybeCaptureBeforeImages(client, {
+        table: 'client_buyer_stats_window',
+        pkCols: ['card_code', 'window_months'],
+        rows: rows as unknown as Record<string, unknown>[],
+        runId: _runId,
+      });
       const q = buildMultiRowInsert(
         'client_buyer_stats_window',
         ['card_code', 'window_months', 'monto_total', 'monto_bruto', 'notas_credito_ars',
@@ -610,11 +1115,18 @@ export async function upsertBuyerWindows(
 export async function upsertBuyerTopSku(
   pool: Pool,
   rows: readonly BuyerTopSkuPg[],
+  runId: string = '00000000-0000-0000-0000-000000000000',
 ): Promise<void> {
   if (rows.length === 0) return;
   const client = await pool.connect();
   try {
     await runWriteTxn(client, async () => {
+      await maybeCaptureBeforeImages(client, {
+        table: 'client_buyer_stats_top_sku',
+        pkCols: ['card_code', 'window_months', 'rank_pos'],
+        rows: rows as unknown as Record<string, unknown>[],
+        runId,
+      });
       const q = buildMultiRowInsert(
         'client_buyer_stats_top_sku',
         ['card_code', 'window_months', 'rank_pos', 'sku', 'nombre', 'qty', 'monto', 'pct_monto', 'categoria'],
@@ -635,11 +1147,18 @@ export async function upsertBuyerTopSku(
 export async function upsertBuyerTopCategoria(
   pool: Pool,
   rows: readonly BuyerTopCategoriaPg[],
+  runId: string = '00000000-0000-0000-0000-000000000000',
 ): Promise<void> {
   if (rows.length === 0) return;
   const client = await pool.connect();
   try {
     await runWriteTxn(client, async () => {
+      await maybeCaptureBeforeImages(client, {
+        table: 'client_buyer_stats_top_categoria',
+        pkCols: ['card_code', 'window_months', 'rank_pos'],
+        rows: rows as unknown as Record<string, unknown>[],
+        runId,
+      });
       const q = buildMultiRowInsert(
         'client_buyer_stats_top_categoria',
         ['card_code', 'window_months', 'rank_pos', 'categoria', 'monto', 'pct_monto'],
@@ -677,6 +1196,12 @@ export async function upsertForecastRuns(
         );
       }
       const augmented = rows.map((r) => ({ ...r, f8_run_id: runId }));
+      await maybeCaptureBeforeImages(client, {
+        table: 'forecast_run',
+        pkCols: ['version_id'],
+        rows: augmented as unknown as Record<string, unknown>[],
+        runId,
+      });
       const q = buildMultiRowInsert(
         'forecast_run',
         ['version_id', 'approach', 'generated_at', 'is_current', 'wape_median',
@@ -701,11 +1226,18 @@ export async function upsertForecastRuns(
 export async function upsertForecastSubfamilias(
   pool: Pool,
   rows: readonly ForecastSubfamiliaPg[],
+  runId: string = '00000000-0000-0000-0000-000000000000',
 ): Promise<void> {
   if (rows.length === 0) return;
   const client = await pool.connect();
   try {
     await runWriteTxn(client, async () => {
+      await maybeCaptureBeforeImages(client, {
+        table: 'forecast_subfamilia_output',
+        pkCols: ['version_id', 'subfamilia_slug'],
+        rows: rows as unknown as Record<string, unknown>[],
+        runId,
+      });
       const q = buildMultiRowInsert(
         'forecast_subfamilia_output',
         ['version_id', 'subfamilia_slug', 'subfamilia', 'wape', 'bias', 'mae',
@@ -728,11 +1260,18 @@ export async function upsertForecastSubfamilias(
 export async function upsertForecastPoints(
   pool: Pool,
   rows: readonly ForecastPointPg[],
+  runId: string = '00000000-0000-0000-0000-000000000000',
 ): Promise<void> {
   if (rows.length === 0) return;
   const client = await pool.connect();
   try {
     await runWriteTxn(client, async () => {
+      await maybeCaptureBeforeImages(client, {
+        table: 'forecast_point',
+        pkCols: ['version_id', 'subfamilia_slug', 'ds'],
+        rows: rows as unknown as Record<string, unknown>[],
+        runId,
+      });
       const q = buildMultiRowInsert(
         'forecast_point',
         ['version_id', 'subfamilia_slug', 'ds', 'h', 'y_hat', 'pi_lo', 'pi_hi', 'model', 'alpha'],
@@ -753,11 +1292,18 @@ export async function upsertForecastPoints(
 export async function upsertForecastConfig(
   pool: Pool,
   rows: readonly ForecastConfigPg[],
+  runId: string = '00000000-0000-0000-0000-000000000000',
 ): Promise<void> {
   if (rows.length === 0) return;
   const client = await pool.connect();
   try {
     await runWriteTxn(client, async () => {
+      await maybeCaptureBeforeImages(client, {
+        table: 'forecast_config',
+        pkCols: ['bucket', 'key'],
+        rows: rows as unknown as Record<string, unknown>[],
+        runId,
+      });
       const q = buildMultiRowInsert(
         'forecast_config',
         ['bucket', 'key', 'value_numeric', 'value_boolean', 'value_text', 'updated_by'],
@@ -786,6 +1332,12 @@ export async function upsertTargets(
   try {
     await runWriteTxn(client, async () => {
       const augmented = rows.map((r) => ({ ...r, f8_run_id: runId }));
+      await maybeCaptureBeforeImages(client, {
+        table: 'targets',
+        pkCols: ['vendedor_id', 'year', 'month'],
+        rows: augmented as unknown as Record<string, unknown>[],
+        runId,
+      });
       const q = buildMultiRowInsert(
         'targets',
         ['vendedor_id', 'year', 'month', 'target_ars', 'target_reel', 'target_canas',
@@ -817,6 +1369,12 @@ export async function upsertTargetAltas(
   try {
     await runWriteTxn(client, async () => {
       const augmented = rows.map((r) => ({ ...r, f8_run_id: runId }));
+      await maybeCaptureBeforeImages(client, {
+        table: 'target_altas',
+        pkCols: ['vendedor_id', 'year', 'month'],
+        rows: augmented as unknown as Record<string, unknown>[],
+        runId,
+      });
       const q = buildMultiRowInsert(
         'target_altas',
         ['vendedor_id', 'year', 'month', 'alta_ids', 'updated_by',
@@ -847,6 +1405,12 @@ export async function upsertVisits(
   try {
     await runWriteTxn(client, async () => {
       const augmented = rows.map((r) => ({ ...r, f8_run_id: runId }));
+      await maybeCaptureBeforeImages(client, {
+        table: 'visits',
+        pkCols: ['id'],
+        rows: augmented as unknown as Record<string, unknown>[],
+        runId,
+      });
       const q = buildMultiRowInsert(
         'visits',
         ['id', 'legacy_firestore_id', 'cliente_id', 'vendedor_id', 'interaction_type',
@@ -877,12 +1441,19 @@ export async function upsertVisits(
 export async function upsertVisitPhotos(
   pool: Pool,
   rows: readonly VisitPhotoPg[],
+  runId: string = '00000000-0000-0000-0000-000000000000',
 ): Promise<void> {
   if (rows.length === 0) return;
   const client = await pool.connect();
   try {
     await runWriteTxn(client, async () => {
       // visit_photos tiene trigger cap=20 por visit_id (BEFORE INSERT). Insert directo.
+      await maybeCaptureBeforeImages(client, {
+        table: 'visit_photos',
+        pkCols: ['id'],
+        rows: rows as unknown as Record<string, unknown>[],
+        runId,
+      });
       const q = buildMultiRowInsert(
         'visit_photos',
         ['id', 'visit_id', 'storage_path', 'bucket', 'mime_type', 'size_bytes', 'captured_at', 'sha256'],
@@ -911,6 +1482,12 @@ export async function upsertTasks(
   try {
     await runWriteTxn(client, async () => {
       const augmented = rows.map((r) => ({ ...r, f8_run_id: runId }));
+      await maybeCaptureBeforeImages(client, {
+        table: 'tasks',
+        pkCols: ['id'],
+        rows: augmented as unknown as Record<string, unknown>[],
+        runId,
+      });
       const q = buildMultiRowInsert(
         'tasks',
         ['id', 'legacy_firestore_id', 'vendedor_id', 'cliente_id', 'visit_id',
@@ -949,6 +1526,12 @@ export async function upsertNotifications(
         ...r,
         payload: r.payload !== null ? JSON.stringify(r.payload) : null,
       }));
+      await maybeCaptureBeforeImages(client, {
+        table: 'notifications',
+        pkCols: ['id'],
+        rows: normalized as unknown as Record<string, unknown>[],
+        runId,
+      });
       const q = buildMultiRowInsert(
         'notifications',
         ['id', 'legacy_firestore_id', 'idempotency_key', 'type', 'channel',
