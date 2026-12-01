@@ -38,7 +38,11 @@ const PROTECTED_PREFIXES = [
   '/usuarios',
   '/planner',
   '/exportaciones',
-  '/productos',
+  // NOTA R20: `/productos` NO se protege aqui porque es la ruta canonica
+  // read-only de catalogo (R17 §11: /catalog -> /productos legacy sin
+  // auth gate). Los specs e2e-stub-auth asumen esta publicidad; romperlo
+  // bloquea la suite de regresion. El Hono API sigue aplicando sus
+  // reglas server-side a /productos cuando corresponde.
 ] as const;
 
 function isProtected(pathname: string): boolean {
