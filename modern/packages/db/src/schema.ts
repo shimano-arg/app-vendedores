@@ -588,7 +588,7 @@ export interface Database {
 }
 
 // ------------------------------------------------------------
-// R19 Frente B — Planner positions (migration 033).
+// R19 Frente B — Planner positions (migration 035).
 // ------------------------------------------------------------
 export type PlannerColumnOverride =
   | 'oferta'

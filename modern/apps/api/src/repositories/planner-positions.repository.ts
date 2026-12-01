@@ -5,7 +5,7 @@ import type { Database, PlannerColumnOverride } from '@shimano/db';
  * R19 Frente B §8.f — Planner drag-drop persistido.
  *
  * Repositorio del overlay de posiciones (tabla `planner_positions`,
- * migration 033). No reemplaza v_planner_pedidos — es un overlay por
+ * migration 035). No reemplaza v_planner_pedidos — es un overlay por
  * usuario que:
  *   - guarda `column_override` cuando el vendedor arrastra una card
  *     a otra columna (p.ej. de 'pending' a 'confirmado').

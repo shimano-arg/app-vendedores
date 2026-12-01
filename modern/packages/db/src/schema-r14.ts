@@ -66,7 +66,7 @@ export interface PedidoLineaR14Table {
   qty_recycled: ColumnType<number, number | undefined, number>;
   parent_line_id: ColumnType<string | null, string | null | undefined, string | null>;
   // ---- R19 Frente B ----
-  // FIFO index para promocion BO→ASIG (migration 034). NULL si nunca
+  // FIFO index para promocion BO→ASIG (migration 036). NULL si nunca
   // paso por backorder. Se setea al entrar a estado='backorder'.
   fifo_index: ColumnType<number | null, number | null | undefined, number | null>;
   // ----------------------
