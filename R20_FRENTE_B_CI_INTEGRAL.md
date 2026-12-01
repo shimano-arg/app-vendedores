@@ -2,7 +2,8 @@
 
 **Fecha:** 2026-12-01
 **Rama:** `r20/frente-b-ci-integral`
-**Estado:** entregado — pendiente de ejecución CI en el PR draft.
+**PR:** #1555 (draft)
+**Estado:** CI verde — 23/23 checks PASS, 0 failures, mergeable.
 
 ## Resumen ejecutivo
 
@@ -15,7 +16,7 @@
 - Todas las PG assertions se corren contra PG16 service efímero del
   runner (ver §Seguridad).
 
-## Tabla de gates
+## Tabla de gates (CI verde confirmado en PR #1555)
 
 | Gate | Antes R20 (R19 head) | Después R20 | Required proposed |
 | ---- | --- | --- | --- |
@@ -23,12 +24,17 @@
 | `security-tests` | PASS | PASS | sí (ya es required) |
 | `functions-with-emulator` | PASS | PASS | sí (ya es required) |
 | `e2e-tests` | PASS | PASS | sí (ya es required) |
-| `pg-assertions` | FAIL (2/29 red) | fix tests 28+29 → PASS esperado | sí |
-| `pg-sap-outbox` | no existía | nuevo job (4 PG tests) | sí |
-| `Documentation safety` | FAIL (6 archivos con literales) | fix + regex refinada → PASS | sí |
-| `modern-ci-aggregator` | FAIL (dependía de los 3 anteriores) | grace para path-filtered → PASS | sí |
+| `pg-assertions` | FAIL (2/29 red) | PASS (29/29) | sí |
+| `pg-sap-outbox` | no existía | PASS (4 PG + 9 fixture) | sí |
+| `Documentation safety` | FAIL (6 archivos con literales) | PASS (156 archivos) | sí |
+| `modern-ci-aggregator` | FAIL (dependía de los 3 anteriores) | PASS | sí |
+| `Lint + Typecheck + Test + Build (modern/)` | PASS | PASS | opcional |
+| `Integration Hono + PG 16` | path-filtered | PASS | opcional |
+| `Playwright full` | path-filtered | PASS | opcional |
+| `Security audit (modern/)` | PASS | PASS | opcional |
 | `F8 E2E Emulator` | PASS | PASS | opcional |
 | `test-modern-aggregator` | PASS (interno) | PASS | opcional (ya cubierto por `modern-ci-aggregator`) |
+| `anti-admin-merge-detector` | no existía | corre post-merge | no (alerta) |
 
 ## Fixes aplicados
 
