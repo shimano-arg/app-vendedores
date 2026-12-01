@@ -1,5 +1,5 @@
 -- ============================================================
--- 021_f8_quarantine.sql
+-- 030_f8_quarantine.sql
 -- R17 §10 — F8 implementacion real.
 --
 -- Quarantine append-only para registros rechazados durante F8:

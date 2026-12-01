@@ -74,7 +74,7 @@ Cada fixture incluye al menos 1 dup y/o 1 orphan para probar quarantine.
 
 ## Observabilidad
 
-Cada run escribe a `migration_log` (ver `021_f8_quarantine.sql`): count,
+Cada run escribe a `migration_log` (ver `030_f8_quarantine.sql`): count,
 checksum, duration, severity por collection. En commit mode se usa el
 `createPgLogger`; en dry-run solo stdout JSON.
 
