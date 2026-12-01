@@ -265,3 +265,6 @@ modern/**/*.pid
 # R19 Frente A: staging local artifacts (logs y PIDs runtime).
 modern/scripts/logs/
 modern/scripts/.staging-local.pids
+
+# R20 Frente F: dumps locales de analisis dependabot (no comitear).
+.tmp/
