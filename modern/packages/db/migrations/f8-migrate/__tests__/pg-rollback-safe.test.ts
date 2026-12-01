@@ -268,10 +268,11 @@ describe('R18 §6 rollback seguro', () => {
     }
 
     // Solo UNA before-image persiste para (migRunId, CLI-R19-A).
+    // Uso pk_json = JSONB literal (no cast a text; PG JSONB->text agrega espacios).
     const { rows: bis } = await pool.query<{ c: number }>(
       `SELECT COUNT(*)::int c FROM migration_before_images
         WHERE run_id = $1::uuid AND table_name = 'clientes'
-          AND pk_json::text = '{"id":"CLI-R19-A"}'`,
+          AND pk_json = '{"id":"CLI-R19-A"}'::jsonb`,
       [migRunId],
     );
     expect(bis[0]!.c).toBe(1);
