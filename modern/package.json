@@ -35,7 +35,8 @@
     "overrides": {
       "vite": "^6.4.4",
       "tinypool": "^2.1.2",
-      "esbuild": "^0.25.0"
+      "esbuild": "^0.25.0",
+      "@grpc/grpc-js": "^1.13.6"
     }
   }
 }
