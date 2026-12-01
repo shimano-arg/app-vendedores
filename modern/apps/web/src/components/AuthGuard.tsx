@@ -25,6 +25,7 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type ReactNode,
 } from 'react';
@@ -103,20 +104,31 @@ export function AuthGuard({ children }: AuthGuardProps) {
     };
   }, []);
 
+  // Trackeamos si alguna vez hubo un user autenticado para evitar que la
+  // inicializacion de Firebase (que dispara onIdTokenChanged con null)
+  // elimine una cookie sv_token preexistente (p. ej. stub de e2e tests).
+  // Solo limpiamos la cookie si el user *paso de autenticado a no*.
+  const hadUserRef = useRef<boolean>(false);
+
   useEffect(() => {
     const auth = getFirebaseAuth();
     // Cuando el token se refresca, actualizamos la cookie server-side.
     const unsubToken = onIdTokenChanged(auth, async (next) => {
       if (next) {
+        hadUserRef.current = true;
         try {
           const idToken = await next.getIdToken();
           await postSessionToken(idToken);
         } catch {
           // Ignoramos errores silenciosamente (fire-and-forget).
         }
-      } else {
+      } else if (hadUserRef.current) {
+        // Logout real: habia user y ahora no → limpiar cookie.
+        hadUserRef.current = false;
         await clearSessionCookie();
       }
+      // Si nunca hubo user, NO tocamos la cookie: puede ser un stub
+      // seteado por middleware/tests o cualquier otro source server-side.
     });
     return () => {
       unsubToken();
