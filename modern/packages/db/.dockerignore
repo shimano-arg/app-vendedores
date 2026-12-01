@@ -1,0 +1,29 @@
+# Node
+node_modules
+npm-debug.log
+pnpm-debug.log
+yarn-error.log
+
+# Git
+.git
+.gitignore
+
+# IDE
+.vscode
+.idea
+*.swp
+*.swo
+*~
+.DS_Store
+
+# Tests
+__tests__
+*.test.ts
+*.spec.ts
+coverage
+
+# Misc
+README.md
+.github
+docs
+*.md
