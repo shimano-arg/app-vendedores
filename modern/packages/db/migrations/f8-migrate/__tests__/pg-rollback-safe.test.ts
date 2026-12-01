@@ -22,7 +22,20 @@ import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { tmpdir } from 'node:os';
 
-import { rollbackByRunId, upsertClientes, upsertVendedores } from '../src/pg-writer.js';
+import {
+  rollbackByRunId,
+  rollbackByRunIdSafe,
+  rollbackByRunIdLegacy,
+  upsertClientes,
+  upsertVendedores,
+  tryAcquireRunLockHandle,
+  releaseRunLockHandle,
+  RollbackFailClosedError,
+} from '../src/pg-writer.js';
+import {
+  F8_BEFORE_IMAGE_SOURCE,
+  captureBeforeImagesAppendOnly,
+} from '../src/f8/before-images-writer.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const MIGRATIONS_DIR = join(__dirname, '..', '..', '..', 'migrations');
@@ -224,6 +237,273 @@ describe('R18 §6 rollback seguro', () => {
       `SELECT COUNT(*)::int c FROM vendedores WHERE id = 'VEND-SIM-ORPH'`,
     );
     expect(rows[0]!.c).toBe(0);
+  });
+
+  // ============================================================
+  // R19 Frente C §6 — Casos A-E ampliados.
+  // ============================================================
+
+  it('Caso A: multiples updates mismo doc preservan estado PRE-primer-update', async () => {
+    // R19 §6 problema 3: antes guardaba cada update y rollback usaba el mas
+    // antiguo; ahora UNIQUE + ON CONFLICT DO NOTHING garantiza que solo la
+    // PRIMERA captura persista. Restore = estado INICIAL.
+    if (!pgReady || !pool) { expect(pgReady, 'pg skipped').toBe(true); return; }
+    const preRunId = randomUUID();
+    const migRunId = randomUUID();
+
+    await upsertVendedores(pool, [
+      { id: 'VEND-R19-A', nombre: 'V', email: null, zona: null, activo: true },
+    ], preRunId);
+    await upsertClientes(pool, [
+      { id: 'CLI-R19-A', card_code: 'CC-R19-A', razon_social: 'INITIAL', cuit: null,
+        provincia: null, localidad: null, vendedor_id: 'VEND-R19-A' },
+    ], preRunId);
+
+    // migRunId hace 3 UPDATEs secuenciales sobre el mismo registro.
+    for (const name of ['first', 'second', 'third']) {
+      await upsertClientes(pool, [
+        { id: 'CLI-R19-A', card_code: 'CC-R19-A', razon_social: name, cuit: null,
+          provincia: null, localidad: null, vendedor_id: 'VEND-R19-A' },
+      ], migRunId);
+    }
+
+    // Solo UNA before-image persiste para (migRunId, CLI-R19-A).
+    const { rows: bis } = await pool.query<{ c: number }>(
+      `SELECT COUNT(*)::int c FROM migration_before_images
+        WHERE run_id = $1::uuid AND table_name = 'clientes'
+          AND pk_json::text = '{"id":"CLI-R19-A"}'`,
+      [migRunId],
+    );
+    expect(bis[0]!.c).toBe(1);
+
+    // Rollback -> debe restaurar a 'INITIAL', NO a 'second' ni 'third'.
+    await rollbackByRunIdSafe(pool, { runId: migRunId });
+
+    const { rows: after } = await pool.query<{ razon_social: string }>(
+      `SELECT razon_social FROM clientes WHERE id = 'CLI-R19-A'`,
+    );
+    expect(after[0]!.razon_social).toBe('INITIAL');
+  });
+
+  it('Caso B: op comercial con source distinto NO se revierte', async () => {
+    // R19 §6 problema 4: rollback filtra por source='f8-migration'.
+    if (!pgReady || !pool) { expect(pgReady, 'pg skipped').toBe(true); return; }
+    const migRunId = randomUUID();
+    const commercialRunId = randomUUID();
+
+    await upsertVendedores(pool, [
+      { id: 'VEND-R19-B', nombre: 'V', email: null, zona: null, activo: true },
+    ], randomUUID());
+
+    // F8 inserta un cliente.
+    await upsertClientes(pool, [
+      { id: 'CLI-R19-B', card_code: 'CC-R19-B', razon_social: 'f8_insert', cuit: null,
+        provincia: null, localidad: null, vendedor_id: 'VEND-R19-B' },
+    ], migRunId);
+
+    // Op comercial (otro source) toca otro cliente y deja su before-image.
+    await pool.query(
+      `INSERT INTO clientes (id, card_code, razon_social, vendedor_id)
+       VALUES ('CLI-R19-B-COM', 'CC-R19-B-COM', 'commercial_only', 'VEND-R19-B')
+       ON CONFLICT (id) DO NOTHING`,
+    );
+    await pool.query(
+      `INSERT INTO migration_before_images
+         (run_id, table_name, pk_json, before_state, operation, source)
+       VALUES ($1::uuid, 'clientes', '{"id":"CLI-R19-B-COM"}'::jsonb,
+               NULL, 'insert', 'commercial-ops')
+       ON CONFLICT DO NOTHING`,
+      [commercialRunId],
+    );
+
+    // Rollback migRunId. Solo debe revertir CLI-R19-B (source='f8-migration').
+    const res = await rollbackByRunIdSafe(pool, { runId: migRunId });
+
+    // CLI-R19-B eliminado.
+    const { rows: delCheck } = await pool.query<{ c: number }>(
+      `SELECT COUNT(*)::int c FROM clientes WHERE id = 'CLI-R19-B'`,
+    );
+    expect(delCheck[0]!.c).toBe(0);
+    // CLI-R19-B-COM intacto.
+    const { rows: intactCheck } = await pool.query<{ razon_social: string }>(
+      `SELECT razon_social FROM clientes WHERE id = 'CLI-R19-B-COM'`,
+    );
+    expect(intactCheck[0]?.razon_social).toBe('commercial_only');
+
+    // Rollback counter solo cuenta clientes (una fila).
+    expect(res.counts['clientes']).toBe(1);
+  });
+
+  it('Caso C: topological sort borra pedido_lineas antes que pedidos (sin FK violation)', async () => {
+    if (!pgReady || !pool) { expect(pgReady, 'pg skipped').toBe(true); return; }
+
+    // Setup: vendedor + cliente FK-safe.
+    const preRunId = randomUUID();
+    const migRunId = randomUUID();
+    await upsertVendedores(pool, [
+      { id: 'VEND-R19-C', nombre: 'v', email: null, zona: null, activo: true },
+    ], preRunId);
+    await upsertClientes(pool, [
+      { id: 'CLI-R19-C', card_code: 'CC-R19-C', razon_social: 'c', cuit: null,
+        provincia: null, localidad: null, vendedor_id: 'VEND-R19-C' },
+    ], preRunId);
+
+    // F8 inserta pedido + linea en el migRunId.
+    // Insertar directamente + before-images manuales para no depender de las
+    // collections (que serializan UUID como string).
+    const pedidoId = randomUUID();
+    const lineaId = randomUUID();
+    const txClient = await pool.connect();
+    try {
+      await txClient.query('BEGIN');
+      await txClient.query(
+        `INSERT INTO pedidos (id, cliente_id, vendedor_id, state, f8_run_id)
+         VALUES ($1::uuid, 'CLI-R19-C', 'VEND-R19-C', 'draft', $2::uuid)`,
+        [pedidoId, migRunId],
+      );
+      await txClient.query(
+        `INSERT INTO migration_before_images
+           (run_id, table_name, pk_json, before_state, operation, source)
+         VALUES ($1::uuid, 'pedidos', jsonb_build_object('id', $2::text), NULL, 'insert', 'f8-migration')
+         ON CONFLICT DO NOTHING`,
+        [migRunId, pedidoId],
+      );
+      await txClient.query(
+        `INSERT INTO pedido_lineas (id, pedido_id, sku, cantidad, precio_unitario, qty_open)
+         VALUES ($1::uuid, $2::uuid, 'SKU-C', 1, 100, 1)`,
+        [lineaId, pedidoId],
+      );
+      await txClient.query(
+        `INSERT INTO migration_before_images
+           (run_id, table_name, pk_json, before_state, operation, source)
+         VALUES ($1::uuid, 'pedido_lineas', jsonb_build_object('id', $2::text), NULL, 'insert', 'f8-migration')
+         ON CONFLICT DO NOTHING`,
+        [migRunId, lineaId],
+      );
+      await txClient.query('COMMIT');
+    } catch (err) {
+      try { await txClient.query('ROLLBACK'); } catch { /* ignore */ }
+      throw err;
+    } finally {
+      txClient.release();
+    }
+    // Sanity ref to imported fn (not used in this branch; keeps tree-shake friendly).
+    void captureBeforeImagesAppendOnly;
+
+    // Rollback: topological sort procesa pedido_lineas ANTES que pedidos
+    // -> DELETE linea -> DELETE pedido (sin FK violation).
+    const res = await rollbackByRunIdSafe(pool, { runId: migRunId });
+
+    expect(res.counts['pedido_lineas']).toBe(1);
+    expect(res.counts['pedidos']).toBe(1);
+
+    // Verifica que nada quedo.
+    const { rows: p } = await pool.query<{ c: number }>(
+      `SELECT COUNT(*)::int c FROM pedidos WHERE id = $1::uuid`,
+      [pedidoId],
+    );
+    expect(p[0]!.c).toBe(0);
+  });
+
+  it('Caso D: migration_before_images DROP -> rollback throws RollbackFailClosedError', async () => {
+    if (!pgReady || !pool) { expect(pgReady, 'pg skipped').toBe(true); return; }
+
+    const runId = randomUUID();
+
+    // Simula tabla faltante renombrando temporalmente.
+    await pool.query('ALTER TABLE migration_before_images RENAME TO migration_before_images_bak');
+    try {
+      await expect(
+        rollbackByRunIdSafe(pool, { runId }),
+      ).rejects.toThrowError(RollbackFailClosedError);
+      // Tambien verifica el wrapper rollbackByRunId.
+      await expect(
+        rollbackByRunId(pool, runId),
+      ).rejects.toThrowError(RollbackFailClosedError);
+    } finally {
+      await pool.query('ALTER TABLE migration_before_images_bak RENAME TO migration_before_images');
+    }
+  });
+
+  it('Caso D2: columna source faltante -> rollback throws RollbackFailClosedError', async () => {
+    if (!pgReady || !pool) { expect(pgReady, 'pg skipped').toBe(true); return; }
+    const runId = randomUUID();
+
+    // Simula migracion 033 no aplicada: renombra columna temporalmente.
+    await pool.query('ALTER TABLE migration_before_images RENAME COLUMN source TO source_bak');
+    try {
+      await expect(
+        rollbackByRunIdSafe(pool, { runId }),
+      ).rejects.toThrowError(RollbackFailClosedError);
+    } finally {
+      await pool.query('ALTER TABLE migration_before_images RENAME COLUMN source_bak TO source');
+    }
+  });
+
+  it('Caso E: lock perdido mid-run -> AdvisoryLockLostError (NO partial commit)', async () => {
+    if (!pgReady || !pool) { expect(pgReady, 'pg skipped').toBe(true); return; }
+
+    const migRunId = randomUUID();
+    await upsertVendedores(pool, [
+      { id: 'VEND-R19-E', nombre: 'v', email: null, zona: null, activo: true },
+    ], migRunId);
+
+    // Simular lock perdido: pasar un domainLockKey que NO fue adquirido
+    // -> pg_locks no lo tendra -> AdvisoryLockLostError.
+    const fakeKey = '7777777777777777';
+    await expect(
+      rollbackByRunIdSafe(pool, { runId: migRunId, domainLockKey: fakeKey }),
+    ).rejects.toThrow(/advisory lock .* was lost|AdvisoryLockLost/i);
+
+    // Verifica que la fila NO fue borrada (no partial commit).
+    const { rows: still } = await pool.query<{ c: number }>(
+      `SELECT COUNT(*)::int c FROM vendedores WHERE id = 'VEND-R19-E'`,
+    );
+    expect(still[0]!.c).toBe(1);
+  });
+
+  it('Caso E-bis: lock acquired correctamente -> rollback paso, lockHealthy=true', async () => {
+    if (!pgReady || !pool) { expect(pgReady, 'pg skipped').toBe(true); return; }
+    const migRunId = randomUUID();
+    await upsertVendedores(pool, [
+      { id: 'VEND-R19-E2', nombre: 'v', email: null, zona: null, activo: true },
+    ], migRunId);
+
+    const handle = await tryAcquireRunLockHandle(pool, migRunId);
+    expect(handle).not.toBeNull();
+    try {
+      const res = await rollbackByRunIdSafe(pool, {
+        runId: migRunId,
+        domainLockKey: handle!.key,
+      });
+      expect(res.lockHealthy).toBe(true);
+      expect(res.counts['vendedores']).toBe(1);
+    } finally {
+      await releaseRunLockHandle(handle!);
+    }
+  });
+
+  it('rollbackByRunIdLegacy() THROWS (eliminado R19 §6 problema 1)', () => {
+    expect(() => rollbackByRunIdLegacy()).toThrow(RollbackFailClosedError);
+    expect(() => rollbackByRunIdLegacy()).toThrow(/REMOVED|destructive/i);
+  });
+
+  it('source default = f8-migration (back-compat con rows pre-033)', async () => {
+    if (!pgReady || !pool) { expect(pgReady, 'pg skipped').toBe(true); return; }
+    const runId = randomUUID();
+    // Insert sin pasar source -> DEFAULT 'f8-migration'.
+    await pool.query(
+      `INSERT INTO migration_before_images
+         (run_id, table_name, pk_json, before_state, operation)
+       VALUES ($1::uuid, 'vendedores', '{"id":"X"}'::jsonb, NULL, 'insert')
+       ON CONFLICT DO NOTHING`,
+      [runId],
+    );
+    const { rows } = await pool.query<{ source: string }>(
+      `SELECT source FROM migration_before_images WHERE run_id = $1::uuid LIMIT 1`,
+      [runId],
+    );
+    expect(rows[0]!.source).toBe(F8_BEFORE_IMAGE_SOURCE);
   });
 
   it('rollback restaura UPDATE preexistente a before_state', async () => {
