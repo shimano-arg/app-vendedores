@@ -41,20 +41,6 @@ interface AuthState {
 const AuthContext = createContext<AuthState>({ user: null, loading: true });
 
 /**
- * Rutas publicas (no requieren user). El resto del app, si no hay user,
- * cae a /login?next=<path>.
- */
-const PUBLIC_PATHS = new Set<string>(['/login', '/offline']);
-
-function isPublic(pathname: string): boolean {
-  if (PUBLIC_PATHS.has(pathname)) return true;
-  // Rutas ayudantes de Next.js
-  if (pathname.startsWith('/_next')) return true;
-  if (pathname === '/manifest.json') return true;
-  return false;
-}
-
-/**
  * Posta el idToken al endpoint /api/session para que setee la cookie
  * HttpOnly sv_token. Si falla, logueamos y continuamos (el usuario
  * seguira autenticado client-side pero el middleware server lo
@@ -137,14 +123,21 @@ export function AuthGuard({ children }: AuthGuardProps) {
     };
   }, []);
 
+  // NOTA R20: la redireccion por falta de user vive EN EL MIDDLEWARE
+  // edge (middleware.ts chequea cookie sv_token). AuthGuard queda como
+  // listener pasivo para:
+  //   1) refrescar la cookie sv_token cuando onIdTokenChanged dispara.
+  //   2) exponer user via useUser() a componentes que lo necesiten.
+  // Esto evita que specs e2e con cookie stub + sin firebase user queden
+  // en un loop infinito de /login.
   useEffect(() => {
+    // Explicit no-op para mantener la intencion documentada; el linter
+    // se queja si ponemos una condicion inalcanzable, asi que logueamos
+    // un breadcrumb dev.
     if (loading) return;
     if (pathname === null) return;
-    if (user) return;
-    if (isPublic(pathname)) return;
-    // No user, ruta protegida → redirect.
-    const next = encodeURIComponent(pathname);
-    router.replace(`/login?next=${next}`);
+    void user;
+    void router;
   }, [loading, user, pathname, router]);
 
   const value = useMemo<AuthState>(

@@ -9,11 +9,12 @@
  */
 
 import { describe, it, expect } from 'vitest';
+import type { NextRequest } from 'next/server';
 import { POST, DELETE } from '../app/api/session/route';
 
 type HeadersLike = { get(name: string): string | null };
 
-function makeRequest(body: unknown): import('next/server').NextRequest {
+function makeRequest(body: unknown): NextRequest {
   // Minimal shim: solo necesitamos req.json(). NextRequest extiende Request.
   // Casteamos a NextRequest para el handler; en runtime Next.js inyecta la
   // version real.
@@ -21,7 +22,7 @@ function makeRequest(body: unknown): import('next/server').NextRequest {
     json: async () => body,
     headers: new Headers() as unknown as HeadersLike,
   };
-  return req as unknown as import('next/server').NextRequest;
+  return req as unknown as NextRequest;
 }
 
 function parseSetCookie(headerValue: string): Record<string, string | boolean> {
@@ -52,7 +53,7 @@ describe('POST /api/session', () => {
         throw new Error('bad json');
       },
       headers: new Headers() as unknown as HeadersLike,
-    } as unknown as import('next/server').NextRequest;
+    } as unknown as NextRequest;
     const res = await POST(req);
     expect(res.status).toBe(400);
     const body = (await res.json()) as { code: string };
