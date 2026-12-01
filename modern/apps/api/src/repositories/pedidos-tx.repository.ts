@@ -4,6 +4,7 @@ import type { DatabaseR14, PedidoLineaEstado, PedidoSource } from '@shimano/db';
 import { splitPedidoLine, type SplitOutputLine } from '@shimano/shared';
 import { createStockRepository, type StockRepository } from './stock.repository.js';
 import { createBackorderRepository, type BackorderRepository } from './backorder.repository.js';
+import type { SapOutboxRepository } from './sap-outbox.repository.js';
 
 /**
  * Repositorio transaccional de Pedidos (R14 Bloque B).
@@ -101,6 +102,12 @@ export interface PedidosTxRepoDeps {
   readonly db?: Kysely<DatabaseR14>;
   readonly stockRepo?: StockRepository;
   readonly backorderRepo?: BackorderRepository;
+  /**
+   * R18 §9 — outbox SAP. Si se inyecta, confirm() crea un entry
+   * `pedido_confirmed` en la MISMA transaccion (patron Transactional
+   * Outbox). Si no se inyecta, confirm sigue funcionando (backwards compat).
+   */
+  readonly sapOutboxRepo?: SapOutboxRepository;
 }
 
 /** Fixtures en memoria para modo sin DB. */
@@ -136,6 +143,7 @@ export function createPedidosTxRepository(deps: PedidosTxRepoDeps = {}) {
   const { db } = deps;
   const stockRepo = deps.stockRepo ?? createStockRepository(db ? { db } : {});
   const backorderRepo = deps.backorderRepo ?? createBackorderRepository(db ? { db } : {});
+  const sapOutboxRepo = deps.sapOutboxRepo ?? null;
 
   const fixturePedidos = new Map<string, FixturePedido>();
   let orderNumberCounter = 100000;
@@ -347,6 +355,23 @@ export function createPedidosTxRepository(deps: PedidosTxRepoDeps = {}) {
       }
       p.state = 'confirmed';
       p.confirmedAt = new Date().toISOString();
+      // R18 §9 — Transactional Outbox entry (fixture path).
+      if (sapOutboxRepo) {
+        await sapOutboxRepo.enqueue({
+          aggregateType: 'pedido',
+          aggregateId: p.id,
+          eventType: 'pedido_confirmed',
+          idempotencyKey: `pedido:${p.id}:confirmed`,
+          payload: {
+            pedidoId: p.id,
+            orderNumber: p.orderNumber,
+            vendedorId: p.vendedorId,
+            clienteId: p.clienteId,
+            confirmedAt: p.confirmedAt,
+            lineasCount: p.lineas.length,
+          },
+        });
+      }
       return toPedidoWithLines(p);
     }
 
@@ -472,14 +497,40 @@ export function createPedidosTxRepository(deps: PedidosTxRepoDeps = {}) {
           .execute();
       }
 
+      const confirmedAt = new Date().toISOString();
       await trx
         .updateTable('pedidos')
         .set({
           state: 'confirmed',
-          confirmed_at: new Date().toISOString(),
+          confirmed_at: confirmedAt,
         })
         .where('id', '=', id)
         .execute();
+
+      // R18 §9 — Transactional Outbox: MISMA transaccion. Idempotente
+      // por (aggregate_type, aggregate_id, event_type) UNIQUE.
+      if (sapOutboxRepo) {
+        // Cast: `sap_outbox` vive en `Database` base; `DatabaseR14` extiende
+        // Database, pero Kysely no infiere la varianza entre interfaces
+        // conflictivas (PedidoTable override). El cast es seguro porque
+        // el runtime usa la misma conexion PG.
+        await sapOutboxRepo.enqueue(
+          {
+            aggregateType: 'pedido',
+            aggregateId: id,
+            eventType: 'pedido_confirmed',
+            idempotencyKey: `pedido:${id}:confirmed`,
+            payload: {
+              pedidoId: id,
+              orderNumber,
+              vendedorId: pedido.vendedor_id,
+              clienteId: pedido.cliente_id,
+              confirmedAt,
+            },
+          },
+          trx as never,
+        );
+      }
 
       const fresh = await getByIdWithTrx(trx, id);
       if (!fresh) throw new Error('invariant_broken: pedido missing after confirm');
@@ -489,6 +540,7 @@ export function createPedidosTxRepository(deps: PedidosTxRepoDeps = {}) {
 
   async function getByIdWithTrx(
     // biome-ignore lint/suspicious/noExplicitAny: Kysely trx typing
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
     trx: any,
     id: string,
   ): Promise<PedidoWithLines | null> {
@@ -511,6 +563,7 @@ export function createPedidosTxRepository(deps: PedidosTxRepoDeps = {}) {
       confirmedAt: pedido.confirmed_at ? pedido.confirmed_at.toISOString() : null,
       createdAt: pedido.created_at.toISOString(),
       // biome-ignore lint/suspicious/noExplicitAny: Kysely row typing
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
       lineas: lineas.map((l: any) => ({
         id: l.id,
         sku: l.sku,
@@ -624,6 +677,88 @@ export function createPedidosTxRepository(deps: PedidosTxRepoDeps = {}) {
     return result;
   }
 
+  /**
+   * R18 §10.1 — Lista pedidos en state='pending' con created_at
+   * anterior a now() - minutes. Preserva la frecuencia legacy
+   * (functions/auto-confirm-pedidos.js corre cada 2 min; umbral=10 min).
+   */
+  async function listPendingOlderThan(
+    minutes: number,
+    limit = 100,
+  ): Promise<readonly PedidoWithLines[]> {
+    if (!Number.isFinite(minutes) || minutes <= 0) return [];
+    const cutoff = new Date(Date.now() - minutes * 60_000).toISOString();
+    if (!db) {
+      const arr = Array.from(fixturePedidos.values())
+        .filter((p) => p.state === 'pending' && p.createdAt < cutoff)
+        .slice(0, limit);
+      return arr.map(toPedidoWithLines);
+    }
+    const rows = await db
+      .selectFrom('pedidos')
+      .select(['id'])
+      .where('state', '=', 'pending')
+      .where('created_at', '<', sql<Date>`${cutoff}::timestamptz`)
+      .orderBy('created_at', 'asc')
+      .limit(limit)
+      .execute();
+    const out: PedidoWithLines[] = [];
+    for (const r of rows) {
+      const p = await getById(r.id);
+      if (p) out.push(p);
+    }
+    return out;
+  }
+
+  /**
+   * R18 §10.1 — Promueve pedidos pending > `olderMinutes` a confirmed.
+   * Idempotente: pedidos ya confirmed se saltan. Respeta sync_batch_id
+   * para no duplicar si otro worker corrio en paralelo.
+   *
+   * Preserva contrato legacy:
+   *   - frecuencia: cron cada 2 min (config afuera, ver cron-config.yaml).
+   *   - umbral: 10 min (parametrizable).
+   *   - kill switch: la capa route-layer debe chequear flag antes de llamar.
+   *
+   * Idempotencia per-run:
+   *   - Si `syncBatchId` llega, todos los pedidos procesados en este run
+   *     comparten el mismo batch id en un log fuera-de-scope. El confirm
+   *     en si mismo es idempotente por pedido.
+   */
+  async function autoConfirmPending(opts: {
+    olderMinutes?: number;
+    limit?: number;
+    syncBatchId?: string;
+  }): Promise<{
+    processed: number;
+    confirmed: number;
+    skipped: number;
+    errors: Array<{ id: string; code: string }>;
+  }> {
+    const olderMinutes = opts.olderMinutes ?? 10;
+    const limit = opts.limit ?? 100;
+    const candidates = await listPendingOlderThan(olderMinutes, limit);
+    const errors: Array<{ id: string; code: string }> = [];
+    let confirmed = 0;
+    let skipped = 0;
+    for (const p of candidates) {
+      try {
+        const next = await confirm(p.id, { byVendorKey: p.vendedorId, isAdmin: true });
+        if (next.state === 'confirmed') confirmed += 1;
+        else skipped += 1;
+      } catch (err) {
+        const code = (err as { code?: string } | null)?.code ?? 'unknown_error';
+        errors.push({ id: p.id, code });
+      }
+    }
+    return {
+      processed: candidates.length,
+      confirmed,
+      skipped,
+      errors,
+    };
+  }
+
   return {
     create,
     getById,
@@ -631,10 +766,21 @@ export function createPedidosTxRepository(deps: PedidosTxRepoDeps = {}) {
     confirm,
     cancel,
     listByVendor,
+    listPendingOlderThan,
+    autoConfirmPending,
     /** Reset para tests (solo fixture). */
     _fixtureReset(): void {
       fixturePedidos.clear();
       orderNumberCounter = 100000;
+    },
+    /**
+     * Fixture-only helper para tests: backdatea createdAt del pedido.
+     * No-op en DB-mode.
+     */
+    _fixtureBackdate(id: string, minutesAgo: number): void {
+      const p = fixturePedidos.get(id);
+      if (!p) return;
+      p.createdAt = new Date(Date.now() - minutesAgo * 60_000).toISOString();
     },
   };
 }

@@ -1,4 +1,5 @@
 import type { Kysely } from 'kysely';
+import { sql } from 'kysely';
 import type { DatabaseR14 } from '@shimano/db';
 
 /**
@@ -234,13 +235,65 @@ export function createWaitlistRepository(deps: WaitlistRepoDeps = {}) {
     });
   }
 
+  /**
+   * R18 §10.2 — Lista waitlists NO materializadas con created_at
+   * mas viejo que `olderDays`.
+   *
+   * CRITICO (feedback project_lista_espera_no_compromete):
+   *   - Lista de Espera NO compromete stock. El TTL aqui es DETECCION,
+   *     no limpieza destructiva. El caller decide:
+   *       (a) notificar al vendedor (mas probable para este contrato),
+   *       (b) archivar el waitlist (fuera de scope),
+   *       (c) descartar (requiere OK explicito).
+   *   - NO se confunde con "Stock Asignado 7d" (regla distinta,
+   *     project_prevenir_sobreasig_y_waitlists_huerfanas).
+   */
+  async function listStaleWaitlists(opts: {
+    olderDays: number;
+    limit?: number;
+  }): Promise<readonly WaitlistRecord[]> {
+    const limit = opts.limit ?? 100;
+    if (!Number.isFinite(opts.olderDays) || opts.olderDays <= 0) return [];
+    const cutoff = new Date(Date.now() - opts.olderDays * 86_400_000).toISOString();
+    if (!db) {
+      const arr = Array.from(fixture.values())
+        .filter((w) => w.materializedPedidoId === null && w.createdAt < cutoff)
+        .slice(0, limit);
+      return arr.map(cloneRec);
+    }
+    const rows = await db
+      .selectFrom('waitlists')
+      .select(['id'])
+      .where('materialized_pedido_id', 'is', null)
+      .where('created_at', '<', sql<Date>`${cutoff}::timestamptz`)
+      .orderBy('created_at', 'asc')
+      .limit(limit)
+      .execute();
+    const out: WaitlistRecord[] = [];
+    for (const r of rows) {
+      const w = await getById(r.id);
+      if (w) out.push(w);
+    }
+    return out;
+  }
+
   return {
     create,
     getById,
     listByVendor,
     markMaterialized,
+    listStaleWaitlists,
     _fixtureReset(): void {
       fixture.clear();
+    },
+    /**
+     * Fixture-only helper para tests: backdatea createdAt del waitlist.
+     * No-op en DB-mode.
+     */
+    _fixtureBackdate(id: string, daysAgo: number): void {
+      const w = fixture.get(id);
+      if (!w) return;
+      w.createdAt = new Date(Date.now() - daysAgo * 86_400_000).toISOString();
     },
   };
 }

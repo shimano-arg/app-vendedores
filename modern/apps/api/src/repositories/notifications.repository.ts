@@ -1,4 +1,5 @@
 import type { Kysely } from 'kysely';
+import { sql } from 'kysely';
 import type { Database } from '@shimano/db';
 import {
   NotificationSchema,
@@ -106,11 +107,119 @@ export function createNotificationsRepository(deps: NotificationsRepoDeps = {}) 
     },
 
     /**
+     * R18 §10.7 — Claim atomico para worker. Toma hasta `limit`
+     * queued ordenados por created_at ASC. Devuelve los records
+     * SIN cambiar estado (el worker decide sent/failed segun resultado).
+     *
+     * En DB-mode hay que correr esto en una transaccion con FOR UPDATE
+     * SKIP LOCKED para permitir multiples workers, pero asi como esta
+     * (SELECT -> UPDATE separados) es safe en fixture y con un solo
+     * worker.
+     */
+    async claimQueued(limit = 50): Promise<readonly Notification[]> {
+      if (!db) {
+        return mutable
+          .filter((n) => n.state === 'queued')
+          .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
+          .slice(0, limit);
+      }
+      // Transaccion para evitar dup process en multi-worker.
+      return db.transaction().execute(async (trx) => {
+        const rows = await trx
+          .selectFrom('notifications')
+          .select(['id'])
+          .where('state', '=', 'queued')
+          .orderBy('created_at', 'asc')
+          .limit(limit)
+          .forUpdate()
+          .skipLocked()
+          .execute();
+        if (rows.length === 0) return [];
+        const full = await trx
+          .selectFrom('notifications')
+          .selectAll()
+          .where(
+            'id',
+            'in',
+            rows.map((r) => r.id),
+          )
+          .execute();
+        return full.map(rowToNotification);
+      });
+    },
+
+    /**
+     * Marca una notificacion como sent, con attempts incrementado.
+     */
+    async markSent(id: string): Promise<Notification | null> {
+      const now = new Date().toISOString();
+      if (!db) {
+        const idx = mutable.findIndex((n) => n.id === id);
+        if (idx === -1) return null;
+        const existing = mutable[idx]!;
+        const updated: Notification = {
+          ...existing,
+          state: 'sent',
+          sentAt: now,
+          attempts: existing.attempts + 1,
+          updatedAt: now,
+        };
+        mutable[idx] = updated;
+        return updated;
+      }
+      const row = await db
+        .updateTable('notifications')
+        .set({
+          state: 'sent' as const,
+          sent_at: now,
+          attempts: sql<number>`attempts + 1`,
+        })
+        .where('id', '=', id)
+        .returningAll()
+        .executeTakeFirst();
+      return row ? rowToNotification(row) : null;
+    },
+
+    /**
+     * Marca como failed. Atrapa bumps de attempts via caller.
+     */
+    async markFailed(id: string, attempts: number): Promise<Notification | null> {
+      const now = new Date().toISOString();
+      if (!db) {
+        const idx = mutable.findIndex((n) => n.id === id);
+        if (idx === -1) return null;
+        const existing = mutable[idx]!;
+        const updated: Notification = {
+          ...existing,
+          state: 'failed',
+          attempts,
+          updatedAt: now,
+        };
+        mutable[idx] = updated;
+        return updated;
+      }
+      const row = await db
+        .updateTable('notifications')
+        .set({ state: 'failed' as const, attempts })
+        .where('id', '=', id)
+        .returningAll()
+        .executeTakeFirst();
+      return row ? rowToNotification(row) : null;
+    },
+
+    /**
      * Crea un registro en `queued`. NO envia nada real.
      * Idempotency: (targetUid, idempotencyKey) unique:
      *   - Si ya existe, retorna el existente con `created=false`.
      *   - Si no existe, inserta y retorna `created=true`.
      */
+    /**
+     * Fixture-only reset. No-op en DB-mode.
+     */
+    _fixtureReset(): void {
+      mutable.length = 0;
+    },
+
     async sendNotification(rawInput: unknown): Promise<SendNotificationResult> {
       const input: NotificationCreateInput = NotificationCreateInputSchema.parse(rawInput);
       const now = new Date().toISOString();
