@@ -245,6 +245,8 @@ modern/.next/
 modern/**/.next/
 modern/.pgdata/
 modern/**/.pgdata/
+modern/**/pg-local.pid
+modern/**/pg-local.log
 modern/**/*.tsbuildinfo
 modern/**/.cache/
 modern/**/dist/
