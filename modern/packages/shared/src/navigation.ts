@@ -32,6 +32,12 @@ export const NAV_ITEMS: readonly NavItem[] = [
   { href: '/vendedor', label: 'Vendedores', resource: 'vendedores' },
   { href: '/usuarios', label: 'Usuarios', resource: 'usuarios' },
   { href: '/permisos', label: 'Permisos', resource: 'permisos' },
+  // R15 §9 Bloque C — Modulo 6 Seguimiento + Modulo 7 Notificaciones.
+  // resource=null: siempre visible en la nav. Los permisos reales
+  // se evaluan server-side (requireRole + vendor isolation en los
+  // handlers). Extender ResourceEnum queda para un bloque futuro.
+  { href: '/seguimiento', label: 'Seguimiento', resource: null },
+  { href: '/notifications', label: 'Notificaciones', resource: null },
 ];
 
 /**

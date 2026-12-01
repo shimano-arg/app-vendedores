@@ -22,7 +22,6 @@ import {
  * por capacidad en vez de hard-coded. La rules server-side siguen
  * siendo la unica fuente de verdad: esta nav es presentation-only.
  */
-
 export const NAV_ITEMS: readonly NavItem[] = SHARED_NAV_ITEMS;
 
 export interface NavigationProps {
