@@ -1,0 +1,6 @@
+[
+  { "bucket": "multipliers", "key": "sim-canas-mar", "valueNumeric": 1.15, "updatedBy": "sim-user", "updatedAt": "2026-11-01T08:00:00Z" },
+  { "bucket": "multipliers", "key": "sim-reels-mar", "valueNumeric": 0.90, "updatedBy": "sim-user", "updatedAt": "2026-11-01T08:00:00Z" },
+  { "bucket": "discontinued_skus", "key": "SIM-PRD-OLD", "valueBoolean": true, "updatedBy": "sim-user", "updatedAt": "2026-10-15T08:00:00Z" },
+  { "bucket": "multipliers", "key": "empty-value", "updatedAt": "2026-10-15T08:00:00Z" }
+]
