@@ -58,8 +58,7 @@ describe('fetchApi', () => {
     );
     vi.stubGlobal('fetch', mock);
     await fetchApi('/x', { token: 'tk123' });
-    const call = mock.mock.calls[0]!;
-    const init = call[1] as RequestInit;
+    const init = (mock.mock.calls[0] as unknown as [string, RequestInit])[1];
     const headers = init.headers as Record<string, string>;
     expect(headers.Authorization).toBe('Bearer tk123');
   });
@@ -76,7 +75,7 @@ describe('mutateApi', () => {
     vi.stubGlobal('fetch', mock);
     const r = await mutateApi<{ id: string }>('/tx/pedidos', { body: { a: 1 } });
     expect(r.ok).toBe(true);
-    const init = mock.mock.calls[0]![1] as RequestInit;
+    const init = (mock.mock.calls[0] as unknown as [string, RequestInit])[1];
     expect(init.method).toBe('POST');
     expect(init.body).toBe(JSON.stringify({ a: 1 }));
     const headers = init.headers as Record<string, string>;
@@ -89,7 +88,7 @@ describe('mutateApi', () => {
     );
     vi.stubGlobal('fetch', mock);
     await mutateApi('/tx/pedidos/1', { method: 'DELETE' });
-    const init = mock.mock.calls[0]![1] as RequestInit;
+    const init = (mock.mock.calls[0] as unknown as [string, RequestInit])[1];
     expect(init.method).toBe('DELETE');
     expect(init.body).toBeUndefined();
     const headers = init.headers as Record<string, string>;
@@ -133,7 +132,7 @@ describe('mutateApi', () => {
     );
     vi.stubGlobal('fetch', mock);
     await mutateApi('/tx/pedidos', { body: { a: 1 }, token: 'tkABC' });
-    const init = mock.mock.calls[0]![1] as RequestInit;
+    const init = (mock.mock.calls[0] as unknown as [string, RequestInit])[1];
     const headers = init.headers as Record<string, string>;
     expect(headers.Authorization).toBe('Bearer tkABC');
   });
