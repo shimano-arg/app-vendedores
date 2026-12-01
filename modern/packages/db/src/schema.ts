@@ -583,4 +583,28 @@ export interface Database {
   // R18 Frente C — SAP Outbox + Ref-healing Quarantine.
   sap_outbox: SapOutboxTable;
   ref_healing_quarantine: RefHealingQuarantineTable;
+  // R19 Frente B — Planner positions (drag-drop persistido).
+  planner_positions: PlannerPositionTable;
+}
+
+// ------------------------------------------------------------
+// R19 Frente B — Planner positions (migration 033).
+// ------------------------------------------------------------
+export type PlannerColumnOverride =
+  | 'oferta'
+  | 'pending'
+  | 'confirmado'
+  | 'asig'
+  | 'facturar'
+  | 'entregado';
+
+export interface PlannerPositionTable {
+  id: Generated<string>;
+  user_uid: string;
+  pedido_id: string;
+  column_override: PlannerColumnOverride | null;
+  position_index: number;
+  updated_by_uid: string;
+  created_at: ColumnType<Date, string | undefined, never>;
+  updated_at: ColumnType<Date, string | undefined, string>;
 }
