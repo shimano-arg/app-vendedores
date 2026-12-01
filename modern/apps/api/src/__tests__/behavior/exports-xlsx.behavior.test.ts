@@ -1,5 +1,4 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
-import type { Server } from 'http';
 
 /**
  * R18 §13 Gate G8 — XLSX export behavior test
@@ -14,7 +13,6 @@ import type { Server } from 'http';
  */
 
 describe('G8 — XLSX Export', () => {
-  let _server: Server | undefined;
   const API_BASE = process.env.API_BASE ?? 'http://localhost:3001';
 
   beforeAll(async () => {
