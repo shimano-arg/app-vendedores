@@ -136,16 +136,21 @@ describe('GET /exports/pedidos (scope por rol)', () => {
   });
 });
 
-describe('GET /exports/pedidos (formato XLSX stub)', () => {
-  it('Content-Type XLSX + body con cabecera semántica', async () => {
+describe('GET /exports/pedidos (formato XLSX OpenXML real, R20 §G8)', () => {
+  it('Content-Type XLSX + body ZIP OOXML (magic PK\\x03\\x04)', async () => {
     const app = buildApp();
     await seedPedido(app, vendedorToken, 'vendedor-1', 'cli-1');
     const res = await app.request('/exports/pedidos?format=xlsx', {
       headers: { ...bearer(adminToken) },
     });
     expect(res.headers.get('content-type')).toContain('spreadsheetml');
-    const body = await res.text();
-    expect(body.startsWith('#XLSX-STUB\t')).toBe(true);
+    const buf = Buffer.from(await res.arrayBuffer());
+    expect(buf.byteLength).toBeGreaterThan(0);
+    // ZIP magic bytes
+    expect(buf[0]).toBe(0x50);
+    expect(buf[1]).toBe(0x4b);
+    expect(buf[2]).toBe(0x03);
+    expect(buf[3]).toBe(0x04);
     expect(res.headers.get('content-disposition')).toMatch(/\.xlsx"/);
   });
 });

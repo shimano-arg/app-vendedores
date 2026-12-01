@@ -219,13 +219,13 @@ describe('Exports.pedidosExport (serialización CSV)', () => {
   });
 });
 
-describe('Exports.pedidosExport (XLSX stub)', () => {
+describe('Exports.pedidosExport (XLSX OpenXML real, R20 §G8)', () => {
   let ctx: ReturnType<typeof bootstrap>;
   beforeEach(() => {
     ctx = bootstrap();
   });
 
-  it('XLSX stub con cabecera semántica + mismas columnas que CSV', async () => {
+  it('XLSX binario OOXML con mismas columnas que CSV', async () => {
     await ctx.pedidosTxRepo.create({
       vendedorId: 'vendedor-1',
       clienteId: 'cli-1',
@@ -236,12 +236,29 @@ describe('Exports.pedidosExport (XLSX stub)', () => {
       byVendorKey: null,
       isAdmin: true,
     });
-    const body = result.body as string;
-    expect(body.startsWith('#XLSX-STUB\tv1\n')).toBe(true);
-    const lines = body.split('\n');
-    const headerLine = lines[1] ?? '';
-    expect(headerLine.split('\t')).toEqual(PEDIDO_EXPORT_COLUMNS);
+    const buf = result.body as Buffer;
+    expect(Buffer.isBuffer(buf)).toBe(true);
+    // ZIP magic: PK\x03\x04
+    expect(buf[0]).toBe(0x50);
+    expect(buf[1]).toBe(0x4b);
+    expect(buf[2]).toBe(0x03);
+    expect(buf[3]).toBe(0x04);
     expect(result.rowCount).toBe(1);
+
+    // Load y verifica header + sheet.
+    const ExcelJS = (await import('exceljs')).default;
+    const wb = new ExcelJS.Workbook();
+    const u8 = new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength);
+    await wb.xlsx.load(u8 as unknown as ArrayBuffer);
+    const ws = wb.worksheets[0];
+    if (!ws) throw new Error('empty_workbook');
+    expect(ws.name).toBe('Pedidos');
+    const headerRow = ws.getRow(1);
+    const headers: string[] = [];
+    for (let i = 1; i <= PEDIDO_EXPORT_COLUMNS.length; i += 1) {
+      headers.push(String(headerRow.getCell(i).value ?? ''));
+    }
+    expect(headers).toEqual([...PEDIDO_EXPORT_COLUMNS]);
   });
 });
 
@@ -268,14 +285,29 @@ describe('Exports.stockExport', () => {
     expect(result.rowCount).toBe(0);
   });
 
-  it('XLSX stub idéntico shape que el CSV', async () => {
+  it('XLSX binario OOXML con header canonico STOCK_EXPORT_COLUMNS (R20 §G8)', async () => {
     const result = await ctx.exportsRepo.stockExport({
       query: { format: 'xlsx', withBom: false, deposito: '11' },
     });
-    const body = result.body as string;
-    expect(body.startsWith('#XLSX-STUB\t')).toBe(true);
-    const lines = body.split('\n');
-    expect(lines[1]?.split('\t')).toEqual(STOCK_EXPORT_COLUMNS);
+    const buf = result.body as Buffer;
+    expect(Buffer.isBuffer(buf)).toBe(true);
+    // ZIP OOXML magic
+    expect(buf[0]).toBe(0x50);
+    expect(buf[1]).toBe(0x4b);
+    expect(buf[2]).toBe(0x03);
+    expect(buf[3]).toBe(0x04);
+    const ExcelJS = (await import('exceljs')).default;
+    const wb = new ExcelJS.Workbook();
+    const u8 = new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength);
+    await wb.xlsx.load(u8 as unknown as ArrayBuffer);
+    const ws = wb.worksheets[0];
+    if (!ws) throw new Error('empty_workbook');
+    expect(ws.name).toBe('Stock');
+    const headers: string[] = [];
+    for (let i = 1; i <= STOCK_EXPORT_COLUMNS.length; i += 1) {
+      headers.push(String(ws.getRow(1).getCell(i).value ?? ''));
+    }
+    expect(headers).toEqual([...STOCK_EXPORT_COLUMNS]);
   });
 });
 

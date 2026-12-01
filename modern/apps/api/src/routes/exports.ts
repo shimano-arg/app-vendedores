@@ -55,7 +55,12 @@ exportsRoute.get(
       vendedor: query.vendedor ?? (auth.role === 'admin' ? null : auth.vendorKey),
       format: query.format,
     });
-    const body = typeof result.body === 'string' ? result.body : result.body.toString('utf8');
+    // R20 §G8: XLSX binario pasa como Buffer -> Uint8Array (no toString).
+    // CSV sigue siendo string.
+    const body =
+      typeof result.body === 'string'
+        ? result.body
+        : new Uint8Array(result.body.buffer, result.body.byteOffset, result.body.byteLength);
     return new Response(body, {
       status: 200,
       headers: {
@@ -79,7 +84,10 @@ exportsRoute.get(
       vendedor: null,
       format: query.format,
     });
-    const body = typeof result.body === 'string' ? result.body : result.body.toString('utf8');
+    const body =
+      typeof result.body === 'string'
+        ? result.body
+        : new Uint8Array(result.body.buffer, result.body.byteOffset, result.body.byteLength);
     return new Response(body, {
       status: 200,
       headers: {

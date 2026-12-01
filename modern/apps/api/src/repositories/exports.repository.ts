@@ -12,11 +12,13 @@ import {
 } from '@shimano/shared';
 import type { PedidosTxRepository } from './pedidos-tx.repository.js';
 import type { StockRepository } from './stock.repository.js';
+import { generatePedidosXlsx } from '../exports/pedidos-xlsx.js';
+import { generateStockXlsx } from '../exports/stock-xlsx.js';
 
 /**
- * R15 Bloque C §9 — Exportaciones (módulo 18).
+ * R15 Bloque C §9 + R20 Frente F §G8 — Exportaciones (módulo 18).
  *
- * Genera serializados CSV (y XLSX stub) de pedidos y stock.
+ * Genera serializados CSV y XLSX binario OpenXML real de pedidos y stock.
  * No persiste; derivado on-demand desde los repos transaccionales.
  *
  * Reglas de scope (defense-in-depth):
@@ -25,10 +27,10 @@ import type { StockRepository } from './stock.repository.js';
  *   - Si el caller pasa `vendedor` en el query y NO es admin, debe coincidir.
  *
  * Notas:
- *   - XLSX se implementa como "stub" devolviendo la mismas tuplas en un
- *     formato texto (TSV wrapped con marcador) para que el consumidor pueda
- *     parsear sin requerir una librería ZIP/XLSX en el scaffold. Al integrar
- *     a prod se reemplaza por `xlsx` o `exceljs` sin cambiar el shape.
+ *   - R20 §G8: XLSX pasa de stub TSV a workbook ExcelJS real (ZIP OOXML),
+ *     generado vía `generatePedidosXlsx` / `generateStockXlsx`. Columnas
+ *     canónicas (`PEDIDO_EXPORT_COLUMNS`/`STOCK_EXPORT_COLUMNS`) preservadas.
+ *   - NO fallback CSV. Si exceljs falla, propagar error.
  */
 
 export interface ExportsRepoDeps {
@@ -123,6 +125,7 @@ export function createExportsRepository(deps: ExportsRepoDeps) {
       withBom: args.query.withBom,
       columns: PEDIDO_EXPORT_COLUMNS,
       tuples,
+      entity: 'pedidos',
     });
   }
 
@@ -136,6 +139,7 @@ export function createExportsRepository(deps: ExportsRepoDeps) {
       withBom: args.query.withBom,
       columns: STOCK_EXPORT_COLUMNS,
       tuples,
+      entity: 'stock',
     });
   }
 
@@ -168,26 +172,25 @@ function resolveScope(
   return { denied: false, vendorFilter: byVendorKey };
 }
 
-function serialize(args: {
+async function serialize(args: {
   readonly format: 'csv' | 'xlsx';
   readonly withBom: boolean;
   readonly columns: readonly string[];
   readonly tuples: readonly (readonly unknown[])[];
-}): SerializedExport {
+  readonly entity: 'pedidos' | 'stock';
+}): Promise<SerializedExport> {
   if (args.format === 'xlsx') {
-    // Stub XLSX: TSV wrapped con cabecera semántica para que los tests puedan
-    // verificar bytes/rows sin requerir una lib binaria en el scaffold.
-    // Mantiene las MISMAS columnas que el CSV (invariante — sin divergencia).
-    const header = args.columns.join('\t');
-    const body = args.tuples
-      .map((r) => r.map((v) => stringifyTsv(v)).join('\t'))
-      .join('\n');
-    const payload = `#XLSX-STUB\tv1\n${header}\n${body}${body.length ? '\n' : ''}`;
+    // R20 §G8: XLSX binario OpenXML real vía ExcelJS.
+    // Columnas invariantes vs CSV (ver `PEDIDO_EXPORT_COLUMNS`/`STOCK_EXPORT_COLUMNS`).
+    const buf =
+      args.entity === 'pedidos'
+        ? await generatePedidosXlsx(args.tuples)
+        : await generateStockXlsx(args.tuples);
     return {
-      body: payload,
+      body: buf,
       rowCount: args.tuples.length,
-      byteLength: Buffer.byteLength(payload, 'utf8'),
-      checksum: naiveChecksum(payload),
+      byteLength: buf.byteLength,
+      checksum: bufferChecksum(buf),
     };
   }
 
@@ -197,23 +200,22 @@ function serialize(args: {
     body: final,
     rowCount: args.tuples.length,
     byteLength: Buffer.byteLength(final, 'utf8'),
-    checksum: naiveChecksum(final),
+    checksum: stringChecksum(final),
   };
 }
 
-function stringifyTsv(v: unknown): string {
-  if (v === null || v === undefined) return '';
-  if (typeof v === 'number') return Number.isFinite(v) ? String(v) : '';
-  if (typeof v === 'boolean') return v ? 'true' : 'false';
-  if (v instanceof Date) return Number.isNaN(v.getTime()) ? '' : v.toISOString();
-  // Escape de tabs y newlines para TSV estricto.
-  return String(v).replace(/\t/g, ' ').replace(/\r?\n/g, ' ');
-}
-
-function naiveChecksum(s: string): number {
+function stringChecksum(s: string): number {
   let h = 0;
   for (let i = 0; i < s.length; i++) {
     h = (h + s.charCodeAt(i)) | 0;
+  }
+  return h;
+}
+
+function bufferChecksum(b: Buffer): number {
+  let h = 0;
+  for (let i = 0; i < b.length; i++) {
+    h = (h + (b[i] ?? 0)) | 0;
   }
   return h;
 }
