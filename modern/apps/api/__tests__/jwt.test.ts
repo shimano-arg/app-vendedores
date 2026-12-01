@@ -42,8 +42,11 @@ describe('verifyTestJwt', () => {
       SECRET,
     );
     const parts = token.split('.');
-    // Flip ultimo byte de la firma.
-    const tampered = `${parts[0]}.${parts[1]}.${parts[2]?.slice(0, -1)}A`;
+    // Flip ultimo byte de la firma de forma determinista.
+    const sig = parts[2] ?? '';
+    const lastChar = sig.slice(-1);
+    const newChar = lastChar === 'A' ? 'B' : 'A';
+    const tampered = `${parts[0]}.${parts[1]}.${sig.slice(0, -1)}${newChar}`;
     expect(() => verifyTestJwt(tampered, SECRET)).toThrow(JwtError);
   });
 

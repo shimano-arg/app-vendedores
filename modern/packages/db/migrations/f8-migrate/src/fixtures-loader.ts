@@ -12,7 +12,15 @@ export type FixtureName =
   | 'clientes'
   | 'vendedores'
   | 'pedidos'
-  | 'stock_snapshots';
+  | 'stock_snapshots'
+  | 'client_buyer_stats'
+  | 'forecast_runs'
+  | 'forecast_config'
+  | 'targets'
+  | 'target_altas'
+  | 'visits'
+  | 'tasks'
+  | 'notifications';
 
 export async function loadFixture<T>(name: FixtureName): Promise<T[]> {
   const here = dirname(fileURLToPath(import.meta.url));

@@ -1,0 +1,56 @@
+[
+  {
+    "id": "VIS-SIM-0001",
+    "clienteId": "CLI-SIM-0001",
+    "vendorKey": "VEND-SIM-01",
+    "interactionType": "visita",
+    "ownerUid": "uid-sim-01",
+    "createdByUid": "uid-sim-01",
+    "onBehalfOf": false,
+    "fecha": "2026-11-20",
+    "tienda": "Tienda Sim 1",
+    "provincia": "BUENOS AIRES",
+    "localidad": "LA PLATA",
+    "comentario": "visita rutinaria sintetica",
+    "gpsStatus": "ok",
+    "gpsLat": -34.9,
+    "gpsLon": -57.95,
+    "gpsAccuracyM": 12.5,
+    "updatedAt": "2026-11-20T15:00:00Z",
+    "photos": [
+      {
+        "storagePath": "visits/sim/photo-01.jpg",
+        "bucket": "sim-bucket",
+        "mimeType": "image/jpeg",
+        "sizeBytes": 123456,
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      }
+    ]
+  },
+  {
+    "id": "VIS-SIM-0002",
+    "clienteId": "CLI-SIM-0003",
+    "vendorKey": "VEND-SIM-02",
+    "interactionType": "contacto",
+    "formaContacto": "whatsapp",
+    "ownerUid": "uid-sim-02",
+    "createdByUid": "uid-sim-02",
+    "onBehalfOf": false,
+    "fecha": "2026-11-22",
+    "tienda": "Tienda Sim 3",
+    "provincia": "CORDOBA",
+    "updatedAt": "2026-11-22T10:00:00Z"
+  },
+  {
+    "id": "VIS-SIM-0003-ORPHAN-CLI",
+    "clienteId": "CLI-NONEXIST",
+    "vendorKey": "VEND-SIM-01",
+    "interactionType": "visita",
+    "ownerUid": "uid-sim-01",
+    "createdByUid": "uid-sim-01",
+    "onBehalfOf": false,
+    "fecha": "2026-11-23",
+    "tienda": "Tienda Huerfana",
+    "updatedAt": "2026-11-23T10:00:00Z"
+  }
+]
