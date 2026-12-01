@@ -321,9 +321,18 @@ describePg('SAP outbox REAL worker — PG mode (R19 §7)', () => {
       idempotencyKey: 'k-restart',
       payload: {},
     });
-    // Simulamos crash: forzamos el estado a 'sent' con updated_at viejo.
+    // Simulamos crash: forzamos el estado a 'sent' con updated_at viejo
+    // Y attempts=1 (el worker que crasheo ya habia incrementado attempts
+    // una vez en su claim). R20 Frente B: el worker clasifica un row
+    // como `recovered` cuando `rec.attempts > 1` POST-claim; como el
+    // nuevo claim suma +1, el row debe entrar al claim con attempts=1
+    // para salir con attempts=2 y contar como recovered.
     await pool.query(
-      "UPDATE sap_outbox SET state='sent', updated_at = NOW() - INTERVAL '10 minutes' WHERE idempotency_key='k-restart'",
+      `UPDATE sap_outbox
+          SET state='sent',
+              attempts=1,
+              updated_at = NOW() - INTERVAL '10 minutes'
+        WHERE idempotency_key='k-restart'`,
     );
     const adapter = createMockSapAdapter('success');
     const worker = createSapOutboxWorker(
