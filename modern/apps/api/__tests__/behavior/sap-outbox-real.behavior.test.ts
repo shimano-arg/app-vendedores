@@ -327,13 +327,24 @@ describePg('SAP outbox REAL worker — PG mode (R19 §7)', () => {
     // como `recovered` cuando `rec.attempts > 1` POST-claim; como el
     // nuevo claim suma +1, el row debe entrar al claim con attempts=1
     // para salir con attempts=2 y contar como recovered.
-    await pool.query(
-      `UPDATE sap_outbox
-          SET state='sent',
-              attempts=1,
-              updated_at = NOW() - INTERVAL '10 minutes'
-        WHERE idempotency_key='k-restart'`,
-    );
+    //
+    // CUIDADO: existe el trigger `trg_sap_outbox_updated_at BEFORE UPDATE`
+    // que sobrescribe `updated_at = NOW()` en CADA update. Para que el row
+    // quede con `updated_at` 10 min atras, deshabilitamos temporalmente el
+    // trigger en este scope (SESSION_REPLICATION_ROLE=replica salta todos
+    // los triggers de usuario en la sesion).
+    await pool.query("SET session_replication_role = 'replica'");
+    try {
+      await pool.query(
+        `UPDATE sap_outbox
+            SET state='sent',
+                attempts=1,
+                updated_at = NOW() - INTERVAL '10 minutes'
+          WHERE idempotency_key='k-restart'`,
+      );
+    } finally {
+      await pool.query("SET session_replication_role = 'origin'");
+    }
     const adapter = createMockSapAdapter('success');
     const worker = createSapOutboxWorker(
       { outboxRepo: repo, adapter, db },
