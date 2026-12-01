@@ -24,6 +24,6 @@
     "embedded-postgres": "16.16.0-beta.19",
     "tsx": "^4.19.2",
     "typescript": "^5.6.3",
-    "vitest": "^2.1.4"
+    "vitest": "^3.2.6"
   }
 }

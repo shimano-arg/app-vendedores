@@ -23,6 +23,13 @@
   "devDependencies": {
     "@types/node": "^20.11.0",
     "typescript": "^5.6.3",
-    "vitest": "^2.1.4"
+    "vitest": "^3.2.6"
+  },
+  "pnpm": {
+    "overrides": {
+      "vite": "^6.4.4",
+      "tinypool": "^2.1.2",
+      "esbuild": "^0.25.0"
+    }
   }
 }

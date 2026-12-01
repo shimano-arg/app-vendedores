@@ -14,6 +14,24 @@
 
 import { test, expect } from '@playwright/test';
 
+// R18 Frente A: tests pre-existentes nacieron antes del middleware auth
+// de R17 Frente E. Establecer cookie sv_token=stub antes de cada test para
+// pasar el gate presencia. El middleware no valida firma (defense-in-depth
+// real sigue siendo server-side).
+test.beforeEach(async ({ context }) => {
+  await context.addCookies([
+    {
+      name: 'sv_token',
+      value: 'e2e-playwright-stub',
+      domain: 'localhost',
+      path: '/',
+      httpOnly: false,
+      secure: false,
+      sameSite: 'Lax',
+    },
+  ]);
+});
+
 test.describe('R14 §7 — navegacion cross-page', () => {
   // Scope a `<main>` para distinguir del `<nav>` que repite los mismos nombres.
   // La nav global tiene {"Inicio", "Catalogo (auth)", "Productos (legacy)",

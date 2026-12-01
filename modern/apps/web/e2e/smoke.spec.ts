@@ -1,5 +1,21 @@
 import { test, expect } from '@playwright/test';
 
+// R18 Frente A: middleware R17 Frente E protege /vendedor/*. Set cookie stub
+// para pasar el gate de presencia (defense-in-depth server-side intacto).
+test.beforeEach(async ({ context }) => {
+  await context.addCookies([
+    {
+      name: 'sv_token',
+      value: 'e2e-playwright-stub',
+      domain: 'localhost',
+      path: '/',
+      httpOnly: false,
+      secure: false,
+      sameSite: 'Lax',
+    },
+  ]);
+});
+
 test('landing muestra h1 "App Vendedores Shimano"', async ({ page }) => {
   await page.goto('/');
   await expect(
