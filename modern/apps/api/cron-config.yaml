@@ -1,0 +1,77 @@
+# R18 Frente C — cron-config (DOCUMENTACION, no se despliega).
+#
+# Este archivo documenta las frecuencias esperadas de los workers internos
+# para que Cloud Scheduler los dispare con el header X-Service-Token.
+#
+# Restricciones R18:
+#   - No desplegar en R18.
+#   - No activar escritores productivos.
+#   - Sin kill-switch, no arrancar auto-confirm en prod.
+#
+# Para pasar a produccion:
+#   1. Crear job Cloud Scheduler con HTTP target POST.
+#   2. OIDC token NO basta (endpoint usa service-token custom): el job
+#      debe enviar `X-Service-Token: <secret>`.
+#   3. Secret en Secret Manager, inyectado via substitution en el job.
+#   4. Alerta Cloud Monitoring sobre fallos > 3 consecutivos.
+
+schedulers:
+  - name: auto-confirm-pending-pedidos
+    section: "R18 §10.1"
+    schedule: "*/2 * * * *"       # cada 2 min (preserva legacy functions)
+    endpoint: POST /internal/auto-confirm/run
+    body:
+      olderMinutes: 10
+      limit: 100
+      enabled: true               # consultar app_config en runtime via flag
+    retries: 3
+    timeout_sec: 60
+
+  - name: waitlist-ttl-sweep
+    section: "R18 §10.2"
+    schedule: "0 9 * * *"         # diario 09:00 ART (hora pico mail check)
+    endpoint: POST /internal/waitlist-ttl/run
+    body:
+      olderDays: 7
+      limit: 200
+      dryRun: false               # notificaciones; no destructivo
+    retries: 2
+    timeout_sec: 120
+
+  - name: notifications-drain
+    section: "R18 §10.7"
+    schedule: "* * * * *"         # cada 1 min
+    endpoint: POST /internal/notifications/drain
+    body:
+      batchSize: 50
+      maxAttempts: 5
+    retries: 3
+    timeout_sec: 60
+
+  - name: sap-outbox-drain
+    section: "R18 §9"
+    schedule: "* * * * *"         # cada 1 min
+    endpoint: POST /internal/sap-outbox/drain
+    body:
+      batchSize: 25
+      maxAttempts: 5
+      retryDelayMs: 30000
+    retries: 3
+    timeout_sec: 60
+
+  - name: sap-outbox-reconcile
+    section: "R18 §9"
+    schedule: "*/10 * * * *"      # cada 10 min (reintenta 'sent' stuck)
+    endpoint: POST /internal/sap-outbox/reconcile
+    body:
+      batchSize: 25
+      olderThanMs: 600000
+    retries: 2
+    timeout_sec: 90
+
+  # BO -> ASIG FIFO NO corre en schedule fijo. Se dispara por trigger
+  # cuando entra stock (via hook de ingest o UI admin). Listado aqui
+  # como referencia:
+  # - name: bo-asig-fifo (TRIGGER ONLY)
+  #   endpoint: POST /internal/bo-asig-fifo/run
+  #   body: { sku: "<sku>", newStockQty: <n> }

@@ -203,6 +203,59 @@ export function createStockRepository(deps: StockRepoDeps = {}) {
     },
 
     /**
+     * R18 §10.6 — breakdown de stock con contexto.
+     *
+     * Modos:
+     *   - 'for-sale'    : solo dep 11 (ventas inmediatas, no cuenta transito).
+     *   - 'for-reserve' : dep 11 + libre_transito dep 11 + libre dep 12
+     *                     (reservas con holgura 6-7d; Pablo reparte dep 12).
+     *   - 'for-reparto' : dep 11 + libre dep 12 (Pablo YA retiro del 12).
+     *
+     * Regla critica (feedback v1575/v1576 shimano_dep12):
+     *   - Pablo reparte dep 12 antes que dep 11 (6-7 dias antes).
+     *   - Por eso 'for-reserve' puede sumar dep 12 como holgura.
+     *   - 'for-sale' NO suma dep 12 para no vender lo que no esta en 11.
+     */
+    async computeStockBreakdown(
+      sku: string,
+      mode: 'for-sale' | 'for-reserve' | 'for-reparto',
+      trx?: Trx,
+    ): Promise<{
+      sku: string;
+      mode: typeof mode;
+      total: number;
+      dep11: StockLevels | null;
+      dep12: StockLevels | null;
+    }> {
+      const dep11 = await getLevels(sku, '11', trx);
+      const dep12 = await getLevels(sku, '12', trx);
+
+      function dep11Free(): number {
+        return dep11?.libre ?? 0;
+      }
+      function dep11Transit(): number {
+        return dep11?.libreTransito ?? 0;
+      }
+      function dep12Free(): number {
+        return dep12?.libre ?? 0;
+      }
+
+      let total: number;
+      switch (mode) {
+        case 'for-sale':
+          total = dep11Free();
+          break;
+        case 'for-reserve':
+          total = dep11Free() + dep11Transit() + dep12Free();
+          break;
+        case 'for-reparto':
+          total = dep11Free() + dep12Free();
+          break;
+      }
+      return { sku, mode, total, dep11, dep12 };
+    },
+
+    /**
      * Listado snapshot de todos los niveles de stock (para exports).
      * En fixture mode usa el mapa en memoria.
      * En DB mode filtra por deposito.

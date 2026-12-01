@@ -478,6 +478,67 @@ export interface SyncRunTable {
   created_at: ColumnType<Date, string | undefined, never>;
 }
 
+// ------------------------------------------------------------
+// R18 Frente C — SAP Outbox (migration 032).
+// ------------------------------------------------------------
+export type SapOutboxState =
+  | 'pending'
+  | 'sent'
+  | 'acknowledged'
+  | 'failed'
+  | 'ambiguous';
+export type SapOutboxAggregate =
+  | 'pedido'
+  | 'nota_credito'
+  | 'alta_cliente'
+  | 'reparto';
+export type SapOutboxEventType =
+  | 'pedido_confirmed'
+  | 'pedido_cancelled'
+  | 'nota_credito_created'
+  | 'alta_cliente_approved'
+  | 'reparto_dispatched';
+
+export interface SapOutboxTable {
+  id: Generated<string>;
+  aggregate_type: SapOutboxAggregate;
+  aggregate_id: string;
+  event_type: SapOutboxEventType;
+  payload: unknown;
+  state: SapOutboxState;
+  attempts: number;
+  last_error: string | null;
+  sap_doc_num: number | null;
+  sap_response: unknown;
+  idempotency_key: string;
+  next_retry_at: ColumnType<Date, string | undefined, string> | null;
+  processed_at: ColumnType<Date, string | undefined, string> | null;
+  created_at: ColumnType<Date, string | undefined, never>;
+  updated_at: ColumnType<Date, string | undefined, string>;
+}
+
+// ------------------------------------------------------------
+// R18 Frente C — migration_quarantine (ref-healing + F8).
+// ------------------------------------------------------------
+export type QuarantineReason =
+  | 'ref_healing_ambiguous'
+  | 'ref_healing_missing_sku'
+  | 'ref_healing_renamed_sku'
+  | 'ref_healing_orphan_pedido'
+  | 'other';
+
+export interface MigrationQuarantineTable {
+  id: Generated<string>;
+  source_table: string;
+  source_row_id: string;
+  reason_code: QuarantineReason;
+  details: unknown;
+  resolved_at: ColumnType<Date, string | undefined, string> | null;
+  resolved_by: string | null;
+  created_at: ColumnType<Date, string | undefined, never>;
+  updated_at: ColumnType<Date, string | undefined, string>;
+}
+
 /**
  * Database interface agregada. Pasar a Kysely<Database>.
  */
@@ -516,4 +577,7 @@ export interface Database {
   factura_referencias: FacturaReferenciaTable;
   target_altas_items: TargetAltasItemTable;
   sync_runs: SyncRunTable;
+  // R18 Frente C — SAP Outbox + Quarantine.
+  sap_outbox: SapOutboxTable;
+  migration_quarantine: MigrationQuarantineTable;
 }
