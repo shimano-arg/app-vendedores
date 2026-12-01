@@ -180,6 +180,95 @@ transaccionalRoute.get('/tx/pedidos', async (c) => {
 });
 
 // ================================================================
+// R18 §11 — PEDIDO LINES (edit draft/pending only)
+// ================================================================
+
+const PedidoLineInputSchema = z.object({
+  sku: z.string().min(3).max(32),
+  cantidad: z.number().int().positive().max(100000),
+  precioUnitario: z.number().nonnegative().max(1e10),
+});
+
+const PedidoLinePatchSchema = z
+  .object({
+    cantidad: z.number().int().positive().max(100000).optional(),
+    precioUnitario: z.number().nonnegative().max(1e10).optional(),
+  })
+  .refine((v) => v.cantidad !== undefined || v.precioUnitario !== undefined, {
+    message: 'at_least_one_field_required',
+  });
+
+transaccionalRoute.post(
+  '/tx/pedidos/:id/lines',
+  requireRole(['admin', 'vendedor', 'vde']),
+  zValidator('param', z.object({ id: z.string().min(1).max(64) })),
+  zValidator('json', PedidoLineInputSchema),
+  async (c) => {
+    const { id } = c.req.valid('param');
+    const line = c.req.valid('json');
+    const auth = c.get('auth');
+    try {
+      const updated = await pedidosTxRepo.addLine(id, line, {
+        byVendorKey: auth.vendorKey ?? '',
+        isAdmin: auth.role === 'admin',
+      });
+      return c.json(updated, 201);
+    } catch (err) {
+      if (err instanceof PedidoNotFoundError) return c.json({ error: 'not_found', code: err.code }, 404);
+      if (err instanceof PedidoAccessDeniedError) return c.json({ error: 'forbidden', code: err.code }, 403);
+      if (err instanceof PedidoInvalidStateError) return c.json({ error: 'conflict', code: err.code }, 409);
+      throw err;
+    }
+  },
+);
+
+transaccionalRoute.patch(
+  '/tx/pedidos/:id/lines/:lineId',
+  requireRole(['admin', 'vendedor', 'vde']),
+  zValidator('param', z.object({ id: z.string().min(1).max(64), lineId: z.string().min(1).max(64) })),
+  zValidator('json', PedidoLinePatchSchema),
+  async (c) => {
+    const { id, lineId } = c.req.valid('param');
+    const patch = c.req.valid('json');
+    const auth = c.get('auth');
+    try {
+      const updated = await pedidosTxRepo.updateLine(id, lineId, patch, {
+        byVendorKey: auth.vendorKey ?? '',
+        isAdmin: auth.role === 'admin',
+      });
+      return c.json(updated);
+    } catch (err) {
+      if (err instanceof PedidoNotFoundError) return c.json({ error: 'not_found', code: err.code }, 404);
+      if (err instanceof PedidoAccessDeniedError) return c.json({ error: 'forbidden', code: err.code }, 403);
+      if (err instanceof PedidoInvalidStateError) return c.json({ error: 'conflict', code: err.code }, 409);
+      throw err;
+    }
+  },
+);
+
+transaccionalRoute.delete(
+  '/tx/pedidos/:id/lines/:lineId',
+  requireRole(['admin', 'vendedor', 'vde']),
+  zValidator('param', z.object({ id: z.string().min(1).max(64), lineId: z.string().min(1).max(64) })),
+  async (c) => {
+    const { id, lineId } = c.req.valid('param');
+    const auth = c.get('auth');
+    try {
+      const updated = await pedidosTxRepo.deleteLine(id, lineId, {
+        byVendorKey: auth.vendorKey ?? '',
+        isAdmin: auth.role === 'admin',
+      });
+      return c.json(updated);
+    } catch (err) {
+      if (err instanceof PedidoNotFoundError) return c.json({ error: 'not_found', code: err.code }, 404);
+      if (err instanceof PedidoAccessDeniedError) return c.json({ error: 'forbidden', code: err.code }, 403);
+      if (err instanceof PedidoInvalidStateError) return c.json({ error: 'conflict', code: err.code }, 409);
+      throw err;
+    }
+  },
+);
+
+// ================================================================
 // STOCK (read-only)
 // ================================================================
 

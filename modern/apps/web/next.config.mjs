@@ -31,6 +31,23 @@ const nextConfig = {
       },
     ];
   },
+
+  // R18 §11 — /catalog es dedup de /productos (misma data source).
+  // Preservar links entrantes con redirect 308 permanent.
+  async redirects() {
+    return [
+      {
+        source: '/catalog',
+        destination: '/productos',
+        permanent: true,
+      },
+      {
+        source: '/catalog/:sku',
+        destination: '/productos/:sku',
+        permanent: true,
+      },
+    ];
+  },
 };
 
 export default nextConfig;

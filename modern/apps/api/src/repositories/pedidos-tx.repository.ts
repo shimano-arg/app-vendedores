@@ -759,6 +759,164 @@ export function createPedidosTxRepository(deps: PedidosTxRepoDeps = {}) {
     };
   }
 
+  // ================================================================
+  // R18 §11 — line-level edit (addLine / updateLine / deleteLine).
+  //
+  // Reglas:
+  //   - Solo state in {draft, pending}. Confirmed+ no editable.
+  //   - byVendorKey debe ser del pedido (o admin).
+  //   - cantidad > 0. qtyOpen inicial = cantidad (pre-confirm).
+  //   - sku min 3 chars (consistente con PedidoCreateSchema).
+  //
+  // Fixture-mode implementado. DB-mode usa Kysely transaction.
+  // ================================================================
+
+  const EDITABLE_STATES = new Set(['draft', 'pending']);
+
+  function assertEditable(p: { state: string }, id: string): void {
+    if (!EDITABLE_STATES.has(p.state)) {
+      throw new PedidoInvalidStateError(id, p.state, 'edit');
+    }
+  }
+
+  function assertAccess(
+    p: { vendedorId: string },
+    id: string,
+    byVendorKey: string,
+    isAdmin: boolean,
+  ): void {
+    if (isAdmin) return;
+    if (p.vendedorId !== byVendorKey) {
+      throw new PedidoAccessDeniedError(id, byVendorKey);
+    }
+  }
+
+  async function addLine(
+    pedidoId: string,
+    line: { readonly sku: string; readonly cantidad: number; readonly precioUnitario: number },
+    opts: { readonly byVendorKey: string; readonly isAdmin: boolean },
+  ): Promise<PedidoWithLines> {
+    if (!db) {
+      const p = fixturePedidos.get(pedidoId);
+      if (!p) throw new PedidoNotFoundError(pedidoId);
+      assertAccess(p, pedidoId, opts.byVendorKey, opts.isAdmin);
+      assertEditable(p, pedidoId);
+      const newLine = {
+        id: `line-${crypto.randomUUID()}`,
+        sku: line.sku,
+        cantidad: line.cantidad,
+        qtyOpen: line.cantidad,
+        precioUnitario: line.precioUnitario,
+        estado: 'pending' as PedidoLineaEstado,
+        parentLineId: null,
+      };
+      p.lineas.push(newLine);
+      return toPedidoWithLines(p);
+    }
+    return db.transaction().execute(async (trx) => {
+      const p = await getByIdWithTrx(trx, pedidoId);
+      if (!p) throw new PedidoNotFoundError(pedidoId);
+      assertAccess(p, pedidoId, opts.byVendorKey, opts.isAdmin);
+      assertEditable(p, pedidoId);
+      await trx
+        .insertInto('pedido_lineas')
+        .values({
+          id: `line-${crypto.randomUUID()}`,
+          pedido_id: pedidoId,
+          sku: line.sku,
+          cantidad: line.cantidad,
+          qty_open: line.cantidad,
+          precio_unitario: line.precioUnitario,
+          estado: 'pending',
+          parent_line_id: null,
+        } as never)
+        .execute();
+      const updated = await getById(pedidoId);
+      if (!updated) throw new PedidoNotFoundError(pedidoId);
+      return updated;
+    });
+  }
+
+  async function updateLine(
+    pedidoId: string,
+    lineId: string,
+    patch: { readonly cantidad?: number; readonly precioUnitario?: number },
+    opts: { readonly byVendorKey: string; readonly isAdmin: boolean },
+  ): Promise<PedidoWithLines> {
+    if (!db) {
+      const p = fixturePedidos.get(pedidoId);
+      if (!p) throw new PedidoNotFoundError(pedidoId);
+      assertAccess(p, pedidoId, opts.byVendorKey, opts.isAdmin);
+      assertEditable(p, pedidoId);
+      const line = p.lineas.find((l) => l.id === lineId);
+      if (!line) throw new PedidoNotFoundError(`${pedidoId}#${lineId}`);
+      if (patch.cantidad !== undefined) {
+        line.cantidad = patch.cantidad;
+        line.qtyOpen = patch.cantidad;
+      }
+      if (patch.precioUnitario !== undefined) {
+        line.precioUnitario = patch.precioUnitario;
+      }
+      return toPedidoWithLines(p);
+    }
+    return db.transaction().execute(async (trx) => {
+      const p = await getByIdWithTrx(trx, pedidoId);
+      if (!p) throw new PedidoNotFoundError(pedidoId);
+      assertAccess(p, pedidoId, opts.byVendorKey, opts.isAdmin);
+      assertEditable(p, pedidoId);
+      const updateSet: Record<string, number> = {};
+      if (patch.cantidad !== undefined) {
+        updateSet.cantidad = patch.cantidad;
+        updateSet.qty_open = patch.cantidad;
+      }
+      if (patch.precioUnitario !== undefined) {
+        updateSet.precio_unitario = patch.precioUnitario;
+      }
+      if (Object.keys(updateSet).length > 0) {
+        await trx
+          .updateTable('pedido_lineas')
+          .set(updateSet as never)
+          .where('id', '=', lineId)
+          .where('pedido_id', '=', pedidoId)
+          .execute();
+      }
+      const updated = await getById(pedidoId);
+      if (!updated) throw new PedidoNotFoundError(pedidoId);
+      return updated;
+    });
+  }
+
+  async function deleteLine(
+    pedidoId: string,
+    lineId: string,
+    opts: { readonly byVendorKey: string; readonly isAdmin: boolean },
+  ): Promise<PedidoWithLines> {
+    if (!db) {
+      const p = fixturePedidos.get(pedidoId);
+      if (!p) throw new PedidoNotFoundError(pedidoId);
+      assertAccess(p, pedidoId, opts.byVendorKey, opts.isAdmin);
+      assertEditable(p, pedidoId);
+      const idx = p.lineas.findIndex((l) => l.id === lineId);
+      if (idx < 0) throw new PedidoNotFoundError(`${pedidoId}#${lineId}`);
+      p.lineas.splice(idx, 1);
+      return toPedidoWithLines(p);
+    }
+    return db.transaction().execute(async (trx) => {
+      const p = await getByIdWithTrx(trx, pedidoId);
+      if (!p) throw new PedidoNotFoundError(pedidoId);
+      assertAccess(p, pedidoId, opts.byVendorKey, opts.isAdmin);
+      assertEditable(p, pedidoId);
+      await trx
+        .deleteFrom('pedido_lineas')
+        .where('id', '=', lineId)
+        .where('pedido_id', '=', pedidoId)
+        .execute();
+      const updated = await getById(pedidoId);
+      if (!updated) throw new PedidoNotFoundError(pedidoId);
+      return updated;
+    });
+  }
+
   return {
     create,
     getById,
@@ -768,6 +926,9 @@ export function createPedidosTxRepository(deps: PedidosTxRepoDeps = {}) {
     listByVendor,
     listPendingOlderThan,
     autoConfirmPending,
+    addLine,
+    updateLine,
+    deleteLine,
     /** Reset para tests (solo fixture). */
     _fixtureReset(): void {
       fixturePedidos.clear();

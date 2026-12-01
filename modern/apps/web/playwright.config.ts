@@ -1,25 +1,62 @@
 import { defineConfig, devices } from '@playwright/test';
 
 /**
- * Config Playwright para smoke tests E2E del web.
- * - Levanta `next start` en 3000 (asumiendo API en 8787 ya corriendo).
- * - Chromium headless. Un browser alcanza para smoke.
- * - Timeout generoso para primer arranque Next.
+ * Config Playwright E2E — R17 Frente E + R18 §12/§14.
+ *
+ *  - workers=1 (orderly). Fixtures Hono singleton no son thread-safe.
+ *  - timeout=30s por test.
+ *  - HTML report sanitizado en playwright-report/.
+ *
+ *  Projects:
+ *    * `e2e-stub-auth` — default, JWT HS256 stub (12 specs).
+ *    * `mobile-android` — Pixel 5 viewport (R18 §14).
+ *    * `mobile-ios`     — iPhone SE viewport Chromium emulado.
+ *                        No implica paridad Safari real (R18 §14).
+ *    * `e2e-prod-auth`  — placeholder vacío R18 §12. La suite real con
+ *                        firebase-admin se habilita cuando exista harness.
+ *
+ *  Antes del run levantar:
+ *    pnpm --filter @shimano/api dev   # hono :8787
+ *    pnpm --filter @shimano/web dev   # next :3000
  */
 export default defineConfig({
   testDir: './e2e',
   timeout: 30_000,
   retries: 0,
-  reporter: [['list']],
+  workers: 1,
+  fullyParallel: false,
+  reporter: [
+    ['list'],
+    ['html', { outputFolder: 'playwright-report', open: 'never' }],
+  ],
   use: {
     baseURL: 'http://localhost:3000',
     headless: true,
     screenshot: 'only-on-failure',
+    trace: 'retain-on-failure',
   },
   projects: [
-    { name: 'chromium', use: { ...devices['Desktop Chrome'] } },
+    {
+      name: 'e2e-stub-auth',
+      use: { ...devices['Desktop Chrome'] },
+    },
+    {
+      name: 'mobile-android',
+      use: { ...devices['Pixel 5'] },
+      testMatch: /navigation\.spec\.ts|smoke\.spec\.ts/,
+    },
+    {
+      name: 'mobile-ios',
+      use: {
+        ...devices['iPhone SE'],
+        browserName: 'chromium',
+      },
+      testMatch: /navigation\.spec\.ts|smoke\.spec\.ts/,
+    },
+    {
+      name: 'e2e-prod-auth',
+      use: { ...devices['Desktop Chrome'] },
+      testMatch: /__disabled__/,
+    },
   ],
-  // webServer lo manejamos manualmente en el runbook del scaffold
-  // (api + web en paralelo). Omitimos webServer aqui para poder ejecutar
-  // Playwright contra procesos ya levantados.
 });
