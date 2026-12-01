@@ -14,6 +14,12 @@ export interface VendedorTable {
   email: string | null;
   zona: string | null;
   activo: boolean;
+  // R17 §4 PR-026 — sync fields.
+  source_system: 'sap' | 'firestore' | 'app' | 'manual' | 'bq';
+  source_updated_at: ColumnType<Date, string | undefined, string> | null;
+  synced_at: ColumnType<Date, string | undefined, string> | null;
+  sync_status: 'unknown' | 'pending' | 'ok' | 'stale' | 'error' | 'disabled';
+  checksum: string | null;
   created_at: ColumnType<Date, string | undefined, never>;
   updated_at: ColumnType<Date, string | undefined, string>;
 }
@@ -26,6 +32,15 @@ export interface ClienteTable {
   provincia: string | null;
   localidad: string | null;
   vendedor_id: string | null;
+  // R17 §4 — geografía normalizada (migration 021). Preserva TEXT libres.
+  provincia_codigo: string | null;
+  localidad_id: number | null;
+  // R17 §4 PR-026 — sync fields (migration 026). sync_status default 'unknown'.
+  source_system: 'sap' | 'firestore' | 'app' | 'manual' | 'bq';
+  source_updated_at: ColumnType<Date, string | undefined, string> | null;
+  synced_at: ColumnType<Date, string | undefined, string> | null;
+  sync_status: 'unknown' | 'pending' | 'ok' | 'stale' | 'error' | 'disabled';
+  checksum: string | null;
   created_at: ColumnType<Date, string | undefined, never>;
   updated_at: ColumnType<Date, string | undefined, string>;
 }
@@ -48,6 +63,10 @@ export interface PedidoLineaTable {
   cantidad: number;
   precio_unitario: ColumnType<string, number | string, number | string>; // numeric(14,2)
   origen: 'app' | 'sap' | 'asig' | null;
+  // R17 §4 — depósito normalizado FK (migration 023).
+  deposito_codigo: string | null;
+  // R17 §4 PR-028 — updated_at + trigger set_updated_at.
+  updated_at: ColumnType<Date, string | undefined, string>;
   created_at: ColumnType<Date, string | undefined, never>;
 }
 
@@ -66,9 +85,18 @@ export interface ProductoTable {
   marca: 'SHIMANO' | 'PESCA' | 'BIKE' | 'OTROS' | null;
   familia: string | null;
   subfamilia: string | null;
+  // R17 §4 — jerarquía catálogo (migration 022). Preserva TEXT libres.
+  familia_codigo: string | null;
+  subfamilia_slug: string | null;
   precio_lista: ColumnType<string, number | string, number | string>; // numeric(14,2)
   moneda: 'ARS' | 'USD';
   activo: boolean;
+  // R17 §4 PR-026 — sync fields.
+  source_system: 'sap' | 'firestore' | 'app' | 'manual' | 'bq';
+  source_updated_at: ColumnType<Date, string | undefined, string> | null;
+  synced_at: ColumnType<Date, string | undefined, string> | null;
+  sync_status: 'unknown' | 'pending' | 'ok' | 'stale' | 'error' | 'disabled';
+  checksum: string | null;
   created_at: ColumnType<Date, string | undefined, never>;
   updated_at: ColumnType<Date, string | undefined, string>;
 }
@@ -268,6 +296,9 @@ export interface VisitTable {
   tienda: string;
   provincia: string | null;
   localidad: string | null;
+  // R17 §4 — geografía normalizada (migration 021). Preserva TEXT libres.
+  provincia_codigo: string | null;
+  localidad_id: number | null;
   comentario: string | null;
   gps_status: 'ok' | 'denied' | 'skipped-quick' | 'error' | 'unavailable' | null;
   gps_lat: number | null;
@@ -347,6 +378,106 @@ export interface NotificationTable {
   updated_at: ColumnType<Date, string | undefined, string>;
 }
 
+// ------------------------------------------------------------
+// R17 Frente A — Geografía / Catálogo / Depósitos (migrations 021-023)
+// ------------------------------------------------------------
+export interface ProvinciaTable {
+  codigo: string;
+  nombre: string;
+  iso_3166_2: string | null;
+  pais_iso: string;
+  created_at: ColumnType<Date, string | undefined, never>;
+  updated_at: ColumnType<Date, string | undefined, string>;
+}
+
+export interface LocalidadTable {
+  id: Generated<number>;
+  provincia_codigo: string;
+  nombre: string;
+  created_at: ColumnType<Date, string | undefined, never>;
+  updated_at: ColumnType<Date, string | undefined, string>;
+}
+
+export interface FamiliaTable {
+  codigo: string;
+  nombre: string;
+  marca: 'SHIMANO' | 'PESCA' | 'BIKE' | 'OTROS';
+  descripcion: string | null;
+  activo: boolean;
+  created_at: ColumnType<Date, string | undefined, never>;
+  updated_at: ColumnType<Date, string | undefined, string>;
+}
+
+export interface SubfamiliaTable {
+  slug: string;
+  nombre: string;
+  familia_codigo: string;
+  activo: boolean;
+  created_at: ColumnType<Date, string | undefined, never>;
+  updated_at: ColumnType<Date, string | undefined, string>;
+}
+
+export interface DepositoTable {
+  codigo: string;
+  nombre: string;
+  tipo: 'fisico' | 'transito' | 'virtual';
+  provincia_codigo: string | null;
+  activo: boolean;
+  descripcion: string | null;
+  created_at: ColumnType<Date, string | undefined, never>;
+  updated_at: ColumnType<Date, string | undefined, string>;
+}
+
+// ------------------------------------------------------------
+// R17 Frente A PR-024 — Referencia facturas/NC (minimal; SSOT en SAP+BQ)
+// ------------------------------------------------------------
+export interface FacturaReferenciaTable {
+  doc_type: 'FA' | 'FB' | 'FC' | 'NC' | 'ND' | 'OTRO';
+  doc_num: number;
+  series: string;
+  pedido_id: string | null;
+  emitted_at: ColumnType<Date, string, string>;
+  source: 'sap' | 'manual' | 'sync';
+  references_doc_type: 'FA' | 'FB' | 'FC' | 'NC' | 'ND' | 'OTRO' | null;
+  references_doc_num: number | null;
+  references_series: string | null;
+  created_at: ColumnType<Date, string | undefined, never>;
+  updated_at: ColumnType<Date, string | undefined, string>;
+}
+
+// ------------------------------------------------------------
+// R17 Frente A PR-025 — target_altas normalizado (target_altas_items)
+// ------------------------------------------------------------
+export interface TargetAltasItemTable {
+  vendedor_id: string;
+  year: number;
+  month: number;
+  cliente_id: string;
+  added_at: ColumnType<Date, string | undefined, string>;
+  added_by: string | null;
+  created_at: ColumnType<Date, string | undefined, never>;
+}
+
+// ------------------------------------------------------------
+// R17 Frente A PR-026 — sync_runs
+// ------------------------------------------------------------
+export interface SyncRunTable {
+  id: Generated<number>;
+  source_system: 'sap' | 'firestore' | 'app' | 'manual' | 'bq';
+  target_table: string;
+  started_at: ColumnType<Date, string | undefined, string>;
+  finished_at: ColumnType<Date, string | undefined, string> | null;
+  rows_inserted: number;
+  rows_updated: number;
+  rows_skipped: number;
+  rows_errored: number;
+  checksum_match: boolean | null;
+  status: 'running' | 'ok' | 'partial' | 'failed' | 'aborted';
+  delta_mode: boolean;
+  error_message: string | null;
+  created_at: ColumnType<Date, string | undefined, never>;
+}
+
 /**
  * Database interface agregada. Pasar a Kysely<Database>.
  */
@@ -376,4 +507,13 @@ export interface Database {
   tasks: TaskTable;
   // R15 Bloque C — Modulo 7 Notificaciones.
   notifications: NotificationTable;
+  // R17 Frente A — Geografía / Catálogo / Depósitos / Sync.
+  provincias: ProvinciaTable;
+  localidades: LocalidadTable;
+  familias: FamiliaTable;
+  subfamilias: SubfamiliaTable;
+  depositos: DepositoTable;
+  factura_referencias: FacturaReferenciaTable;
+  target_altas_items: TargetAltasItemTable;
+  sync_runs: SyncRunTable;
 }
