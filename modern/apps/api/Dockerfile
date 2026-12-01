@@ -31,7 +31,7 @@ FROM node:20-slim
 
 WORKDIR /app
 
-# 1. Copy runtime artifacts from builder
+# 1. Copy runtime artifacts from builder (ownership set in step 4)
 COPY --from=builder /build/node_modules ./node_modules
 COPY --from=builder /build/modern/apps/api/dist ./dist
 COPY --from=builder /build/modern/apps/api/package.json .
@@ -41,12 +41,17 @@ COPY --from=builder /build/modern/apps/api/package.json .
 ENV NODE_ENV=production
 ENV PORT=3001
 
-# 3. Health check
+# 3. Health check (R19 §5: validated)
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
   CMD node -e "require('http').get('http://localhost:${PORT}/-/health', (r) => { if (r.statusCode !== 200) throw new Error(r.statusCode); })" || exit 1
 
-# 4. Expose port
+# 4. Non-root user (R19 §5: security hardening).
+# node:20-slim ships with `node` user (uid 1000). Drop root before CMD.
+RUN chown -R node:node /app
+USER node
+
+# 5. Expose port
 EXPOSE 3001
 
-# 5. Run
+# 6. Run
 CMD ["node", "dist/index.js"]
