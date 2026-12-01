@@ -7,6 +7,7 @@ import {
   type UserRole,
   type Resource,
 } from '@shimano/shared';
+import { MobileNav } from './MobileNav';
 
 /**
  * R14 §10 Bloque A — Navegacion global.
@@ -36,26 +37,32 @@ export function Navigation(props: NavigationProps = {}) {
       : filterNavForRole(NAV_ITEMS, props.visibleResources);
 
   return (
-    <nav
-      aria-label="Principal"
-      data-role={props.role ?? 'anonymous'}
-      style={{
-        display: 'flex',
-        gap: '1rem',
-        padding: '0.75rem 1rem',
-        borderBottom: '1px solid #ddd',
-        background: '#fafafa',
-      }}
-    >
-      {items.map((item) => (
-        <Link
-          key={item.href}
-          href={item.href}
-          style={{ textDecoration: 'none', color: '#111' }}
-        >
-          {item.label}
-        </Link>
-      ))}
-    </nav>
+    <>
+      <nav
+        aria-label="Principal"
+        data-role={props.role ?? 'anonymous'}
+        className="sv-nav-desktop"
+        style={{
+          display: 'flex',
+          gap: '1rem',
+          padding: '0.75rem 1rem',
+          borderBottom: '1px solid #ddd',
+          background: '#fafafa',
+          flexWrap: 'wrap',
+          alignItems: 'center',
+        }}
+      >
+        {items.map((item) => (
+          <Link
+            key={item.href}
+            href={item.href}
+            style={{ textDecoration: 'none', color: '#111' }}
+          >
+            {item.label}
+          </Link>
+        ))}
+      </nav>
+      <MobileNav items={items} />
+    </>
   );
 }

@@ -2,6 +2,7 @@
   --color-bg: #ffffff;
   --color-fg: #0a0a0a;
   --color-accent: #0051a5;
+  --tap-target: 44px;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -28,4 +29,115 @@ body {
 
 a {
   color: var(--color-accent);
+}
+
+/* R17 Frente E — utilidades mobile responsive (sin Tailwind). */
+
+/* Scroll horizontal controlado para tablas densas. */
+.sv-table-wrap {
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  margin: 0 -0.5rem;
+  padding: 0 0.5rem;
+}
+.sv-table-wrap table {
+  min-width: 540px;
+  width: 100%;
+  border-collapse: collapse;
+}
+
+/* Fallback global: tablas sin wrap explicito tambien scrollean en mobile. */
+@media (max-width: 767px) {
+  table {
+    display: block;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    white-space: nowrap;
+    max-width: 100vw;
+  }
+}
+
+/* Botones tappables mobile: min 44x44 por recomendacion WCAG 2.1. */
+.sv-btn,
+button.sv-btn,
+a.sv-btn {
+  min-height: var(--tap-target);
+  min-width: var(--tap-target);
+  padding: 0.5rem 1rem;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.35rem;
+  border: 1px solid #ccc;
+  background: #fff;
+  color: #111;
+  text-decoration: none;
+  border-radius: 4px;
+}
+.sv-btn-primary {
+  background: #111;
+  color: #fff;
+  border-color: #111;
+}
+
+/* Inputs: tap-friendly por defecto. */
+.sv-input {
+  min-height: var(--tap-target);
+  padding: 0.5rem;
+  width: 100%;
+  border: 1px solid #ccc;
+  border-radius: 4px;
+  font-size: 1rem;
+}
+
+/* Drawer / hamburguesa — mobile nav colapsable. */
+.sv-nav-drawer-toggle {
+  display: none;
+}
+@media (max-width: 767px) {
+  .sv-nav-desktop {
+    display: none !important;
+  }
+  .sv-nav-drawer-toggle {
+    display: inline-flex;
+  }
+  .sv-nav-drawer {
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+    padding: 1rem;
+    background: #fafafa;
+    border-bottom: 1px solid #ddd;
+  }
+  .sv-nav-drawer[hidden] {
+    display: none;
+  }
+}
+@media (min-width: 768px) {
+  .sv-nav-drawer {
+    display: none;
+  }
+}
+
+/* Focus visible claro (a11y). */
+.sv-btn:focus-visible,
+.sv-input:focus-visible,
+a:focus-visible,
+button:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
+}
+
+/* Caption visually hidden para a11y de tablas sin titulo visible. */
+.sv-visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
 }
