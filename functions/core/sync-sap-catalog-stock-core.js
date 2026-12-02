@@ -534,17 +534,20 @@ export async function syncSapCatalogStockCore(deps) {
     // semántica del Python (reemplazo total: SKUs que se sacan de SAP o
     // caen a Price=0 desaparecen de `prices`). TEMPORAL_PRICE_LIST_MAP
     // vive en otro doc (app_config/price_list_temporal) → no se toca.
-    await deps.fbDb.collection('app_config').doc('price_list').set({
-      prices: maps.priceMap,
-      currency: 'ARS',
-      source,
-      updatedAt: new Date(),
-      updatedBy: 'cloud-function/syncSapCatalogStockCF',
-      totalSkus: Object.keys(maps.priceMap).length,
-      priceListName: 'PESCA',
-      priceListNum: PESCA_PRICE_LIST_NUM,
-      syncBatchId,
-    });
+    await deps.fbDb
+      .collection('app_config')
+      .doc('price_list')
+      .set({
+        prices: maps.priceMap,
+        currency: 'ARS',
+        source,
+        updatedAt: new Date(),
+        updatedBy: 'cloud-function/syncSapCatalogStockCF',
+        totalSkus: Object.keys(maps.priceMap).length,
+        priceListName: 'PESCA',
+        priceListNum: PESCA_PRICE_LIST_NUM,
+        syncBatchId,
+      });
     // Alineado byte-a-byte con Python write_catalog_chunks:
     // totalItems/totalChunks/syncBatchId/updatedAt/updatedBy + source added.
     await deps.fbDb.collection('app_config').doc('product_catalog_meta').set(
