@@ -76,65 +76,106 @@ export function pgPoolFromEnv(): PgPool {
 }
 
 /**
- * R21 §8 — Protección ejecutable preventiva.
+ * R21 §8 + R22 Frente D — Identificación POSITIVA de base de test.
  *
- * El detector anti-admin es POST-MERGE. Esta función es PRE-EJECUCIÓN: si
- * `setupCleanSchema` se invoca contra una base que NO es la base
- * desechable de test, aborta antes de tocar nada. Complementa al detector
- * del SO (Claude Code) sin depender de él.
+ * R22 agrega 5 capas acumulativas (ver inline). Si cualquiera falla
+ * el helper lanza una excepción explícita `assertTestDatabaseSafety:
+ * refused;` antes de tocar la base de datos.
  *
- * Criterios (todos deben cumplirse):
- *   1. `NODE_ENV === 'test'` OR `TEST_DATABASE_URL` está seteado.
- *   2. El host (o la URL completa) matchea pattern desechable:
- *        localhost | 127.0.0.1 | ::1 | embedded | test-db | *-test
- *   3. El host NO matchea pattern cloud-prod:
- *        *.run.app | *.gcp.* | *.amazonaws.* | cloudsql | *.azure.*
- *   4. El project-id derivado del env NO contiene `-prod` ni `-production`.
- *
- * Si CUALQUIERA falla → throw explícito (nunca "soft warning").
+ * Reemplaza los chequeos únicamente negativos de R21 (NO -prod, NO run.app)
+ * por una whitelist positiva de pattern de URL, env opt-in explícito y
+ * nombre de DB esperado configurable. Ver `DEFAULT_TEST_DB_URL_PATTERN`.
  */
+/**
+ * Pattern whitelist default: urls permitidas para setupCleanSchema.
+ *   - Usuario: postgres o shimano_app.
+ *   - Host: 127.0.0.1 / localhost / ::1 / embedded.
+ *   - Puerto: opcional (default 5432 o random 4-5 digitos para embedded).
+ *   - DB name: prefijos shimano_ y f8_ exclusivamente.
+ *
+ * Override via env `TEST_DATABASE_URL_PATTERN` para QA/staging controlado.
+ */
+const DEFAULT_TEST_DB_URL_PATTERN =
+  '^postgres://(postgres|shimano_app):[^@]*@(127\\.0\\.0\\.1|localhost|::1|embedded)(:5432|:\\d{4,5})?/(shimano_vendedores|shimano_vendedores_test|shimano_vendedores_dev|shimano_test|shimano_f8_test|f8_[a-z_]+)(\\b|$)';
+
 export function assertTestDatabaseSafety(): void {
   const errors: string[] = [];
 
-  // 1. Entorno de testing explícito.
+  // Capa 1: TEST_DB_AUTHORIZED=1 opt-in explícito.
+  // En CI, el workflow modern-pg-assertions.yml setea esta flag.
+  // Local, el dev debe setear a conciencia. Sin esto -> block.
+  const authorized = process.env.TEST_DB_AUTHORIZED === '1';
+  if (!authorized) {
+    errors.push(
+      `TEST_DB_AUTHORIZED!=1. Opt-in explícito requerido. ` +
+        `Setear TEST_DB_AUTHORIZED=1 para autorizar DROP SCHEMA.`,
+    );
+  }
+
+  // Capa 2: NODE_ENV legítimo.
   const nodeEnv = process.env.NODE_ENV ?? '';
-  const hasTestDbUrl = !!process.env.TEST_DATABASE_URL;
-  if (nodeEnv !== 'test' && !hasTestDbUrl) {
+  const legitimateEnvs = new Set(['test', 'development']);
+  if (!legitimateEnvs.has(nodeEnv)) {
     errors.push(
-      `NODE_ENV='${nodeEnv}' y TEST_DATABASE_URL no seteado. ` +
-        `setupCleanSchema requiere NODE_ENV='test' O TEST_DATABASE_URL explícito.`,
+      `NODE_ENV='${nodeEnv}' no permitido. Debe ser 'test' o 'development'.`,
     );
   }
 
-  // 2. Host/URL matchea pattern desechable.
+  // Capa 3: pattern URL whitelist positivo.
+  const dbUrl =
+    process.env.TEST_DATABASE_URL ?? process.env.DATABASE_URL ?? '';
+  if (!dbUrl) {
+    errors.push(
+      `DATABASE_URL/TEST_DATABASE_URL no seteado. URL explícita requerida ` +
+        `para validar pattern whitelist.`,
+    );
+  } else {
+    const rawPattern =
+      process.env.TEST_DATABASE_URL_PATTERN ?? DEFAULT_TEST_DB_URL_PATTERN;
+    let urlOk = false;
+    try {
+      const re = new RegExp(rawPattern, 'i');
+      urlOk = re.test(dbUrl);
+    } catch (patternErr) {
+      errors.push(
+        `TEST_DATABASE_URL_PATTERN invalido como regex: ` +
+          `${(patternErr as Error).message}`,
+      );
+    }
+    if (!urlOk) {
+      // Redactar credenciales en el log.
+      const redacted = dbUrl.replace(/:[^@/\s]+@/, ':<redacted>@');
+      errors.push(
+        `DATABASE_URL no matchea pattern whitelist. ` +
+          `url='${redacted}' pattern='${rawPattern}'.`,
+      );
+    }
+  }
+
+  // Capa 4: EXPECTED_TEST_DB_NAME opcional pin exacto.
+  const expectedDb = process.env.EXPECTED_TEST_DB_NAME ?? '';
+  if (expectedDb && dbUrl) {
+    const pathMatch = /\/([a-zA-Z0-9_-]+)(\?|$)/.exec(dbUrl);
+    const actualDb = pathMatch?.[1] ?? '';
+    if (actualDb !== expectedDb) {
+      errors.push(
+        `DB name='${actualDb}' no coincide con EXPECTED_TEST_DB_NAME='${expectedDb}'.`,
+      );
+    }
+  }
+
+  // Capa 5: guard cloud-prod negativa (herencia R21 §8).
   const host = (process.env.POSTGRES_HOST ?? '').toLowerCase();
-  const dbUrl = (
-    process.env.TEST_DATABASE_URL ??
-    process.env.DATABASE_URL ??
-    ''
-  ).toLowerCase();
-  const target = `${host} ${dbUrl}`;
-  const disposablePattern =
-    /\blocalhost\b|\b127\.0\.0\.1\b|\b::1\b|\bembedded\b|\btest-db\b|-test\b|_test\b|\btest\b/i;
-  if (!disposablePattern.test(target)) {
-    errors.push(
-      `Host/URL no parece una base desechable: host='${host}', ` +
-        `database-url='${dbUrl ? '<redacted>' : '<empty>'}'. ` +
-        `Debe contener localhost|127.0.0.1|embedded|test.`,
-    );
-  }
-
-  // 3. Host/URL NO matchea pattern cloud-prod.
+  const dbUrlLc = dbUrl.toLowerCase();
+  const target = `${host} ${dbUrlLc}`;
   const cloudProdPattern =
     /\.run\.app\b|\.gcp\.|\.amazonaws\.|\bcloudsql\b|\.azure\.|\.googleapis\.com\b/i;
   if (cloudProdPattern.test(target)) {
     errors.push(
-      `Host/URL matchea pattern cloud-prod — prohibido. ` +
-        `Detectado en: '${target.replace(/:[^@\s]+@/, ':<redacted>@')}'`,
+      `Host/URL matchea pattern cloud-prod — prohibido.`,
     );
   }
 
-  // 4. Project-id no es prod.
   const projectId = (
     process.env.GCLOUD_PROJECT ??
     process.env.GCP_PROJECT ??
@@ -143,15 +184,14 @@ export function assertTestDatabaseSafety(): void {
   ).toLowerCase();
   if (/-prod\b|-production\b/i.test(projectId)) {
     errors.push(
-      `GCP project-id parece productivo: '${projectId}'. ` +
-        `No ejecutar setupCleanSchema contra proyectos -prod/-production.`,
+      `GCP project-id parece productivo: '${projectId}'.`,
     );
   }
 
   if (errors.length > 0) {
     const detail = errors.map((e) => `  - ${e}`).join('\n');
     throw new Error(
-      `setupCleanSchema refuses to run against this database:\n${detail}`,
+      `assertTestDatabaseSafety: refused;\n${detail}`,
     );
   }
 }
