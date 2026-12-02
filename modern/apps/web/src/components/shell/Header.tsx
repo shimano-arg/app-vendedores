@@ -87,8 +87,9 @@ export function Header({
           >
             <MenuIcon />
           </button>
-          <h1
+          <div
             data-testid="header-title"
+            role="presentation"
             style={{
               margin: 0,
               fontSize: typography.sizes.lg,
@@ -98,7 +99,7 @@ export function Header({
             }}
           >
             {resolvedTitle}
-          </h1>
+          </div>
         </div>
 
         <div style={{ display: 'flex', alignItems: 'center', gap: spacing.lg }}>
