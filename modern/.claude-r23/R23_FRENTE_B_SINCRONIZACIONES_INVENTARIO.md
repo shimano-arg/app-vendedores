@@ -56,7 +56,7 @@ Un handoff del **escritor** afecta al trigger y, por consecuencia, a `autoConfir
 gcloud logging read \
   'resource.type="cloud_scheduler_job" AND severity>=INFO' \
   --freshness=24h \
-  --project=app-vendedores-shimano \
+  --project=<PROJECT_PROD> \
   --limit=50 \
   --format='table(timestamp, resource.labels.job_id, textPayload)'
 ```
