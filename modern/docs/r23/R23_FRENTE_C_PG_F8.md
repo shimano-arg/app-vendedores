@@ -2,6 +2,9 @@
 
 **Fecha:** 2026-12-02 · **Rama:** `r23/frente-c-pg-f8-ensayo-integral` · **Base:** `origin/main@4414a4bd`
 
+<!-- CI re-trigger: 2026-12-02 cierre R23 -->
+
+
 ## Qué entrega R23 Frente C
 
 Un **PG inventario reconciliado**, un **F8 ensayo integral** (datos sintéticos) y una **reconciliación comercial** certificada contra PG disposable. Todo ejecutado sin tocar staging (5432) ni Cloud SQL (5433).
