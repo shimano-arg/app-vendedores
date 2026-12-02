@@ -1,5 +1,5 @@
 import type { Kysely } from 'kysely';
-import type { Database } from '@shimano/db';
+import type { Database, DatabaseR14 } from '@shimano/db';
 import { createDb } from '@shimano/db';
 import { env } from './env.js';
 
@@ -41,4 +41,14 @@ export function getDb(): Kysely<Database> | undefined {
  */
 export function setDbForTesting(db: Kysely<Database> | undefined): void {
   cached = db;
+}
+
+/**
+ * R24 P9 — Devuelve el db como Kysely<DatabaseR14>. En runtime es el mismo
+ * pool: DatabaseR14 extiende Database agregando shape mas rico sobre las
+ * mismas tablas fisicas. Cast via `unknown` porque los types de Kysely
+ * son invariantes en el generic.
+ */
+export function getDbR14(): Kysely<DatabaseR14> | undefined {
+  return getDb() as unknown as Kysely<DatabaseR14> | undefined;
 }

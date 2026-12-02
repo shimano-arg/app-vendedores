@@ -1,8 +1,6 @@
 import type { Kysely } from 'kysely';
 import type { Database } from '@shimano/db';
 import {
-  FIXTURE_TARGETS,
-  FIXTURE_TARGET_ALTAS,
   TargetSchema,
   TargetQuerySchema,
   TargetUpsertSchema,
@@ -18,8 +16,22 @@ import {
   type TargetAltasUpsert,
 } from '@shimano/shared';
 
+/**
+ * R24 P9 — Targets repository. PG-only.
+ *
+ * Fallback a FIXTURE_TARGETS / FIXTURE_TARGET_ALTAS removido: la fuente
+ * de verdad son las tablas `targets` + `target_altas` (migrations 017/025).
+ * seed-dev-full.ts puebla 10 vendedores x 24 meses = 240 targets.
+ *
+ * Si `db` es undefined al momento de usar el repo, tira `Error('db required for targets')`.
+ */
 export interface TargetsRepoDeps {
   readonly db?: Kysely<Database>;
+}
+
+function requireDb(db: Kysely<Database> | undefined): Kysely<Database> {
+  if (!db) throw new Error('db required for targets');
+  return db;
 }
 
 function numOrNull(v: unknown): number | null {
@@ -39,29 +51,10 @@ export function createTargetsRepository(deps: TargetsRepoDeps = {}) {
   return {
     async listTargets(rawQuery: unknown): Promise<TargetListResponse> {
       const query: TargetQuery = TargetQuerySchema.parse(rawQuery);
+      const d = requireDb(db);
 
-      if (!db) {
-        let items = [...FIXTURE_TARGETS];
-        if (query.vendedorId !== undefined)
-          items = items.filter((t) => t.vendedorId === query.vendedorId);
-        if (query.year !== undefined) items = items.filter((t) => t.year === query.year);
-        if (query.month !== undefined) items = items.filter((t) => t.month === query.month);
-        const sorted = items.sort((a, b) => {
-          if (a.year !== b.year) return b.year - a.year;
-          if (a.month !== b.month) return b.month - a.month;
-          return a.vendedorId.localeCompare(b.vendedorId);
-        });
-        const page = sorted.slice(query.offset, query.offset + query.limit);
-        return {
-          data: page,
-          total: items.length,
-          limit: query.limit,
-          offset: query.offset,
-        };
-      }
-
-      let qb = db.selectFrom('targets').selectAll();
-      let countQb = db.selectFrom('targets').select((eb) => eb.fn.countAll<number>().as('n'));
+      let qb = d.selectFrom('targets').selectAll();
+      let countQb = d.selectFrom('targets').select((eb) => eb.fn.countAll<number>().as('n'));
       if (query.vendedorId !== undefined) {
         qb = qb.where('vendedor_id', '=', query.vendedorId);
         countQb = countQb.where('vendedor_id', '=', query.vendedorId);
@@ -112,13 +105,8 @@ export function createTargetsRepository(deps: TargetsRepoDeps = {}) {
       month: number,
     ): Promise<Target | null> {
       if (!vendedorId || !Number.isInteger(year) || !Number.isInteger(month)) return null;
-      if (!db) {
-        const found = FIXTURE_TARGETS.find(
-          (t) => t.vendedorId === vendedorId && t.year === year && t.month === month,
-        );
-        return found ?? null;
-      }
-      const r = await db
+      const d = requireDb(db);
+      const r = await d
         .selectFrom('targets')
         .selectAll()
         .where('vendedor_id', '=', vendedorId)
@@ -153,9 +141,10 @@ export function createTargetsRepository(deps: TargetsRepoDeps = {}) {
       const payload: TargetUpsert = TargetUpsertSchema.parse(raw);
       const legacyId = targetLegacyDocId(vendedorId, payload.year, payload.month);
 
+      const d = requireDb(db);
+
       if (isTargetEmpty(payload)) {
-        if (!db) return null;
-        await db
+        await d
           .deleteFrom('targets')
           .where('vendedor_id', '=', vendedorId)
           .where('year', '=', payload.year)
@@ -164,21 +153,7 @@ export function createTargetsRepository(deps: TargetsRepoDeps = {}) {
         return null;
       }
 
-      if (!db) {
-        return TargetSchema.parse({
-          vendedorId,
-          year: payload.year,
-          month: payload.month,
-          targetArs: payload.targetArs,
-          targetByFamily: payload.targetByFamily,
-          targetVisitas: payload.targetVisitas,
-          updatedBy: payload.updatedBy,
-          updatedByEmail: payload.updatedByEmail,
-          legacyDocId: legacyId,
-        });
-      }
-
-      await db
+      await d
         .insertInto('targets')
         .values({
           vendedor_id: vendedorId,
@@ -242,13 +217,8 @@ export function createTargetsRepository(deps: TargetsRepoDeps = {}) {
       month: number,
     ): Promise<TargetAltas | null> {
       if (!vendedorId) return null;
-      if (!db) {
-        const found = FIXTURE_TARGET_ALTAS.find(
-          (t) => t.vendedorId === vendedorId && t.year === year && t.month === month,
-        );
-        return found ?? null;
-      }
-      const r = await db
+      const d = requireDb(db);
+      const r = await d
         .selectFrom('target_altas')
         .selectAll()
         .where('vendedor_id', '=', vendedorId)
@@ -274,10 +244,8 @@ export function createTargetsRepository(deps: TargetsRepoDeps = {}) {
         altaIds: payload.altaIds,
         updatedBy: payload.updatedBy,
       });
-      if (!db) {
-        return result;
-      }
-      await db
+      const d = requireDb(db);
+      await d
         .insertInto('target_altas')
         .values({
           vendedor_id: vendedorId,

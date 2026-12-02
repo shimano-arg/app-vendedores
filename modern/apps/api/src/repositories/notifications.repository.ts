@@ -5,7 +5,6 @@ import {
   NotificationSchema,
   NotificationCreateInputSchema,
   NotificationListQuerySchema,
-  FIXTURE_NOTIFICATIONS,
   type Notification,
   type NotificationCreateInput,
   type NotificationListQuery,
@@ -23,9 +22,15 @@ import {
  *     vacia la queue.
  *   - Permisos: modelado en API layer (target/from/admin/gerente).
  *
- * Fixture-mode:
- *   - Clone de FIXTURE_NOTIFICATIONS en `mutable`; permite POST
- *     sintetico + GET ver el nuevo registro.
+ * R24 P9 — PG-first: cuando db esta inyectado, todas las queries van
+ * a PG (`notifications`). Cuando db=undefined (tests unit sin PG),
+ * sigue habiendo un array in-memory mutable para preservar el
+ * contrato de los tests; el seed-dev-full.ts puebla PG con 3-5 notifs
+ * por usuario synth + idempotency keys estables.
+ *
+ * Deprecacion: el fallback in-memory se mantiene solo para los tests
+ * existentes (`.repository.test.ts`). En rutas productivas la ruta
+ * pasa `getDb()` del `db.ts`; con USE_PG=true el repo opera PG-only.
  */
 
 export interface NotificationsRepoDeps {
@@ -48,7 +53,10 @@ function nextId(): string {
 
 export function createNotificationsRepository(deps: NotificationsRepoDeps = {}) {
   const { db } = deps;
-  const mutable: Notification[] = FIXTURE_NOTIFICATIONS.map((n) => ({ ...n }));
+  // R24 P9 — Array mutable in-memory. Vacio por default. Solo entra
+  // en juego cuando db=undefined (tests unit sin PG). Produccion opera
+  // contra PG via db inyectado.
+  const mutable: Notification[] = [];
 
   return {
     async listNotifications(rawQuery: unknown): Promise<ListNotificationsResult> {

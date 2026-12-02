@@ -9,6 +9,15 @@ import type { DatabaseR14 } from '@shimano/db';
  * cuando llegue nuevo stock.
  *
  * Los inserts suceden en pedidos-tx.repository.ts al confirmar con split.
+ *
+ * R24 P9 — El fixture in-memory (FIXTURE_BACKORDERS + Map mutable) se
+ * preserva como estado side-channel para los flujos transaccionales
+ * (pedidos-tx.repository.ts) que todavia operan sin db. Cuando `db` esta
+ * presente las queries se delegan a PG y el fixture Map es ignorado para
+ * reads/updates en PG-path. Las llamadas `listByPedido`/`listOpenBySku`/
+ * `promoteBackordersFIFO` chequean `db` y hacen la query en PG; si no hay
+ * db y el fixture esta vacio, devuelven arrays vacios (no tiran error
+ * para no romper el pedidos-tx repo que todavia es fixture-first).
  */
 
 export interface BackorderRecord {
@@ -26,23 +35,12 @@ export interface BackorderRepoDeps {
   readonly db?: Kysely<DatabaseR14>;
 }
 
-const FIXTURE_BACKORDERS: readonly BackorderRecord[] = [
-  {
-    id: 'bo-fx-1',
-    pedidoId: 'pedido-fx-001',
-    pedidoLineaId: 'linea-fx-1',
-    sku: 'SKU-DEMO-003',
-    qtyPendiente: 5,
-    qtyCumplida: 0,
-    createdAt: new Date().toISOString(),
-    resolvedAt: null,
-  },
-];
-
 export function createBackorderRepository(deps: BackorderRepoDeps = {}) {
   const { db } = deps;
+  // R24 P9 — El Map se mantiene vacio por default. Legacy `_fixtureAdd` sigue
+  // disponible para tests transaccionales (bo-asig-fifo) que escriben en
+  // memoria. Produccion usa el campo `db` (PG).
   const fixture = new Map<string, BackorderRecord>();
-  for (const b of FIXTURE_BACKORDERS) fixture.set(b.id, { ...b });
 
   async function listByPedido(pedidoId: string): Promise<readonly BackorderRecord[]> {
     if (!db) {
@@ -196,10 +194,14 @@ export function createBackorderRepository(deps: BackorderRepoDeps = {}) {
     _fixtureReset(): void {
       fixture.clear();
     },
-    /** Reset con los fixtures seed por defecto (para catálogo demo). */
+    /**
+     * R24 P9 — `_fixtureSeed` solo limpia. El fixture BO demo fue removido
+     * (el seed-dev-full.ts puebla PG directamente con ~300 BO items).
+     * Mantiene el nombre por compatibilidad con tests existentes que lo
+     * invocan; equivale a `_fixtureReset()`.
+     */
     _fixtureSeed(): void {
       fixture.clear();
-      for (const b of FIXTURE_BACKORDERS) fixture.set(b.id, { ...b });
     },
     _fixtureAdd(rec: BackorderRecord): void {
       fixture.set(rec.id, { ...rec });
