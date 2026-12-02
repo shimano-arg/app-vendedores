@@ -183,18 +183,21 @@ describe('SAP outbox REAL worker — fixture mode (R19 §7)', () => {
     }
   });
 
-  it('adapter-real respeta payload con lineas OK', async () => {
+  it('adapter-real respeta payload con lineas + cardCode OK (contrato R22 /Quotations)', async () => {
     const adapter = createRealSapAdapter({ mode: 'real-stub' });
     const resp = await adapter.sendToSAP({
       aggregateType: 'pedido',
       aggregateId: 'p1',
       eventType: 'pedido_confirmed',
       idempotencyKey: 'k-contract-ok',
-      payload: { lineas: [{ sku: 'X', qty: 1 }] },
+      payload: { cardCode: 'C001', lineas: [{ sku: 'X', qty: 1 }] },
     });
     expect(resp.ok).toBe(true);
     if (resp.ok) {
       expect(resp.response.__adapter).toBe('real-stub');
+      // R22: endpoint es /Quotations, canal de idempotencia es NumAtCard.
+      expect(resp.response.__endpoint).toBe('/b1s/v1/Quotations');
+      expect(resp.response.__idempotencyChannel).toBe('NumAtCard');
     }
   });
 
