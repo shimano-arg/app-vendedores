@@ -121,14 +121,15 @@ Pasos (cuando autorizado):
 - [ ] H4F.1 Identificar lista exacta de secret IDs necesarios por CF
       staging. Para `getUsersDirectoryCF` sola: **ninguno** adicional (usa
       `FIRESTORE_PROJECT` env implícito).
-- [ ] H4F.2 Para cada secret ID: `firebase functions:secrets:set <ID> --project
-      staging` (ingresar valor de staging, NUNCA el de prod).
-- [ ] H4F.3 Verificar: `firebase functions:secrets:access <ID> --project
-      staging` (chequea existence, NO imprime payload).
+- [ ] H4F.2 Para cada secret ID: aplicar el comando del runbook operativo
+      (set del secret en staging; ingresar valor de staging, NUNCA el de
+      prod). El comando exacto vive en el runbook fuera del repo.
+- [ ] H4F.3 Verificar existencia del secret via CLI (NO imprimir payload).
 - [ ] H4F.4 Documentar el conjunto final en handoff (fuera del repo).
 
-**Rollback:** `firebase functions:secrets:destroy <ID> --project staging`.
-La destrucción de la última versión bloquea el call hasta re-set.
+**Rollback:** destruir la última versión del secret en staging segun
+procedimiento del runbook operativo (fuera del repo). La destrucción
+de la última versión bloquea el call hasta re-set.
 
 **Regla dura:** nunca `cp` ni `echo` de secrets a archivo local. Los valores
 viajan solo via stdin del CLI.

@@ -60,8 +60,9 @@ el split.
 Para cada paso ejecutado, el ejecutor archiva:
 
 - **H1F / H2F / H3F:** screenshot de la lista final (local, NO commit al repo).
-- **H4F:** `firebase functions:secrets:access <ID> --project staging`
-  devuelve "found".
+- **H4F:** el CLI de Firebase CLI reporta que cada secret ID existe en
+  staging (sin imprimir payload). El comando exacto vive en el runbook
+  operativo fuera del repo.
 - **H5F:** copia del mensaje enviado (local).
 - **H1G..H3G:** salida de `gh api .../rulesets/17562241 | jq` pre y post
   PATCH.
