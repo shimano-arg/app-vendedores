@@ -165,10 +165,15 @@ def collect_skus() -> list:
 
 
 def fetch_price_lists(cfg: dict, session: requests.Session) -> dict:
-    """Devuelve {PriceListNo: {name, currency, basePriceList, factor}}."""
+    """Devuelve {PriceListNo: {name, basePriceList, factor}}.
+
+    Nota: en el SL de Shimano la propiedad 'PrimaryCurrency' no existe en
+    el schema de 'PriceList' (HTTP 400). La moneda por item igual viene
+    en ItemPrices.Currency, asi que nos alcanza con name/base/factor.
+    """
     url = (
         f"{cfg['url']}/b1s/v1/PriceLists"
-        '?$select=PriceListNo,PriceListName,BasePriceList,Factor,PrimaryCurrency'
+        '?$select=PriceListNo,PriceListName,BasePriceList,Factor'
     )
     resp = session.get(url, timeout=30)
     if not resp.ok:
@@ -182,7 +187,6 @@ def fetch_price_lists(cfg: dict, session: requests.Session) -> dict:
             continue
         out[int(no)] = {
             'name': pl.get('PriceListName') or '',
-            'currency': pl.get('PrimaryCurrency') or '',
             'basePriceList': pl.get('BasePriceList'),
             'factor': pl.get('Factor'),
         }
@@ -252,7 +256,7 @@ def report_item(sku: str, item, price_lists: dict) -> dict:
             nm = meta.get('name', '?')
             base = meta.get('basePriceList')
             factor = meta.get('factor')
-            tag = f'#{no:<3} {nm:<30} | {price} {currency or meta.get("currency","")}'
+            tag = f'#{no:<3} {nm:<30} | {price} {currency}'
             if base is not None:
                 tag += f'   (base=#{base} factor={factor})'
             print('    ' + tag)
