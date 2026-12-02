@@ -51,13 +51,10 @@ CREATE INDEX IF NOT EXISTS idx_mbi_table_pk_checksum
   ON migration_before_images(table_name, (pk_json::text), row_checksum);
 
 -- 3. Comentarios para auditoria.
+-- Nota: COMMENT ON ... IS requiere un string literal unico (no acepta ||
+-- en ese contexto), por lo que los comentarios van en una sola linea.
 COMMENT ON COLUMN migration_before_images.row_checksum IS
-  'R21 §7: SHA-256 del estado de la fila ANTES del write que genero la before-image. ' ||
-  'Calculado sobre JSON canonico (keys ordenadas alfabeticamente, sin whitespace). ' ||
-  'NULL para operation=''insert'' (no habia fila previa) o rows pre-R21 (back-compat). ' ||
-  'El rollback usa este checksum como optimistic lock: si el checksum actual difiere, ' ||
-  'la fila fue modificada fuera del pipeline F8 y va a quarantine.';
+  'R21 §7: SHA-256 del estado de la fila ANTES del write que genero la before-image. Calculado sobre JSON canonico (keys ordenadas alfabeticamente, sin whitespace). NULL para operation=''insert'' (no habia fila previa) o rows pre-R21 (back-compat). El rollback usa este checksum como optimistic lock: si el checksum actual difiere, la fila fue modificada fuera del pipeline F8 y va a quarantine.';
 
 COMMENT ON INDEX idx_mbi_table_pk_checksum IS
-  'R21 §7: busqueda por (table, pk, row_checksum). Permite al rollback ' ||
-  'verificar rapido si la fila destino aun matchea el estado capturado.';
+  'R21 §7: busqueda por (table, pk, row_checksum). Permite al rollback verificar rapido si la fila destino aun matchea el estado capturado.';
