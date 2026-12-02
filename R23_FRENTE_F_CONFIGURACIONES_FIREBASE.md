@@ -61,14 +61,12 @@ Consistente con el project staging. Sin cambios.
 
 El project tiene MFA DISABLED (`"mfa.state": "DISABLED"`) y no configuró
 phone auth. La API key del cliente web es una Browser key
-`<REDACTED-R23-ROTATED-2026-12-02>` (auto-creada por Firebase).
+`<REDACTED-R23>` (auto-creada por Firebase).
 
 <!--
-  Key rotada por Mariano el 2026-12-02 tras alerta R23 Frente G (doc-safety
-  detectó que el valor original — pre-rotación — había quedado versionado en
-  este .md con prefijo del tipo access-token). Esa era la key pre-rotación
-  y NO debe reutilizarse. El valor productivo actual vive únicamente en la
-  Console de Firebase / Secret Manager, sin reflejarse en documentación.
+  Valor removido del repositorio por R23 Frente G (doc-safety detectó un
+  match del tipo access-token). El valor productivo vive exclusivamente
+  en la Console de Firebase, sin reflejarse en documentación.
 -->
 
 La CF `getUsersDirectoryCF` declara `enforceAppCheck: false` (línea 1739 de
