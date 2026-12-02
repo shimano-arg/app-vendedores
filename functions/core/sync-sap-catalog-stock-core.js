@@ -520,6 +520,34 @@ export async function syncSapCatalogStockCore(deps) {
     // merge:true preserva campos que la CF no mandó + cualquier otro field escrito
     // por Python que la CF no computa (ej. legacySource).
     await deps.fbDb.collection('app_config').doc('stock_snapshot').set(snapshot, { merge: true });
+    // v1592 (2026-12-02) — write app_config/price_list. Antes de este fix la
+    // CF escribía `price` dentro de stock_snapshot (línea arriba) pero el
+    // cliente lee `app_config/price_list.prices` vía ensurePriceListListener
+    // (index.html:34479). Resultado: desde que el cron GHA fue removido
+    // (v1456 §60, 2026-10-25) nadie actualizaba price_list; los precios
+    // quedaron congelados al último run manual del workflow Python. Mariano
+    // reportó 2026-12-02 que SKUs con precio real en SAP aparecían
+    // "(sin precio)" en el buscador Master de Productos.
+    //
+    // Shape alineado byte-a-byte con scripts/sync_sap_to_firestore.py
+    // write_price_list (líneas 617-654). Set sin merge para replicar la
+    // semántica del Python (reemplazo total: SKUs que se sacan de SAP o
+    // caen a Price=0 desaparecen de `prices`). TEMPORAL_PRICE_LIST_MAP
+    // vive en otro doc (app_config/price_list_temporal) → no se toca.
+    await deps.fbDb
+      .collection('app_config')
+      .doc('price_list')
+      .set({
+        prices: maps.priceMap,
+        currency: 'ARS',
+        source,
+        updatedAt: new Date(),
+        updatedBy: 'cloud-function/syncSapCatalogStockCF',
+        totalSkus: Object.keys(maps.priceMap).length,
+        priceListName: 'PESCA',
+        priceListNum: PESCA_PRICE_LIST_NUM,
+        syncBatchId,
+      });
     // Alineado byte-a-byte con Python write_catalog_chunks:
     // totalItems/totalChunks/syncBatchId/updatedAt/updatedBy + source added.
     await deps.fbDb.collection('app_config').doc('product_catalog_meta').set(
