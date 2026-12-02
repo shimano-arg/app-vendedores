@@ -3,22 +3,51 @@ import { createUsuarioAction } from '../actions';
 import { getAuthToken } from '../../../../lib/auth-token';
 import { fetchApi } from '../../../../lib/api-client';
 import { Alert, ErrorPanel } from '../../../components/Feedback';
+import {
+  Button,
+  Card,
+  colors,
+  radius,
+  spacing,
+  typography,
+} from '../../../../src/design-system';
 
 /**
- * R24 P1.A-i (2026-12-02) — Pantalla /admin/usuarios/nuevo.
+ * R24 P5.E — /admin/usuarios/nuevo con estilo apple-design.
  *
- * Form admin-only para crear un usuario. Se envia via Server Action
- * (createUsuarioAction) que valida con Zod y llama POST /usuarios.
+ * Form admin-only. Preserva data-testids: usuarios-nuevo-page,
+ * usuarios-nuevo-form, usuarios-nuevo-uid/email/displayname/role/vendorkey/
+ * active/submit/error.
  *
- * Gating: probamos GET /usuarios?limit=1; si no es admin, 403 y la
- * pagina muestra ErrorPanel. El API siempre revalida requireRole(admin)
- * en el POST independiente de la UI.
+ * Gating por probe GET /usuarios?limit=1 + RBAC server-side en el API.
  */
 
 interface SearchParams {
   readonly flash?: string;
   readonly flash_code?: string;
 }
+
+const labelStyle = {
+  display: 'block' as const,
+  fontSize: typography.sizes.sm,
+  fontWeight: typography.weights.semibold,
+  color: colors.textSecondary,
+  letterSpacing: typography.letterSpacing.wide,
+  textTransform: 'uppercase' as const,
+  marginBottom: spacing.md,
+};
+const inputStyle = {
+  width: '100%',
+  padding: '9px 12px',
+  border: `1px solid ${colors.borderLight}`,
+  borderRadius: radius.sm,
+  fontSize: typography.sizes.base,
+  fontFamily: typography.fontFamily,
+  background: colors.card,
+  color: colors.text,
+  minHeight: 40,
+  boxSizing: 'border-box' as const,
+};
 
 export default async function NuevoUsuarioPage({
   searchParams,
@@ -43,119 +72,186 @@ export default async function NuevoUsuarioPage({
   return (
     <section
       data-testid="usuarios-nuevo-page"
-      style={{ padding: '2rem', maxWidth: 640, margin: '0 auto' }}
+      style={{
+        padding: `${spacing['3xl']} ${spacing.xl}`,
+        maxWidth: 720,
+        margin: '0 auto',
+        fontFamily: typography.fontFamily,
+      }}
     >
-      <nav aria-label="Breadcrumb" style={{ fontSize: 12, marginBottom: '0.5rem' }}>
-        <Link href="/admin" style={{ color: '#2563eb' }}>
+      <nav
+        aria-label="Breadcrumb"
+        style={{
+          fontSize: typography.sizes.sm,
+          marginBottom: spacing.lg,
+          color: colors.textSecondary,
+        }}
+      >
+        <Link href="/admin" style={{ color: colors.primary, textDecoration: 'none' }}>
           Admin
         </Link>
         {' · '}
-        <Link href="/admin/usuarios" style={{ color: '#2563eb' }}>
+        <Link
+          href="/admin/usuarios"
+          style={{ color: colors.primary, textDecoration: 'none' }}
+        >
           Usuarios
         </Link>
         {' · '}
-        <span style={{ color: '#6b7280' }}>Nuevo</span>
+        <span>Nuevo</span>
       </nav>
 
-      <h1>Nuevo usuario</h1>
+      <h1
+        style={{
+          margin: 0,
+          fontSize: typography.sizes.xl,
+          fontWeight: typography.weights.bold,
+          color: colors.text,
+          letterSpacing: typography.letterSpacing.tight,
+        }}
+      >
+        Nuevo usuario
+      </h1>
+      <p
+        style={{
+          margin: `${spacing.base} 0 ${spacing.xl}`,
+          fontSize: typography.sizes.base,
+          color: colors.textSecondary,
+        }}
+      >
+        Rol vendor/vde requiere <code>vendorKey</code>. Admin no debe tener
+        vendorKey.
+      </p>
 
       {sp.flash === 'error' && (
         <Alert variant="error">
-          Error al crear: <code data-testid="usuarios-nuevo-error">{sp.flash_code ?? 'desconocido'}</code>
+          Error al crear:{' '}
+          <code data-testid="usuarios-nuevo-error">{sp.flash_code ?? 'desconocido'}</code>
         </Alert>
       )}
 
-      <form
-        action={createUsuarioAction}
-        data-testid="usuarios-nuevo-form"
-        style={{ display: 'grid', gap: '0.75rem', marginTop: '1rem' }}
-      >
-        <label style={{ display: 'flex', flexDirection: 'column', fontSize: 13 }}>
-          UID *
-          <input
-            name="uid"
-            required
-            minLength={1}
-            maxLength={128}
-            data-testid="usuarios-nuevo-uid"
-            style={{ padding: '0.3rem 0.5rem', border: '1px solid #e5e7eb', borderRadius: 4 }}
-          />
-        </label>
-        <label style={{ display: 'flex', flexDirection: 'column', fontSize: 13 }}>
-          Email (opcional)
-          <input
-            type="email"
-            name="email"
-            data-testid="usuarios-nuevo-email"
-            style={{ padding: '0.3rem 0.5rem', border: '1px solid #e5e7eb', borderRadius: 4 }}
-          />
-        </label>
-        <label style={{ display: 'flex', flexDirection: 'column', fontSize: 13 }}>
-          Nombre visible (opcional)
-          <input
-            name="displayName"
-            maxLength={128}
-            data-testid="usuarios-nuevo-displayname"
-            style={{ padding: '0.3rem 0.5rem', border: '1px solid #e5e7eb', borderRadius: 4 }}
-          />
-        </label>
-        <label style={{ display: 'flex', flexDirection: 'column', fontSize: 13 }}>
-          Rol *
-          <select
-            name="role"
-            required
-            defaultValue="reader"
-            data-testid="usuarios-nuevo-role"
-            style={{ padding: '0.3rem 0.5rem', border: '1px solid #e5e7eb', borderRadius: 4 }}
-          >
-            <option value="admin">admin</option>
-            <option value="reader">reader</option>
-            <option value="vendedor">vendedor</option>
-            <option value="vde">vde</option>
-          </select>
-        </label>
-        <label style={{ display: 'flex', flexDirection: 'column', fontSize: 13 }}>
-          Vendor key (requerido si role=vendedor/vde)
-          <input
-            name="vendorKey"
-            maxLength={64}
-            data-testid="usuarios-nuevo-vendorkey"
-            style={{ padding: '0.3rem 0.5rem', border: '1px solid #e5e7eb', borderRadius: 4 }}
-          />
-        </label>
-        <label style={{ fontSize: 13, display: 'flex', gap: '0.5rem', alignItems: 'center' }}>
-          <input
-            type="checkbox"
-            name="active"
-            value="true"
-            defaultChecked
-            data-testid="usuarios-nuevo-active"
-          />
-          Activo
-        </label>
-        <div style={{ display: 'flex', gap: '0.5rem' }}>
-          <button
-            type="submit"
-            data-testid="usuarios-nuevo-submit"
+      <Card>
+        <form
+          action={createUsuarioAction}
+          data-testid="usuarios-nuevo-form"
+          style={{ display: 'grid', gap: spacing.lg }}
+        >
+          <div>
+            <label htmlFor="new-uid" style={labelStyle}>
+              UID *
+            </label>
+            <input
+              id="new-uid"
+              name="uid"
+              required
+              minLength={1}
+              maxLength={128}
+              data-testid="usuarios-nuevo-uid"
+              style={inputStyle}
+            />
+          </div>
+
+          <div>
+            <label htmlFor="new-email" style={labelStyle}>
+              Email (opcional)
+            </label>
+            <input
+              id="new-email"
+              type="email"
+              name="email"
+              data-testid="usuarios-nuevo-email"
+              style={inputStyle}
+            />
+          </div>
+
+          <div>
+            <label htmlFor="new-displayname" style={labelStyle}>
+              Nombre visible (opcional)
+            </label>
+            <input
+              id="new-displayname"
+              name="displayName"
+              maxLength={128}
+              data-testid="usuarios-nuevo-displayname"
+              style={inputStyle}
+            />
+          </div>
+
+          <div>
+            <label htmlFor="new-role" style={labelStyle}>
+              Rol *
+            </label>
+            <select
+              id="new-role"
+              name="role"
+              required
+              defaultValue="reader"
+              data-testid="usuarios-nuevo-role"
+              style={inputStyle}
+            >
+              <option value="admin">admin</option>
+              <option value="reader">reader</option>
+              <option value="vendedor">vendedor</option>
+              <option value="vde">vde</option>
+            </select>
+          </div>
+
+          <div>
+            <label htmlFor="new-vendorkey" style={labelStyle}>
+              Vendor key (requerido si role=vendedor/vde)
+            </label>
+            <input
+              id="new-vendorkey"
+              name="vendorKey"
+              maxLength={64}
+              data-testid="usuarios-nuevo-vendorkey"
+              style={inputStyle}
+            />
+          </div>
+
+          <label
             style={{
-              padding: '0.5rem 1rem',
-              background: '#111827',
-              color: 'white',
-              border: 0,
-              borderRadius: 4,
-              fontWeight: 500,
+              fontSize: typography.sizes.base,
+              color: colors.text,
+              display: 'flex',
+              gap: spacing.base,
+              alignItems: 'center',
             }}
           >
-            Crear
-          </button>
-          <Link
-            href="/admin/usuarios"
-            style={{ padding: '0.5rem 1rem', textDecoration: 'none', color: '#444' }}
-          >
-            Cancelar
-          </Link>
-        </div>
-      </form>
+            <input
+              type="checkbox"
+              name="active"
+              value="true"
+              defaultChecked
+              data-testid="usuarios-nuevo-active"
+            />
+            Activo
+          </label>
+
+          <div style={{ display: 'flex', gap: spacing.base, marginTop: spacing.base }}>
+            <Button
+              type="submit"
+              variant="primary"
+              size="md"
+              data-testid="usuarios-nuevo-submit"
+            >
+              Crear usuario
+            </Button>
+            <Link
+              href="/admin/usuarios"
+              style={{
+                padding: '9px 18px',
+                textDecoration: 'none',
+                color: colors.text,
+                fontSize: typography.sizes.base,
+                alignSelf: 'center',
+              }}
+            >
+              Cancelar
+            </Link>
+          </div>
+        </form>
+      </Card>
     </section>
   );
 }

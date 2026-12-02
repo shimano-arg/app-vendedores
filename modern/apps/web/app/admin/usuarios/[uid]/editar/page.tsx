@@ -7,19 +7,21 @@ import {
 import { getAuthToken } from '../../../../../lib/auth-token';
 import { fetchApi } from '../../../../../lib/api-client';
 import { Alert, ErrorPanel } from '../../../../components/Feedback';
+import {
+  Button,
+  Card,
+  colors,
+  radius,
+  spacing,
+  typography,
+} from '../../../../../src/design-system';
 
 /**
- * R24 P1.A-i (2026-12-02) — Pantalla /admin/usuarios/[uid]/editar.
+ * R24 P5.E — /admin/usuarios/:uid/editar con estilo apple-design.
  *
- * Admin-only. Carga el usuario via GET /usuarios/:uid y expone forms
- * para:
- *   - updateUsuarioAction (PUT /usuarios/:uid) — rol, vendorKey, activo,
- *     email, displayName.
- *   - deactivateUsuarioAction (DELETE /usuarios/:uid) — soft delete.
- *
- * Progressive enhancement: funciona sin JS client. El API es la fuente
- * de verdad del RBAC; si no sos admin la mutacion responde 403 y el
- * redirect muestra flash_code.
+ * Preserva data-testids: usuarios-editar-page, usuarios-editar-uid,
+ * usuarios-editar-form, usuarios-editar-email/displayname/role/vendorkey/
+ * active/submit/error, usuarios-desactivar-submit.
  */
 
 interface Params {
@@ -29,6 +31,28 @@ interface SearchParams {
   readonly flash?: string;
   readonly flash_code?: string;
 }
+
+const labelStyle = {
+  display: 'block' as const,
+  fontSize: typography.sizes.sm,
+  fontWeight: typography.weights.semibold,
+  color: colors.textSecondary,
+  letterSpacing: typography.letterSpacing.wide,
+  textTransform: 'uppercase' as const,
+  marginBottom: spacing.md,
+};
+const inputStyle = {
+  width: '100%',
+  padding: '9px 12px',
+  border: `1px solid ${colors.borderLight}`,
+  borderRadius: radius.sm,
+  fontSize: typography.sizes.base,
+  fontFamily: typography.fontFamily,
+  background: colors.card,
+  color: colors.text,
+  minHeight: 40,
+  boxSizing: 'border-box' as const,
+};
 
 export default async function EditarUsuarioPage({
   params,
@@ -59,30 +83,67 @@ export default async function EditarUsuarioPage({
   return (
     <section
       data-testid="usuarios-editar-page"
-      style={{ padding: '2rem', maxWidth: 640, margin: '0 auto' }}
+      style={{
+        padding: `${spacing['3xl']} ${spacing.xl}`,
+        maxWidth: 720,
+        margin: '0 auto',
+        fontFamily: typography.fontFamily,
+      }}
     >
-      <nav aria-label="Breadcrumb" style={{ fontSize: 12, marginBottom: '0.5rem' }}>
-        <Link href="/admin" style={{ color: '#2563eb' }}>
+      <nav
+        aria-label="Breadcrumb"
+        style={{
+          fontSize: typography.sizes.sm,
+          marginBottom: spacing.lg,
+          color: colors.textSecondary,
+        }}
+      >
+        <Link href="/admin" style={{ color: colors.primary, textDecoration: 'none' }}>
           Admin
         </Link>
         {' · '}
-        <Link href="/admin/usuarios" style={{ color: '#2563eb' }}>
+        <Link
+          href="/admin/usuarios"
+          style={{ color: colors.primary, textDecoration: 'none' }}
+        >
           Usuarios
         </Link>
         {' · '}
         <Link
           href={`/usuarios/${encodeURIComponent(uid)}`}
-          style={{ color: '#2563eb' }}
+          style={{ color: colors.primary, textDecoration: 'none' }}
         >
           {uid.slice(0, 20)}
         </Link>
         {' · '}
-        <span style={{ color: '#6b7280' }}>Editar</span>
+        <span>Editar</span>
       </nav>
 
-      <h1>Editar usuario</h1>
-      <p style={{ color: '#666', fontSize: 13 }}>
-        UID: <code data-testid="usuarios-editar-uid">{u.uid}</code>
+      <h1
+        style={{
+          margin: 0,
+          fontSize: typography.sizes.xl,
+          fontWeight: typography.weights.bold,
+          color: colors.text,
+          letterSpacing: typography.letterSpacing.tight,
+        }}
+      >
+        Editar usuario
+      </h1>
+      <p
+        style={{
+          margin: `${spacing.base} 0 ${spacing.xl}`,
+          fontSize: typography.sizes.sm,
+          color: colors.textSecondary,
+        }}
+      >
+        UID:{' '}
+        <code
+          data-testid="usuarios-editar-uid"
+          style={{ fontFamily: 'ui-monospace, Menlo, monospace' }}
+        >
+          {u.uid}
+        </code>
       </p>
 
       {sp.flash === 'error' && (
@@ -92,127 +153,144 @@ export default async function EditarUsuarioPage({
         </Alert>
       )}
 
-      <form
-        action={updateUsuarioAction}
-        data-testid="usuarios-editar-form"
-        style={{ display: 'grid', gap: '0.75rem', marginTop: '1rem' }}
-      >
-        <input type="hidden" name="uid" value={u.uid} />
-        <label style={{ display: 'flex', flexDirection: 'column', fontSize: 13 }}>
-          Email
-          <input
-            type="email"
-            name="email"
-            defaultValue={u.email ?? ''}
-            data-testid="usuarios-editar-email"
-            style={{ padding: '0.3rem 0.5rem', border: '1px solid #e5e7eb', borderRadius: 4 }}
-          />
-        </label>
-        <label style={{ display: 'flex', flexDirection: 'column', fontSize: 13 }}>
-          Nombre visible
-          <input
-            name="displayName"
-            maxLength={128}
-            defaultValue={u.displayName ?? ''}
-            data-testid="usuarios-editar-displayname"
-            style={{ padding: '0.3rem 0.5rem', border: '1px solid #e5e7eb', borderRadius: 4 }}
-          />
-        </label>
-        <label style={{ display: 'flex', flexDirection: 'column', fontSize: 13 }}>
-          Rol
-          <select
-            name="role"
-            defaultValue={u.role}
-            data-testid="usuarios-editar-role"
-            style={{ padding: '0.3rem 0.5rem', border: '1px solid #e5e7eb', borderRadius: 4 }}
-          >
-            <option value="admin">admin</option>
-            <option value="reader">reader</option>
-            <option value="vendedor">vendedor</option>
-            <option value="vde">vde</option>
-          </select>
-        </label>
-        <label style={{ display: 'flex', flexDirection: 'column', fontSize: 13 }}>
-          Vendor key
-          <input
-            name="vendorKey"
-            maxLength={64}
-            defaultValue={u.vendorKey ?? ''}
-            data-testid="usuarios-editar-vendorkey"
-            style={{ padding: '0.3rem 0.5rem', border: '1px solid #e5e7eb', borderRadius: 4 }}
-          />
-        </label>
-        <label style={{ fontSize: 13, display: 'flex', gap: '0.5rem', alignItems: 'center' }}>
-          <input
-            type="checkbox"
-            name="active"
-            value="true"
-            defaultChecked={u.active}
-            data-testid="usuarios-editar-active"
-          />
-          Activo
-        </label>
-        <div style={{ display: 'flex', gap: '0.5rem' }}>
-          <button
-            type="submit"
-            data-testid="usuarios-editar-submit"
+      <Card title="Datos del usuario">
+        <form
+          action={updateUsuarioAction}
+          data-testid="usuarios-editar-form"
+          style={{ display: 'grid', gap: spacing.lg }}
+        >
+          <input type="hidden" name="uid" value={u.uid} />
+
+          <div>
+            <label htmlFor="edit-email" style={labelStyle}>
+              Email
+            </label>
+            <input
+              id="edit-email"
+              type="email"
+              name="email"
+              defaultValue={u.email ?? ''}
+              data-testid="usuarios-editar-email"
+              style={inputStyle}
+            />
+          </div>
+
+          <div>
+            <label htmlFor="edit-displayname" style={labelStyle}>
+              Nombre visible
+            </label>
+            <input
+              id="edit-displayname"
+              name="displayName"
+              maxLength={128}
+              defaultValue={u.displayName ?? ''}
+              data-testid="usuarios-editar-displayname"
+              style={inputStyle}
+            />
+          </div>
+
+          <div>
+            <label htmlFor="edit-role" style={labelStyle}>
+              Rol
+            </label>
+            <select
+              id="edit-role"
+              name="role"
+              defaultValue={u.role}
+              data-testid="usuarios-editar-role"
+              style={inputStyle}
+            >
+              <option value="admin">admin</option>
+              <option value="reader">reader</option>
+              <option value="vendedor">vendedor</option>
+              <option value="vde">vde</option>
+            </select>
+          </div>
+
+          <div>
+            <label htmlFor="edit-vendorkey" style={labelStyle}>
+              Vendor key
+            </label>
+            <input
+              id="edit-vendorkey"
+              name="vendorKey"
+              maxLength={64}
+              defaultValue={u.vendorKey ?? ''}
+              data-testid="usuarios-editar-vendorkey"
+              style={inputStyle}
+            />
+          </div>
+
+          <label
             style={{
-              padding: '0.5rem 1rem',
-              background: '#111827',
-              color: 'white',
-              border: 0,
-              borderRadius: 4,
-              fontWeight: 500,
+              fontSize: typography.sizes.base,
+              color: colors.text,
+              display: 'flex',
+              gap: spacing.base,
+              alignItems: 'center',
             }}
           >
-            Guardar
-          </button>
-          <Link
-            href={`/usuarios/${encodeURIComponent(uid)}`}
-            style={{ padding: '0.5rem 1rem', textDecoration: 'none', color: '#444' }}
-          >
-            Cancelar
-          </Link>
-        </div>
-      </form>
+            <input
+              type="checkbox"
+              name="active"
+              value="true"
+              defaultChecked={u.active}
+              data-testid="usuarios-editar-active"
+            />
+            Activo
+          </label>
 
-      {/* Soft delete separado del form principal */}
-      <section
-        aria-label="Zona peligrosa"
+          <div style={{ display: 'flex', gap: spacing.base, marginTop: spacing.base }}>
+            <Button
+              type="submit"
+              variant="primary"
+              size="md"
+              data-testid="usuarios-editar-submit"
+            >
+              Guardar cambios
+            </Button>
+            <Link
+              href={`/usuarios/${encodeURIComponent(uid)}`}
+              style={{
+                padding: '9px 18px',
+                textDecoration: 'none',
+                color: colors.text,
+                fontSize: typography.sizes.base,
+                alignSelf: 'center',
+              }}
+            >
+              Cancelar
+            </Link>
+          </div>
+        </form>
+      </Card>
+
+      {/* Soft delete separado del form principal. */}
+      <Card
+        title="Zona peligrosa"
         style={{
-          marginTop: '2rem',
-          padding: '1rem',
-          border: '1px solid #dc2626',
-          borderRadius: 4,
+          marginTop: spacing['2xl'],
+          borderColor: colors.danger,
         }}
       >
-        <h2 style={{ fontSize: 14, color: '#dc2626', margin: '0 0 0.5rem' }}>
-          Desactivar
-        </h2>
-        <p style={{ fontSize: 12, color: '#555', margin: '0 0 0.75rem' }}>
-          Soft delete: marca el usuario como <code>active=false</code>.
-          Conserva la fila para historial.
+        <p style={{ margin: 0, fontSize: typography.sizes.base, color: colors.textSecondary }}>
+          Soft delete: marca el usuario como <code>active=false</code>. Conserva
+          la fila para historial.
         </p>
-        <form action={deactivateUsuarioAction}>
+        <form action={deactivateUsuarioAction} style={{ marginTop: spacing.lg }}>
           <input type="hidden" name="uid" value={u.uid} />
-          <button
+          <Button
             type="submit"
+            variant="destructive"
+            size="md"
             data-testid="usuarios-desactivar-submit"
             disabled={!u.active}
-            style={{
-              padding: '0.4rem 0.8rem',
-              background: u.active ? '#dc2626' : '#aaa',
-              color: 'white',
-              border: 0,
-              borderRadius: 4,
-              fontSize: 12,
-              cursor: u.active ? 'pointer' : 'not-allowed',
-            }}
+            style={!u.active ? { opacity: 0.5, cursor: 'not-allowed' } : undefined}
           >
-            {u.active ? 'Desactivar' : 'Ya inactivo'}
-          </button>
+            {u.active ? 'Desactivar usuario' : 'Ya inactivo'}
+          </Button>
         </form>
-      </section>
+      </Card>
     </section>
   );
 }
