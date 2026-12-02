@@ -51,7 +51,8 @@ describe('BuyerPage', () => {
     );
     const ui = await BuyerPage();
     render(ui);
-    expect(screen.getByText('Buyer')).toBeInTheDocument();
+    // R24 P5.D: h1 renombrado "Buyer" → "Comprador" (match legacy pane).
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent(/Comprador/);
     expect(screen.getByText('BUYER-FX-001')).toBeInTheDocument();
     expect(screen.getByText('Comprador Demo 1')).toBeInTheDocument();
   });

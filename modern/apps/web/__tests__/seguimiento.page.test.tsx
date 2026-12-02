@@ -53,15 +53,16 @@ describe('SeguimientoPage', () => {
     expect(screen.getByLabelText(/Tipo de interaccion/i)).toBeInTheDocument();
   });
 
-  it('muestra formulario de alta (demo)', async () => {
+  it('renderiza el grid de visitas con tarjetas (P5.D rediseño)', async () => {
     const ui = await SeguimientoPage({ searchParams: Promise.resolve({}) });
     render(ui);
-    // Cliente ID aparece 1 sola vez (en el form de alta).
-    expect(screen.getByPlaceholderText(/Cliente ID/i)).toBeInTheDocument();
-    // Vendedor ID aparece en filtro + alta -> getAllByPlaceholderText.
-    const vendInputs = screen.getAllByPlaceholderText(/Vendedor ID/i);
-    expect(vendInputs.length).toBeGreaterThanOrEqual(1);
-    expect(screen.getByPlaceholderText(/^Tienda$/i)).toBeInTheDocument();
+    // R24 P5.D: el form "demo" original fue reemplazado por grid real conectado
+    // al endpoint /seguimiento/visits (ya migrado a PG via repository).
+    // Validamos el chrome visible del nuevo diseño: filtro, grid con cards y
+    // el input Vendedor ID del filtro top-bar.
+    expect(screen.getByTestId('seguimiento-grid')).toBeInTheDocument();
+    expect(screen.getByTestId('seguimiento-filters')).toBeInTheDocument();
+    expect(screen.getByPlaceholderText(/Vendedor ID/i)).toBeInTheDocument();
   });
 
   it('muestra mensaje de error si la API no responde 200', async () => {

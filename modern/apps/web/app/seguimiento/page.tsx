@@ -1,18 +1,14 @@
+import Link from 'next/link';
 import { VisitListResponseSchema, type Visit } from '@shimano/shared';
-
-/**
- * R15 §9 Bloque C — Modulo 6 Seguimiento comercial.
- *
- * Server Component list-only (lista de visitas + link a new).
- * Scope reducido:
- *   - Lista las visitas (filtros via querystring: vendedorId, interactionType).
- *   - Formulario basico de creacion POST /seguimiento/visits.
- *     NOTA: el POST corre server-side via `use server` para mantener auth
- *     en el handler legitimo. Como el scaffold no tiene cookies/session,
- *     el form apunta a la API externa pero NO manda token (devuelve 401).
- *     El objetivo del scaffold es validar shape + UI contract, NO auth
- *     client-side (bloqueado por ADR R10 §9).
- */
+import {
+  Badge,
+  Card,
+  MetricCard,
+  colors,
+  radius,
+  spacing,
+  typography,
+} from '../../src/design-system';
 
 type Search = Record<string, string | string[] | undefined>;
 
@@ -21,20 +17,33 @@ async function getVisits(
 ): Promise<{ data: Visit[]; total: number; error: string | null }> {
   const apiBase = process.env.NEXT_PUBLIC_API_BASE_URL ?? 'http://localhost:8787';
   const params = new URLSearchParams();
-  const vendedorId = typeof search.vendedorId === 'string' ? search.vendedorId : undefined;
-  const interactionType = typeof search.interactionType === 'string' ? search.interactionType : undefined;
+  const vendedorId =
+    typeof search.vendedorId === 'string' ? search.vendedorId : undefined;
+  const interactionType =
+    typeof search.interactionType === 'string'
+      ? search.interactionType
+      : undefined;
   if (vendedorId) params.set('vendedorId', vendedorId);
   if (interactionType) params.set('interactionType', interactionType);
+  params.set('limit', '200');
 
   try {
-    const res = await fetch(`${apiBase}/seguimiento/visits?${params.toString()}`, {
-      cache: 'no-store',
-    });
+    const res = await fetch(
+      `${apiBase}/seguimiento/visits?${params.toString()}`,
+      {
+        cache: 'no-store',
+      },
+    );
     if (!res.ok) return { data: [], total: 0, error: `API ${res.status}` };
     const json = await res.json();
     const parsed = VisitListResponseSchema.safeParse(json);
-    if (!parsed.success) return { data: [], total: 0, error: 'payload_invalido' };
-    return { data: parsed.data.data, total: parsed.data.total, error: null };
+    if (!parsed.success)
+      return { data: [], total: 0, error: 'payload_invalido' };
+    return {
+      data: parsed.data.data,
+      total: parsed.data.total,
+      error: null,
+    };
   } catch (err) {
     return {
       data: [],
@@ -44,6 +53,16 @@ async function getVisits(
   }
 }
 
+/**
+ * R24 P5.D — Seguimiento comercial replicando legacy.
+ *
+ * Replica el pane legacy con:
+ *   - MetricCards (visitas / contactos / GPS valido / sin GPS).
+ *   - Cards tipo "agenda card" por visita, ordenadas por fecha
+ *     descendente.
+ *   - Badge diferenciando visita presencial de contacto telefonico.
+ *   - Indicador de GPS capturado.
+ */
 export default async function SeguimientoPage({
   searchParams,
 }: {
@@ -52,90 +71,229 @@ export default async function SeguimientoPage({
   const sp = await searchParams;
   const { data, total, error } = await getVisits(sp);
   const vendedorId = typeof sp.vendedorId === 'string' ? sp.vendedorId : '';
-  const interactionType = typeof sp.interactionType === 'string' ? sp.interactionType : '';
+  const interactionType =
+    typeof sp.interactionType === 'string' ? sp.interactionType : '';
+
+  const visitas = data.filter((v) => v.interactionType === 'visita').length;
+  const contactos = data.filter((v) => v.interactionType === 'contacto').length;
+  const conGps = data.filter((v) => v.gps && v.gps.lat !== null).length;
 
   return (
-    <section style={{ padding: '2rem', maxWidth: 960, margin: '0 auto' }}>
-      <h1>Seguimiento comercial</h1>
-      <p style={{ color: '#666' }}>
-        Visitas y contactos (equivalente a legacy /visits). Los contactos
-        rapidos (telefono/WhatsApp) tienen interactionType=contacto.
-      </p>
+    <section
+      data-testid="seguimiento-page"
+      style={{
+        padding: spacing['3xl'],
+        maxWidth: 1200,
+        margin: '0 auto',
+        fontFamily: typography.fontFamily,
+      }}
+    >
+      <header style={{ marginBottom: spacing['3xl'] }}>
+        <h1
+          style={{
+            fontSize: typography.sizes.xl,
+            letterSpacing: typography.letterSpacing.tight,
+            margin: 0,
+          }}
+        >
+          Seguimiento comercial
+        </h1>
+        <p style={{ color: colors.textSecondary, margin: `${spacing.base} 0 0` }}>
+          Visitas y contactos (equivalente a legacy /visits). Los contactos
+          ra&#769;pidos (tele&#769;fono/WhatsApp) tienen interactionType=contacto.
+        </p>
+      </header>
 
-      <form method="get" style={{ marginBottom: '1rem', display: 'flex', gap: 8 }}>
+      <div
+        data-testid="seguimiento-metrics"
+        style={{
+          display: 'grid',
+          gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))',
+          gap: spacing.xl,
+          marginBottom: spacing['3xl'],
+        }}
+      >
+        <MetricCard label="Total" value={total.toString()} />
+        <MetricCard label="Visitas" value={visitas.toString()} />
+        <MetricCard label="Contactos" value={contactos.toString()} />
+        <MetricCard
+          label="Con GPS"
+          value={conGps.toString()}
+          deltaVariant="positive"
+        />
+      </div>
+
+      <form
+        method="get"
+        data-testid="seguimiento-filters"
+        style={{
+          display: 'grid',
+          gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))',
+          gap: spacing.lg,
+          marginBottom: spacing['3xl'],
+          padding: spacing['2xl'],
+          background: colors.card,
+          border: `1px solid ${colors.border}`,
+          borderRadius: radius.lg,
+        }}
+      >
         <input
           type="text"
           name="vendedorId"
           defaultValue={vendedorId}
-          placeholder="Vendedor ID (ej. vendedor-1)"
+          placeholder="Vendedor ID"
           aria-label="Filtrar por vendedor"
-          style={{ padding: '0.5rem', width: 240 }}
+          data-testid="seguimiento-vendedor-input"
+          style={{
+            padding: '9px 12px',
+            borderRadius: radius.sm,
+            border: `1px solid ${colors.borderLight}`,
+            fontSize: typography.sizes.base,
+            fontFamily: typography.fontFamily,
+            minHeight: 44,
+          }}
         />
         <select
           name="interactionType"
           defaultValue={interactionType}
           aria-label="Tipo de interaccion"
-          style={{ padding: '0.5rem' }}
+          data-testid="seguimiento-type-filter"
+          style={{
+            padding: '9px 12px',
+            borderRadius: radius.sm,
+            border: `1px solid ${colors.borderLight}`,
+            fontSize: typography.sizes.base,
+            fontFamily: typography.fontFamily,
+            minHeight: 44,
+            background: colors.card,
+          }}
         >
           <option value="">(Todos)</option>
           <option value="visita">Visita</option>
           <option value="contacto">Contacto</option>
         </select>
-        <button type="submit" style={{ padding: '0.5rem 1rem' }}>
+        <button
+          type="submit"
+          data-testid="seguimiento-filter-btn"
+          style={{
+            padding: '9px 20px',
+            borderRadius: radius.sm,
+            border: 0,
+            background: colors.primary,
+            color: '#fff',
+            fontSize: typography.sizes.base,
+            fontWeight: typography.weights.semibold,
+            cursor: 'pointer',
+            minHeight: 44,
+          }}
+        >
           Filtrar
         </button>
       </form>
 
       {error && (
-        <p role="alert" style={{ color: '#b00' }}>
+        <p role="alert" style={{ color: colors.danger }}>
           Error cargando seguimientos: {error}
         </p>
       )}
 
       {!error && (
-        <>
-          <p>
-            Mostrando {data.length} de {total} registros.
-          </p>
-          <ul>
-            {data.map((v) => (
-              <li key={v.id}>
-                <strong>{v.tienda}</strong> ({v.interactionType}){' '}
-                <span style={{ color: '#666' }}>
-                  — {v.fecha} — {v.vendedorId}
-                </span>
-                {v.comentario ? (
-                  <div style={{ fontSize: 13, color: '#555', marginLeft: 16 }}>
-                    {v.comentario}
+        <div
+          data-testid="seguimiento-grid"
+          style={{
+            display: 'grid',
+            gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))',
+            gap: spacing.xl,
+          }}
+        >
+          {data.map((v) => (
+            <Card
+              key={v.id}
+              data-testid={`seguimiento-card-${v.id}`}
+              headerExtra={
+                <Badge
+                  variant={v.interactionType === 'visita' ? 'info' : 'neutral'}
+                >
+                  {v.interactionType === 'visita' ? 'VISITA' : 'CONTACTO'}
+                </Badge>
+              }
+              title={v.tienda}
+              subtitle={`${v.fecha} · ${v.vendedorId}`}
+            >
+              <div
+                style={{
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: spacing.base,
+                }}
+              >
+                {v.provincia || v.localidad ? (
+                  <div
+                    style={{
+                      fontSize: typography.sizes.sm,
+                      color: colors.textSecondary,
+                    }}
+                  >
+                    {[v.localidad, v.provincia].filter(Boolean).join(' · ')}
                   </div>
                 ) : null}
-              </li>
-            ))}
-          </ul>
-        </>
+                {v.comentario ? (
+                  <p
+                    style={{
+                      margin: 0,
+                      fontSize: typography.sizes.base,
+                      color: colors.text,
+                    }}
+                  >
+                    {v.comentario}
+                  </p>
+                ) : null}
+                <div
+                  style={{
+                    display: 'flex',
+                    gap: spacing.base,
+                    flexWrap: 'wrap',
+                    marginTop: spacing.base,
+                    fontSize: typography.sizes.sm,
+                    color: colors.textSecondary,
+                  }}
+                >
+                  {v.gps && v.gps.lat !== null && v.gps.lon !== null ? (
+                    <Badge variant="success">GPS</Badge>
+                  ) : (
+                    <Badge variant="neutral">SIN GPS</Badge>
+                  )}
+                  {v.photos.length > 0 ? (
+                    <Badge variant="info">
+                      {v.photos.length} FOTO{v.photos.length === 1 ? '' : 'S'}
+                    </Badge>
+                  ) : null}
+                </div>
+                <div style={{ marginTop: spacing.base }}>
+                  <Link
+                    href={`/clientes/${encodeURIComponent(v.clienteId)}?tab=historial`}
+                    style={{
+                      color: colors.primary,
+                      fontSize: typography.sizes.sm,
+                      textDecoration: 'none',
+                    }}
+                  >
+                    Ver cliente →
+                  </Link>
+                </div>
+              </div>
+            </Card>
+          ))}
+        </div>
       )}
 
-      <h2 style={{ marginTop: '2rem' }}>Nuevo seguimiento (demo)</h2>
-      <p style={{ fontSize: 13, color: '#888' }}>
-        Formulario demostrativo. En produccion este form requerira token
-        de auth (ADR R10 §9); aqui queda como contrato de UI.
-      </p>
-      <form
-        method="post"
-        action={`${process.env.NEXT_PUBLIC_API_BASE_URL ?? 'http://localhost:8787'}/seguimiento/visits`}
-        style={{ display: 'flex', flexDirection: 'column', gap: 8, maxWidth: 480 }}
-      >
-        <input type="text" name="clienteId" placeholder="Cliente ID" required />
-        <input type="text" name="vendedorId" placeholder="Vendedor ID" required />
-        <select name="interactionType" required>
-          <option value="visita">Visita</option>
-          <option value="contacto">Contacto</option>
-        </select>
-        <input type="date" name="fecha" required />
-        <input type="text" name="tienda" placeholder="Tienda" required />
-        <textarea name="comentario" placeholder="Comentario (opcional)" rows={3} />
-        <button type="submit">Crear (demo, sin auth)</button>
-      </form>
+      {data.length === 0 && !error && (
+        <Card>
+          <p style={{ color: colors.textSecondary, margin: 0 }}>
+            No hay seguimientos para los filtros actuales.
+          </p>
+        </Card>
+      )}
     </section>
   );
 }

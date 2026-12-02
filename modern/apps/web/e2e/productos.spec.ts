@@ -25,7 +25,9 @@ test.describe('[R24 E2E Productos] catálogo + búsqueda + detalle + error', () 
     authedContext,
   }) => {
     const page = await authedContext.newPage();
-    const resp = await page.goto('/productos');
+    // R24 P5.D: view=grid por default; forzamos lista para preservar
+    // contrato de columnas que valida este spec.
+    const resp = await page.goto('/productos?view=lista');
     expect([200, 302]).toContain(resp?.status() ?? 0);
 
     // H1 "Catalogo" visible (scope al main para evitar colisión con nav global).
@@ -51,7 +53,8 @@ test.describe('[R24 E2E Productos] catálogo + búsqueda + detalle + error', () 
   }) => {
     const page = await authedContext.newPage();
     // Término corto (al menos 1 char) para no vaciar el seed.
-    await page.goto('/productos?q=a');
+    // R24 P5.D: forzamos view=lista para preservar contrato con <table>.
+    await page.goto('/productos?view=lista&q=a');
 
     // La URL mantiene la querystring.
     expect(page.url()).toContain('q=a');
