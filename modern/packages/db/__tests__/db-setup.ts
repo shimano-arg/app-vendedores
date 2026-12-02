@@ -76,6 +76,87 @@ export function pgPoolFromEnv(): PgPool {
 }
 
 /**
+ * R21 §8 — Protección ejecutable preventiva.
+ *
+ * El detector anti-admin es POST-MERGE. Esta función es PRE-EJECUCIÓN: si
+ * `setupCleanSchema` se invoca contra una base que NO es la base
+ * desechable de test, aborta antes de tocar nada. Complementa al detector
+ * del SO (Claude Code) sin depender de él.
+ *
+ * Criterios (todos deben cumplirse):
+ *   1. `NODE_ENV === 'test'` OR `TEST_DATABASE_URL` está seteado.
+ *   2. El host (o la URL completa) matchea pattern desechable:
+ *        localhost | 127.0.0.1 | ::1 | embedded | test-db | *-test
+ *   3. El host NO matchea pattern cloud-prod:
+ *        *.run.app | *.gcp.* | *.amazonaws.* | cloudsql | *.azure.*
+ *   4. El project-id derivado del env NO contiene `-prod` ni `-production`.
+ *
+ * Si CUALQUIERA falla → throw explícito (nunca "soft warning").
+ */
+export function assertTestDatabaseSafety(): void {
+  const errors: string[] = [];
+
+  // 1. Entorno de testing explícito.
+  const nodeEnv = process.env.NODE_ENV ?? '';
+  const hasTestDbUrl = !!process.env.TEST_DATABASE_URL;
+  if (nodeEnv !== 'test' && !hasTestDbUrl) {
+    errors.push(
+      `NODE_ENV='${nodeEnv}' y TEST_DATABASE_URL no seteado. ` +
+        `setupCleanSchema requiere NODE_ENV='test' O TEST_DATABASE_URL explícito.`,
+    );
+  }
+
+  // 2. Host/URL matchea pattern desechable.
+  const host = (process.env.POSTGRES_HOST ?? '').toLowerCase();
+  const dbUrl = (
+    process.env.TEST_DATABASE_URL ??
+    process.env.DATABASE_URL ??
+    ''
+  ).toLowerCase();
+  const target = `${host} ${dbUrl}`;
+  const disposablePattern =
+    /\blocalhost\b|\b127\.0\.0\.1\b|\b::1\b|\bembedded\b|\btest-db\b|-test\b|_test\b|\btest\b/i;
+  if (!disposablePattern.test(target)) {
+    errors.push(
+      `Host/URL no parece una base desechable: host='${host}', ` +
+        `database-url='${dbUrl ? '<redacted>' : '<empty>'}'. ` +
+        `Debe contener localhost|127.0.0.1|embedded|test.`,
+    );
+  }
+
+  // 3. Host/URL NO matchea pattern cloud-prod.
+  const cloudProdPattern =
+    /\.run\.app\b|\.gcp\.|\.amazonaws\.|\bcloudsql\b|\.azure\.|\.googleapis\.com\b/i;
+  if (cloudProdPattern.test(target)) {
+    errors.push(
+      `Host/URL matchea pattern cloud-prod — prohibido. ` +
+        `Detectado en: '${target.replace(/:[^@\s]+@/, ':<redacted>@')}'`,
+    );
+  }
+
+  // 4. Project-id no es prod.
+  const projectId = (
+    process.env.GCLOUD_PROJECT ??
+    process.env.GCP_PROJECT ??
+    process.env.FIREBASE_PROJECT_ID ??
+    ''
+  ).toLowerCase();
+  if (/-prod\b|-production\b/i.test(projectId)) {
+    errors.push(
+      `GCP project-id parece productivo: '${projectId}'. ` +
+        `No ejecutar setupCleanSchema contra proyectos -prod/-production.`,
+    );
+  }
+
+  if (errors.length > 0) {
+    const detail = errors.map((e) => `  - ${e}`).join('\n');
+    throw new Error(
+      `setupCleanSchema refuses to run against this database:\n${detail}`,
+    );
+  }
+}
+
+/**
  * DROP + CREATE schema public + aplica todas las .sql en orden.
  *
  * Por que DROP SCHEMA (y no TRUNCATE):
@@ -87,12 +168,20 @@ export function pgPoolFromEnv(): PgPool {
  *     migraciones .sql (eso lo rompe produccion Cloud SQL, donde NO queremos
  *     re-crear). El reset es solo para el entorno de test aislado.
  *
+ * R21 §8: antes de cualquier DROP, llamamos `assertTestDatabaseSafety()`
+ * para refusar ejecución contra bases no desechables. Si la protección
+ * falla, el throw interrumpe antes de tocar la DB.
+ *
  * Tabla `_migrations` del migrate.ts legacy: queda borrada por el DROP y
  * no se re-crea aqui (los tests no la necesitan; el migrate runner la
  * recrea cuando corresponde). Si un test necesita el tracker, debe
  * invocar el migrate.ts directamente, no este helper.
  */
 export async function setupCleanSchema(pool: PgPool): Promise<void> {
+  // R21 §8: barrera preventiva. Aborta antes de tocar la base si no es
+  // la base desechable de test.
+  assertTestDatabaseSafety();
+
   // 1. Drop + recreate schema public (CASCADE borra todo).
   //    Mantener search_path por si el role no es superuser.
   await pool.query('DROP SCHEMA IF EXISTS public CASCADE');
