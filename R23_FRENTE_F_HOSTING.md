@@ -3,6 +3,9 @@
 **Fecha:** 2026-12-02 · **Rama:** `r23/frente-f-hosting-paralelo-g8-g9` ·
 **Base:** `origin/main@4414a4bd`
 
+<!-- CI re-trigger: 2026-12-02 cierre R23 -->
+
+
 ## Tabla de resultados
 
 | Item | Estado R22 | Estado R23 | Evidencia |
