@@ -1,20 +1,28 @@
-import { redirect } from 'next/navigation';
 import Link from 'next/link';
+import { redirect } from 'next/navigation';
 import type { AsigRecord, Pedido } from '@shimano/shared';
 import { fetchApi } from '../../lib/api-client';
 import { getAuthToken } from '../../lib/auth-token';
-import { Alert, Empty, ErrorPanel } from '../components/Feedback';
+import {
+  Button,
+  Card,
+  EmptyState,
+  ErrorState,
+  Input,
+  MetricCard,
+  Select,
+  StatusBadge,
+  Table,
+  type TableColumn,
+} from '../../src/design-system';
 import { assignAsigAction, releaseAsigAction } from './actions';
 
 /**
- * R17 Frente B — Pantalla /stock-asignado.
+ * R24 P5.C — /stock-asignado replicando visual legacy sobre App Shell.
  *
  * Lista ASIG por pedido (filtro ?pedidoId=...) + form para asignar y
- * boton por fila para release. Admin-only server-side (403 si otro rol).
- *
- * NO se implementa FIFO en frontend (delegado al backend). La UI solo
- * carga asignaciones y las muestra; el ref-healing (asig_ref_invalid_sku)
- * sigue viviendo en el pipeline backend.
+ * botón por fila para release. Admin-only server-side.
+ * El backend aplica FIFO; esta UI solo carga y muestra.
  */
 
 interface PageSearch {
@@ -56,12 +64,14 @@ export default async function StockAsignadoPage({
 
   if (!pedidosResult.ok) {
     return (
-      <ErrorPanel
-        title="Stock Asignado"
-        status={pedidosResult.error.status}
-        error={pedidosResult.error.error}
-        code={pedidosResult.error.code}
-      />
+      <section style={{ padding: '2rem', maxWidth: 1200, margin: '0 auto' }}>
+        <h1 data-testid="asig-heading">Stock Asignado</h1>
+        <ErrorState
+          title="No pudimos cargar los pedidos"
+          description={`${pedidosResult.error.error}${pedidosResult.error.code ? ` [${pedidosResult.error.code}]` : ''}`}
+          data-testid="asig-error-pedidos"
+        />
+      </section>
     );
   }
 
@@ -89,199 +99,309 @@ export default async function StockAsignadoPage({
     redirect(`/stock-asignado?pedidoId=${encodeURIComponent(pedidoId)}&flash=released`);
   }
 
-  return (
-    <section style={{ padding: '2rem', maxWidth: 1100, margin: '0 auto' }}>
-      <h1>Stock Asignado (ASIG)</h1>
-      <p style={{ color: '#555' }}>
-        Admin-only. El backend aplica FIFO sobre el stock libre del deposito.
-      </p>
+  // KPIs cuando hay pedido cargado.
+  const kpis = sp.pedidoId
+    ? {
+        total: asigList.length,
+        activas: asigList.filter((a) => a.releasedAt === null).length,
+        released: asigList.filter((a) => a.releasedAt !== null).length,
+        unidades: asigList.reduce((acc, a) => acc + a.qtyAsignada, 0),
+      }
+    : null;
 
-      {sp.flash === 'assigned' ? <Alert variant="success">ASIG creada.</Alert> : null}
-      {sp.flash === 'released' ? <Alert variant="info">ASIG liberada.</Alert> : null}
+  const columns: readonly TableColumn<AsigRecord>[] = [
+    {
+      key: 'id',
+      header: 'ID',
+      cell: (a) => <code style={{ fontSize: 11 }}>{a.id}</code>,
+    },
+    {
+      key: 'sku',
+      header: 'SKU',
+      sortKey: (a) => a.sku,
+      cell: (a) => <code style={{ fontSize: 12 }}>{a.sku}</code>,
+    },
+    {
+      key: 'dep',
+      header: 'Dep.',
+      cell: (a) => <span>{a.deposito}</span>,
+    },
+    {
+      key: 'asign',
+      header: 'Asign.',
+      align: 'right',
+      sortKey: (a) => a.qtyAsignada,
+      cell: (a) => <strong>{a.qtyAsignada}</strong>,
+    },
+    {
+      key: 'entreg',
+      header: 'Entreg.',
+      align: 'right',
+      sortKey: (a) => a.qtyEntregada,
+      cell: (a) => <span>{a.qtyEntregada}</span>,
+    },
+    {
+      key: 'estado',
+      header: 'Estado',
+      cell: (a) =>
+        a.releasedAt ? (
+          <StatusBadge status="cancelled" label="liberada" />
+        ) : (
+          <StatusBadge status="ASIG" />
+        ),
+    },
+    {
+      key: 'assignedAt',
+      header: 'Asignado',
+      sortKey: (a) => a.assignedAt,
+      cell: (a) => (
+        <span style={{ fontSize: 12, color: '#86868b' }}>
+          {new Date(a.assignedAt).toLocaleString('es-AR')}
+        </span>
+      ),
+    },
+    {
+      key: 'accion',
+      header: '',
+      align: 'right',
+      cell: (a) =>
+        a.releasedAt ? (
+          <span style={{ fontSize: 12, color: '#86868b' }}>—</span>
+        ) : (
+          <form action={releaseSubmit} style={{ display: 'inline' }}>
+            <input type="hidden" name="asigId" value={a.id} />
+            <input type="hidden" name="pedidoId" value={sp.pedidoId ?? ''} />
+            <Button
+              type="submit"
+              variant="destructive"
+              size="sm"
+              data-testid={`asig-release-${a.id}`}
+            >
+              Liberar
+            </Button>
+          </form>
+        ),
+    },
+  ];
+
+  return (
+    <section style={{ padding: '2rem', maxWidth: 1200, margin: '0 auto' }}>
+      <header style={{ marginBottom: 20 }}>
+        <h1 data-testid="asig-heading" style={{ margin: 0, fontSize: 26, letterSpacing: '-0.022em' }}>
+          Stock Asignado (ASIG)
+        </h1>
+        <p style={{ margin: '4px 0 0', color: '#86868b', fontSize: 14 }}>
+          Admin-only. El backend aplica FIFO sobre el stock libre del depósito.
+        </p>
+      </header>
+
+      {sp.flash === 'assigned' ? (
+        <Card
+          data-testid="asig-flash-assigned"
+          style={{ background: '#e4f8e9', borderColor: '#1f7a33', color: '#1f7a33', marginBottom: 16 }}
+          padded={false}
+        >
+          <div style={{ padding: 12 }}>✓ ASIG creada.</div>
+        </Card>
+      ) : null}
+      {sp.flash === 'released' ? (
+        <Card
+          data-testid="asig-flash-released"
+          style={{ background: '#e8f3fc', borderColor: '#2378b2', color: '#2378b2', marginBottom: 16 }}
+          padded={false}
+        >
+          <div style={{ padding: 12 }}>ℹ ASIG liberada.</div>
+        </Card>
+      ) : null}
       {sp.flash && sp.flash !== 'assigned' && sp.flash !== 'released' ? (
-        <Alert variant="error">
-          Error: {sp.flash}
-          {sp.flash_code ? ` (${sp.flash_code})` : ''}
-        </Alert>
+        <Card
+          data-testid="asig-flash-err"
+          style={{ background: '#fde5e4', borderColor: '#9b1a13', color: '#9b1a13', marginBottom: 16 }}
+          padded={false}
+        >
+          <div style={{ padding: 12 }}>
+            ⊗ Error: {sp.flash}
+            {sp.flash_code ? ` (${sp.flash_code})` : ''}
+          </div>
+        </Card>
       ) : null}
 
-      <details open style={{ marginBottom: '1rem' }}>
-        <summary style={{ cursor: 'pointer', fontWeight: 600 }}>Asignar manualmente</summary>
-        <form
-          action={assignSubmit}
+      {/* Form asignar */}
+      <details open style={{ marginBottom: 20 }}>
+        <summary
           style={{
-            display: 'grid',
-            gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))',
-            gap: '0.75rem',
-            marginTop: '0.75rem',
-            padding: '1rem',
-            background: '#fafafa',
-            borderRadius: 4,
+            cursor: 'pointer',
+            fontWeight: 600,
+            padding: '8px 0',
+            fontSize: 14,
+            color: '#49A2DA',
           }}
         >
-          <label style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-            Pedido
-            <select name="pedidoId" required style={{ padding: '0.4rem' }}>
-              <option value="">-- elegir --</option>
-              {pedidosResult.data.data.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.id} ({p.clienteId})
-                </option>
-              ))}
-            </select>
-          </label>
-          <label style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-            Linea ID
-            <input
-              name="pedidoLineaId"
-              type="text"
-              required
-              minLength={1}
-              maxLength={64}
-              placeholder="linea-123"
-              style={{ padding: '0.4rem' }}
-            />
-          </label>
-          <label style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-            SKU
-            <input
-              name="sku"
-              type="text"
-              required
-              pattern="^[A-Z0-9\-]{3,32}$"
-              placeholder="SKU-001"
-              style={{ padding: '0.4rem', textTransform: 'uppercase' }}
-            />
-          </label>
-          <label style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-            Deposito
-            <input
-              name="deposito"
-              type="text"
-              defaultValue="11"
-              maxLength={32}
-              style={{ padding: '0.4rem' }}
-            />
-          </label>
-          <label style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-            Cantidad
-            <input
-              name="qty"
-              type="number"
-              min={1}
-              step={1}
-              required
-              style={{ padding: '0.4rem' }}
-            />
-          </label>
-          <div style={{ display: 'flex', alignItems: 'flex-end' }}>
-            <button
-              type="submit"
-              style={{
-                padding: '0.5rem 1rem',
-                background: '#111',
-                color: '#fff',
-                border: 'none',
-                borderRadius: 4,
-                cursor: 'pointer',
-              }}
-            >
-              Asignar
-            </button>
-          </div>
-        </form>
+          + Asignar manualmente
+        </summary>
+        <div style={{ marginTop: 12 }}>
+          <Card data-testid="asig-form-card">
+            <form action={assignSubmit} style={{ display: 'grid', gap: 16 }}>
+              <div
+                style={{
+                  display: 'grid',
+                  gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))',
+                  gap: 12,
+                }}
+              >
+                <Select name="pedidoId" label="Pedido" required data-testid="asig-sel-pedido">
+                  <option value="">-- elegir --</option>
+                  {pedidosResult.data.data.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.id} ({p.clienteId})
+                    </option>
+                  ))}
+                </Select>
+                <Input
+                  name="pedidoLineaId"
+                  label="Línea ID"
+                  required
+                  minLength={1}
+                  maxLength={64}
+                  placeholder="linea-123"
+                  data-testid="asig-input-linea"
+                />
+                <Input
+                  name="sku"
+                  label="SKU"
+                  required
+                  pattern="^[A-Z0-9\-]{3,32}$"
+                  placeholder="SKU-001"
+                  style={{ textTransform: 'uppercase' }}
+                  data-testid="asig-input-sku"
+                />
+                <Input
+                  name="deposito"
+                  label="Depósito"
+                  defaultValue="11"
+                  maxLength={32}
+                  data-testid="asig-input-dep"
+                />
+                <Input
+                  name="qty"
+                  label="Cantidad"
+                  type="number"
+                  min={1}
+                  step={1}
+                  required
+                  data-testid="asig-input-qty"
+                />
+              </div>
+              <div>
+                <Button type="submit" variant="primary" size="md" data-testid="asig-btn-asignar">
+                  Asignar
+                </Button>
+              </div>
+            </form>
+          </Card>
+        </div>
       </details>
 
-      <form method="GET" action="/stock-asignado" style={{ marginTop: '1rem' }}>
-        <label style={{ display: 'flex', flexDirection: 'column', gap: 4, maxWidth: 320 }}>
-          Ver ASIG del pedido
-          <input
-            name="pedidoId"
-            type="text"
-            defaultValue={sp.pedidoId ?? ''}
-            placeholder="pedido-123"
-            style={{ padding: '0.4rem' }}
-          />
-        </label>
+      {/* Buscador por pedido */}
+      <form method="GET" action="/stock-asignado" style={{ marginBottom: 20 }}>
+        <Card title="Ver ASIG del pedido" data-testid="asig-buscar-card">
+          <div style={{ display: 'flex', gap: 8, alignItems: 'flex-end' }}>
+            <div style={{ flex: 1 }}>
+              <Input
+                name="pedidoId"
+                label="Pedido ID"
+                defaultValue={sp.pedidoId ?? ''}
+                placeholder="pedido-123"
+                data-testid="asig-input-buscar"
+              />
+            </div>
+            <Button type="submit" variant="primary" size="md" data-testid="asig-btn-buscar">
+              Ver ASIG
+            </Button>
+          </div>
+        </Card>
       </form>
 
       {sp.pedidoId ? (
         <>
-          <h2 style={{ marginTop: '1.5rem' }}>
-            ASIG de <code>{sp.pedidoId}</code>
-          </h2>
-          {asigErr ? (
-            <Alert variant="error">
-              No se pudo cargar ASIG: {asigErr.error}
-              {asigErr.status > 0 ? ` (HTTP ${asigErr.status})` : ''}
-            </Alert>
-          ) : asigList.length === 0 ? (
-            <Empty>Sin ASIG para este pedido.</Empty>
-          ) : (
-            <div style={{ overflowX: 'auto' }}>
-              <table style={{ width: '100%', borderCollapse: 'collapse', marginTop: '0.5rem' }}>
-                <thead>
-                  <tr style={{ borderBottom: '2px solid #333' }}>
-                    <th style={{ textAlign: 'left', padding: '0.5rem' }}>ID</th>
-                    <th style={{ textAlign: 'left', padding: '0.5rem' }}>SKU</th>
-                    <th style={{ textAlign: 'left', padding: '0.5rem' }}>Dep.</th>
-                    <th style={{ textAlign: 'right', padding: '0.5rem' }}>Asign.</th>
-                    <th style={{ textAlign: 'right', padding: '0.5rem' }}>Entreg.</th>
-                    <th style={{ textAlign: 'left', padding: '0.5rem' }}>Asignado</th>
-                    <th style={{ textAlign: 'left', padding: '0.5rem' }}></th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {asigList.map((a) => (
-                    <tr key={a.id} style={{ borderBottom: '1px solid #ddd' }}>
-                      <td style={{ padding: '0.5rem', fontFamily: 'monospace', fontSize: 11 }}>
-                        {a.id}
-                      </td>
-                      <td style={{ padding: '0.5rem', fontFamily: 'monospace' }}>{a.sku}</td>
-                      <td style={{ padding: '0.5rem' }}>{a.deposito}</td>
-                      <td style={{ padding: '0.5rem', textAlign: 'right' }}>{a.qtyAsignada}</td>
-                      <td style={{ padding: '0.5rem', textAlign: 'right' }}>{a.qtyEntregada}</td>
-                      <td style={{ padding: '0.5rem', fontSize: 12 }}>
-                        {new Date(a.assignedAt).toLocaleString('es-AR')}
-                      </td>
-                      <td style={{ padding: '0.5rem' }}>
-                        {a.releasedAt ? (
-                          <span style={{ fontSize: 12, color: '#666' }}>released</span>
-                        ) : (
-                          <form action={releaseSubmit}>
-                            <input type="hidden" name="asigId" value={a.id} />
-                            <input type="hidden" name="pedidoId" value={sp.pedidoId ?? ''} />
-                            <button
-                              type="submit"
-                              style={{
-                                padding: '0.3rem 0.6rem',
-                                background: '#a00',
-                                color: '#fff',
-                                border: 'none',
-                                borderRadius: 4,
-                                cursor: 'pointer',
-                                fontSize: 12,
-                              }}
-                            >
-                              Liberar
-                            </button>
-                          </form>
-                        )}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+          {kpis ? (
+            <div
+              style={{
+                display: 'grid',
+                gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))',
+                gap: 16,
+                marginBottom: 20,
+              }}
+            >
+              <MetricCard
+                label="Asignaciones"
+                value={kpis.total}
+                data-testid="asig-metric-total"
+              />
+              <MetricCard
+                label="Activas"
+                value={kpis.activas}
+                deltaVariant="positive"
+                data-testid="asig-metric-activas"
+              />
+              <MetricCard
+                label="Liberadas"
+                value={kpis.released}
+                data-testid="asig-metric-released"
+              />
+              <MetricCard
+                label="Unidades"
+                value={kpis.unidades}
+                data-testid="asig-metric-units"
+              />
             </div>
+          ) : null}
+
+          <h2 style={{ fontSize: 18, letterSpacing: '-0.022em', margin: '20px 0 12px' }}>
+            ASIG de <code style={{ fontSize: 16 }}>{sp.pedidoId}</code>
+          </h2>
+
+          {asigErr ? (
+            <ErrorState
+              title="No pudimos cargar ASIG"
+              description={`${asigErr.error}${asigErr.status > 0 ? ` · HTTP ${asigErr.status}` : ''}`}
+              data-testid="asig-error-list"
+            />
+          ) : asigList.length === 0 ? (
+            <EmptyState
+              title="Sin ASIG"
+              description="Este pedido no tiene stock asignado todavía."
+              data-testid="asig-empty"
+            />
+          ) : (
+            <Card padded={false} data-testid="asig-card">
+              <Table<AsigRecord>
+                rows={asigList}
+                columns={columns}
+                getRowKey={(a) => a.id}
+                sortable
+                caption={`ASIG del pedido ${sp.pedidoId}`}
+                data-testid="asig-table"
+              />
+            </Card>
           )}
-          <p style={{ marginTop: '1rem' }}>
-            <Link href={`/pedidos/${encodeURIComponent(sp.pedidoId)}`}>Ver pedido</Link>
+
+          <p style={{ marginTop: 16 }}>
+            <Link
+              href={`/pedidos/${encodeURIComponent(sp.pedidoId)}`}
+              style={{ fontSize: 14, color: '#49A2DA' }}
+              data-testid="asig-ver-pedido"
+            >
+              Ver pedido →
+            </Link>
           </p>
         </>
       ) : (
-        <p style={{ marginTop: '1.5rem', color: '#555' }}>
-          Ingresa un pedido en el buscador para ver sus ASIG.
-        </p>
+        <EmptyState
+          title="Elegí un pedido"
+          description="Ingresá un ID de pedido en el buscador para ver sus ASIG."
+          data-testid="asig-prompt"
+        />
       )}
     </section>
   );

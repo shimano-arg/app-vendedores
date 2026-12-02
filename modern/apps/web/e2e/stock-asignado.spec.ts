@@ -91,4 +91,16 @@ test.describe('[E2E ASIG] admin asigna + libera + vendedor negado', () => {
     expect([200, 302]).toContain(resp?.status() ?? 0);
     await expect(page.locator('body')).toBeVisible();
   });
+
+  test('R24 P5.C: UI /stock-asignado App Shell + forms + prompt', async ({
+    authedContext,
+  }) => {
+    const page = await authedContext.newPage();
+    await page.goto('/stock-asignado');
+    await expect(page.getByTestId('asig-heading')).toBeVisible();
+    await expect(page.getByTestId('asig-form-card')).toBeVisible();
+    await expect(page.getByTestId('asig-buscar-card')).toBeVisible();
+    // Sin pedidoId -> prompt.
+    await expect(page.getByTestId('asig-prompt')).toBeVisible();
+  });
 });
