@@ -83,8 +83,10 @@ describe('PermisosPage', () => {
     );
     const ui = await PermisosPage();
     render(ui);
-    expect(screen.getByRole('heading', { name: 'clientes', level: 2 })).toBeInTheDocument();
-    expect(screen.getByRole('heading', { name: 'usuarios', level: 2 })).toBeInTheDocument();
+    // R24 P5.E: cada recurso ahora es una Card con título (div, no h2)
+    // envuelto en data-testid=permisos-grupo-<recurso>.
+    expect(document.querySelector('[data-testid="permisos-grupo-clientes"]')).toBeTruthy();
+    expect(document.querySelector('[data-testid="permisos-grupo-usuarios"]')).toBeTruthy();
   });
 
   it('muestra vendor-scoped vs global', async () => {

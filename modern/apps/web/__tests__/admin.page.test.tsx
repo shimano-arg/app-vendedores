@@ -24,7 +24,7 @@ describe('AdminHome', () => {
     vi.stubGlobal('fetch', vi.fn(async () => okResponse({ data: [], total: 0 })));
     const ui = await AdminHome();
     render(ui);
-    expect(screen.getByText(/Sesion con rol admin/i)).toBeInTheDocument();
+    expect(screen.getByText(/Sesi[oó]n con rol admin/i)).toBeInTheDocument();
   });
 
   it('con probe 403 muestra alert de no admin', async () => {

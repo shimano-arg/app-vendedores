@@ -1,19 +1,27 @@
 import Link from 'next/link';
 import { fetchApi } from '../../lib/api-client';
 import { getAuthToken } from '../../lib/auth-token';
-import type { UserListResponse } from '@shimano/shared';
+import type { UserListResponse, User } from '@shimano/shared';
+import {
+  Badge,
+  Button,
+  Card,
+  colors,
+  radius,
+  spacing,
+  typography,
+} from '../../src/design-system';
 
 /**
- * R14 §10 Bloque A — Pagina /usuarios (Server Component).
+ * R24 P5.E — /usuarios con estilo legacy admin del design-system.
  *
- * R24 P1.A-i (2026-12-02): la pagina ahora propaga el token Bearer
- * desde la cookie sv_token (igual que /admin/*), soporta busqueda por
- * `?q=` + `?limit=`+`?offset=` paginado y expone links de alta/edicion
- * bajo /admin/usuarios para rol admin.
+ * Reemplaza la tabla provisoria por un layout Apple (Card contenedora,
+ * tabla con headers uppercase, badges por rol). Preserva TODOS los
+ * data-testid previos: `usuarios-page`, `usuarios-tabla`, `usuarios-total`,
+ * `usuarios-row-<uid>`, `usuarios-buscar`, `usuarios-nuevo`, `usuarios-prev`,
+ * `usuarios-next`. Mantiene la paginacion GET y la logica de token.
  *
- * Solo admin puede listar usuarios (gate server-side en /usuarios).
- * Sin token, el API responde 401 y la pagina muestra un estado vacio
- * con instruccion para autenticarse.
+ * Admin-only (RBAC server-side en el API).
  */
 
 interface SearchParams {
@@ -38,6 +46,22 @@ function clampOffset(raw: string | undefined): number {
   return n;
 }
 
+function roleBadgeVariant(
+  role: User['role'],
+): 'info' | 'success' | 'warning' | 'neutral' {
+  switch (role) {
+    case 'admin':
+      return 'warning';
+    case 'vendedor':
+      return 'info';
+    case 'vde':
+      return 'success';
+    case 'reader':
+    default:
+      return 'neutral';
+  }
+}
+
 export default async function UsuariosPage(
   props: {
     readonly searchParams?: Promise<SearchParams>;
@@ -59,20 +83,35 @@ export default async function UsuariosPage(
   const result = await fetchApi<UserListResponse>(`/usuarios?${qs.toString()}`, {
     token,
   });
+
   if (!result.ok) {
     return (
       <section
         data-testid="usuarios-error"
-        style={{ padding: '2rem', maxWidth: 720, margin: '0 auto' }}
+        style={{
+          padding: spacing['3xl'],
+          maxWidth: 720,
+          margin: '0 auto',
+          fontFamily: typography.fontFamily,
+        }}
       >
-        <h1>Usuarios</h1>
-        <p role="alert" style={{ color: '#a00' }}>
+        <h1 style={{ fontSize: typography.sizes.xl, color: colors.text }}>Usuarios</h1>
+        <div
+          role="alert"
+          style={{
+            padding: spacing.xl,
+            background: '#fde5e4',
+            color: '#9b1a13',
+            borderRadius: radius.sm,
+            border: `1px solid ${colors.danger}`,
+          }}
+        >
           No se pudo cargar el listado ({result.error.error}
           {result.error.status > 0 ? ` · HTTP ${result.error.status}` : ''}).
-        </p>
-        <p>
-          Solo usuarios con rol <strong>admin</strong> pueden acceder a esta
-          seccion. Logueate con una cuenta admin y volve a cargar.
+        </div>
+        <p style={{ marginTop: spacing.lg, color: colors.textSecondary }}>
+          Solo usuarios con rol <strong>admin</strong> pueden acceder. Logueate
+          con una cuenta admin y volvé a cargar.
         </p>
       </section>
     );
@@ -93,130 +132,228 @@ export default async function UsuariosPage(
     return `/usuarios?${u.toString()}`;
   };
 
+  const thStyle = {
+    textAlign: 'left' as const,
+    padding: `${spacing.lg} ${spacing.xl}`,
+    borderBottom: `1px solid ${colors.border}`,
+    color: colors.textSecondary,
+    fontSize: typography.sizes.sm,
+    fontWeight: typography.weights.semibold,
+    letterSpacing: typography.letterSpacing.wide,
+    textTransform: 'uppercase' as const,
+    background: colors.bgSecondary,
+    userSelect: 'none' as const,
+  };
+  const tdStyle = {
+    padding: `${spacing.lg} ${spacing.xl}`,
+    borderBottom: `1px solid ${colors.border}`,
+    color: colors.text,
+  };
+
   return (
     <section
       data-testid="usuarios-page"
-      style={{ padding: '2rem', maxWidth: 960, margin: '0 auto' }}
+      style={{
+        padding: `${spacing['3xl']} ${spacing.xl}`,
+        maxWidth: 1100,
+        margin: '0 auto',
+        fontFamily: typography.fontFamily,
+      }}
     >
-      <header style={{ display: 'flex', alignItems: 'center', gap: '1rem' }}>
-        <h1 style={{ margin: 0 }}>Usuarios</h1>
+      <header
+        style={{
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          gap: spacing.lg,
+          marginBottom: spacing.xl,
+          flexWrap: 'wrap',
+        }}
+      >
+        <div>
+          <h1
+            style={{
+              margin: 0,
+              fontSize: typography.sizes.xl,
+              fontWeight: typography.weights.bold,
+              color: colors.text,
+              letterSpacing: typography.letterSpacing.tight,
+            }}
+          >
+            Usuarios
+          </h1>
+          <p
+            style={{
+              margin: `${spacing.base} 0 0`,
+              fontSize: typography.sizes.base,
+              color: colors.textSecondary,
+            }}
+          >
+            Total: <strong data-testid="usuarios-total">{total}</strong>
+            {total > 0 ? (
+              <>
+                {' · mostrando '}
+                {offset + 1}-{showingTo}
+              </>
+            ) : null}
+          </p>
+        </div>
         <Link
           href="/admin/usuarios/nuevo"
           data-testid="usuarios-nuevo"
-          style={{
-            padding: '0.4rem 0.8rem',
-            background: '#111827',
-            color: 'white',
-            borderRadius: 4,
-            textDecoration: 'none',
-            fontSize: 13,
-          }}
+          style={{ textDecoration: 'none' }}
         >
-          Nuevo
+          <Button variant="primary" size="md">
+            + Nuevo usuario
+          </Button>
         </Link>
       </header>
 
-      <p>
-        Total: <strong data-testid="usuarios-total">{total}</strong> · mostrando{' '}
-        {total === 0 ? 0 : offset + 1}-{showingTo}
-      </p>
-
-      {/* Busqueda y paginacion (GET, progressive enhancement) */}
-      <form
-        method="get"
-        aria-label="Buscar usuarios"
-        style={{ display: 'flex', gap: '0.5rem', alignItems: 'end' }}
-      >
-        <label style={{ display: 'flex', flexDirection: 'column', fontSize: 12 }}>
-          Buscar
+      <Card padded={false} style={{ overflow: 'hidden' }}>
+        <form
+          method="get"
+          aria-label="Buscar usuarios"
+          style={{
+            display: 'flex',
+            gap: spacing.base,
+            alignItems: 'center',
+            padding: `${spacing.lg} ${spacing.xl}`,
+            borderBottom: `1px solid ${colors.border}`,
+            flexWrap: 'wrap',
+          }}
+        >
           <input
             type="text"
             name="q"
             defaultValue={q ?? ''}
-            placeholder="UID, email o nombre"
+            placeholder="Buscar por UID, email o nombre"
             data-testid="usuarios-buscar"
-            style={{ padding: '0.3rem 0.5rem', border: '1px solid #e5e7eb', borderRadius: 4, minWidth: 220 }}
+            aria-label="Buscar usuarios"
+            style={{
+              flex: 1,
+              minWidth: 220,
+              padding: '9px 12px',
+              border: `1px solid ${colors.borderLight}`,
+              borderRadius: radius.sm,
+              fontSize: typography.sizes.base,
+              fontFamily: typography.fontFamily,
+              minHeight: 40,
+              background: colors.card,
+              color: colors.text,
+            }}
           />
-        </label>
-        <input type="hidden" name="limit" value={String(limit)} />
-        <button
-          type="submit"
-          style={{
-            padding: '0.4rem 0.8rem',
-            background: '#111827',
-            color: 'white',
-            border: 0,
-            borderRadius: 4,
-            fontWeight: 500,
-          }}
-        >
-          Buscar
-        </button>
-      </form>
+          <input type="hidden" name="limit" value={String(limit)} />
+          <Button type="submit" variant="secondary" size="md">
+            Buscar
+          </Button>
+        </form>
 
-      <table
-        data-testid="usuarios-tabla"
-        style={{ width: '100%', borderCollapse: 'collapse', marginTop: '1rem' }}
-      >
-        <thead>
-          <tr style={{ borderBottom: '2px solid #333' }}>
-            <th style={{ textAlign: 'left', padding: '0.5rem' }}>UID</th>
-            <th style={{ textAlign: 'left', padding: '0.5rem' }}>Nombre</th>
-            <th style={{ textAlign: 'left', padding: '0.5rem' }}>Email</th>
-            <th style={{ textAlign: 'left', padding: '0.5rem' }}>Rol</th>
-            <th style={{ textAlign: 'left', padding: '0.5rem' }}>Vendedor</th>
-            <th style={{ textAlign: 'left', padding: '0.5rem' }}>Activo</th>
-          </tr>
-        </thead>
-        <tbody>
-          {result.data.data.map((u) => (
-            <tr
-              key={u.uid}
-              data-testid={`usuarios-row-${u.uid}`}
-              style={{ borderBottom: '1px solid #ddd' }}
-            >
-              <td style={{ padding: '0.5rem', fontFamily: 'monospace' }}>
-                <Link href={`/usuarios/${u.uid}`}>{u.uid}</Link>
-              </td>
-              <td style={{ padding: '0.5rem' }}>{u.displayName ?? '—'}</td>
-              <td style={{ padding: '0.5rem' }}>{u.email ?? '—'}</td>
-              <td style={{ padding: '0.5rem' }}>{u.role}</td>
-              <td style={{ padding: '0.5rem' }}>{u.vendorKey ?? '—'}</td>
-              <td style={{ padding: '0.5rem' }}>{u.active ? 'Sí' : 'No'}</td>
-            </tr>
-          ))}
-          {result.data.data.length === 0 && (
-            <tr>
-              <td colSpan={6} style={{ padding: '0.5rem', fontStyle: 'italic', color: '#666' }}>
-                Sin resultados.
-              </td>
-            </tr>
-          )}
-        </tbody>
-      </table>
+        <div className="sv-table-wrap" data-testid="usuarios-tabla">
+          <table
+            style={{
+              width: '100%',
+              borderCollapse: 'collapse',
+              fontFamily: typography.fontFamily,
+              fontSize: typography.sizes.base,
+              background: colors.card,
+            }}
+          >
+            <thead>
+              <tr>
+                <th style={thStyle}>UID</th>
+                <th style={thStyle}>Nombre</th>
+                <th style={thStyle}>Email</th>
+                <th style={thStyle}>Rol</th>
+                <th style={thStyle}>Vendedor</th>
+                <th style={thStyle}>Activo</th>
+              </tr>
+            </thead>
+            <tbody>
+              {result.data.data.map((u) => (
+                <tr
+                  key={u.uid}
+                  data-testid={`usuarios-row-${u.uid}`}
+                  style={{}}
+                >
+                  <td style={{ ...tdStyle, fontFamily: 'ui-monospace, Menlo, monospace' }}>
+                    <Link
+                      href={`/usuarios/${encodeURIComponent(u.uid)}`}
+                      style={{ color: colors.primary, textDecoration: 'none' }}
+                    >
+                      {u.uid}
+                    </Link>
+                  </td>
+                  <td style={tdStyle}>{u.displayName ?? '—'}</td>
+                  <td style={tdStyle}>{u.email ?? '—'}</td>
+                  <td style={tdStyle}>
+                    <Badge variant={roleBadgeVariant(u.role)}>{u.role}</Badge>
+                  </td>
+                  <td style={tdStyle}>{u.vendorKey ?? '—'}</td>
+                  <td style={tdStyle}>
+                    {u.active ? (
+                      <Badge variant="success">Sí</Badge>
+                    ) : (
+                      <Badge variant="neutral">No</Badge>
+                    )}
+                  </td>
+                </tr>
+              ))}
+              {result.data.data.length === 0 && (
+                <tr>
+                  <td
+                    colSpan={6}
+                    style={{
+                      ...tdStyle,
+                      textAlign: 'center',
+                      fontStyle: 'italic',
+                      color: colors.textSecondary,
+                    }}
+                  >
+                    Sin resultados.
+                  </td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+        </div>
 
-      {/* Paginacion */}
-      {(hasPrev || hasNext) && (
-        <nav
-          aria-label="Paginacion"
-          style={{ display: 'flex', gap: '0.5rem', marginTop: '1rem', fontSize: 13 }}
-        >
-          {hasPrev ? (
-            <Link href={paramsForPage(prevOffset)} data-testid="usuarios-prev">
-              ← Anterior
-            </Link>
-          ) : (
-            <span style={{ color: '#aaa' }}>← Anterior</span>
-          )}
-          {hasNext ? (
-            <Link href={paramsForPage(nextOffset)} data-testid="usuarios-next">
-              Siguiente →
-            </Link>
-          ) : (
-            <span style={{ color: '#aaa' }}>Siguiente →</span>
-          )}
-        </nav>
-      )}
+        {(hasPrev || hasNext) && (
+          <nav
+            aria-label="Paginacion"
+            style={{
+              display: 'flex',
+              gap: spacing.lg,
+              padding: `${spacing.lg} ${spacing.xl}`,
+              borderTop: `1px solid ${colors.border}`,
+              fontSize: typography.sizes.sm,
+              background: colors.bgSecondary,
+            }}
+          >
+            {hasPrev ? (
+              <Link
+                href={paramsForPage(prevOffset)}
+                data-testid="usuarios-prev"
+                style={{ color: colors.primary, textDecoration: 'none' }}
+              >
+                ← Anterior
+              </Link>
+            ) : (
+              <span style={{ color: colors.textSecondary }}>← Anterior</span>
+            )}
+            {hasNext ? (
+              <Link
+                href={paramsForPage(nextOffset)}
+                data-testid="usuarios-next"
+                style={{ color: colors.primary, textDecoration: 'none' }}
+              >
+                Siguiente →
+              </Link>
+            ) : (
+              <span style={{ color: colors.textSecondary }}>Siguiente →</span>
+            )}
+          </nav>
+        )}
+      </Card>
     </section>
   );
 }
