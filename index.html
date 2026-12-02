@@ -6389,7 +6389,7 @@ _logT('script start');
 // Se loguea apenas arranca el script asi en F12 -> Console se ve clarito
 // que version esta corriendo. Tambien chequeamos contra la version del SW
 // para detectar desync (HTML nuevo + SW viejo o viceversa).
-const APP_VERSION = 'v1590';
+const APP_VERSION = 'v1593';
 window.APP_VERSION = APP_VERSION;
 
 // v1581 (2026-11-25): helper debounce global para buscadores pesados.
@@ -34230,6 +34230,21 @@ let unsubTemporalPriceList = null;
 // ultima lista guardada al instante y el listener la reemplaza al llegar.
 // Los precios cambian poco: unos segundos con la lista anterior no es riesgo.
 const PRICE_CACHE_KEY = 'shimano_price_cache_v1';
+// v1593 (2026-12-02): keys de PRICE_LIST_MAP normalizadas a uppercase.
+// Bug previo: getPriceInfo hacia sku.toUpperCase() pero el map guardaba las
+// keys case-original como venian del sync SAP (ej. 'GLF-26Blue'). Entonces
+// un SKU con minusculas quedaba sin match → UI mostraba "(sin precio)"
+// pese a que Firestore si tenia el precio. Fix: normalizar al escribir.
+function _normalizePriceMap(raw){
+  if (!raw || typeof raw !== 'object') return {};
+  const out = {};
+  for (const k in raw) {
+    if (!Object.prototype.hasOwnProperty.call(raw, k)) continue;
+    const nk = String(k).toUpperCase().trim();
+    if (nk) out[nk] = raw[k];
+  }
+  return out;
+}
 function _savePriceCache(){
   try {
     localStorage.setItem(PRICE_CACHE_KEY, JSON.stringify({
@@ -34249,12 +34264,12 @@ function _loadPriceCache(){
     if (!c || typeof c !== 'object') return;
     // Solo hidratar si el listener todavia no trajo datos reales.
     if (c.prices && typeof c.prices === 'object' && Object.keys(PRICE_LIST_MAP).length === 0) {
-      PRICE_LIST_MAP = c.prices;
+      PRICE_LIST_MAP = _normalizePriceMap(c.prices);
       PRICE_LIST_CURRENCY = c.currency || 'ARS';
       PRICE_LIST_UPDATED_AT = c.updatedAt || null;
     }
     if (c.temporal && typeof c.temporal === 'object' && Object.keys(TEMPORAL_PRICE_LIST_MAP).length === 0) {
-      TEMPORAL_PRICE_LIST_MAP = c.temporal;
+      TEMPORAL_PRICE_LIST_MAP = _normalizePriceMap(c.temporal);
       TEMPORAL_PRICE_LIST_UPDATED_AT = c.temporalUpdatedAt || null;
     }
   } catch(_e) { /* cache corrupto: se ignora, el listener trae la lista */ }
@@ -34479,7 +34494,7 @@ function ensurePriceListListener(){
   unsubPriceList = fbDb.collection('app_config').doc('price_list').onSnapshot(snap => {
     if (!snap.exists) return;
     const d = snap.data() || {};
-    PRICE_LIST_MAP = d.prices || {};
+    PRICE_LIST_MAP = _normalizePriceMap(d.prices);
     PRICE_LIST_CURRENCY = d.currency || 'ARS';
     PRICE_LIST_UPDATED_AT = (d.updatedAt && d.updatedAt.toDate) ? d.updatedAt.toDate().toISOString() : null;
     const total = Object.keys(PRICE_LIST_MAP).length;
@@ -34515,7 +34530,7 @@ function ensureTemporalPriceListListener(){
   unsubTemporalPriceList = fbDb.collection('app_config').doc('price_list_temporal').onSnapshot(snap => {
     if (!snap.exists) { TEMPORAL_PRICE_LIST_MAP = {}; _savePriceCache(); return; }
     const d = snap.data() || {};
-    TEMPORAL_PRICE_LIST_MAP = d.prices || {};
+    TEMPORAL_PRICE_LIST_MAP = _normalizePriceMap(d.prices);
     TEMPORAL_PRICE_LIST_UPDATED_AT = (d.updatedAt && d.updatedAt.toDate) ? d.updatedAt.toDate().toISOString() : null;
     const total = Object.keys(TEMPORAL_PRICE_LIST_MAP).length;
     console.log('[precios] temporales: ' + total + ' SKUs. updatedAt=' + TEMPORAL_PRICE_LIST_UPDATED_AT);
