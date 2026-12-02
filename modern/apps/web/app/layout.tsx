@@ -5,6 +5,40 @@ import { Providers } from './components/Providers';
 import { SwRegister } from './components/SwRegister';
 import './globals.css';
 
+/**
+ * R24 P1.G — Footer con metadata de build para troubleshooting local.
+ *
+ * Expone env / sha / ring leyendo `NEXT_PUBLIC_*`. Fallback `unknown` si
+ * no setea (dev sin build pipeline). data-testid="build-info" permite a
+ * specs E2E validar el valor cuando corran contra un build real.
+ */
+function BuildInfoFooter() {
+  const env = process.env.NEXT_PUBLIC_APP_ENV ?? 'unknown';
+  const sha = process.env.NEXT_PUBLIC_BUILD_SHA ?? 'unknown';
+  const ring = process.env.NEXT_PUBLIC_BUILD_RING ?? 'unknown';
+  return (
+    <div
+      data-testid="build-info"
+      aria-hidden="true"
+      style={{
+        position: 'fixed',
+        bottom: 4,
+        right: 8,
+        color: '#8a8a8a',
+        fontSize: 10,
+        fontFamily: 'ui-monospace, Menlo, monospace',
+        pointerEvents: 'none',
+        zIndex: 10,
+        background: 'rgba(255,255,255,0.6)',
+        padding: '1px 4px',
+        borderRadius: 2,
+      }}
+    >
+      {env} · {sha} · {ring}
+    </div>
+  );
+}
+
 export const metadata: Metadata = {
   title: 'App Vendedores Shimano',
   description: 'PWA modernizada para vendedores Shimano Argentina',
@@ -43,6 +77,7 @@ export default function RootLayout({
           <Navigation />
           <main id="main">{children}</main>
           <SwRegister />
+          <BuildInfoFooter />
         </Providers>
       </body>
     </html>
