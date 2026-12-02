@@ -128,8 +128,11 @@ async function createSyntheticUser(): Promise<{
 }> {
   const ts = Date.now();
   const email = `${EMAIL_PREFIX}+${ts}@test.local`;
-  const password =
-    process.env.PLAYWRIGHT_PASSWORD ?? `r24-p5h-pass-${ts}-${Math.random().toString(36).slice(2, 8)}`;
+  // randomBytes crypto-grade; el emulator ignora cualquier cosa, pero
+  // CodeQL (js/insecure-randomness) exige RNG seguro para passwords aunque
+  // sean sintéticos y nunca persistan.
+  const { randomBytes } = await import('node:crypto');
+  const password = process.env.PLAYWRIGHT_PASSWORD ?? `r24-p5h-pass-${ts}-${randomBytes(6).toString('hex')}`;
 
   const signUpRes = await fetch(
     `http://${EMULATOR}/identitytoolkit.googleapis.com/v1/accounts:signUp?key=fake-api-key`,
