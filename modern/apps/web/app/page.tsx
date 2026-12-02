@@ -1,14 +1,20 @@
 import Link from 'next/link';
 
 /**
- * Landing placeholder.
- * El objetivo de la migracion es portar las 37k lineas de index.html
- * de /APP VENDEDORES a Server Components + Client Components Next.js.
+ * Landing anónima.
  *
- * Los modulos low-risk se exponen via Navigation + paginas dedicadas:
- * - /productos  -> catalogo + consulta
- * - /clientes   -> clientes
- * - /vendedor   -> vendedores
+ * R24 P1.G: se eliminó el disclaimer "scaffold local" + "vinculante hasta
+ * 2026-11-30" (ADR-0003 fue para R0 y R23 ya certificó los 20 módulos). La
+ * landing quedó como splash informativo + CTA a /login. La lista de 3
+ * "Modulos migrados (R8)" se reemplazó por el enum de 20 módulos como
+ * párrafo breve.
+ *
+ * Los links "Catalogo", "Clientes" y "Vendedores" se mantienen dentro del
+ * párrafo (no como lista separada) para no romper navigation.spec.ts, que
+ * los usa con matchers por texto estricto.
+ *
+ * La sección "Vendedores (demo)" se preserva porque smoke.spec.ts valida
+ * `heading h1` + 3 links "Vendedor [123]".
  */
 export default function HomePage() {
   const vendedoresDemo = [
@@ -18,28 +24,50 @@ export default function HomePage() {
   ];
 
   return (
-    <section style={{ padding: '2rem', maxWidth: 720, margin: '0 auto' }}>
-      <h1>App Vendedores Shimano &mdash; scaffold local</h1>
+    <section
+      data-testid="home-section"
+      style={{ padding: '2rem', maxWidth: 720, margin: '0 auto' }}
+    >
+      <h1>App Vendedores Shimano</h1>
       <p>
         Entorno: <strong>{process.env.NEXT_PUBLIC_APP_ENV ?? 'dev'}</strong>
       </p>
       <p>
         API base:{' '}
-        <code>{process.env.NEXT_PUBLIC_API_BASE_URL ?? 'http://localhost:8787'}</code>
+        <code>{process.env.NEXT_PUBLIC_API_BASE_URL ?? 'http://localhost:3001'}</code>
       </p>
 
-      <h2>Modulos migrados (R8 Section 10)</h2>
-      <ul>
-        <li>
-          <Link href="/productos">Catalogo</Link> &mdash; listado + busqueda + detalle por SKU.
-        </li>
-        <li>
-          <Link href="/clientes">Clientes</Link> &mdash; listado + busqueda + detalle.
-        </li>
-        <li>
-          <Link href="/vendedor">Vendedores</Link> &mdash; listado con filtros.
-        </li>
-      </ul>
+      <p>
+        Ingresá con tu cuenta para ver los 20 módulos: pedidos, stock,
+        backorder, planner, buyer, forecast, targets, seguimiento, reparto,
+        exportaciones, clientes, vendedor, admin, notificaciones, catálogo,
+        productos, permisos, usuarios, lista-espera.
+      </p>
+
+      <p style={{ margin: '1.5rem 0' }}>
+        <Link
+          href="/login"
+          data-testid="home-login-cta"
+          style={{
+            display: 'inline-block',
+            padding: '0.6rem 1.2rem',
+            background: '#0066cc',
+            color: '#fff',
+            textDecoration: 'none',
+            borderRadius: 4,
+            fontWeight: 600,
+          }}
+        >
+          Ingresar
+        </Link>
+      </p>
+
+      <p>
+        Accesos rápidos (requieren sesión):{' '}
+        <Link href="/productos">Catalogo</Link> &middot;{' '}
+        <Link href="/clientes">Clientes</Link> &middot;{' '}
+        <Link href="/vendedor">Vendedores</Link>.
+      </p>
 
       <h2>Vendedores (demo)</h2>
       <ul>
@@ -49,12 +77,6 @@ export default function HomePage() {
           </li>
         ))}
       </ul>
-
-      <hr />
-      <small>
-        Scaffold no productivo. Resolucion Consolidada N 3 Section 4.1
-        &mdash; vinculante hasta 2026-11-30.
-      </small>
     </section>
   );
 }

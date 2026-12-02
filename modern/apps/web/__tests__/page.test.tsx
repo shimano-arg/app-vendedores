@@ -28,8 +28,21 @@ describe('HomePage', () => {
     expect(hrefs).toContain('/vendedor/vendedor-1');
   });
 
-  it('muestra la nota de scaffold no productivo', () => {
+  it('muestra el CTA "Ingresar" apuntando a /login', () => {
     render(<HomePage />);
-    expect(screen.getByText(/Scaffold no productivo/i)).toBeInTheDocument();
+    // R24 P1.G: ya no se muestra la nota "Scaffold no productivo". Validamos
+    // el nuevo CTA que invita a loguearse.
+    const links = screen.getAllByRole('link');
+    const hrefs = links.map((l) => l.getAttribute('href'));
+    expect(hrefs).toContain('/login');
+  });
+
+  it('describe los 20 módulos en el párrafo introductorio', () => {
+    render(<HomePage />);
+    // R24 P1.G: enum breve de los 20 módulos (R23 certified).
+    expect(screen.getByText(/20 módulos/i)).toBeInTheDocument();
+    // Un par de módulos chequeables por texto suelto (no exhaustivo).
+    expect(screen.getByText(/pedidos/)).toBeInTheDocument();
+    expect(screen.getByText(/lista-espera/)).toBeInTheDocument();
   });
 });
