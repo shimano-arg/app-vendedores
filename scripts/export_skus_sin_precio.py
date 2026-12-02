@@ -263,7 +263,9 @@ def main():
         pass
 
     # Build XLSX
-    out_path = os.environ.get('OUT_PATH') or sys.argv[1] if len(sys.argv) > 1 else None
+    out_path = os.environ.get('OUT_PATH')
+    if not out_path and len(sys.argv) > 1:
+        out_path = sys.argv[1]
     if not out_path:
         stamp = datetime.now().strftime('%Y%m%d')
         out_path = f'skus_sin_precio_{stamp}.xlsx'
