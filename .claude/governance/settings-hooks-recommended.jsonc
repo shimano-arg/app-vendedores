@@ -32,13 +32,21 @@
       {
         "matcher": "Bash|PowerShell|Write|Edit",
         "hooks": [
+          // --- R23 Frente D §9.3: no-admin-merge / anti-bypass (debe ir PRIMERO) ---
+          //   Bloquea: gh pr merge --admin, force-push a main, --no-verify,
+          //   SKIP_PREPUSH=1, HUSKY=0 inline. Ver R23_HOOK_ANTI_ADMIN_INSTALADO.md.
+          {
+            "type": "command",
+            "command": "node \"${CLAUDE_PROJECT_DIR}\\.claude\\hooks\\no-admin-merge.mjs\"",
+            "timeout": 3000
+          },
           // --- PR #1503: 5 reglas R-01..R-05 ---
           {
             "type": "command",
             "shell": "powershell",
             "command": "powershell -NoProfile -ExecutionPolicy Bypass -File \"${CLAUDE_PROJECT_DIR}\\.claude\\hooks\\pre-tool-use-gate.ps1\""
           },
-          // --- PR #1505 (este): authorized:<id> + criticality ---
+          // --- PR #1505: authorized:<id> + criticality ---
           {
             "type": "command",
             "shell": "powershell",
