@@ -515,6 +515,11 @@ export interface SapOutboxTable {
   processed_at: ColumnType<Date, string | undefined, string> | null;
   created_at: ColumnType<Date, string | undefined, never>;
   updated_at: ColumnType<Date, string | undefined, string>;
+  // R24 P1.B — claim_token fencing (migration 039). NULL cuando el row
+  // esta libre; UUID cuando algun worker lo reclamo.
+  claim_token: string | null;
+  claim_expires_at: ColumnType<Date, string | null | undefined, string | null> | null;
+  claim_worker_id: string | null;
 }
 
 // ------------------------------------------------------------
