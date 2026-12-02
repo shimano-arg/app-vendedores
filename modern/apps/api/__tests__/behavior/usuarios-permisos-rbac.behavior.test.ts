@@ -15,13 +15,19 @@
  *   | gerente           | admin    | full (legacy merge)        |
  *   | vdi (vendedor)    | vendedor | vendor-scoped (vendorKey)  |
  *   | vde (sin vendor)  | vde      | read-admin, sin vendorKey  |
- *   | apoyo             | reader   | read-only                  |
- *   | operaciones       | reader   | read-only (equiv apoyo)    |
+ *   | viewer            | reader   | read-only                  |
+ *   | apoyo             | reader   | read-only (== viewer)      |
+ *   | operaciones       | reader   | read-only (== viewer)      |
+ *   | interno           | vendedor | vendor-scoped (merge VDI)  |
  *
  * CONFIRMACION R21: operaciones y apoyo COMPARTEN permisos en API modern:
  *   ambos mapean a `role='reader'`. Legacy tampoco los diferencia a nivel
  *   de rules (`firestore.rules` solo declara admin/gerente/vendedor/
  *   interno/viewer). Documentado en `R21_MATRIZ_PARIDAD_RECONCILIADA.md`.
+ *
+ * R22 Frente C (2026-12-02): Hallazgo H1 CORREGIDO. `reader` ya NO puede
+ * POST /targets — preservamos la regla legacy
+ * `match /targets { allow create, update, delete: isAdminOrGerente() }`.
  */
 
 import { describe, it, expect, beforeEach } from 'vitest';
@@ -107,10 +113,10 @@ const EXPECTED: Record<
     usuariosList: 403,
     repartoCreate: 403,
   },
-  // HALLAZGO R21: reader PUEDE hacer POST /targets hoy (sin vendor scope
-  // porque sus claims no son vendedor/vde; el handler solo valida vendor-scope
-  // en esos dos roles). Legacy declaraba targets como admin/gerente-only; modern
-  // tiene un drift. Documentado en R21_FRENTE_A_PARIDAD_REAL.md "Hallazgos".
+  // R22 Frente C (2026-12-02): Hallazgo H1 CORREGIDO. reader (apoyo/
+  // operaciones) == viewer legacy = read-only sobre /targets. POST ahora
+  // responde 403 role_not_allowed (before: 201 drift). Legacy rule
+  // `match /targets { allow create: isAdminOrGerente() }` preservada.
   apoyo: {
     meGet: 200,
     targetsList: 200,
@@ -119,7 +125,7 @@ const EXPECTED: Record<
     seguimientoList: 200,
     plannerList: 200,
     exportsCsvAdminWide: 200,
-    targetsPostAjeno: 201, // DRIFT confirmado — ver Hallazgo H1
+    targetsPostAjeno: 403, // R22 §7 fix — reader excluido del whitelist
     asigAssign: 403,
     usuariosList: 403,
     repartoCreate: 403,
@@ -132,7 +138,7 @@ const EXPECTED: Record<
     seguimientoList: 200,
     plannerList: 200,
     exportsCsvAdminWide: 200,
-    targetsPostAjeno: 201, // DRIFT confirmado — ver Hallazgo H1
+    targetsPostAjeno: 403, // R22 §7 fix — reader excluido del whitelist
     asigAssign: 403,
     usuariosList: 403,
     repartoCreate: 403,
@@ -297,13 +303,12 @@ describe('R21 §4 — Usuarios y Permisos E2E RBAC (5 perfiles)', () => {
     });
   }
 
-  // apoyo/operaciones (reader): la ruta /targets include 'reader' en el
-  // middleware `use`, y el POST handler solo verifica vendor-scope para
-  // roles 'vendedor' y 'vde'. Reader SIN vendorKey queda fuera de ese guard
-  // y escribe exitoso => 201. Este es un DRIFT vs legacy (admin/gerente-only
-  // para target writes). Documentado como Hallazgo H1 en R21_FRENTE_A_PARIDAD_REAL.md.
+  // R22 Frente C (2026-12-02): HALLAZGO H1 CORREGIDO. apoyo/operaciones
+  // (reader) ahora caen en requireRole(TARGETS_WRITE_ROLES=['admin'])
+  // y responden 403 role_not_allowed. Preserva la regla legacy
+  // `match /targets { allow create: isAdminOrGerente() }`.
   for (const role of ['apoyo', 'operaciones'] as const) {
-    it(`[${role}] POST /targets = ${EXPECTED[role].targetsPostAjeno} (HALLAZGO H1 drift)`, async () => {
+    it(`[${role}] POST /targets = 403 (R22 §7 fix — read-only sobre targets)`, async () => {
       const res = await app.request('/targets', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', ...bearer(TOKENS[role]) },
@@ -314,6 +319,9 @@ describe('R21 §4 — Usuarios y Permisos E2E RBAC (5 perfiles)', () => {
         }),
       });
       expect(res.status).toBe(EXPECTED[role].targetsPostAjeno);
+      const body = (await res.json()) as { error: string; code?: string };
+      expect(body.error).toBe('forbidden');
+      expect(body.code).toBe('role_not_allowed');
     });
   }
 
