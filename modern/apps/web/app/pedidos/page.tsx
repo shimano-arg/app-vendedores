@@ -2,18 +2,29 @@ import Link from 'next/link';
 import type { Pedido, PedidoStateT } from '@shimano/shared';
 import { fetchApi } from '../../lib/api-client';
 import { getAuthToken } from '../../lib/auth-token';
-import { Alert, Empty, ErrorPanel } from '../components/Feedback';
+import {
+  Button,
+  Card,
+  EmptyState,
+  ErrorState,
+  FilterPanel,
+  Input,
+  MetricCard,
+  SearchInput,
+  Select,
+  StatusBadge,
+  Table,
+  type TableColumn,
+} from '../../src/design-system';
 
 /**
- * R17 Frente B — Pantalla /pedidos (Server Component).
+ * R24 P5.C — Pantalla /pedidos replicando visual legacy (apple-design v653)
+ * sobre el App Shell moderno. Usa exclusivamente componentes del design
+ * system P5.B: `<Table>`, `<Card>`, `<StatusBadge>`, `<FilterPanel>`,
+ * `<Button>`, `<MetricCard>`, `<EmptyState>`, `<ErrorState>`.
  *
- * Lista de pedidos del vendedor logueado (o todos si admin). Filtros via
- * query string ?state=&cliente=&q=. Consume GET /tx/pedidos (Hono).
- *
- * El backend ya filtra por vendorKey del JWT (asserVendorScope), asi que
- * aqui solo pedimos la lista "completa" del scope visible y filtramos en
- * memoria para la UI. Cuando el volumen crezca, extender el endpoint con
- * filtros server-side (query params) en un bloque siguiente.
+ * Consume GET /tx/pedidos (Hono, Kysely+PG desde R24 P7). Filtros via
+ * query string (?state=&cliente=&q=). Server Component.
  */
 
 interface PedidoListResponse {
@@ -70,170 +81,282 @@ export default async function PedidosPage({
 
   if (!result.ok) {
     return (
-      <ErrorPanel
-        title="Pedidos"
-        status={result.error.status}
-        error={result.error.error}
-        code={result.error.code}
-      />
+      <section style={{ padding: '2rem', maxWidth: 1200, margin: '0 auto' }}>
+        <h1 data-testid="pedidos-heading">Pedidos</h1>
+        <ErrorState
+          title="No pudimos cargar los pedidos"
+          description={`${result.error.error}${result.error.code ? ` [${result.error.code}]` : ''}${result.error.status > 0 ? ` · HTTP ${result.error.status}` : ''}`}
+          data-testid="pedidos-error"
+        />
+      </section>
     );
   }
 
   const filtered = filterPedidos(result.data.data, sp);
 
-  return (
-    <section style={{ padding: '2rem', maxWidth: 1100, margin: '0 auto' }}>
-      <header style={{ display: 'flex', alignItems: 'center', gap: '1rem', marginBottom: '1rem' }}>
-        <h1 style={{ margin: 0 }}>Pedidos</h1>
+  const totales = {
+    total: result.data.total,
+    pendientes: result.data.data.filter((p) => p.state === 'pending').length,
+    confirmados: result.data.data.filter((p) => p.state === 'confirmed').length,
+    backorder: result.data.data.filter((p) => p.state === 'backorder').length,
+  };
+
+  const columns: readonly TableColumn<Pedido>[] = [
+    {
+      key: 'id',
+      header: 'ID',
+      sortKey: (p) => p.id,
+      cell: (p) => (
         <Link
-          href="/pedidos/nuevo"
-          style={{
-            padding: '0.5rem 0.75rem',
-            background: '#111',
-            color: '#fff',
-            textDecoration: 'none',
-            borderRadius: 4,
-          }}
+          href={`/pedidos/${encodeURIComponent(p.id)}`}
+          style={{ fontFamily: 'ui-monospace, monospace', fontSize: 12 }}
+          data-testid={`pedido-link-${p.id}`}
         >
-          + Nuevo pedido
+          {p.id}
+        </Link>
+      ),
+    },
+    {
+      key: 'cliente',
+      header: 'Cliente',
+      sortKey: (p) => p.clienteId,
+      cell: (p) => <span>{p.clienteId}</span>,
+    },
+    {
+      key: 'vendedor',
+      header: 'Vendedor',
+      sortKey: (p) => p.vendedorId,
+      cell: (p) => <span style={{ color: '#86868b', fontSize: 13 }}>{p.vendedorId}</span>,
+    },
+    {
+      key: 'state',
+      header: 'Estado',
+      sortKey: (p) => p.state,
+      cell: (p) => <StatusBadge status={p.state} data-testid={`estado-${p.id}`} />,
+    },
+    {
+      key: 'items',
+      header: 'Items',
+      align: 'right',
+      sortKey: (p) => p.lineas.length,
+      cell: (p) => <strong>{p.lineas.length}</strong>,
+    },
+    {
+      key: 'total',
+      header: 'Total',
+      align: 'right',
+      sortKey: (p) => p.lineas.reduce((acc, l) => acc + l.precioUnitario * l.cantidad, 0),
+      cell: (p) => {
+        const total = p.lineas.reduce((acc, l) => acc + l.precioUnitario * l.cantidad, 0);
+        return (
+          <span style={{ fontVariantNumeric: 'tabular-nums' }}>
+            $ {total.toLocaleString('es-AR')}
+          </span>
+        );
+      },
+    },
+    {
+      key: 'createdAt',
+      header: 'Creado',
+      sortKey: (p) => p.createdAt,
+      cell: (p) => (
+        <span style={{ fontSize: 12, color: '#86868b' }}>
+          {new Date(p.createdAt).toLocaleString('es-AR')}
+        </span>
+      ),
+    },
+    {
+      key: 'acciones',
+      header: '',
+      align: 'right',
+      cell: (p) => (
+        <Link
+          href={`/pedidos/${encodeURIComponent(p.id)}`}
+          style={{ fontSize: 13 }}
+          data-testid={`accion-ver-${p.id}`}
+        >
+          Ver →
+        </Link>
+      ),
+    },
+  ];
+
+  return (
+    <section style={{ padding: '2rem', maxWidth: 1200, margin: '0 auto' }}>
+      <header
+        style={{
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          gap: 16,
+          marginBottom: 20,
+          flexWrap: 'wrap',
+        }}
+      >
+        <div>
+          <h1
+            data-testid="pedidos-heading"
+            style={{ margin: 0, fontSize: 26, letterSpacing: '-0.022em' }}
+          >
+            Pedidos
+          </h1>
+          <p style={{ margin: '4px 0 0', color: '#86868b', fontSize: 14 }}>
+            Gestión de pedidos del canal comercial.
+          </p>
+        </div>
+        <Link href="/pedidos/nuevo" style={{ textDecoration: 'none' }}>
+          <Button variant="primary" size="md" data-testid="nuevo-pedido-btn">
+            + Nuevo pedido
+          </Button>
         </Link>
       </header>
 
-      {sp.flash === 'created' ? (
-        <Alert variant="success">
-          Pedido creado {sp.flash_pedido ? `(id: ${sp.flash_pedido})` : ''}.
-        </Alert>
-      ) : null}
-      {sp.flash === 'confirmed' ? <Alert variant="success">Pedido confirmado.</Alert> : null}
-      {sp.flash === 'cancelled' ? <Alert variant="info">Pedido cancelado.</Alert> : null}
-      {sp.flash === 'error' ? (
-        <Alert variant="error">No se pudo completar la operacion.</Alert>
-      ) : null}
-
-      <form
-        method="GET"
-        action="/pedidos"
+      {/* KPIs resumen (apple cards). */}
+      <div
         style={{
-          display: 'flex',
-          gap: '0.5rem',
-          flexWrap: 'wrap',
-          marginBottom: '1rem',
-          alignItems: 'flex-end',
+          display: 'grid',
+          gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))',
+          gap: 16,
+          marginBottom: 20,
         }}
       >
-        <label style={{ display: 'flex', flexDirection: 'column', fontSize: 12 }}>
-          Estado
-          <select name="state" defaultValue={sp.state ?? ''} style={{ padding: '0.4rem' }}>
+        <MetricCard label="Total" value={totales.total} data-testid="metric-total" />
+        <MetricCard
+          label="Pendientes"
+          value={totales.pendientes}
+          deltaVariant="neutral"
+          data-testid="metric-pendientes"
+        />
+        <MetricCard
+          label="Confirmados"
+          value={totales.confirmados}
+          deltaVariant="positive"
+          data-testid="metric-confirmados"
+        />
+        <MetricCard
+          label="Backorder"
+          value={totales.backorder}
+          deltaVariant="negative"
+          data-testid="metric-backorder"
+        />
+      </div>
+
+      {/* Flash messages */}
+      {sp.flash === 'created' ? (
+        <Card
+          data-testid="flash-success"
+          style={{
+            background: '#e4f8e9',
+            borderColor: '#1f7a33',
+            color: '#1f7a33',
+            marginBottom: 16,
+            padding: 12,
+          }}
+          padded={false}
+        >
+          <div style={{ padding: 12 }}>
+            ✓ Pedido creado{sp.flash_pedido ? ` (${sp.flash_pedido})` : ''}.
+          </div>
+        </Card>
+      ) : null}
+      {sp.flash === 'confirmed' ? (
+        <Card
+          data-testid="flash-confirmed"
+          style={{ background: '#e8f3fc', borderColor: '#2378b2', color: '#2378b2', marginBottom: 16 }}
+          padded={false}
+        >
+          <div style={{ padding: 12 }}>✓ Pedido confirmado.</div>
+        </Card>
+      ) : null}
+      {sp.flash === 'cancelled' ? (
+        <Card
+          data-testid="flash-cancelled"
+          style={{ background: '#fde5e4', borderColor: '#9b1a13', color: '#9b1a13', marginBottom: 16 }}
+          padded={false}
+        >
+          <div style={{ padding: 12 }}>⊗ Pedido cancelado.</div>
+        </Card>
+      ) : null}
+
+      {/* Filtros (form GET para SSR / no-JS). */}
+      <form method="GET" action="/pedidos" style={{ marginBottom: 20 }}>
+        <FilterPanel
+          data-testid="pedidos-filtros"
+          actions={
+            <div style={{ display: 'flex', gap: 8 }}>
+              <Button type="submit" variant="primary" size="sm" data-testid="btn-filtrar">
+                Filtrar
+              </Button>
+              <Link
+                href="/pedidos"
+                style={{ fontSize: 13, color: '#49A2DA', alignSelf: 'center' }}
+                data-testid="btn-limpiar"
+              >
+                Limpiar
+              </Link>
+            </div>
+          }
+        >
+          <Select
+            name="state"
+            label="Estado"
+            defaultValue={sp.state ?? ''}
+            data-testid="filtro-state"
+          >
             <option value="">Todos</option>
             {STATE_OPTIONS.map((s) => (
               <option key={s} value={s}>
                 {s}
               </option>
             ))}
-          </select>
-        </label>
-        <label style={{ display: 'flex', flexDirection: 'column', fontSize: 12 }}>
-          Cliente
-          <input
-            type="text"
+          </Select>
+          <Input
             name="cliente"
+            label="Cliente"
             defaultValue={sp.cliente ?? ''}
             placeholder="cliente-123"
-            style={{ padding: '0.4rem' }}
+            data-testid="filtro-cliente"
           />
-        </label>
-        <label style={{ display: 'flex', flexDirection: 'column', fontSize: 12 }}>
-          Buscar
-          <input
-            type="search"
+          <SearchInput
             name="q"
+            label="Buscar"
             defaultValue={sp.q ?? ''}
             placeholder="id / vendedor / cliente"
-            style={{ padding: '0.4rem' }}
+            data-testid="filtro-q"
           />
-        </label>
-        <button type="submit" style={{ padding: '0.5rem 1rem' }}>
-          Filtrar
-        </button>
-        <Link href="/pedidos" style={{ fontSize: 13, color: '#1f6feb' }}>
-          Limpiar
-        </Link>
+        </FilterPanel>
       </form>
 
-      <p style={{ color: '#555', fontSize: 13 }}>
+      <p style={{ color: '#86868b', fontSize: 13, margin: '0 0 8px' }}>
         Mostrando <strong>{filtered.length}</strong> de {result.data.total} pedidos.
       </p>
 
       {filtered.length === 0 ? (
-        <Empty>No hay pedidos para los filtros actuales.</Empty>
+        <EmptyState
+          title="Sin resultados"
+          description="Ajustá los filtros o creá un nuevo pedido para verlo acá."
+          action={
+            <Link href="/pedidos/nuevo" style={{ textDecoration: 'none' }}>
+              <Button variant="primary" size="sm">
+                + Nuevo pedido
+              </Button>
+            </Link>
+          }
+          data-testid="pedidos-empty"
+        />
       ) : (
-        <div style={{ overflowX: 'auto' }}>
-          <table style={{ width: '100%', borderCollapse: 'collapse', marginTop: '1rem' }}>
-            <caption className="sv-visually-hidden">Lista de pedidos filtrada</caption>
-            <thead>
-              <tr style={{ borderBottom: '2px solid #333' }}>
-                <th style={{ textAlign: 'left', padding: '0.5rem' }}>ID</th>
-                <th style={{ textAlign: 'left', padding: '0.5rem' }}>Cliente</th>
-                <th style={{ textAlign: 'left', padding: '0.5rem' }}>Vendedor</th>
-                <th style={{ textAlign: 'left', padding: '0.5rem' }}>Estado</th>
-                <th style={{ textAlign: 'right', padding: '0.5rem' }}>Lineas</th>
-                <th style={{ textAlign: 'left', padding: '0.5rem' }}>Creado</th>
-                <th style={{ textAlign: 'left', padding: '0.5rem' }}></th>
-              </tr>
-            </thead>
-            <tbody>
-              {filtered.map((p) => (
-                <tr key={p.id} style={{ borderBottom: '1px solid #ddd' }}>
-                  <td style={{ padding: '0.5rem', fontFamily: 'monospace', fontSize: 12 }}>
-                    <Link href={`/pedidos/${encodeURIComponent(p.id)}`}>{p.id}</Link>
-                  </td>
-                  <td style={{ padding: '0.5rem' }}>{p.clienteId}</td>
-                  <td style={{ padding: '0.5rem' }}>{p.vendedorId}</td>
-                  <td style={{ padding: '0.5rem' }}>
-                    <StateBadge state={p.state} />
-                  </td>
-                  <td style={{ padding: '0.5rem', textAlign: 'right' }}>{p.lineas.length}</td>
-                  <td style={{ padding: '0.5rem', fontSize: 12 }}>
-                    {new Date(p.createdAt).toLocaleString('es-AR')}
-                  </td>
-                  <td style={{ padding: '0.5rem' }}>
-                    <Link href={`/pedidos/${encodeURIComponent(p.id)}`} style={{ fontSize: 13 }}>
-                      Ver
-                    </Link>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+        <Card data-testid="pedidos-card" padded={false}>
+          <Table<Pedido>
+            rows={filtered}
+            columns={columns}
+            getRowKey={(p) => p.id}
+            sortable
+            pageSize={filtered.length > 25 ? 25 : undefined}
+            caption="Lista de pedidos filtrada"
+            data-testid="pedidos-table"
+          />
+        </Card>
       )}
     </section>
-  );
-}
-
-function StateBadge({ state }: { readonly state: PedidoStateT }) {
-  const palette: Record<PedidoStateT, { bg: string; fg: string }> = {
-    draft: { bg: '#eee', fg: '#555' },
-    pending: { bg: '#fff3cd', fg: '#8a6d3b' },
-    confirmed: { bg: '#e7f6ec', fg: '#1a7f37' },
-    backorder: { bg: '#fdecea', fg: '#a00' },
-    invoiced: { bg: '#eef5fb', fg: '#1f6feb' },
-    cancelled: { bg: '#e0e0e0', fg: '#333' },
-  };
-  const p = palette[state];
-  return (
-    <span
-      style={{
-        padding: '0.15rem 0.5rem',
-        borderRadius: 10,
-        fontSize: 11,
-        background: p.bg,
-        color: p.fg,
-        fontWeight: 600,
-        textTransform: 'uppercase',
-      }}
-    >
-      {state}
-    </span>
   );
 }

@@ -95,7 +95,8 @@ describe('PedidosPage', () => {
       searchParams: Promise.resolve({ state: 'invoiced' }),
     });
     render(ui);
-    expect(screen.getByText(/No hay pedidos/i)).toBeInTheDocument();
+    // R24 P5.C: EmptyState con copy "Sin resultados" + "Ajustá los filtros...".
+    expect(screen.getByText(/Sin resultados/i)).toBeInTheDocument();
   });
 
   it('muestra flash success cuando flash=created', async () => {

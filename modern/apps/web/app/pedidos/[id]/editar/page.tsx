@@ -2,13 +2,24 @@ import Link from 'next/link';
 import { redirect } from 'next/navigation';
 import { fetchApi } from '../../../../lib/api-client';
 import { getAuthToken } from '../../../../lib/auth-token';
-import { ErrorPanel, Alert } from '../../../components/Feedback';
+import {
+  Button,
+  Card,
+  EmptyState,
+  ErrorState,
+  Input,
+  Table,
+  type TableColumn,
+} from '../../../../src/design-system';
 import { addLineAction, updateLineAction, deleteLineAction } from '../../actions';
 
 /**
- * Shape persistida (desde /tx/pedidos/:id — PedidoWithLines).
- * Diferente del Pedido Zod en @shimano/shared (que define el payload CREATE).
+ * R24 P5.C — /pedidos/[id]/editar replicando visual legacy con design system.
+ *
+ * Solo state=draft|pending son editables; otros redirigen al detalle.
+ * Line edit vía Server Actions (progressive enhancement).
  */
+
 interface PedidoDetailLine {
   readonly id: string;
   readonly sku: string;
@@ -23,24 +34,6 @@ interface PedidoDetail {
   readonly state: string;
   readonly lineas: readonly PedidoDetailLine[];
 }
-
-/**
- * R18 §11 — Pantalla /pedidos/[id]/editar (Server Component).
- *
- * Edición REAL de líneas (no solo confirm/cancel):
- *   - Add line: form POST → addLineAction → POST /tx/pedidos/:id/lines
- *   - Update qty/precio: form → updateLineAction → PATCH .../lines/:lineId
- *   - Remove line: form → deleteLineAction → DELETE .../lines/:lineId
- *
- * Validación:
- *   - state=draft|pending editable; otros estados redirigen al detalle.
- *   - Scope vendedor: backend valida con asserVendorScope (403 si falla).
- *
- * Diff legacy↔modern:
- *   - Legacy: modal in-place con inputs reactivos + Firestore batch writes.
- *   - Modern: form-driven Server Actions; revalidatePath post-mutation.
- *     Beneficio: no JS client requerido para funcionar (progressive enhancement).
- */
 
 interface PageParams {
   readonly id: string;
@@ -70,18 +63,25 @@ export default async function PedidoEditarPage({
 
   if (!token) {
     return (
-      <ErrorPanel
-        title="Editar pedido"
-        status={401}
-        error="auth_required"
-        code="no_token"
-      />
+      <section style={{ padding: '2rem', maxWidth: 1100, margin: '0 auto' }}>
+        <h1 data-testid="editar-pedido-heading">Editar pedido</h1>
+        <ErrorState
+          title="Auth requerida"
+          description="Necesitás estar logueado para editar un pedido."
+          data-testid="editar-error-auth"
+        />
+      </section>
     );
   }
 
   const pedido = await getPedido(id, token);
   if (!pedido) {
-    return <ErrorPanel title="Editar pedido" status={404} error="pedido_not_found" />;
+    return (
+      <section style={{ padding: '2rem', maxWidth: 1100, margin: '0 auto' }}>
+        <h1 data-testid="editar-pedido-heading">Editar pedido</h1>
+        <ErrorState title="Pedido no encontrado" data-testid="editar-error-404" />
+      </section>
+    );
   }
 
   if (!EDITABLE_STATES.has(pedido.state)) {
@@ -92,172 +92,196 @@ export default async function PedidoEditarPage({
 
   const lineas = pedido.lineas ?? [];
 
+  const columns: readonly TableColumn<PedidoDetailLine>[] = [
+    {
+      key: 'sku',
+      header: 'SKU',
+      cell: (l) => <code style={{ fontSize: 12 }}>{l.sku}</code>,
+    },
+    {
+      key: 'cantidad',
+      header: 'Cantidad',
+      cell: (l) => (
+        <form action={updateLineAction} style={{ display: 'flex', gap: 6 }}>
+          <input type="hidden" name="pedidoId" value={id} />
+          <input type="hidden" name="lineId" value={l.id} />
+          <input
+            type="number"
+            name="cantidad"
+            defaultValue={l.cantidad}
+            min={1}
+            max={100000}
+            style={{
+              width: 80,
+              padding: '4px 8px',
+              border: '1px solid #d2d2d7',
+              borderRadius: 8,
+              fontFamily: 'inherit',
+            }}
+            data-testid={`edit-cant-${l.id}`}
+          />
+          <Button type="submit" variant="secondary" size="sm" data-testid={`btn-cant-${l.id}`}>
+            qty
+          </Button>
+        </form>
+      ),
+    },
+    {
+      key: 'precio',
+      header: 'Precio unit.',
+      cell: (l) => (
+        <form action={updateLineAction} style={{ display: 'flex', gap: 6 }}>
+          <input type="hidden" name="pedidoId" value={id} />
+          <input type="hidden" name="lineId" value={l.id} />
+          <input
+            type="number"
+            name="precioUnitario"
+            defaultValue={l.precioUnitario}
+            min={0}
+            step="0.01"
+            style={{
+              width: 120,
+              padding: '4px 8px',
+              border: '1px solid #d2d2d7',
+              borderRadius: 8,
+              fontFamily: 'inherit',
+            }}
+            data-testid={`edit-precio-${l.id}`}
+          />
+          <Button type="submit" variant="secondary" size="sm" data-testid={`btn-precio-${l.id}`}>
+            $
+          </Button>
+        </form>
+      ),
+    },
+    {
+      key: 'acciones',
+      header: '',
+      align: 'right',
+      cell: (l) => (
+        <form action={deleteLineAction}>
+          <input type="hidden" name="pedidoId" value={id} />
+          <input type="hidden" name="lineId" value={l.id} />
+          <Button type="submit" variant="destructive" size="sm" data-testid={`btn-del-${l.id}`}>
+            Quitar
+          </Button>
+        </form>
+      ),
+    },
+  ];
+
   return (
-    <section style={{ padding: '1.5rem', maxWidth: 960, margin: '0 auto' }}>
-      <nav aria-label="Breadcrumb" style={{ fontSize: 12, marginBottom: '0.5rem' }}>
-        <Link href="/pedidos" style={{ color: '#2563eb' }}>
+    <section style={{ padding: '2rem', maxWidth: 1100, margin: '0 auto' }}>
+      <nav style={{ fontSize: 13, marginBottom: 12 }}>
+        <Link href="/pedidos" style={{ color: '#49A2DA' }}>
           Pedidos
         </Link>
-        {' · '}
-        <Link href={`/pedidos/${encodeURIComponent(id)}`} style={{ color: '#2563eb' }}>
+        <span style={{ color: '#86868b' }}> · </span>
+        <Link href={`/pedidos/${encodeURIComponent(id)}`} style={{ color: '#49A2DA' }}>
           {id.slice(0, 12)}
         </Link>
-        {' · '}
-        <span style={{ color: '#6b7280' }}>Editar</span>
+        <span style={{ color: '#86868b' }}> · </span>
+        <span>Editar</span>
       </nav>
 
-      <header style={{ marginBottom: '1.25rem' }}>
-        <h1 style={{ fontSize: 24, fontWeight: 700 }}>Editar pedido</h1>
-        <p style={{ fontSize: 13, color: '#6b7280', margin: '0.25rem 0 0' }}>
+      <header style={{ marginBottom: 20 }}>
+        <h1 data-testid="editar-pedido-heading" style={{ margin: 0, fontSize: 26, letterSpacing: '-0.022em' }}>
+          Editar pedido
+        </h1>
+        <p style={{ margin: '4px 0 0', color: '#86868b', fontSize: 14 }}>
           Estado actual: <strong>{pedido.state}</strong> · Líneas: {lineas.length}
         </p>
       </header>
 
-      {sp.flash && (
-        <Alert variant={sp.flash === 'ok' ? 'success' : 'error'}>
-          {sp.flash === 'ok' ? 'Operación OK.' : `Error: ${sp.flash_code ?? sp.flash}`}
-        </Alert>
-      )}
+      {sp.flash === 'ok' ? (
+        <Card
+          data-testid="editar-flash-ok"
+          style={{ background: '#e4f8e9', borderColor: '#1f7a33', color: '#1f7a33', marginBottom: 16 }}
+          padded={false}
+        >
+          <div style={{ padding: 12 }}>✓ Operación aplicada.</div>
+        </Card>
+      ) : null}
+      {sp.flash === 'err' ? (
+        <Card
+          data-testid="editar-flash-err"
+          style={{ background: '#fde5e4', borderColor: '#9b1a13', color: '#9b1a13', marginBottom: 16 }}
+          padded={false}
+        >
+          <div style={{ padding: 12 }}>
+            ⊗ Error: {sp.flash_code ?? 'unknown'}
+          </div>
+        </Card>
+      ) : null}
 
-      {/* ===== Líneas existentes ===== */}
-      <section
-        aria-label="Líneas existentes"
-        style={{ background: 'white', border: '1px solid #e5e7eb', borderRadius: 8, padding: '1rem 1.25rem', marginBottom: '1rem' }}
+      <Card
+        title="Líneas"
+        subtitle="Click en el botón para aplicar el cambio por fila."
+        data-testid="editar-lineas-card"
+        padded={false}
       >
-        <h2 style={{ fontSize: 16, fontWeight: 600, margin: '0 0 0.75rem' }}>Líneas</h2>
         {lineas.length === 0 ? (
-          <p style={{ fontSize: 12, color: '#6b7280' }}>Sin líneas. Agregá una abajo.</p>
+          <div style={{ padding: 24 }}>
+            <EmptyState title="Sin líneas" description="Agregá una línea abajo." />
+          </div>
         ) : (
-          <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
-            <thead>
-              <tr style={{ borderBottom: '1px solid #e5e7eb', textAlign: 'left' }}>
-                <th style={{ padding: '0.25rem 0.5rem' }}>SKU</th>
-                <th style={{ padding: '0.25rem 0.5rem' }}>Cantidad</th>
-                <th style={{ padding: '0.25rem 0.5rem' }}>Precio unit.</th>
-                <th style={{ padding: '0.25rem 0.5rem' }}>Acciones</th>
-              </tr>
-            </thead>
-            <tbody>
-              {lineas.map((l) => (
-                <tr key={l.id} style={{ borderBottom: '1px solid #f3f4f6' }}>
-                  <td style={{ padding: '0.5rem' }}>
-                    <code style={{ fontSize: 12 }}>{l.sku}</code>
-                  </td>
-                  <td style={{ padding: '0.5rem' }}>
-                    <form action={updateLineAction} style={{ display: 'flex', gap: '0.25rem' }}>
-                      <input type="hidden" name="pedidoId" value={id} />
-                      <input type="hidden" name="lineId" value={l.id} />
-                      <input
-                        type="number"
-                        name="cantidad"
-                        defaultValue={l.cantidad}
-                        min={1}
-                        max={100000}
-                        style={{ width: 80, padding: '0.25rem' }}
-                      />
-                      <button type="submit" style={{ padding: '0.25rem 0.5rem', fontSize: 11 }}>
-                        qty
-                      </button>
-                    </form>
-                  </td>
-                  <td style={{ padding: '0.5rem' }}>
-                    <form action={updateLineAction} style={{ display: 'flex', gap: '0.25rem' }}>
-                      <input type="hidden" name="pedidoId" value={id} />
-                      <input type="hidden" name="lineId" value={l.id} />
-                      <input
-                        type="number"
-                        name="precioUnitario"
-                        defaultValue={l.precioUnitario}
-                        min={0}
-                        step="0.01"
-                        style={{ width: 110, padding: '0.25rem' }}
-                      />
-                      <button type="submit" style={{ padding: '0.25rem 0.5rem', fontSize: 11 }}>
-                        $
-                      </button>
-                    </form>
-                  </td>
-                  <td style={{ padding: '0.5rem' }}>
-                    <form action={deleteLineAction}>
-                      <input type="hidden" name="pedidoId" value={id} />
-                      <input type="hidden" name="lineId" value={l.id} />
-                      <button
-                        type="submit"
-                        style={{
-                          padding: '0.25rem 0.5rem',
-                          background: '#dc2626',
-                          color: 'white',
-                          border: 0,
-                          borderRadius: 4,
-                          fontSize: 11,
-                        }}
-                      >
-                        Quitar
-                      </button>
-                    </form>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+          <Table<PedidoDetailLine>
+            rows={lineas}
+            columns={columns}
+            getRowKey={(l) => l.id}
+            caption="Líneas editables del pedido"
+            data-testid="editar-lineas-table"
+          />
         )}
-      </section>
+      </Card>
 
-      {/* ===== Agregar nueva línea ===== */}
-      <section
-        aria-label="Agregar línea"
-        style={{ background: 'white', border: '1px solid #e5e7eb', borderRadius: 8, padding: '1rem 1.25rem' }}
-      >
-        <h2 style={{ fontSize: 16, fontWeight: 600, margin: '0 0 0.75rem' }}>Agregar línea</h2>
-        <form action={addLineAction} style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap', alignItems: 'end' }}>
-          <input type="hidden" name="pedidoId" value={id} />
-          <label style={{ display: 'flex', flexDirection: 'column', fontSize: 11 }}>
-            SKU
-            <input
-              name="sku"
-              required
-              minLength={3}
-              maxLength={32}
-              style={{ padding: '0.25rem 0.5rem', border: '1px solid #e5e7eb', borderRadius: 4 }}
-            />
-          </label>
-          <label style={{ display: 'flex', flexDirection: 'column', fontSize: 11 }}>
-            Cantidad
-            <input
-              type="number"
-              name="cantidad"
-              required
-              min={1}
-              max={100000}
-              style={{ padding: '0.25rem 0.5rem', border: '1px solid #e5e7eb', borderRadius: 4, width: 100 }}
-            />
-          </label>
-          <label style={{ display: 'flex', flexDirection: 'column', fontSize: 11 }}>
-            Precio unit.
-            <input
-              type="number"
-              name="precioUnitario"
-              required
-              min={0}
-              step="0.01"
-              style={{ padding: '0.25rem 0.5rem', border: '1px solid #e5e7eb', borderRadius: 4, width: 120 }}
-            />
-          </label>
-          <button
-            type="submit"
-            style={{
-              padding: '0.5rem 1rem',
-              background: '#111827',
-              color: 'white',
-              border: 0,
-              borderRadius: 4,
-              fontWeight: 500,
-            }}
-          >
-            Agregar
-          </button>
-        </form>
-      </section>
+      <div style={{ marginTop: 24 }}>
+        <Card title="Agregar línea" data-testid="add-line-card">
+          <form action={addLineAction} style={{ display: 'grid', gap: 16 }}>
+            <input type="hidden" name="pedidoId" value={id} />
+            <div
+              style={{
+                display: 'grid',
+                gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr))',
+                gap: 12,
+              }}
+            >
+              <Input
+                name="sku"
+                label="SKU"
+                required
+                minLength={3}
+                maxLength={32}
+                placeholder="SKU-001"
+                data-testid="add-sku"
+              />
+              <Input
+                type="number"
+                name="cantidad"
+                label="Cantidad"
+                required
+                min={1}
+                max={100000}
+                data-testid="add-cant"
+              />
+              <Input
+                type="number"
+                name="precioUnitario"
+                label="Precio unit."
+                required
+                min={0}
+                step="0.01"
+                data-testid="add-precio"
+              />
+            </div>
+            <div>
+              <Button type="submit" variant="primary" size="md" data-testid="btn-add-line">
+                + Agregar línea
+              </Button>
+            </div>
+          </form>
+        </Card>
+      </div>
     </section>
   );
 }

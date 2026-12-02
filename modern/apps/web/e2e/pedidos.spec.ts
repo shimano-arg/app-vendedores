@@ -119,4 +119,31 @@ test.describe('[E2E Pedidos] ciclo crear → confirmar → cancelar', () => {
       expect(p.vendedorId).toBe('vendedor-1');
     }
   });
+
+  test('R24 P5.C: UI /pedidos renderiza App Shell + design system', async ({
+    authedContext,
+  }) => {
+    const page = await authedContext.newPage();
+    const resp = await page.goto('/pedidos');
+    expect([200, 302]).toContain(resp?.status() ?? 0);
+    // Heading + filtros + KPIs del design system deben estar presentes.
+    await expect(page.getByTestId('pedidos-heading')).toBeVisible();
+    await expect(page.getByTestId('nuevo-pedido-btn')).toBeVisible();
+    await expect(page.getByTestId('metric-total')).toBeVisible();
+    await expect(page.getByTestId('metric-pendientes')).toBeVisible();
+    await expect(page.getByTestId('pedidos-filtros')).toBeVisible();
+  });
+
+  test('R24 P5.C: UI /pedidos/nuevo renderiza form con design system', async ({
+    authedContext,
+  }) => {
+    const page = await authedContext.newPage();
+    const resp = await page.goto('/pedidos/nuevo');
+    expect([200, 302]).toContain(resp?.status() ?? 0);
+    await expect(page.getByTestId('nuevo-pedido-heading')).toBeVisible();
+    await expect(page.getByTestId('input-vendedorId')).toBeVisible();
+    await expect(page.getByTestId('input-clienteId')).toBeVisible();
+    await expect(page.getByTestId('input-lineas')).toBeVisible();
+    await expect(page.getByTestId('btn-crear-pedido')).toBeVisible();
+  });
 });
