@@ -31,7 +31,7 @@ cd "$REPO_ROOT"
 
 MODE="${1:---dry-run}"
 ARCHIVE_DIR="archive"
-STAMP="20261201"
+STAMP="20261202"
 
 COMPONENTS=("backend-new" "frontend-new")
 
