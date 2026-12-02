@@ -7,6 +7,7 @@ import {
   type UserRole,
 } from '../auth/jwt.js';
 import { env } from '../env.js';
+import { devAuthMiddleware, isDevAuthModeEnabled } from './auth-dev.js';
 
 /**
  * Middleware de autenticacion.
@@ -66,6 +67,14 @@ async function verifyToken(token: string): Promise<DecodedToken> {
 }
 
 export const requireAuth: MiddlewareHandler<{ Variables: AuthVariables }> = async (c, next) => {
+  // R24 §P4 — Dev-mode shortcut: si AUTH_MODE=emulator + NODE_ENV=development +
+  // FIREBASE_AUTH_EMULATOR_HOST presentes, delegar al devAuthMiddleware que acepta
+  // JWT alg=none del Firebase Auth Emulator. Fail-closed por los 3 guards del
+  // propio devAuthMiddleware; en prod ninguna de las 3 env vars está seteada.
+  if (isDevAuthModeEnabled()) {
+    return devAuthMiddleware(c, next);
+  }
+
   const token = extractBearer(c.req.header('authorization'));
   if (!token) {
     return c.json({ error: 'unauthorized', code: 'missing_token' }, 401);
