@@ -25,7 +25,8 @@
       "!scripts/find_*.js",
       "!scripts/query_*.js",
       "!scripts/replay_*.js",
-      "!modern/**"
+      "!modern/**",
+      "!archive/**"
     ]
   },
   "formatter": {

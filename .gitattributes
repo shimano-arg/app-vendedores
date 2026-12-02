@@ -1,0 +1,7 @@
+# R22 Frente F §4 — paths archivados excluidos de `git archive` tarballs.
+# `export-ignore` significa: no incluir estos paths en tarballs generados
+# por `git archive` (ej. GitHub release assets). Preserva el histórico Git
+# (los commits siguen); solo evita bloatear bundles exportados.
+
+archive/backend-new-20261202/** export-ignore
+archive/frontend-new-20261202/** export-ignore

@@ -7,7 +7,7 @@
  *   - stock_reservations[] (derivada de lineas que reservan segun §40)
  *
  * Ver ADR-001 `docs/adr/0001-modelo-datos-pedidos-pg.md` + schema
- * `backend-new/db/schema/0001_initial.sql`.
+ * `archive/backend-new-20261202/db/schema/0001_initial.sql` (archivado R22 §F).
  *
  * Diseno S-10 doble escritura: este helper vive una sola vez aqui con espejo
  * en `functions/core/dual-write/transform-pedido-to-pg.js` (§57). El wrapper
