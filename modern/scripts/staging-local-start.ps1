@@ -98,8 +98,15 @@ $pnpmVersion = & pnpm --version
 if ($LASTEXITCODE -ne 0) { Write-Fail 'pnpm no encontrado'; exit 1 }
 Write-Ok "pnpm $pnpmVersion"
 
-$javaVersion = & java -version 2>&1 | Select-Object -First 1
-if ($LASTEXITCODE -ne 0) { Write-Fail 'java no encontrado (requerido para Firebase emulator)'; exit 1 }
+# PS 5.1 wrappea stderr de java -version como NativeCommandError (java usa stderr para version).
+# Usamos cmd /c y chequeamos el string capturado (no $LASTEXITCODE; Select-Object -First 1
+# cierra el pipe y marca -1 aunque java haya corrido bien).
+$javaOutput = cmd /c "java -version 2>&1"
+$javaVersion = $javaOutput | Select-Object -First 1
+if (-not $javaVersion -or $javaVersion -notmatch '(version|openjdk|java)') {
+    Write-Fail 'java no encontrado (requerido para Firebase emulator)'
+    exit 1
+}
 Write-Ok "java $javaVersion"
 
 $firebaseCmd = Get-Command firebase -ErrorAction SilentlyContinue
@@ -158,8 +165,8 @@ Write-Ok 'Workspace packages compilados'
 # 1) Postgres (pnpm --filter @shimano/db run pg:start)
 # ---------------------------------------------------------------------
 Write-Step 'Arrancando Postgres embebido (16.16 UTF8/locale=C)...'
-$pgProc = Start-Process -FilePath 'pnpm' `
-    -ArgumentList @('--filter', '@shimano/db', 'run', 'pg:start') `
+$pgProc = Start-Process -FilePath 'cmd.exe' `
+    -ArgumentList @('/c', 'pnpm', '--filter', '@shimano/db', 'run', 'pg:start') `
     -WorkingDirectory $modernDir `
     -RedirectStandardOutput $pgLog `
     -RedirectStandardError (Join-Path $logDir 'pg.err.log') `
@@ -173,13 +180,17 @@ for ($i = 0; $i -lt 40; $i++) {
     try {
         $tcp = Test-NetConnection -ComputerName '127.0.0.1' -Port $pgPort -InformationLevel Quiet -WarningAction SilentlyContinue
         if ($tcp) {
-            # Verificar que el log diga "ready to accept connections"
+            # Verificar que el log diga READY (pg-local.ts emite "[pg-local] READY.")
+            # o "ready to accept connections" (postgres stdout directo).
             if (Test-Path $pgLog) {
                 $logText = Get-Content $pgLog -Raw -ErrorAction SilentlyContinue
-                if ($logText -and $logText -match 'ready to accept connections') {
+                if ($logText -and ($logText -match 'ready to accept connections' -or $logText -match '\[pg-local\] READY')) {
                     $pgReady = $true
                     break
                 }
+            } else {
+                # Si no hay archivo pg.log pero TCP responde, asumir ready tras 3 chequeos.
+                if ($i -ge 3) { $pgReady = $true; break }
             }
         }
     } catch { }
@@ -190,6 +201,12 @@ if (-not $pgReady) {
     exit 1
 }
 Write-Ok "Postgres listo en 127.0.0.1:$pgPort"
+
+# PG puede emitir "ready to accept connections" mientras aun esta en recovery
+# ("the database system is starting up"). Esperar extra antes de migrate.
+Write-Step 'Esperando que PG termine recovery (8s)...'
+Start-Sleep -Seconds 8
+Write-Ok 'PG debe aceptar queries'
 
 # ---------------------------------------------------------------------
 # 2) Migraciones
@@ -221,8 +238,8 @@ if ($LASTEXITCODE -ne 0) {
 # ---------------------------------------------------------------------
 if (-not $skipEmulator) {
     Write-Step "Arrancando Firebase Auth Emulator en :$authEmulatorPort..."
-    $emulatorProc = Start-Process -FilePath 'firebase' `
-        -ArgumentList @('emulators:start', '--only', 'auth', '--project', 'shimano-vendedores-local-demo') `
+    $emulatorProc = Start-Process -FilePath 'cmd.exe' `
+        -ArgumentList @('/c', 'firebase', 'emulators:start', '--only', 'auth', '--project', 'shimano-vendedores-local-demo') `
         -WorkingDirectory $repoDir `
         -RedirectStandardOutput $emulatorLog `
         -RedirectStandardError (Join-Path $logDir 'auth-emulator.err.log') `
@@ -246,8 +263,8 @@ if (-not $skipEmulator) {
 # 5) Hono API
 # ---------------------------------------------------------------------
 Write-Step "Arrancando Hono API en :$apiPort..."
-$apiProc = Start-Process -FilePath 'pnpm' `
-    -ArgumentList @('--filter', '@shimano/api', 'run', 'dev') `
+$apiProc = Start-Process -FilePath 'cmd.exe' `
+    -ArgumentList @('/c', 'pnpm', '--filter', '@shimano/api', 'run', 'dev') `
     -WorkingDirectory $modernDir `
     -RedirectStandardOutput $apiLog `
     -RedirectStandardError (Join-Path $logDir 'api.err.log') `
@@ -272,8 +289,8 @@ Write-Ok "API listo: http://localhost:$apiPort/api/health"
 # 6) Next.js dev
 # ---------------------------------------------------------------------
 Write-Step "Arrancando Next.js dev en :$webPort..."
-$webProc = Start-Process -FilePath 'pnpm' `
-    -ArgumentList @('--filter', '@shimano/web', 'run', 'dev') `
+$webProc = Start-Process -FilePath 'cmd.exe' `
+    -ArgumentList @('/c', 'pnpm', '--filter', '@shimano/web', 'run', 'dev') `
     -WorkingDirectory $modernDir `
     -RedirectStandardOutput $webLog `
     -RedirectStandardError (Join-Path $logDir 'web.err.log') `

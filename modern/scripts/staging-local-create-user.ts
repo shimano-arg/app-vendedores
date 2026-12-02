@@ -63,12 +63,17 @@ function genPassword(): string {
 async function emulatorFetch(
   pathAfterHost: string,
   body: Record<string, unknown>,
+  admin = false,
 ): Promise<Record<string, unknown>> {
   const host = process.env.FIREBASE_AUTH_EMULATOR_HOST;
   if (!host) throw new Error('FIREBASE_AUTH_EMULATOR_HOST not set');
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  // El Firebase Auth Emulator acepta Authorization: Bearer owner para endpoints
+  // admin como /projects/{id}/accounts:update.
+  if (admin) headers['Authorization'] = 'Bearer owner';
   const res = await fetch(`http://${host}${pathAfterHost}`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers,
     body: JSON.stringify(body),
   });
   const text = await res.text();
@@ -112,6 +117,7 @@ async function setCustomClaims(
       customAttributes,
       ...(claims.displayName ? { displayName: claims.displayName } : {}),
     },
+    true, // admin
   );
 }
 

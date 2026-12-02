@@ -58,12 +58,12 @@ async function createSyntheticUser(): Promise<{
   }
   const signUp = (await signUpRes.json()) as { localId: string };
 
-  // Set custom claims (role=admin).
+  // Set custom claims (role=admin). Admin endpoint requires Bearer owner.
   const claimsRes = await fetch(
     `http://${EMULATOR}/identitytoolkit.googleapis.com/v1/projects/${PROJECT}/accounts:update`,
     {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer owner' },
       body: JSON.stringify({
         localId: signUp.localId,
         customAttributes: JSON.stringify({ role: 'admin', vendorKey: null }),
