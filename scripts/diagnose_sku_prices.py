@@ -308,6 +308,82 @@ def main() -> int:
         session.verify = ca_bundle
         log(f'[SL] usando CA bundle: {ca_bundle}')
 
+    # Leer estado en Firestore ANTES de pegarle a SAP: esto nos dice si el
+    # sync escribio el precio del SKU. Si el precio esta en Firestore ->
+    # bug frontend. Si no esta -> bug sync.
+    print()
+    print('=' * 76)
+    print('ESTADO EN FIRESTORE (lo que el frontend lee):')
+    print('=' * 76)
+    fs_prices = {}
+    fs_stocks = {}
+    fs_in_catalog = {}
+    try:
+        price_doc = db.collection('app_config').document('price_list').get()
+        if price_doc.exists:
+            pd = price_doc.to_dict() or {}
+            price_map_fs = pd.get('prices') or {}
+            for sku in skus:
+                fs_prices[sku] = price_map_fs.get(sku)
+            total = pd.get('totalSkus') or len(price_map_fs)
+            print(f'  app_config/price_list: totalSkus={total}; priceListNum={pd.get("priceListNum")}; updatedAt={pd.get("updatedAt")}; syncBatchId={pd.get("syncBatchId")}')
+            for sku in skus:
+                p = fs_prices[sku]
+                print(f'    {sku}: {"NO ESTA" if p is None else f"precio = {p} ARS"}')
+        else:
+            print('  app_config/price_list: DOC NO EXISTE')
+    except Exception as e:
+        print(f'  [WARN] no pude leer app_config/price_list: {e}')
+    try:
+        stock_doc = db.collection('app_config').document('stock_snapshot').get()
+        if stock_doc.exists:
+            sd = stock_doc.to_dict() or {}
+            stock_map_fs = sd.get('stock') or {}
+            # 'quantities' es STRING JSON
+            qty_raw = sd.get('quantities')
+            qty_map_fs = {}
+            if isinstance(qty_raw, str):
+                try:
+                    qty_map_fs = json.loads(qty_raw)
+                except Exception:
+                    pass
+            for sku in skus:
+                fs_stocks[sku] = (stock_map_fs.get(sku), qty_map_fs.get(sku))
+            print(f'  app_config/stock_snapshot: totalItems={sd.get("totalItems")}; withStock={sd.get("withStock")}; updatedAt={sd.get("updatedAt")}; syncBatchId={sd.get("syncBatchId")}; source={sd.get("source")}')
+            for sku in skus:
+                s, q = fs_stocks[sku]
+                tag = f'stock_bool={s} qty={q}' if s is not None or q is not None else 'NO ESTA'
+                print(f'    {sku}: {tag}')
+    except Exception as e:
+        print(f'  [WARN] no pude leer app_config/stock_snapshot: {e}')
+    try:
+        meta_doc = db.collection('app_config').document('product_catalog_meta').get()
+        if meta_doc.exists:
+            md = meta_doc.to_dict() or {}
+            n = int(md.get('totalChunks') or 0)
+            print(f'  app_config/product_catalog_meta: totalItems={md.get("totalItems")}; totalChunks={n}; updatedAt={md.get("updatedAt")}; syncBatchId={md.get("syncBatchId")}')
+            seen = {s: None for s in skus}  # None = not found, dict = chunk info
+            for i in range(n):
+                cs = db.collection('product_catalog').document(f'chunk_{i}').get()
+                if not cs.exists:
+                    continue
+                cd = cs.to_dict() or {}
+                lst = cd.get('items') or []
+                for it in lst:
+                    code = it.get('code')
+                    if code in seen and seen[code] is None:
+                        seen[code] = {'chunk': i, 'desc': it.get('desc'), 'fam': it.get('fam'), 'sub': it.get('sub'), 'cat': it.get('cat')}
+                if all(v is not None for v in seen.values()):
+                    break
+            for s, info in seen.items():
+                fs_in_catalog[s] = info is not None
+                if info:
+                    print(f'    {s}: ESTA en chunk_{info["chunk"]} desc="{info["desc"]}" fam="{info["fam"]}" sub="{info["sub"]}" cat="{info["cat"]}"')
+                else:
+                    print(f'    {s}: NO esta en ningun chunk de product_catalog/')
+    except Exception as e:
+        print(f'  [WARN] no pude leer product_catalog chunks: {e}')
+
     sl_login(cfg, session)
 
     price_lists = fetch_price_lists(cfg, session)
