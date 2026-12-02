@@ -63,9 +63,11 @@ const readerToken = mintToken({
 type App = ReturnType<typeof buildApp>;
 
 // ---------------------------------------------------------------
-// Fixture-mode (siempre corre): verifica persistencia via GET.
+// R24 P9 — Fixture-mode fue eliminado para targets (fallback !db ahora
+// tira error). Estos tests se skipean por default; para correrlos pone
+// REQUIRE_PG=1 y revisa el bloque PG-mode mas abajo.
 // ---------------------------------------------------------------
-describe('R22 Frente C — Targets persist fixture-mode (contrato minimo)', () => {
+describe.skip('R22 Frente C — Targets persist fixture-mode (REMOVIDO en R24 P9)', () => {
   let app: App;
 
   beforeEach(() => {

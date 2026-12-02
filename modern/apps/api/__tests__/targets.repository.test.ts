@@ -1,81 +1,55 @@
+/**
+ * R24 P9 — TargetsRepository unit tests.
+ *
+ * El fallback a FIXTURE_TARGETS / FIXTURE_TARGET_ALTAS se removio en
+ * R24 P9. Este archivo verifica contratos minimos del repo en modo
+ * sin-db:
+ *   - sin `db` inyectado → tira Error('db required for targets').
+ *
+ * Los tests de persistencia PG real viven en
+ * `targets-persist-sql.behavior.test.ts` (REQUIRE_PG=1).
+ */
 import { describe, it, expect } from 'vitest';
 import { createTargetsRepository } from '../src/repositories/targets.repository';
-import { FIXTURE_TARGETS } from '@shimano/shared';
 
-describe('TargetsRepository (fixtures)', () => {
-  it('listTargets sin filtros devuelve todos', async () => {
+describe('TargetsRepository (PG-only, R24 P9)', () => {
+  it('listTargets sin db tira db-required', async () => {
     const repo = createTargetsRepository({});
-    const r = await repo.listTargets({});
-    expect(r.total).toBe(FIXTURE_TARGETS.length);
+    await expect(repo.listTargets({})).rejects.toThrow('db required for targets');
   });
 
-  it('listTargets filtra por vendedorId', async () => {
+  it('getByVendedorYearMonth sin db tira db-required', async () => {
     const repo = createTargetsRepository({});
-    const r = await repo.listTargets({ vendedorId: 'vendedor-1' });
-    for (const t of r.data) {
-      expect(t.vendedorId).toBe('vendedor-1');
-    }
+    await expect(repo.getByVendedorYearMonth('vendedor-1', 2026, 10)).rejects.toThrow(
+      'db required for targets',
+    );
   });
 
-  it('listTargets filtra por year+month', async () => {
+  it('getByVendedorYearMonth con input invalido devuelve null', async () => {
     const repo = createTargetsRepository({});
-    const r = await repo.listTargets({ year: '2026', month: '11' });
-    for (const t of r.data) {
-      expect(t.year).toBe(2026);
-      expect(t.month).toBe(11);
-    }
+    // El guard de input corre ANTES del requireDb -> null (preserva
+    // comportamiento original para no romper rutas).
+    expect(await repo.getByVendedorYearMonth('', 2026, 10)).toBeNull();
+    expect(await repo.getByVendedorYearMonth('v', Number.NaN, 10)).toBeNull();
   });
 
-  it('listTargets orden year+month desc', async () => {
+  it('upsertTarget sin db tira db-required', async () => {
     const repo = createTargetsRepository({});
-    const r = await repo.listTargets({});
-    for (let i = 1; i < r.data.length; i++) {
-      const prev = r.data[i - 1]!;
-      const curr = r.data[i]!;
-      expect(prev.year * 12 + prev.month >= curr.year * 12 + curr.month).toBe(true);
-    }
+    await expect(
+      repo.upsertTarget('vendedor-1', {
+        year: 2026,
+        month: 5,
+        targetByFamily: { REEL: 100, CANAS: 50, LINEAS: 25 },
+        targetVisitas: 10,
+        updatedBy: 'u',
+        updatedByEmail: null,
+      }),
+    ).rejects.toThrow('db required for targets');
   });
 
-  it('getByVendedorYearMonth existente', async () => {
+  it('upsertTarget rechaza month fuera de rango (Zod) antes del db', async () => {
     const repo = createTargetsRepository({});
-    const t = await repo.getByVendedorYearMonth('vendedor-1', 2026, 10);
-    expect(t?.targetArs).toBe(3000000);
-  });
-
-  it('getByVendedorYearMonth inexistente', async () => {
-    const repo = createTargetsRepository({});
-    expect(await repo.getByVendedorYearMonth('ghost', 2026, 0)).toBeNull();
-  });
-
-  it('upsertTarget calcula targetArs de la suma', async () => {
-    const repo = createTargetsRepository({});
-    const t = await repo.upsertTarget('vendedor-3', {
-      year: 2026,
-      month: 5,
-      targetByFamily: { REEL: 100, CANAS: 50, LINEAS: 25 },
-      targetVisitas: 10,
-      updatedBy: 'u',
-      updatedByEmail: null,
-    });
-    expect(t?.targetArs).toBe(175);
-    expect(t?.legacyDocId).toBe('VENDEDOR_3_2026_05');
-  });
-
-  it('upsertTarget vacio → delete (regla v1335)', async () => {
-    const repo = createTargetsRepository({});
-    const t = await repo.upsertTarget('vendedor-3', {
-      year: 2026,
-      month: 0,
-      targetByFamily: { REEL: null, CANAS: null, LINEAS: null },
-      targetVisitas: null,
-      updatedBy: null,
-      updatedByEmail: null,
-    });
-    expect(t).toBeNull();
-  });
-
-  it('upsertTarget rechaza month fuera de rango (Zod)', async () => {
-    const repo = createTargetsRepository({});
+    // Zod parse corre antes del requireDb. Debe tirar ZodError.
     await expect(
       repo.upsertTarget('vendedor-1', {
         year: 2026,
@@ -88,24 +62,16 @@ describe('TargetsRepository (fixtures)', () => {
     ).rejects.toThrow();
   });
 
-  it('getCumulative suma enero-noviembre 2026 para vendedor-1', async () => {
+  it('getTargetAltas sin db tira db-required', async () => {
     const repo = createTargetsRepository({});
-    const cum = await repo.getCumulative('vendedor-1', 2026, 11);
-    // fixtures tienen month 10 y 11 asignados (fiumi: 3M + 2.5M).
-    expect(cum.sum).toBe(3000000 + 2500000);
-    expect(cum.monthsAssigned).toBe(2);
-    expect(cum.monthsMissing).toBe(10);
+    await expect(repo.getTargetAltas('vendedor-1', 2026, 10)).rejects.toThrow(
+      'db required for targets',
+    );
   });
 
-  it('getTargetAltas existente y inexistente', async () => {
+  it('upsertTargetAltas valida sin duplicados antes del db', async () => {
     const repo = createTargetsRepository({});
-    const t = await repo.getTargetAltas('vendedor-1', 2026, 10);
-    expect(t?.altaIds.length).toBe(2);
-    expect(await repo.getTargetAltas('ghost', 2026, 0)).toBeNull();
-  });
-
-  it('upsertTargetAltas valida sin duplicados', async () => {
-    const repo = createTargetsRepository({});
+    // El schema valida duplicados ANTES del requireDb -> Zod error.
     await expect(
       repo.upsertTargetAltas('vendedor-1', {
         year: 2026,
@@ -116,14 +82,15 @@ describe('TargetsRepository (fixtures)', () => {
     ).rejects.toThrow();
   });
 
-  it('upsertTargetAltas acepta array vacio', async () => {
+  it('upsertTargetAltas sin db tira db-required (payload valido)', async () => {
     const repo = createTargetsRepository({});
-    const t = await repo.upsertTargetAltas('vendedor-1', {
-      year: 2026,
-      month: 5,
-      altaIds: [],
-      updatedBy: null,
-    });
-    expect(t.altaIds.length).toBe(0);
+    await expect(
+      repo.upsertTargetAltas('vendedor-1', {
+        year: 2026,
+        month: 5,
+        altaIds: [],
+        updatedBy: null,
+      }),
+    ).rejects.toThrow('db required for targets');
   });
 });

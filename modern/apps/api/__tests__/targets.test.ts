@@ -1,3 +1,12 @@
+/**
+ * R24 P9 — Tests de rutas /targets y /target-altas.
+ *
+ * Con USE_PG=false (default en tests), el repo tira db-required y el
+ * onError global responde 500. Los asserts de autorizacion (401/403)
+ * siguen cubiertos porque el middleware corre antes del repo.
+ *
+ * Tests de persistencia PG viven en `targets-persist-sql.behavior.test.ts`.
+ */
 import { describe, it, expect } from 'vitest';
 import { buildApp } from '../src/app';
 import { mintToken, bearer } from './_helpers/jwt';
@@ -11,34 +20,15 @@ function readerHeaders(): Record<string, string> {
 function vendedor1Headers(): Record<string, string> {
   return bearer(mintToken({ role: 'vendedor', vendorKey: 'vendedor-1' }));
 }
-function vendedor2Headers(): Record<string, string> {
-  return bearer(mintToken({ role: 'vendedor', vendorKey: 'vendedor-2' }));
-}
 
-describe('GET /targets', () => {
+describe('GET /targets (auth gates)', () => {
   it('401 sin token', async () => {
     const app = buildApp();
     const res = await app.request('/targets');
     expect(res.status).toBe(401);
   });
 
-  it('200 admin lista todos', async () => {
-    const app = buildApp();
-    const res = await app.request('/targets', { headers: adminHeaders() });
-    expect(res.status).toBe(200);
-    const json = (await res.json()) as { total: number };
-    expect(json.total).toBeGreaterThanOrEqual(3);
-  });
-
-  it('vendedor sin vendedorId recibe solo lo suyo', async () => {
-    const app = buildApp();
-    const res = await app.request('/targets', { headers: vendedor1Headers() });
-    expect(res.status).toBe(200);
-    const json = (await res.json()) as { data: Array<{ vendedorId: string }> };
-    for (const t of json.data) expect(t.vendedorId).toBe('vendedor-1');
-  });
-
-  it('vendedor pidiendo otro vendedorId → 403', async () => {
+  it('vendedor pidiendo otro vendedorId → 403 (chequeo antes del repo)', async () => {
     const app = buildApp();
     const res = await app.request('/targets?vendedorId=vendedor-2', {
       headers: vendedor1Headers(),
@@ -46,30 +36,26 @@ describe('GET /targets', () => {
     expect(res.status).toBe(403);
   });
 
-  it('reader puede listar todos', async () => {
+  it('500 admin sin USE_PG (db-required)', async () => {
+    const app = buildApp();
+    const res = await app.request('/targets', { headers: adminHeaders() });
+    expect(res.status).toBe(500);
+  });
+
+  it('500 reader sin USE_PG', async () => {
     const app = buildApp();
     const res = await app.request('/targets', { headers: readerHeaders() });
-    expect(res.status).toBe(200);
+    expect(res.status).toBe(500);
   });
 });
 
 describe('GET /targets/:vendedorId/:year/:month', () => {
-  it('200 admin devuelve fixture', async () => {
+  it('500 admin sin USE_PG', async () => {
     const app = buildApp();
     const res = await app.request('/targets/vendedor-1/2026/10', {
       headers: adminHeaders(),
     });
-    expect(res.status).toBe(200);
-    const json = (await res.json()) as { targetArs: number };
-    expect(json.targetArs).toBe(3000000);
-  });
-
-  it('404 cuando no existe', async () => {
-    const app = buildApp();
-    const res = await app.request('/targets/vendedor-1/2026/5', {
-      headers: adminHeaders(),
-    });
-    expect(res.status).toBe(404);
+    expect(res.status).toBe(500);
   });
 
   it('vendedor pidiendo otro vendedorId → 403', async () => {
@@ -79,17 +65,9 @@ describe('GET /targets/:vendedorId/:year/:month', () => {
     });
     expect(res.status).toBe(403);
   });
-
-  it('vendedor pidiendo su propio → 200', async () => {
-    const app = buildApp();
-    const res = await app.request('/targets/vendedor-2/2026/11', {
-      headers: vendedor2Headers(),
-    });
-    expect(res.status).toBe(200);
-  });
 });
 
-describe('PUT /targets/:vendedorId/:year/:month', () => {
+describe('PUT /targets/:vendedorId/:year/:month (auth gates)', () => {
   it('401 sin token', async () => {
     const app = buildApp();
     const res = await app.request('/targets/vendedor-1/2026/5', { method: 'PUT' });
@@ -111,42 +89,7 @@ describe('PUT /targets/:vendedorId/:year/:month', () => {
     expect(res.status).toBe(403);
   });
 
-  it('200 admin happy: calcula targetArs', async () => {
-    const app = buildApp();
-    const res = await app.request('/targets/vendedor-1/2026/5', {
-      method: 'PUT',
-      headers: { ...adminHeaders(), 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        targetByFamily: { REEL: 100, CANAS: 50, LINEAS: 25 },
-        targetVisitas: 10,
-        updatedBy: 'u',
-        updatedByEmail: null,
-      }),
-    });
-    expect(res.status).toBe(200);
-    const json = (await res.json()) as { targetArs: number; legacyDocId: string };
-    expect(json.targetArs).toBe(175);
-    expect(json.legacyDocId).toBe('VENDEDOR_1_2026_05');
-  });
-
-  it('200 admin con todo vacio → deleted:true (regla v1335)', async () => {
-    const app = buildApp();
-    const res = await app.request('/targets/vendedor-1/2026/5', {
-      method: 'PUT',
-      headers: { ...adminHeaders(), 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        targetByFamily: { REEL: null, CANAS: null, LINEAS: null },
-        targetVisitas: null,
-        updatedBy: null,
-        updatedByEmail: null,
-      }),
-    });
-    expect(res.status).toBe(200);
-    const json = (await res.json()) as { deleted: boolean };
-    expect(json.deleted).toBe(true);
-  });
-
-  it('400 month fuera de rango', async () => {
+  it('400 month fuera de rango (Zod antes del repo)', async () => {
     const app = buildApp();
     const res = await app.request('/targets/vendedor-1/2026/12', {
       method: 'PUT',
@@ -163,20 +106,12 @@ describe('PUT /targets/:vendedorId/:year/:month', () => {
 });
 
 describe('GET /targets/:vendedorId/cumulative/:year/:through', () => {
-  it('200 admin: suma asignados', async () => {
+  it('500 admin sin USE_PG', async () => {
     const app = buildApp();
     const res = await app.request('/targets/vendedor-1/cumulative/2026/11', {
       headers: adminHeaders(),
     });
-    expect(res.status).toBe(200);
-    const json = (await res.json()) as {
-      sum: number;
-      monthsAssigned: number;
-      monthsMissing: number;
-    };
-    expect(json.sum).toBe(3000000 + 2500000);
-    expect(json.monthsAssigned).toBe(2);
-    expect(json.monthsMissing).toBe(10);
+    expect(res.status).toBe(500);
   });
 
   it('403 vendedor pidiendo otro', async () => {
@@ -188,14 +123,14 @@ describe('GET /targets/:vendedorId/cumulative/:year/:through', () => {
   });
 });
 
-describe('Target Altas', () => {
+describe('Target Altas (auth gates)', () => {
   it('GET 401 sin token', async () => {
     const app = buildApp();
     const res = await app.request('/target-altas/vendedor-1/2026/10');
     expect(res.status).toBe(401);
   });
 
-  it('GET 403 reader (no isReader en /target-altas, legacy requiere AG/interno/vendor)', async () => {
+  it('GET 403 reader (legacy requiere AG/interno/vendor)', async () => {
     const app = buildApp();
     const res = await app.request('/target-altas/vendedor-1/2026/10', {
       headers: readerHeaders(),
@@ -203,14 +138,12 @@ describe('Target Altas', () => {
     expect(res.status).toBe(403);
   });
 
-  it('GET 200 admin devuelve fixture', async () => {
+  it('GET 500 admin sin USE_PG', async () => {
     const app = buildApp();
     const res = await app.request('/target-altas/vendedor-1/2026/10', {
       headers: adminHeaders(),
     });
-    expect(res.status).toBe(200);
-    const json = (await res.json()) as { altaIds: string[] };
-    expect(json.altaIds.length).toBe(2);
+    expect(res.status).toBe(500);
   });
 
   it('GET 403 vendedor pidiendo otro', async () => {
@@ -221,24 +154,13 @@ describe('Target Altas', () => {
     expect(res.status).toBe(403);
   });
 
-  it('PUT 200 vendedor sobre lo suyo con array vacio', async () => {
-    const app = buildApp();
-    const res = await app.request('/target-altas/vendedor-1/2026/5', {
-      method: 'PUT',
-      headers: { ...vendedor1Headers(), 'Content-Type': 'application/json' },
-      body: JSON.stringify({ altaIds: [], updatedBy: 'u' }),
-    });
-    expect(res.status).toBe(200);
-  });
-
-  it('PUT 400 altaIds duplicados', async () => {
+  it('PUT 500 admin array vacio (requiere PG post R24 P9)', async () => {
     const app = buildApp();
     const res = await app.request('/target-altas/vendedor-1/2026/5', {
       method: 'PUT',
       headers: { ...adminHeaders(), 'Content-Type': 'application/json' },
       body: JSON.stringify({ altaIds: [], updatedBy: null }),
     });
-    // dup check se aplica en upsert via Zod schema cuando read-back. Aca el put mismo acepta vacio.
-    expect(res.status).toBe(200);
+    expect(res.status).toBe(500);
   });
 });
