@@ -1,6 +1,12 @@
-name: Anti-admin merge detector (R20 §4)
+name: Anti-admin merge detector (R20 §4 + R21 §8)
 
-# R20 Frente B §4: barrera ejecutable contra `gh pr merge --admin`.
+# R20 Frente B §4: detector POST-MERGE contra `gh pr merge --admin`.
+# R21 §8: ESTE workflow es POST-MERGE (reactivo). La barrera PRE-MERGE
+# vive en `.github/workflows/anti-admin-pre-merge-barrier.yml` que corre
+# en `pull_request_review` y bloquea antes del merge. Ambos se
+# complementan:
+#   - PRE-MERGE: previene (FAIL si se intenta bypass).
+#   - POST-MERGE (este): alerta si algo se coló.
 #
 # Contexto incidente R19:
 #   Se mergearon PR #1548, #1549 y #1551 con `gh pr merge --admin` aunque
@@ -8,7 +14,7 @@ name: Anti-admin merge detector (R20 §4)
 #   explícitamente, incluso si no bypassea un check fallido, por
 #   consistencia política.
 #
-# Diseño de esta barrera:
+# Diseño de esta barrera (POST-MERGE):
 #   - Trigger: `pull_request` con type `closed`.
 #   - Si merged == true: inspeccionar el evento de merge via la API y
 #     detectar si el actor usó un bypass administrativo o si el PR se

@@ -1,0 +1,112 @@
+name: Anti-admin pre-merge barrier (R21 §8)
+
+# R21 §8: barrera PRE-MERGE que complementa al detector post-merge.
+#
+# Diferencia con anti-admin-merge-detector.yml:
+#   - Post-merge: alerta *después* de que el merge ocurrió.
+#   - Pre-merge (este): FAIL si detecta intención de bypass admin ANTES
+#     de permitir el merge.
+#
+# Triggers:
+#   - pull_request_review (submitted): se evalúa cuando llega un review
+#     o cuando se intenta avanzar el PR.
+#   - pull_request (labeled, opened, synchronize): detecta labels
+#     indicando bypass (ej. `bypass-ci`, `admin-merge`, `emergency-merge`).
+#
+# Señales que el workflow trata como "intento de bypass admin":
+#   1. Labels prohibidos aplicados al PR.
+#   2. Body/title del PR con marcadores explícitos (ej. "admin-merge:
+#      yes").
+#   3. Commits del PR con mensaje "[admin-bypass]" o "[skip-ci]".
+#
+# Cualquiera de estas condiciones → FAIL. El PR no puede mergearse via
+# flujo normal (los checks required lo bloquean) y el bypass admin que
+# intente pasarlo quedará registrado en el detector post-merge.
+#
+# Permisos:
+#   - `pull-requests: read` para leer labels/title/body.
+#   - `contents: read` default.
+
+on:
+  pull_request:
+    types: [opened, labeled, synchronize, edited, reopened]
+  pull_request_review:
+    types: [submitted]
+
+concurrency:
+  group: anti-admin-pre-merge-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  pre-merge-barrier:
+    name: anti-admin-pre-merge-barrier
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Inspect PR for bypass markers
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          set -euo pipefail
+
+          # Lista de labels prohibidos (case-insensitive).
+          FORBIDDEN_LABELS="bypass-ci|admin-merge|emergency-merge|force-merge|skip-checks"
+
+          # Lista de marcadores en title/body (case-insensitive).
+          FORBIDDEN_MARKERS="admin-merge:\s*yes|bypass-ci:\s*yes|\\[admin-bypass\\]|\\[skip-ci\\]|\\[skip ci\\]"
+
+          PR_JSON=$(gh api "repos/${GH_REPO}/pulls/${PR}")
+          TITLE=$(echo "$PR_JSON" | jq -r '.title // ""')
+          BODY=$(echo "$PR_JSON" | jq -r '.body // ""')
+          LABELS=$(echo "$PR_JSON" | jq -r '.labels[].name // empty' | tr '[:upper:]' '[:lower:]')
+
+          echo "PR title: $TITLE"
+          echo "PR labels: $LABELS"
+
+          FAIL_REASONS=()
+
+          # 1. Labels prohibidos.
+          while IFS= read -r label; do
+            if [ -z "$label" ]; then continue; fi
+            if echo "$label" | grep -qiE "^($FORBIDDEN_LABELS)$"; then
+              FAIL_REASONS+=("label prohibido: $label")
+            fi
+          done <<< "$LABELS"
+
+          # 2. Marcadores en title o body.
+          if echo "$TITLE" | grep -qiE "$FORBIDDEN_MARKERS"; then
+            FAIL_REASONS+=("marker prohibido en TITLE")
+          fi
+          if echo "$BODY" | grep -qiE "$FORBIDDEN_MARKERS"; then
+            FAIL_REASONS+=("marker prohibido en BODY")
+          fi
+
+          # 3. Commits con marker en subject.
+          #    gh pr view trae los commits paginados.
+          COMMITS=$(gh pr view "$PR" --repo "$GH_REPO" --json commits --jq '.commits[].messageHeadline' 2>/dev/null || true)
+          while IFS= read -r msg; do
+            if [ -z "$msg" ]; then continue; fi
+            if echo "$msg" | grep -qiE "$FORBIDDEN_MARKERS"; then
+              FAIL_REASONS+=("commit msg con marker: $msg")
+            fi
+          done <<< "$COMMITS"
+
+          if [ "${#FAIL_REASONS[@]}" -gt 0 ]; then
+            echo "::error title=Anti-admin pre-merge barrier::Intento de bypass detectado"
+            for r in "${FAIL_REASONS[@]}"; do
+              echo "::error::$r"
+            done
+            echo ""
+            echo "El PR NO puede mergearse con flags de bypass."
+            echo "Si hay una emergencia real, abrir issue de release con"
+            echo "el owner humano y seguir el procedimiento R20 §4."
+            exit 1
+          fi
+
+          echo "::notice title=Anti-admin pre-merge barrier::Sin indicios de bypass admin"
