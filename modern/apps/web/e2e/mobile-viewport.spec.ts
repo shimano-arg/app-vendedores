@@ -34,8 +34,9 @@ test.describe('[E2E R20] Mobile viewport responsive', () => {
       test.skip(true, 'middleware prod redirect — fuera de scope mobile');
       return;
     }
-    // h1 visible en viewport mobile.
-    await expect(page.locator('h1')).toBeVisible();
+    // h1 visible en viewport mobile. DragDropBoard emite su propio h1 ademas
+    // del h1 de PlannerPage; usar .first() para evitar strict mode violation.
+    await expect(page.locator('h1').first()).toBeVisible();
     // Al menos una columna (role=listitem o data-column).
     const columnCount = await page.locator('[data-column]').count();
     expect(columnCount).toBeGreaterThanOrEqual(1);
