@@ -10,6 +10,8 @@ overrides:
   esbuild: ^0.25.0
   '@grpc/grpc-js': ^1.13.6
   uuid@<12.0.1: ^12.0.1
+  vitest: 3.2.7
+  '@vitest/mocker': 3.2.7
 
 importers:
 
@@ -22,7 +24,7 @@ importers:
         specifier: ^5.6.3
         version: 5.9.3
       vitest:
-        specifier: ^3.2.6
+        specifier: 3.2.7
         version: 3.2.7(@types/node@20.19.43)(jsdom@25.0.1)(tsx@4.23.15)
 
   apps/api:
@@ -77,7 +79,7 @@ importers:
         specifier: ^8.14.0
         version: 8.74.0(eslint@9.39.5)(typescript@5.9.3)
       vitest:
-        specifier: ^3.2.6
+        specifier: 3.2.7
         version: 3.2.7(@types/node@20.19.43)(jsdom@25.0.1)(tsx@4.23.15)
 
   apps/web:
@@ -138,7 +140,7 @@ importers:
         specifier: ^8.14.0
         version: 8.74.0(eslint@9.39.5)(typescript@5.9.3)
       vitest:
-        specifier: ^3.2.6
+        specifier: 3.2.7
         version: 3.2.7(@types/node@20.19.43)(jsdom@25.0.1)(tsx@4.23.15)
 
   packages/db:
@@ -172,7 +174,7 @@ importers:
         specifier: ^8.14.0
         version: 8.74.0(eslint@9.39.5)(typescript@5.9.3)
       vitest:
-        specifier: ^3.2.6
+        specifier: 3.2.7
         version: 3.2.7(@types/node@20.19.43)(jsdom@25.0.1)(tsx@4.23.15)
 
   packages/db/migrations/f8-migrate:
@@ -209,7 +211,7 @@ importers:
         specifier: ^5.6.3
         version: 5.9.3
       vitest:
-        specifier: ^3.2.6
+        specifier: 3.2.7
         version: 3.2.7(@types/node@20.19.43)(jsdom@25.0.1)(tsx@4.23.15)
 
   packages/shared:
@@ -231,7 +233,7 @@ importers:
         specifier: ^8.14.0
         version: 8.74.0(eslint@9.39.5)(typescript@5.9.3)
       vitest:
-        specifier: ^3.2.6
+        specifier: 3.2.7
         version: 3.2.7(@types/node@20.19.43)(jsdom@25.0.1)(tsx@4.23.15)
 
 packages:
