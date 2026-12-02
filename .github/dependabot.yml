@@ -45,6 +45,14 @@ updates:
       dev-deps:
         applies-to: version-updates
         dependency-type: 'development'
+    # R22 Frente F §4 — paths `archive/*` NO estan listados como directories.
+    # Dependabot solo escanea lockfiles en los `directory:` explicitos de
+    # este archivo. Los manifests archivados (archive/backend-new-20261202/,
+    # archive/frontend-new-20261202/) NO reciben PRs porque no estan listados.
+    # Las 25 alertas abiertas pre-retiro (ver R20_DEPENDABOT_DELTA.md §3) se
+    # cierran manualmente con `reason: not_used` o se resuelven al borrar
+    # el lockfile archivado (frontend-new/package-lock.json ya removido en
+    # este commit). backend-new/ no tenia lockfile, solo package.json.
 
   - package-ecosystem: 'npm'
     directory: '/functions'
