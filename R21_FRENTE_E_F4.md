@@ -21,8 +21,8 @@
 
 1. **`.firebaserc`**: agregado `projects.staging = app-vendedores-staging`
    (desbloquea R20 §G9 PF-4). Default PROD preservado. Agregado
-   `targets.app-vendedores-shimano.hosting` con site ID real (verificado
-   `firebase hosting:sites:list --project app-vendedores-shimano`). Sin
+   `targets.<project-prod>.hosting` con site ID real (verificado
+   `firebase hosting:sites:list --project <project-prod>`). Sin
    colisión con site IDs staging (`app-legacy-staging`, `app-vendedores-staging`).
    `firebase use staging` y `firebase use default` ambos resuelven.
 2. **`firebase.json`**: revisado, sin cambios. Soporta `--project staging`
@@ -44,14 +44,14 @@
 ## Verificaciones
 
 - `firebase --version` → **15.27.0**.
-- `firebase projects:list` → confirma `app-vendedores-shimano (default)`
+- `firebase projects:list` → confirma `<project-prod> (default)`
   y `app-vendedores-staging`.
 - `firebase hosting:sites:list --project app-vendedores-staging` →
   2 sites (`app-legacy-staging`, `app-vendedores-staging`).
-- `firebase hosting:sites:list --project app-vendedores-shimano` → 1
-  site (`app-vendedores-shimano`). No hay colisión de IDs.
+- `firebase hosting:sites:list --project <project-prod>` → 1
+  site (`<project-prod>`). No hay colisión de IDs.
 - `firebase use staging` → `Now using alias staging (app-vendedores-staging)`.
-- `firebase use default` → `Now using alias default (app-vendedores-shimano)`.
+- `firebase use default` → `Now using alias default (<project-prod>)`.
 - Grep de `secrets:` dentro del bloque `getUsersDirectoryCF` (líneas
   1735-1804 de `functions/index.js`) → 0 matches. **H4F R20 correcto:
   deploy staging NO requiere copiar secrets prod.**
@@ -83,7 +83,7 @@
 
 ## Copia en Desktop
 
-El set completo R21 queda en `C:\Users\shimano.sandbox\Desktop\R21_Frente_E_F4\`.
+El set completo R21 queda en `<workspace>/R21_Frente_E_F4/` (fuera del repo).
 
 ## Entregables
 

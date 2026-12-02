@@ -24,7 +24,7 @@ Este documento es **Firebase-only**. Los H1G-H5G GitHub están en
 | H5F-03 | post-S22 OK | T+30min: nota post-ventana | mensaje enviado | n/a |
 
 Precondición común H1F-H3F: rol `Project Owner` o admin específico de cada
-servicio en el **project PROD** (`app-vendedores-shimano`) — la mayoría
+servicio en el **project PROD** (`<project-prod>`) — la mayoría
 de las APIs son por-project y sirven ambos sites staging+prod cuando
 están en el mismo project. Si el equipo mantiene keys separadas por
 project, repetir cada paso también en `app-vendedores-staging`.
@@ -34,14 +34,14 @@ project, repetir cada paso también en `app-vendedores-staging`.
 ## H1F — Firebase Auth: Authorized domains
 
 **Precondición H1F-00:** sesión en Console Firebase del project
-`app-vendedores-shimano` con permiso `Firebase Authentication Admin`.
+`<project-prod>` con permiso `Firebase Authentication Admin`.
 
 ### H1F-01 Agregar `app-legacy-staging.web.app`
 
 - **Acción:** Console → Authentication → Settings → **Authorized domains** →
   **Add domain** → ingresar `app-legacy-staging.web.app` → Save.
-- **Output esperado:** la lista muestra `localhost`, `app-vendedores-shimano.firebaseapp.com`,
-  `app-vendedores-shimano.web.app`, `app-legacy-staging.web.app`.
+- **Output esperado:** la lista muestra `localhost`, `<project-prod>.firebaseapp.com`,
+  `<project-prod>.web.app`, `app-legacy-staging.web.app`.
 - **Rollback:** click en el `×` al lado del dominio.
 
 ### H1F-02 Agregar `app-vendedores-staging.web.app`
@@ -60,7 +60,7 @@ La consola **no** debe mostrar `auth/unauthorized-continue-uri`.
 
 **Precondición H2F-00:** acceso a GCP Console →
 `https://console.cloud.google.com/security/recaptcha` en el project que
-aloja el key (default: `app-vendedores-shimano`).
+aloja el key (default: `<project-prod>`).
 
 ### H2F-01 Agregar dominios staging al key
 
@@ -80,7 +80,7 @@ false` en los 3 CFs del canary (ver referencia R19), por eso H2F es seguro.
 ## H3F — Google Maps JavaScript API — referrers
 
 **Precondición H3F-00:** acceso a GCP Console → APIs & Services → Credentials
-del project `app-vendedores-shimano`. La key activa es la referenciada por
+del project `<project-prod>`. La key activa es la referenciada por
 `window.MAPS_API_KEY` en el bootstrap de `index.html`.
 
 ### H3F-01 Agregar referrers staging
@@ -115,10 +115,10 @@ restricción distinta) ni keys de BigQuery Data Transfer.
 - **Regla dura:** nunca copiar el valor de prod a staging. Generar uno
   independiente (ej. nuevo `SAP_SL_PASSWORD` en el project staging si en
   un futuro se extiende la CF).
-- **Output esperado:** `gcloud secrets versions list <SECRET> --project
-  app-vendedores-staging` muestra `version=1 state=enabled`.
-- **Rollback:** `gcloud secrets versions destroy 1 --secret <SECRET>
-  --project app-vendedores-staging`.
+- **Output esperado:** verificar en Secret Manager del project staging que
+  la versión queda `enabled` (comando operativo documentado fuera del repo).
+- **Rollback:** desactivar la versión 1 del secret correspondiente usando
+  el CLI operativo (procedimiento externo al repo).
 
 **R21 default:** H4F-01 **NO se ejecuta**. El preflight G9 declara que
 no hay secret pendiente.
@@ -146,7 +146,7 @@ default`) aún no tiene fecha confirmada.
 > dispositivos con batería y cerrá y volvé a abrir la app al menos una vez
 > entre hoy y el inicio de la ventana.
 >
-> **Nueva URL:** `https://app-vendedores-shimano.web.app`.
+> **Nueva URL:** `https://<project-prod>.web.app`.
 > Guardala en favoritos. El link anterior sigue funcionando como respaldo
 > durante los primeros días post-cambio.
 >

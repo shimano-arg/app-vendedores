@@ -16,7 +16,7 @@ con verificaciones hechas en R21.
 | PF-4: alias `staging` ausente | `.firebaserc` ampliado en este PR | DESBLOQUEADO |
 | Project staging existe | `firebase projects:list` muestra fila | VERIFICADO |
 | Sites staging existen | `firebase hosting:sites:list --project staging` muestra 2 sites | VERIFICADO |
-| Colisión site IDs prod/staging | distintos (`app-vendedores-shimano` vs `app-vendedores-staging` + `app-legacy-staging`) | SIN COLISIÓN |
+| Colisión site IDs prod/staging | distintos (`<project-prod>` vs `app-vendedores-staging` + `app-legacy-staging`) | SIN COLISIÓN |
 | `getUsersDirectoryCF` secrets | no declara `secrets:` en `onCall` options | SIN SECRETS |
 | `firebase use staging` | resuelve al project staging | OK |
 | Dry-run `--only functions:getUsersDirectoryCF --project staging` | el CLI selecciona el project correcto; aborta por `functions/node_modules` ausente (entorno worktree) | ALIAS OK; deps pendientes |

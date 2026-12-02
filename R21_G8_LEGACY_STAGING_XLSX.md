@@ -33,7 +33,7 @@ que persisten (pedidos export y stock export).
 ## URL a validar
 
 - Legacy staging: `https://app-legacy-staging.web.app`
-- Legacy prod: `https://app-vendedores-shimano.web.app` (y GitHub Pages
+- Legacy prod: `https://<project-prod>.web.app` (y GitHub Pages
   vigente — ver `R21_DOMINIOS_DIFERENCIADOS.md`)
 
 Verificación de que staging legacy existe (R21):
