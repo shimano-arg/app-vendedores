@@ -37,9 +37,13 @@ export const ProductoQuerySchema = z.object({
   marca: MarcaEnum.optional(),
   familia: z.string().max(64).optional(),
   activo: z
-    .union([z.literal('true'), z.literal('false')])
+    .union([z.literal('true'), z.literal('false'), z.boolean()])
     .optional()
-    .transform((v) => (v === undefined ? undefined : v === 'true')),
+    .transform((v) => {
+      if (v === undefined) return undefined;
+      if (typeof v === 'boolean') return v;
+      return v === 'true';
+    }),
   limit: z.coerce.number().int().positive().max(200).default(50),
   offset: z.coerce.number().int().nonnegative().default(0),
 });
