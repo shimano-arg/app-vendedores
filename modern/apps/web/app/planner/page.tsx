@@ -108,10 +108,11 @@ export default async function PlannerPage({
   if (!result.ok) {
     return (
       <ErrorPanel
-        title="Planner"
+        title="Planner Kanban"
         status={result.error.status}
         error={result.error.error}
         code={result.error.code}
+        testId="planner-heading-error"
       />
     );
   }
@@ -121,7 +122,13 @@ export default async function PlannerPage({
   return (
     <section style={{ padding: '1.5rem' }}>
       <header style={{ marginBottom: '1rem' }}>
-        <h1 style={{ fontSize: 24, fontWeight: 700 }}>Planner Kanban</h1>
+        <h1
+          data-testid="planner-heading"
+          data-page="planner"
+          style={{ fontSize: 24, fontWeight: 700 }}
+        >
+          Planner Kanban
+        </h1>
         <p style={{ fontSize: 13, color: '#6b7280', margin: '0.25rem 0 0' }}>
           {board.total} pedidos · columnas: {COLUMN_ORDER.length}
         </p>
