@@ -1,27 +1,33 @@
 /**
- * R20 Frente A — /login real.
+ * R24 P5.E — /login visual legacy Shimano sobre design-system Apple.
  *
- * Form client-side que:
- *   1. Pide email + password.
- *   2. Llama signInWithEmailAndPassword contra Firebase Auth (emulator
- *      en staging local, prod Firebase si se configurara).
- *   3. Obtiene idToken.
- *   4. POST /api/session con { idToken } para setear cookie sv_token.
- *   5. router.replace(next ?? '/inicio').
+ * Replica el estilo del legacy (`index.html` §auth-overlay):
+ *   - Overlay full-screen con background `login-bg.jpg` + gradiente oscuro.
+ *   - Card centrada (max 420px) con logo Shimano arriba, titulo y subtitulo.
+ *   - Form email + password con labels uppercase, submit "Iniciar sesion"
+ *     en Apple blue pill.
+ *   - Boton "Usar cuenta sintetica" solo en dev (NEXT_PUBLIC_APP_ENV=dev).
+ *   - Link a politica de privacidad al pie.
  *
- * Boton "Usar cuenta sintetica" (visible solo si NEXT_PUBLIC_APP_ENV=dev)
- * precarga el email sintetico documentado y deja al usuario pegar el
- * password que staging-local:create-user imprimio en stdout.
+ * Preserva el flujo auth existente:
+ *   1. signInWithEmailAndPassword (Firebase Auth, emulator en dev).
+ *   2. POST /api/session con { idToken } para setear cookie sv_token.
+ *   3. router.replace(next ?? '/inicio') sanitizado.
  *
- * NO imprime password ni idToken en consola ni DOM.
+ * Reglas duras:
+ *   - Solo tokens del design-system (colors/radius/shadow/typography).
+ *   - data-testid preservados para los specs existentes +
+ *     login-form / login-logo / login-privacy nuevos.
+ *   - No introducir libs UI nuevas.
  */
 
 'use client';
 
-import { useCallback, useState, type FormEvent } from 'react';
+import { useCallback, useState, type FormEvent, type CSSProperties } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { signInWithEmailAndPassword } from 'firebase/auth';
 import { getFirebaseAuth, isDevEmulator } from '../../src/firebase/auth-client';
+import { colors, radius, shadow, spacing, typography } from '../../src/design-system';
 
 const SYNTH_EMAIL_HINT = 'synthetic+admin@test.local';
 
@@ -34,8 +40,6 @@ export default function LoginPage() {
   const [password, setPassword] = useState<string>('');
   const [submitting, setSubmitting] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
-  // isDevEmulator() lee NEXT_PUBLIC_* en build time; en SSR y cliente
-  // devuelve el mismo valor, por lo que no necesita effect ni state.
   const devMode = isDevEmulator();
 
   const handleSubmit = useCallback(
@@ -79,48 +83,167 @@ export default function LoginPage() {
     setError(null);
   }, []);
 
-  return (
-    <section
-      data-testid="login-section"
-      style={{
-        padding: '2rem',
-        maxWidth: 480,
-        margin: '3rem auto',
-        border: '1px solid #ddd',
-        borderRadius: 8,
-        background: '#fff',
-      }}
-    >
-      <h1 style={{ margin: 0, fontSize: '1.4rem' }}>Iniciar sesion</h1>
-      <p style={{ color: '#666', margin: '0.75rem 0' }}>
-        Requiere cuenta Shimano. La sesion queda en cookie HttpOnly
-        (<code>sv_token</code>) que gatea las rutas internas.
-      </p>
-      <p style={{ color: '#888', fontSize: 14 }}>
-        Volveras a: <code data-testid="login-next">{next}</code>
-      </p>
+  const overlayStyle: CSSProperties = {
+    position: 'fixed',
+    inset: 0,
+    background:
+      'linear-gradient(rgba(15,23,42,0.55), rgba(15,23,42,0.65)), url(/login-bg.jpg) center/cover no-repeat',
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: spacing.xl,
+    overflowY: 'auto',
+    fontFamily: typography.fontFamily,
+  };
 
-      <form
-        onSubmit={handleSubmit}
-        style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}
-      >
-        <label>
-          Email
+  const cardStyle: CSSProperties = {
+    width: 'min(420px, 96vw)',
+    background: colors.card,
+    borderRadius: radius.lg,
+    boxShadow: shadow.lg,
+    padding: `${spacing['4xl']} ${spacing['3xl']}`,
+    textAlign: 'center',
+    color: colors.text,
+  };
+
+  const logoStyle: CSSProperties = {
+    display: 'inline-block',
+    marginBottom: spacing.xl,
+    background: colors.card,
+    padding: `${spacing.base} ${spacing.lg}`,
+    borderRadius: radius.sm,
+    boxShadow: shadow.sm,
+  };
+
+  const labelStyle: CSSProperties = {
+    display: 'block',
+    textAlign: 'left',
+    fontSize: typography.sizes.sm,
+    fontWeight: typography.weights.bold,
+    color: colors.text,
+    textTransform: 'uppercase',
+    letterSpacing: typography.letterSpacing.wide,
+    marginBottom: spacing.md,
+    marginTop: spacing.lg,
+  };
+
+  const inputStyle: CSSProperties = {
+    width: '100%',
+    padding: '12px 14px',
+    border: `1.5px solid ${colors.borderLight}`,
+    borderRadius: radius.sm,
+    fontSize: typography.sizes.base,
+    fontFamily: typography.fontFamily,
+    outline: 'none',
+    boxSizing: 'border-box',
+    background: colors.card,
+    color: colors.text,
+    minHeight: 44,
+  };
+
+  const submitStyle: CSSProperties = {
+    width: '100%',
+    marginTop: spacing.xl,
+    padding: '12px 20px',
+    border: 0,
+    borderRadius: radius.pill,
+    background: colors.primary,
+    color: '#ffffff',
+    fontSize: typography.sizes.base,
+    fontWeight: typography.weights.bold,
+    cursor: submitting ? 'wait' : 'pointer',
+    opacity: submitting ? 0.7 : 1,
+    minHeight: 44,
+    fontFamily: typography.fontFamily,
+    letterSpacing: '0.02em',
+  };
+
+  const synthBtnStyle: CSSProperties = {
+    width: '100%',
+    marginTop: spacing.base,
+    padding: '10px 16px',
+    border: `1px solid ${colors.borderLight}`,
+    borderRadius: radius.pill,
+    background: colors.card,
+    color: colors.text,
+    fontSize: typography.sizes.sm,
+    cursor: 'pointer',
+    fontFamily: typography.fontFamily,
+  };
+
+  return (
+    <div data-testid="login-overlay" style={overlayStyle}>
+      <section data-testid="login-section" style={cardStyle}>
+        <div data-testid="login-logo" style={logoStyle}>
+          {/* Alt text accesible; el logo es decorativo en el shell legacy. */}
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img
+            src="/shimano-logo.png"
+            alt="Shimano"
+            style={{ display: 'block', height: 30, width: 'auto', maxWidth: 180 }}
+          />
+        </div>
+
+        <h1
+          style={{
+            margin: 0,
+            fontSize: typography.sizes.lg,
+            fontWeight: typography.weights.bold,
+            letterSpacing: typography.letterSpacing.tight,
+            color: colors.text,
+          }}
+        >
+          App Vendedores
+        </h1>
+        <p
+          style={{
+            margin: `${spacing.base} 0 ${spacing.lg}`,
+            fontSize: typography.sizes.sm,
+            color: colors.textSecondary,
+            lineHeight: 1.5,
+          }}
+        >
+          Iniciá sesión con tu email y contraseña. La primera vez te las pasa el
+          administrador.
+        </p>
+        <p
+          style={{
+            fontSize: typography.sizes.xs,
+            color: colors.textSecondary,
+            margin: 0,
+          }}
+        >
+          Volverás a: <code data-testid="login-next">{next}</code>
+        </p>
+
+        <form
+          data-testid="login-form"
+          onSubmit={handleSubmit}
+          style={{ marginTop: spacing.xl, textAlign: 'left' }}
+        >
+          <label htmlFor="login-email" style={labelStyle}>
+            Email
+          </label>
           <input
+            id="login-email"
             type="email"
             name="email"
             data-testid="login-email"
             required
             autoComplete="username"
+            inputMode="email"
+            placeholder="tu.email@ejemplo.com"
             value={email}
             onChange={(e) => setEmail(e.target.value)}
             disabled={submitting}
-            style={{ display: 'block', padding: '0.5rem', width: '100%', minHeight: 44 }}
+            style={inputStyle}
           />
-        </label>
-        <label>
-          Contrasena
+
+          <label htmlFor="login-password" style={labelStyle}>
+            Contraseña
+          </label>
           <input
+            id="login-password"
             type="password"
             name="password"
             data-testid="login-password"
@@ -129,82 +252,95 @@ export default function LoginPage() {
             value={password}
             onChange={(e) => setPassword(e.target.value)}
             disabled={submitting}
-            style={{ display: 'block', padding: '0.5rem', width: '100%', minHeight: 44 }}
+            style={inputStyle}
           />
-        </label>
 
-        {error ? (
-          <div
-            role="alert"
-            data-testid="login-error"
-            style={{
-              padding: '0.5rem',
-              background: '#fee',
-              color: '#900',
-              border: '1px solid #f99',
-              borderRadius: 4,
-            }}
+          {error ? (
+            <div
+              role="alert"
+              data-testid="login-error"
+              style={{
+                marginTop: spacing.lg,
+                padding: `${spacing.base} ${spacing.lg}`,
+                background: '#fde5e4',
+                color: '#9b1a13',
+                border: `1px solid ${colors.danger}`,
+                borderRadius: radius.sm,
+                fontSize: typography.sizes.sm,
+                lineHeight: 1.4,
+              }}
+            >
+              {error}
+            </div>
+          ) : null}
+
+          <button
+            type="submit"
+            data-testid="login-submit"
+            disabled={submitting}
+            style={submitStyle}
           >
-            {error}
-          </div>
-        ) : null}
+            {submitting ? 'Ingresando…' : 'Iniciar sesión'}
+          </button>
 
-        <button
-          type="submit"
-          data-testid="login-submit"
-          disabled={submitting}
-          style={{
-            padding: '0.5rem 1rem',
-            minHeight: 44,
-            background: '#111',
-            color: '#fff',
-            border: 0,
-            cursor: submitting ? 'wait' : 'pointer',
-            opacity: submitting ? 0.7 : 1,
-          }}
-        >
-          {submitting ? 'Ingresando...' : 'Ingresar'}
-        </button>
+          {devMode ? (
+            <button
+              type="button"
+              data-testid="login-synth"
+              onClick={prefillSynthetic}
+              style={synthBtnStyle}
+            >
+              Usar cuenta sintética (solo dev)
+            </button>
+          ) : null}
+        </form>
 
         {devMode ? (
-          <button
-            type="button"
-            data-testid="login-synth"
-            onClick={prefillSynthetic}
+          <p
             style={{
-              padding: '0.5rem 1rem',
-              minHeight: 44,
-              background: '#fff',
-              color: '#111',
-              border: '1px solid #bbb',
-              cursor: 'pointer',
-              fontSize: 13,
+              color: colors.textSecondary,
+              marginTop: spacing.xl,
+              fontSize: typography.sizes.xs,
+              lineHeight: 1.5,
             }}
           >
-            Precargar email de cuenta sintetica (solo dev)
-          </button>
+            Modo DEV con emulator. Credenciales sintéticas se crean con{' '}
+            <code>pnpm staging:local:create-user</code>.
+          </p>
         ) : null}
-      </form>
 
-      {devMode ? (
-        <p style={{ color: '#888', marginTop: '1rem', fontSize: 12 }}>
-          Modo DEV con emulator. Credenciales sinteticas se crean con{' '}
-          <code>pnpm staging:local:create-user</code>.
-        </p>
-      ) : null}
-    </section>
+        <div
+          style={{
+            marginTop: spacing.xl,
+            paddingTop: spacing.lg,
+            borderTop: `1px solid ${colors.border}`,
+            fontSize: typography.sizes.xs,
+            color: colors.textSecondary,
+          }}
+        >
+          <a
+            href="/politica-privacidad.html"
+            data-testid="login-privacy"
+            style={{ color: colors.primary, textDecoration: 'none' }}
+          >
+            Política de privacidad
+          </a>
+        </div>
+      </section>
+    </div>
   );
 }
 
 function mapFirebaseError(message: string): string {
-  if (message.includes('auth/invalid-credential')) return 'Credenciales invalidas';
+  if (message.includes('auth/invalid-credential')) return 'Credenciales inválidas';
   if (message.includes('auth/user-not-found')) return 'Usuario no encontrado';
-  if (message.includes('auth/wrong-password')) return 'Contrasena incorrecta';
-  if (message.includes('auth/invalid-email')) return 'Email invalido';
-  if (message.includes('auth/too-many-requests')) return 'Demasiados intentos, probar mas tarde';
+  if (message.includes('auth/wrong-password')) return 'Contraseña incorrecta';
+  if (message.includes('auth/invalid-email')) return 'Email inválido';
+  if (message.includes('auth/too-many-requests'))
+    return 'Demasiados intentos, probá más tarde';
   if (message.includes('auth/network-request-failed'))
-    return 'Error de red al contactar Firebase Auth. Esta el emulator corriendo?';
+    return 'Error de red al contactar Firebase Auth. ¿Está el emulator corriendo?';
   if (message.includes('session_cookie_failed'))
-    return 'No se pudo setear la cookie de sesion';
-  return 'Error de autenticacion';
+    return 'No se pudo setear la cookie de sesión';
+  return 'Error de autenticación';
 }
