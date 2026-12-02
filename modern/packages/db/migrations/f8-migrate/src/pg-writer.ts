@@ -19,6 +19,7 @@ import type { QuarantineRow } from './quarantine.js';
 import {
   captureBeforeImagesAppendOnly,
   checkBeforeImagesAvailability,
+  finalizePostWriteChecksum,
 } from './f8/before-images-writer.js';
 import {
   rollbackByRunIdSafe,
@@ -304,7 +305,14 @@ export async function rollbackByRunId(
   pool: Pool,
   runId: string,
 ): Promise<Record<string, number>> {
-  const res = await rollbackByRunIdSafe(pool, { runId });
+  // R22 §6: wrapper legacy. mode='test' preserva back-compat con suites que
+  // manualmente insertan before-images sin pasar por el writer (y por ende
+  // sin post_write_checksum). Codigo PROD debe invocar rollbackByRunIdSafe
+  // con mode='production' explicito, o setear F8_ROLLBACK_MODE=production
+  // via env para forzar el chequeo.
+  const mode: 'production' | 'test' =
+    process.env.F8_ROLLBACK_MODE === 'production' ? 'production' : 'test';
+  const res = await rollbackByRunIdSafe(pool, { runId, mode });
   return res.counts;
 }
 
@@ -464,10 +472,11 @@ async function runWriteTxn<T>(
  *
  * Cacheado por PoolClient para evitar queries repetidas por txn.
  */
-const __beforeImagesAvailableCache = new WeakMap<PoolClient, 'ready' | 'missing_table' | 'missing_source'>();
+type AvailabilityStatus = 'ready' | 'missing_table' | 'missing_source' | 'missing_r22_cols';
+const __beforeImagesAvailableCache = new WeakMap<PoolClient, AvailabilityStatus>();
 async function beforeImagesAvailability(
   client: PoolClient,
-): Promise<'ready' | 'missing_table' | 'missing_source'> {
+): Promise<AvailabilityStatus> {
   const cached = __beforeImagesAvailableCache.get(client);
   if (cached !== undefined) return cached;
   const avail = await checkBeforeImagesAvailability(client);
@@ -498,18 +507,49 @@ async function maybeCaptureBeforeImages(
 ): Promise<void> {
   const avail = await beforeImagesAvailability(client);
   if (avail !== 'ready') {
-    // Escape hatch SOLO para test legacy que no aplican 031/033.
-    // En R19 NO hay fallback silencioso.
+    // Escape hatch SOLO para test legacy que no aplican 031/033/038.
+    // En R19/R22 NO hay fallback silencioso.
     if (process.env.F8_FORCE_SKIP_BEFORE_IMAGES === '1') {
       return;
     }
+    const reason =
+      avail === 'missing_table'
+        ? 'table'
+        : avail === 'missing_source'
+          ? 'source column (migration 033)'
+          : 'R22 cols pre_write_row_json/post_write_checksum/operation_sequence (migration 038)';
     throw new RollbackFailClosedError(
-      `F8 cannot write ${params.table}: before-images ${avail === 'missing_table' ? 'table' : 'source column'} not available. ` +
-        'Apply migrations 031_f8_before_images.sql + 033_f8_before_images_source.sql before migrating. ' +
-        'Legacy no-op fallback has been removed (R19 Frente C §6 problema 2).',
+      `F8 cannot write ${params.table}: before-images ${reason} not available. ` +
+        'Apply migrations 031 + 033 + 038 before migrating. ' +
+        'Legacy no-op fallback has been removed (R19 Frente C §6 problema 2 + R22 Frente B §6).',
     );
   }
   await captureBeforeImages(client, params);
+}
+
+/**
+ * R22 §6 — invocado POST-UPSERT para rellenar post_write_checksum.
+ * Skipea si F8_FORCE_SKIP_BEFORE_IMAGES=1 (tests legacy) o si la tabla
+ * backup no esta ready (fail-closed ya ocurrio en maybeCaptureBeforeImages).
+ */
+async function maybeFinalizePostWriteChecksum(
+  client: PoolClient,
+  params: {
+    table: string;
+    pkCols: readonly string[];
+    rows: readonly Record<string, unknown>[];
+    runId: string;
+  },
+): Promise<void> {
+  if (process.env.F8_FORCE_SKIP_BEFORE_IMAGES === '1') return;
+  const avail = await beforeImagesAvailability(client);
+  if (avail !== 'ready') return; // ya hubo fail-closed arriba; mantener defensivo.
+  await finalizePostWriteChecksum(client, {
+    table: params.table,
+    pkCols: params.pkCols,
+    rows: params.rows,
+    runId: params.runId,
+  });
 }
 
 // --- Vendedores ---
@@ -540,6 +580,13 @@ export async function upsertVendedores(
         },
       );
       await client.query(q.sql, q.values);
+      // R22 §6: finalize post_write_checksum tras el UPSERT (misma txn).
+      await maybeFinalizePostWriteChecksum(client, {
+        table: 'vendedores',
+        pkCols: ['id'],
+        rows: augmented as unknown as Record<string, unknown>[],
+        runId,
+      });
     });
   } finally {
     client.release();
@@ -574,6 +621,13 @@ export async function upsertClientes(
         },
       );
       await client.query(q.sql, q.values);
+      // R22 §6: finalize post_write_checksum tras el UPSERT (misma txn).
+      await maybeFinalizePostWriteChecksum(client, {
+        table: 'clientes',
+        pkCols: ['id'],
+        rows: augmented as unknown as Record<string, unknown>[],
+        runId,
+      });
     });
   } finally {
     client.release();
@@ -608,6 +662,13 @@ export async function upsertProductos(
         },
       );
       await client.query(q.sql, q.values);
+      // R22 §6: finalize post_write_checksum tras el UPSERT (misma txn).
+      await maybeFinalizePostWriteChecksum(client, {
+        table: 'productos',
+        pkCols: ['sku'],
+        rows: augmented as unknown as Record<string, unknown>[],
+        runId,
+      });
     });
   } finally {
     client.release();
@@ -644,6 +705,13 @@ export async function upsertPedidosHeader(
         },
       );
       await client.query(q.sql, q.values);
+      // R22 §6: finalize post_write_checksum tras el UPSERT (misma txn).
+      await maybeFinalizePostWriteChecksum(client, {
+        table: 'pedidos',
+        pkCols: ['id'],
+        rows: augmented as unknown as Record<string, unknown>[],
+        runId,
+      });
     });
   } finally {
     client.release();
@@ -682,6 +750,13 @@ export async function upsertPedidosLineas(
         },
       );
       await client.query(q.sql, q.values);
+      // R22 §6: finalize post_write_checksum tras el UPSERT (misma txn).
+      await maybeFinalizePostWriteChecksum(client, {
+        table: 'pedido_lineas',
+        pkCols: ['id'],
+        rows: augmented as unknown as Record<string, unknown>[],
+        runId: _runId,
+      });
     });
   } finally {
     client.release();
@@ -747,6 +822,13 @@ export async function upsertStock(
           throw err;
         }
       }
+      // R22 §6: finalize post_write_checksum tras el UPSERT (misma txn).
+      await maybeFinalizePostWriteChecksum(client, {
+        table: 'stock_snapshots',
+        pkCols: conflictCols,
+        rows: augmented as unknown as Record<string, unknown>[],
+        runId,
+      });
     });
   } finally {
     client.release();
@@ -783,6 +865,13 @@ export async function upsertBuyerStatsHeader(
         },
       );
       await client.query(q.sql, q.values);
+      // R22 §6: finalize post_write_checksum tras el UPSERT (misma txn).
+      await maybeFinalizePostWriteChecksum(client, {
+        table: 'client_buyer_stats',
+        pkCols: ['card_code'],
+        rows: augmented as unknown as Record<string, unknown>[],
+        runId,
+      });
     });
   } finally {
     client.release();
@@ -819,6 +908,13 @@ export async function upsertBuyerWindows(
         },
       );
       await client.query(q.sql, q.values);
+      // R22 §6: finalize post_write_checksum tras el UPSERT (misma txn).
+      await maybeFinalizePostWriteChecksum(client, {
+        table: 'client_buyer_stats_window',
+        pkCols: ['card_code', 'window_months'],
+        rows: rows as unknown as Record<string, unknown>[],
+        runId: _runId,
+      });
     });
   } finally {
     client.release();
@@ -851,6 +947,13 @@ export async function upsertBuyerTopSku(
         },
       );
       await client.query(q.sql, q.values);
+      // R22 §6: finalize post_write_checksum tras el UPSERT (misma txn).
+      await maybeFinalizePostWriteChecksum(client, {
+        table: 'client_buyer_stats_top_sku',
+        pkCols: ['card_code', 'window_months', 'rank_pos'],
+        rows: rows as unknown as Record<string, unknown>[],
+        runId,
+      });
     });
   } finally {
     client.release();
@@ -883,6 +986,13 @@ export async function upsertBuyerTopCategoria(
         },
       );
       await client.query(q.sql, q.values);
+      // R22 §6: finalize post_write_checksum tras el UPSERT (misma txn).
+      await maybeFinalizePostWriteChecksum(client, {
+        table: 'client_buyer_stats_top_categoria',
+        pkCols: ['card_code', 'window_months', 'rank_pos'],
+        rows: rows as unknown as Record<string, unknown>[],
+        runId,
+      });
     });
   } finally {
     client.release();
@@ -930,6 +1040,13 @@ export async function upsertForecastRuns(
         },
       );
       await client.query(q.sql, q.values);
+      // R22 §6: finalize post_write_checksum tras el UPSERT (misma txn).
+      await maybeFinalizePostWriteChecksum(client, {
+        table: 'forecast_run',
+        pkCols: ['version_id'],
+        rows: augmented as unknown as Record<string, unknown>[],
+        runId,
+      });
     });
   } finally {
     client.release();
@@ -964,6 +1081,13 @@ export async function upsertForecastSubfamilias(
         },
       );
       await client.query(q.sql, q.values);
+      // R22 §6: finalize post_write_checksum tras el UPSERT (misma txn).
+      await maybeFinalizePostWriteChecksum(client, {
+        table: 'forecast_subfamilia_output',
+        pkCols: ['version_id', 'subfamilia_slug'],
+        rows: rows as unknown as Record<string, unknown>[],
+        runId,
+      });
     });
   } finally {
     client.release();
@@ -996,6 +1120,13 @@ export async function upsertForecastPoints(
         },
       );
       await client.query(q.sql, q.values);
+      // R22 §6: finalize post_write_checksum tras el UPSERT (misma txn).
+      await maybeFinalizePostWriteChecksum(client, {
+        table: 'forecast_point',
+        pkCols: ['version_id', 'subfamilia_slug', 'ds'],
+        rows: rows as unknown as Record<string, unknown>[],
+        runId,
+      });
     });
   } finally {
     client.release();
@@ -1028,6 +1159,13 @@ export async function upsertForecastConfig(
         },
       );
       await client.query(q.sql, q.values);
+      // R22 §6: finalize post_write_checksum tras el UPSERT (misma txn).
+      await maybeFinalizePostWriteChecksum(client, {
+        table: 'forecast_config',
+        pkCols: ['bucket', 'key'],
+        rows: rows as unknown as Record<string, unknown>[],
+        runId,
+      });
     });
   } finally {
     client.release();
@@ -1066,6 +1204,13 @@ export async function upsertTargets(
         },
       );
       await client.query(q.sql, q.values);
+      // R22 §6: finalize post_write_checksum tras el UPSERT (misma txn).
+      await maybeFinalizePostWriteChecksum(client, {
+        table: 'targets',
+        pkCols: ['vendedor_id', 'year', 'month'],
+        rows: augmented as unknown as Record<string, unknown>[],
+        runId,
+      });
     });
   } finally {
     client.release();
@@ -1101,6 +1246,13 @@ export async function upsertTargetAltas(
         },
       );
       await client.query(q.sql, q.values);
+      // R22 §6: finalize post_write_checksum tras el UPSERT (misma txn).
+      await maybeFinalizePostWriteChecksum(client, {
+        table: 'target_altas',
+        pkCols: ['vendedor_id', 'year', 'month'],
+        rows: augmented as unknown as Record<string, unknown>[],
+        runId,
+      });
     });
   } finally {
     client.release();
@@ -1145,6 +1297,13 @@ export async function upsertVisits(
         },
       );
       await client.query(q.sql, q.values);
+      // R22 §6: finalize post_write_checksum tras el UPSERT (misma txn).
+      await maybeFinalizePostWriteChecksum(client, {
+        table: 'visits',
+        pkCols: ['id'],
+        rows: augmented as unknown as Record<string, unknown>[],
+        runId,
+      });
     });
   } finally {
     client.release();
@@ -1178,6 +1337,13 @@ export async function upsertVisitPhotos(
         },
       );
       await client.query(q.sql, q.values);
+      // R22 §6: finalize post_write_checksum tras el UPSERT (misma txn).
+      await maybeFinalizePostWriteChecksum(client, {
+        table: 'visit_photos',
+        pkCols: ['id'],
+        rows: rows as unknown as Record<string, unknown>[],
+        runId,
+      });
     });
   } finally {
     client.release();
@@ -1217,6 +1383,13 @@ export async function upsertTasks(
         },
       );
       await client.query(q.sql, q.values);
+      // R22 §6: finalize post_write_checksum tras el UPSERT (misma txn).
+      await maybeFinalizePostWriteChecksum(client, {
+        table: 'tasks',
+        pkCols: ['id'],
+        rows: augmented as unknown as Record<string, unknown>[],
+        runId,
+      });
     });
   } finally {
     client.release();
@@ -1261,6 +1434,13 @@ export async function upsertNotifications(
         },
       );
       await client.query(q.sql, q.values);
+      // R22 §6: finalize post_write_checksum tras el UPSERT (misma txn).
+      await maybeFinalizePostWriteChecksum(client, {
+        table: 'notifications',
+        pkCols: ['id'],
+        rows: normalized as unknown as Record<string, unknown>[],
+        runId,
+      });
     });
   } finally {
     client.release();

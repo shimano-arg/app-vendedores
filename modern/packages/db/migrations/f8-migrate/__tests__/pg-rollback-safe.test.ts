@@ -393,7 +393,8 @@ describe('R18 §6 rollback seguro', () => {
 
     // Rollback: topological sort procesa pedido_lineas ANTES que pedidos
     // -> DELETE linea -> DELETE pedido (sin FK violation).
-    const res = await rollbackByRunIdSafe(pool, { runId: migRunId });
+    // R22: mode='test' tolera rows sin post_write_checksum (inserted manualmente).
+    const res = await rollbackByRunIdSafe(pool, { runId: migRunId, mode: 'test' });
 
     expect(res.counts['pedido_lineas']).toBe(1);
     expect(res.counts['pedidos']).toBe(1);
