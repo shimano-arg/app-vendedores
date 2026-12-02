@@ -48,6 +48,22 @@ test.describe('[E2E Planner] Kanban buckets + UI render', () => {
     await expect(page.locator('h1')).toContainText(/Planner/i);
   });
 
+  test('R24 P5.C: UI /planner App Shell + 5 columnas + KPIs', async ({
+    authedContext,
+  }) => {
+    const page = await authedContext.newPage();
+    await page.goto('/planner');
+    await expect(page.getByTestId('planner-heading')).toBeVisible();
+    await expect(page.getByTestId('planner-metric-total')).toBeVisible();
+    // Las 5 columnas deben renderizarse (vacías si no hay data; empty-state si total=0).
+    await expect(page.getByTestId('planner-metric-lista_espera')).toBeVisible();
+    await expect(page.getByTestId('planner-metric-oferta')).toBeVisible();
+    await expect(page.getByTestId('planner-metric-ordenes')).toBeVisible();
+    await expect(page.getByTestId('planner-metric-facturar')).toBeVisible();
+    await expect(page.getByTestId('planner-metric-cobrado')).toBeVisible();
+    await expect(page.getByTestId('planner-filtros')).toBeVisible();
+  });
+
   test('NEGATIVO: sin auth /planner redirige (middleware)', async ({ browser }) => {
     const anon = await browser.newContext();
     const page = await anon.newPage();
