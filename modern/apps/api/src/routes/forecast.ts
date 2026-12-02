@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { ForecastQuerySchema, ForecastUploadSchema, ForecastConfigBucketEnum } from '@shimano/shared';
 import { requireAuth, requireRole, type AuthVariables } from '../middleware/auth.js';
 import { createForecastRepository } from '../repositories/forecast.repository.js';
+import { getDb } from '../db.js';
 
 export const forecastRoute = new Hono<{ Variables: AuthVariables }>();
 
@@ -22,7 +23,7 @@ forecastRoute.use('/forecast/*', requireAuth, requireRole(['admin']));
 
 forecastRoute.get('/forecast', zValidator('query', ForecastQuerySchema), async (c) => {
   const query = c.req.valid('query');
-  const repo = createForecastRepository({});
+  const repo = createForecastRepository({ db: getDb() });
   const result = await repo.listForecast(query);
   return c.json(result);
 });
@@ -32,7 +33,7 @@ forecastRoute.get(
   zValidator('param', SlugParam),
   async (c) => {
     const { slug } = c.req.valid('param');
-    const repo = createForecastRepository({});
+    const repo = createForecastRepository({ db: getDb() });
     const fx = await repo.getForecastBySubfamilia(slug);
     if (!fx) return c.json({ error: 'forecast_not_found', slug }, 404);
     return c.json(fx);
@@ -44,7 +45,7 @@ forecastRoute.post(
   zValidator('json', ForecastUploadSchema),
   async (c) => {
     const payload = c.req.valid('json');
-    const repo = createForecastRepository({});
+    const repo = createForecastRepository({ db: getDb() });
     const run = await repo.uploadForecast(payload);
     return c.json({ ok: true, run }, 201);
   },
@@ -55,7 +56,7 @@ forecastRoute.get(
   zValidator('param', BucketParam),
   async (c) => {
     const { bucket } = c.req.valid('param');
-    const repo = createForecastRepository({});
+    const repo = createForecastRepository({ db: getDb() });
     const list = await repo.listConfig(bucket);
     return c.json({ data: list, bucket });
   },

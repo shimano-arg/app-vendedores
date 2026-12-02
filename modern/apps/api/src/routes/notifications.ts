@@ -11,6 +11,7 @@ import {
   NotificationListQuerySchema,
 } from '@shimano/shared';
 import { createNotificationsRepository } from '../repositories/notifications.repository.js';
+import { getDb } from '../db.js';
 
 /**
  * R15 §9 Bloque C — Modulo 7 Notificaciones.
@@ -31,7 +32,30 @@ import { createNotificationsRepository } from '../repositories/notifications.rep
  *     se filtra forzosamente por targetUid === auth.userId (patron target).
  */
 
-const repo = createNotificationsRepository();
+/**
+ * R24 P9 — repo con lazy db binding.
+ *
+ * El repositorio puede ser:
+ *   - fixture-only (sin db): mantiene el array `mutable` interno.
+ *   - PG-backed (con db): escribe en la tabla `notifications`.
+ *
+ * Mantenemos el repo como singleton module-level para preservar el estado
+ * mutable fixture (tests que encolan + listan en la misma request). Cuando
+ * USE_PG=true, el primer getDb() puebla la referencia db y todas las
+ * llamadas posteriores van a PG.
+ *
+ * Nota: para forzar re-init despues de setDbForTesting, usar _resetForTests().
+ */
+let repoCache: ReturnType<typeof createNotificationsRepository> | null = null;
+function repo(): ReturnType<typeof createNotificationsRepository> {
+  if (!repoCache) {
+    repoCache = createNotificationsRepository({ db: getDb() });
+  }
+  return repoCache;
+}
+export function _resetNotificationsRepoForTests(): void {
+  repoCache = null;
+}
 
 export const notificationsRoute = new Hono<{ Variables: AuthVariables }>();
 
@@ -57,7 +81,7 @@ notificationsRoute.get(
       if (query.targetUid !== undefined && query.targetUid !== auth.userId) {
         return c.json({ error: 'forbidden', code: 'target_scope_mismatch' }, 403);
       }
-      const result = await repo.listNotifications({ ...query, targetUid: auth.userId });
+      const result = await repo().listNotifications({ ...query, targetUid: auth.userId });
       return c.json({
         data: result.data,
         total: result.total,
@@ -66,7 +90,7 @@ notificationsRoute.get(
       });
     }
 
-    const result = await repo.listNotifications(query);
+    const result = await repo().listNotifications(query);
     return c.json({
       data: result.data,
       total: result.total,
@@ -83,7 +107,7 @@ notificationsRoute.get(
   async (c) => {
     const { id } = c.req.valid('param');
     const auth = c.get('auth');
-    const notif = await repo.getById(id);
+    const notif = await repo().getById(id);
     if (!notif) {
       return c.json({ error: 'notification_not_found', id }, 404);
     }
@@ -116,7 +140,7 @@ notificationsRoute.post(
       ...input,
       fromUid: auth.userId,
     };
-    const { created, notification } = await repo.sendNotification(normalized);
+    const { created, notification } = await repo().sendNotification(normalized);
     return c.json({ created, notification }, created ? 201 : 200);
   },
 );
@@ -142,11 +166,11 @@ notificationsRoute.post(
     let targetUid = auth.userId;
     if (auth.role === 'admin' || auth.role === 'reader') {
       // Admin/reader pueden pasar ?targetUid=X en query, o pasar la de la notif.
-      const notif = await repo.getById(id);
+      const notif = await repo().getById(id);
       if (!notif) return c.json({ error: 'notification_not_found', id }, 404);
       targetUid = notif.targetUid;
     }
-    const updated = await repo.markAsRead(id, targetUid);
+    const updated = await repo().markAsRead(id, targetUid);
     if (!updated) return c.json({ error: 'notification_not_found', id }, 404);
     return c.json(updated, 200);
   },

@@ -18,6 +18,7 @@ import {
 } from '../workers/notifications-worker.js';
 import { createSapOutboxWorker } from '../sap/outbox-worker.js';
 import { getSapAdapter } from '../sap/adapter.js';
+import { getDb, getDbR14 } from '../db.js';
 
 /**
  * R18 Frente C — Endpoints internos (sin JWT usuario).
@@ -75,7 +76,7 @@ internalRoute.post(
   async (c) => {
     const opts = c.req.valid('json');
     const waitlistRepo = createWaitlistRepository();
-    const notificationsRepo = createNotificationsRepository();
+    const notificationsRepo = createNotificationsRepository({ db: getDb() });
     const worker = createWaitlistTtlWorker(waitlistRepo, notificationsRepo);
     const result = await worker.tick(opts);
     return c.json(result);
@@ -96,7 +97,7 @@ internalRoute.post(
   zValidator('json', boAsigFifoSchema),
   async (c) => {
     const opts = c.req.valid('json');
-    const backorderRepo = createBackorderRepository();
+    const backorderRepo = createBackorderRepository({ db: getDbR14() });
     const stockRepo = createStockRepository();
     const worker = createBoAsigFifoWorker(backorderRepo, stockRepo);
     const result = await worker.tick(opts);
@@ -117,7 +118,7 @@ internalRoute.post(
   zValidator('json', notificationsDrainSchema),
   async (c) => {
     const opts = c.req.valid('json');
-    const repo = createNotificationsRepository();
+    const repo = createNotificationsRepository({ db: getDb() });
     const provider = createMockEmailProvider({ defaultOk: true });
     const worker = createNotificationsWorker(repo, provider, opts);
     const result = await worker.tick();

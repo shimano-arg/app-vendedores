@@ -13,6 +13,7 @@ import {
   type AuthVariables,
 } from '../middleware/auth.js';
 import { createTargetsRepository } from '../repositories/targets.repository.js';
+import { getDb } from '../db.js';
 
 export const targetsRoute = new Hono<{ Variables: AuthVariables }>();
 
@@ -168,7 +169,7 @@ targetsRoute.post(
     );
   }
 
-  const repo = createTargetsRepository({});
+  const repo = createTargetsRepository({ db: getDb() });
   const result = await repo.upsertTarget(body.vendedorId, parsed.data);
   if (result === null) {
     // Regla v1335: payload vacio -> delete. Para POST esto es un 409:
@@ -202,7 +203,7 @@ targetsRoute.get('/targets', zValidator('query', TargetQuerySchema), async (c) =
       query.vendedorId = auth.vendorKey;
     }
   }
-  const repo = createTargetsRepository({});
+  const repo = createTargetsRepository({ db: getDb() });
   const result = await repo.listTargets(query);
   return c.json(result);
 });
@@ -227,7 +228,7 @@ targetsRoute.get(
         403,
       );
     }
-    const repo = createTargetsRepository({});
+    const repo = createTargetsRepository({ db: getDb() });
     const t = await repo.getByVendedorYearMonth(vendedorId, year, month);
     if (!t) return c.json({ error: 'target_not_found', vendedorId, year, month }, 404);
     return c.json(t);
@@ -253,7 +254,7 @@ targetsRoute.get(
     ) {
       return c.json({ error: 'forbidden', code: 'vendor_scope_violation' }, 403);
     }
-    const repo = createTargetsRepository({});
+    const repo = createTargetsRepository({ db: getDb() });
     const cum = await repo.getCumulative(vendedorId, year, through);
     return c.json({ vendedorId, year, through, ...cum });
   },
@@ -277,7 +278,7 @@ targetsRoute.put(
         400,
       );
     }
-    const repo = createTargetsRepository({});
+    const repo = createTargetsRepository({ db: getDb() });
     const result = await repo.upsertTarget(vendedorId, payload.data);
     if (result === null) {
       // Regla v1335: payload vacio → delete.
@@ -293,7 +294,7 @@ targetsRoute.delete(
   zValidator('param', VendedorYearMonthParam),
   async (c) => {
     const { vendedorId, year, month } = c.req.valid('param');
-    const repo = createTargetsRepository({});
+    const repo = createTargetsRepository({ db: getDb() });
     const empty = TargetUpsertSchema.parse({
       year,
       month,
@@ -320,7 +321,7 @@ targetsRoute.get(
     ) {
       return c.json({ error: 'forbidden', code: 'vendor_scope_violation' }, 403);
     }
-    const repo = createTargetsRepository({});
+    const repo = createTargetsRepository({ db: getDb() });
     const a = await repo.getTargetAltas(vendedorId, year, month);
     if (!a) return c.json({ error: 'target_altas_not_found', vendedorId, year, month }, 404);
     return c.json(a);
@@ -351,7 +352,7 @@ targetsRoute.put(
         400,
       );
     }
-    const repo = createTargetsRepository({});
+    const repo = createTargetsRepository({ db: getDb() });
     const result = await repo.upsertTargetAltas(vendedorId, payload.data);
     return c.json(result);
   },
