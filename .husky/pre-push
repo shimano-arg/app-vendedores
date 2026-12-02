@@ -1,0 +1,77 @@
+#!/usr/bin/env bash
+# R20 Frente B §8 — pre-push barrera anti-bypass.
+#
+# Activación: el repo NO corre husky install (ver package.json, sin devDep).
+# Para habilitarlo localmente:
+#
+#     git config core.hooksPath .husky
+#
+# Esto apunta a este dir como hooks path (o usar husky si se agrega
+# después). El hook es defensivo: si falla por falta de shell POSIX
+# (Windows CMD puro), se puede saltar con la ruta oficial autorizada:
+#   PUSH_FORCE_AUTH=1 git push --force-with-lease  (solo rama propia)
+#
+# Chequeos:
+#   1. SKIP_PREPUSH set → abort (reconocemos la intención de saltar un
+#      gate; política R20 §4 lo prohíbe).
+#   2. Push a `main` con `--force` o `--force-with-lease` sin
+#      `PUSH_FORCE_AUTH=1` → abort.
+#   3. Push de un commit que ya existía como `--admin` reciente
+#      (opcional: solo warning, no bloqueo).
+
+set -euo pipefail
+
+# 1. SKIP_PREPUSH explícito → abort.
+if [ -n "${SKIP_PREPUSH:-}" ]; then
+  echo "[pre-push] R20 §4: SKIP_PREPUSH está set. Prohibido saltar gates." >&2
+  echo "[pre-push] Para forzar un push legítimo en main, usar PUSH_FORCE_AUTH=1 (solo rollback)." >&2
+  exit 1
+fi
+
+# 2. Detectar force push a main.
+#
+# Git invoca pre-push con stdin "local_ref local_sha remote_ref remote_sha"
+# por cada ref que se empuja. Si una línea es a refs/heads/main y el push
+# es force (detectado por el entorno GIT_PUSH_OPTION_COUNT o por el flag
+# passed), bloqueamos salvo PUSH_FORCE_AUTH=1.
+#
+# No hay una forma 100% portable de detectar --force vs --force-with-lease
+# vs normal desde el hook; la señal más confiable es que remote_sha NO sea
+# ancestor de local_sha (= fast-forward) → es force push.
+
+PROTECTED_BRANCH="${PROTECTED_BRANCH:-main}"
+PUSH_FORCE_AUTH="${PUSH_FORCE_AUTH:-}"
+
+zero='0000000000000000000000000000000000000000'
+while read -r local_ref local_sha remote_ref remote_sha; do
+  # Skip delete pushes (local_sha = zero).
+  [ "$local_sha" = "$zero" ] && continue
+
+  # Evaluar sólo refs a la rama protegida.
+  case "$remote_ref" in
+    refs/heads/"$PROTECTED_BRANCH"|refs/heads/main)
+      ;;
+    *)
+      continue
+      ;;
+  esac
+
+  # Si remote_sha es zero → primer push de la branch, OK.
+  if [ "$remote_sha" = "$zero" ]; then
+    continue
+  fi
+
+  # Detect non-fast-forward (= force push).
+  if ! git merge-base --is-ancestor "$remote_sha" "$local_sha" 2>/dev/null; then
+    if [ "$PUSH_FORCE_AUTH" != "1" ]; then
+      echo "[pre-push] R20 §4: force push detectado a $remote_ref" >&2
+      echo "[pre-push] (remote_sha=$remote_sha no es ancestor de local_sha=$local_sha)" >&2
+      echo "[pre-push] Prohibido. Para rollback autorizado: PUSH_FORCE_AUTH=1 git push ..." >&2
+      exit 1
+    else
+      echo "[pre-push] force push autorizado via PUSH_FORCE_AUTH=1" >&2
+    fi
+  fi
+done
+
+exit 0

@@ -466,23 +466,35 @@ d('R19 Frente D — 29 PG assertions (certificacion CI required)', () => {
        WHERE table_schema='public' AND table_name='v_planner_pedidos'`,
     );
     const cols = new Set(rows.map((r) => r.column_name));
-    // La VIEW es de solo lectura pero debe exponer al menos:
-    //   id, cliente_id, vendedor_id, estado/state/status.
-    expect(cols.has('id'), 'v_planner_pedidos sin col id').toBe(true);
-    // Chequeo laxo: alguna columna con "estado"/"state"/"status".
+    // La VIEW (migration 018_planner_views.sql) expone `pedido_id` (no `id`),
+    // mas cliente_id, vendedor_id, planner_column (estado Kanban derivado).
+    // R20 Frente B: corregir el test para alinear con el contrato real del view.
+    expect(cols.has('pedido_id'), 'v_planner_pedidos sin col pedido_id').toBe(true);
+    expect(cols.has('cliente_id'), 'v_planner_pedidos sin col cliente_id').toBe(true);
+    expect(cols.has('vendedor_id'), 'v_planner_pedidos sin col vendedor_id').toBe(true);
+    // Chequeo laxo: alguna columna con "estado"/"state"/"status"/"planner_column".
     const hasState = [...cols].some((c) =>
-      /(estado|state|status)/i.test(c),
+      /(estado|state|status|planner_column)/i.test(c),
     );
     expect(hasState, 'v_planner_pedidos sin col de estado').toBe(true);
   });
 
   it('29. sap_outbox_idempotency: INSERT con misma idempotency_key rechaza', async () => {
+    // R20 Frente B: fix event_type para alinear con el CHECK constraint real
+    // definido en migration 032_sap_outbox.sql:
+    //   event_type IN ('pedido_confirmed','pedido_cancelled','nota_credito_created',
+    //                  'alta_cliente_approved','reparto_dispatched')
+    //
+    // Nota: aggregate_id tambien tiene un CHECK char_length BETWEEN 1 AND 128.
+    // El unique index que validamos es uq_sap_outbox_idempotency (idempotency_key).
+    // Pero (aggregate_type, aggregate_id, event_type) tambien es UNIQUE, asi que
+    // usamos aggregate_id distintos para garantizar que el fallo sea por idempotency_key.
     const key = 'R19-OUTBOX-IDEMP-001';
     await pool.query(
       `INSERT INTO sap_outbox
          (idempotency_key, aggregate_type, aggregate_id, event_type,
           payload, state)
-       VALUES ($1,'pedido','PED-R19','pedido.created','{}'::jsonb,'pending')`,
+       VALUES ($1,'pedido','PED-R19-A','pedido_confirmed','{}'::jsonb,'pending')`,
       [key],
     );
     await expect(
@@ -490,7 +502,7 @@ d('R19 Frente D — 29 PG assertions (certificacion CI required)', () => {
         `INSERT INTO sap_outbox
            (idempotency_key, aggregate_type, aggregate_id, event_type,
             payload, state)
-         VALUES ($1,'pedido','PED-R19-2','pedido.updated','{}'::jsonb,'pending')`,
+         VALUES ($1,'pedido','PED-R19-B','pedido_cancelled','{}'::jsonb,'pending')`,
         [key],
       ),
     ).rejects.toThrow(/duplicate key|unique/i);

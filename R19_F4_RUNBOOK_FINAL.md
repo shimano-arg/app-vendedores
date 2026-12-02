@@ -52,7 +52,7 @@ precondición, output esperado, comando copy-paste, rollback y tiempo.
   firebase login:list
   ```
 - **Output esperado:** una cuenta listada con rol Owner o Hosting Admin en
-  `app-vendedores-shimano`.
+  `<FIREBASE_PROJECT_ID>`.
 - **Tiempo:** 2 s.
 - **Rollback:** N/A.
 - **Punto de no retorno:** NO.
@@ -62,7 +62,7 @@ precondición, output esperado, comando copy-paste, rollback y tiempo.
 - **Precondición:** S1 OK.
 - **Comando:**
   ```bash
-  firebase projects:list | grep app-vendedores-shimano
+  firebase projects:list | grep <FIREBASE_PROJECT_ID>
   ```
 - **Output esperado:** una línea con el project-id correcto.
 - **Tiempo:** 3 s.
@@ -75,7 +75,7 @@ precondición, output esperado, comando copy-paste, rollback y tiempo.
 - **Comando:**
   ```bash
   firebase deploy --dry-run --only hosting \
-    --project app-vendedores-shimano
+    --project <FIREBASE_PROJECT_ID>
   ```
 - **Output esperado:** `✔ Deploy complete! (dry-run)` sin cambios reales.
 - **Tiempo:** 10 s.
@@ -115,7 +115,7 @@ precondición, output esperado, comando copy-paste, rollback y tiempo.
 - **Precondición:** Fase 0 completa.
 - **Comando:**
   ```bash
-  firebase hosting:sites:list --project app-vendedores-shimano
+  firebase hosting:sites:list --project <FIREBASE_PROJECT_ID>
   ```
 - **Output esperado:** listado JSON/tabular. Si ya existe
   `app-legacy-prod` → saltar a S10.
@@ -129,7 +129,7 @@ precondición, output esperado, comando copy-paste, rollback y tiempo.
 - **Comando:**
   ```bash
   firebase hosting:sites:create app-legacy-prod \
-    --project app-vendedores-shimano
+    --project <FIREBASE_PROJECT_ID>
   ```
 - **Output esperado:**
   ```
@@ -140,7 +140,7 @@ precondición, output esperado, comando copy-paste, rollback y tiempo.
 - **Rollback (S7-R):**
   ```bash
   firebase hosting:sites:delete app-legacy-prod \
-    --project app-vendedores-shimano --force
+    --project <FIREBASE_PROJECT_ID> --force
   ```
 - **Punto de no retorno:** NO (destructivo solo si se deployó).
 
@@ -149,7 +149,7 @@ precondición, output esperado, comando copy-paste, rollback y tiempo.
 - **Precondición:** S7 OK.
 - **Comando:**
   ```bash
-  firebase hosting:sites:list --project app-vendedores-shimano \
+  firebase hosting:sites:list --project <FIREBASE_PROJECT_ID> \
     | grep app-legacy-prod
   ```
 - **Output esperado:** una línea con el site.
@@ -163,7 +163,7 @@ precondición, output esperado, comando copy-paste, rollback y tiempo.
 - **Comando:**
   ```bash
   firebase target:apply hosting app-legacy app-legacy-prod \
-    --project app-vendedores-shimano
+    --project <FIREBASE_PROJECT_ID>
   ```
 - **Output esperado:** `.firebaserc` actualizado. Commitear en una rama
   separada (NO main directo).
@@ -171,7 +171,7 @@ precondición, output esperado, comando copy-paste, rollback y tiempo.
 - **Rollback (S9-R):**
   ```bash
   firebase target:clear hosting app-legacy \
-    --project app-vendedores-shimano
+    --project <FIREBASE_PROJECT_ID>
   ```
 - **Punto de no retorno:** NO.
 
@@ -250,13 +250,13 @@ precondición, output esperado, comando copy-paste, rollback y tiempo.
 - **Comando:**
   ```bash
   firebase deploy --only hosting:app-legacy \
-    --project app-vendedores-shimano \
+    --project <FIREBASE_PROJECT_ID> \
     --message "R19 F4 corte GitHub Pages -> Firebase Hosting PROD"
   ```
 - **Output esperado:**
   ```
   ✔ Deploy complete!
-  Project Console: https://console.firebase.google.com/project/app-vendedores-shimano/overview
+  Project Console: https://console.firebase.google.com/project/<FIREBASE_PROJECT_ID>/overview
   Hosting URL: https://app-legacy-prod.web.app
   ```
 - **Tiempo:** 90 s.
@@ -265,10 +265,10 @@ precondición, output esperado, comando copy-paste, rollback y tiempo.
   # Opción A: rollback a la versión previa en Firebase Console → Hosting → Historial
   # Opción B: re-deploy con _site de git previo
   git checkout <previous-sha> -- _site
-  firebase deploy --only hosting:app-legacy --project app-vendedores-shimano
+  firebase deploy --only hosting:app-legacy --project <FIREBASE_PROJECT_ID>
   # Opción C: deshabilitar site temporalmente
   firebase hosting:disable --site app-legacy-prod --force \
-    --project app-vendedores-shimano
+    --project <FIREBASE_PROJECT_ID>
   ```
 - **Punto de no retorno:** **SÍ**. Posterior a esto,
   `app-legacy-prod.web.app` sirve público.
@@ -279,7 +279,7 @@ precondición, output esperado, comando copy-paste, rollback y tiempo.
 - **Comando:**
   ```bash
   firebase hosting:channel:list --site app-legacy-prod \
-    --project app-vendedores-shimano
+    --project <FIREBASE_PROJECT_ID>
   ```
 - **Output esperado:** channel `live` con versión reciente.
 - **Tiempo:** 5 s.

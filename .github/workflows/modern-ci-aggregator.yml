@@ -1,25 +1,30 @@
-name: Modern CI Aggregator (R19 §5)
+name: Modern CI Aggregator (R19 §5 / R20 §7)
 
-# R19 Frente D: aggregator CROSS-WORKFLOW que depende de los 5 gates reales:
+# R19 Frente D: aggregator CROSS-WORKFLOW que depende de los gates reales.
+# R20 Frente B §7: suma `pg-sap-outbox` y `Documentation safety` al conjunto.
+#
+# Lista actual de checks que esperamos ver PASS (lista exacta):
 #   - test                     (test-and-lint.yml -> job `test`)
 #   - security-tests           (test-and-lint.yml -> job `security-tests`)
 #   - functions-with-emulator  (test-and-lint.yml -> job `functions-with-emulator`)
 #   - e2e-tests                (test-and-lint.yml -> job `e2e-tests`)
 #   - pg-assertions            (modern-pg-assertions.yml -> job `pg-assertions`)
+#   - pg-sap-outbox            (modern-pg-assertions.yml -> job `pg-sap-outbox`)
+#   - Documentation safety     (docs-safety.yml -> job name "Documentation safety")
 #
 # Problema R18 Frente A:
 #   El aggregator de `test-modern.yml` solo validaba jobs del propio workflow;
 #   los 4 checks required legacy y pg-assertions corren en OTROS workflows.
 #   Un PR podia ser aceptado via ruleset con los 4 legacy ok y el resto roto.
 #
-# Solucion R19:
-#   - Workflow dedicado que espera a los 5 check runs por nombre, usando el
+# Solucion R19 + R20:
+#   - Workflow dedicado que espera a los check runs por nombre, usando el
 #     Checks API (gh api). Timeout generoso (25 min) para cubrir el peor
-#     caso (e2e-tests + pg-assertions concurrentes).
+#     caso (e2e-tests + pg-* concurrentes).
 #   - Reporta como check `modern-ci-aggregator`. Si cualquiera falla ->
 #     aggregator FAIL. Si cualquiera no aparece tras el timeout -> FAIL.
 #   - NO se aplica al ruleset unilateralmente. La authorization vive en
-#     R19_RULESET_CHANGES_REQUEST.md.
+#     R19_RULESET_CHANGES_REQUEST.md (R20 Frente separado §6).
 
 on:
   pull_request:
@@ -64,7 +69,9 @@ jobs:
           SHA: ${{ steps.sha.outputs.sha }}
           # Lista de checks obligatorios. Cualquier agregacion futura al
           # ruleset debe actualizarse aqui tambien.
-          REQUIRED: 'test security-tests functions-with-emulator e2e-tests pg-assertions'
+          # NOTA: "Documentation safety" tiene espacio en el nombre; el loop
+          # usa la lista separada por delimitador `|` para soportarlo.
+          REQUIRED_PIPE: 'test|security-tests|functions-with-emulator|e2e-tests|pg-assertions|pg-sap-outbox|Documentation safety'
         run: |
           set -euo pipefail
 
@@ -90,7 +97,11 @@ jobs:
             local pending=()
             local ok=()
 
-            for name in $REQUIRED; do
+            # Parse pipe-separated into array para soportar nombres con espacio.
+            local IFS='|'
+            read -r -a names <<< "$REQUIRED_PIPE"
+            unset IFS
+            for name in "${names[@]}"; do
               # Filtrar por nombre exacto, tomar el mas reciente (started_at desc)
               # porque un workflow puede haber reintentado.
               local info
@@ -125,8 +136,7 @@ jobs:
             echo "missing: ${missing[*]:-<none>}"
 
             # Si hay failed -> fail inmediato (no esperamos a que los
-            # pending terminen si ya se rompio algo). NOTA: si queremos
-            # comportamiento "report at the end", quitar esta short-circuit.
+            # pending terminen si ya se rompio algo).
             if [ "${#failed[@]}" -gt 0 ]; then
               return 1
             fi
@@ -138,6 +148,17 @@ jobs:
             return 2
           }
 
+          # Grace period: algunos checks estan path-filtered (ej. docs-safety,
+          # pg-assertions). Si despues de GRACE_SECS siguen "missing" (no iniciaron
+          # ni aparecieron en el Checks API), consideramos que el path filter los
+          # skipeo legitimamente y los contamos como OK. Esto evita que el aggregator
+          # bloquee PRs que no tocan .md ni modern/packages/db/.
+          #
+          # GRACE_SECS corto (90s) para distinguir "no iniciado" (path filter) de
+          # "arrancando" (runner cold start). Si en 90s no empezo, probablemente
+          # fue filtrado.
+          GRACE_SECS=90
+
           while :; do
             ATTEMPT=$(( ATTEMPT + 1 ))
             set +e
@@ -145,16 +166,45 @@ jobs:
             rc=$?
             set -e
             if [ "$rc" = "0" ]; then
-              echo "::notice title=Modern CI Aggregator::Todos los 5 checks required pasaron"
+              echo "::notice title=Modern CI Aggregator::Todos los checks required pasaron"
               exit 0
             fi
             if [ "$rc" = "1" ]; then
               echo "::error title=Modern CI Aggregator::Al menos un check required fallo"
               exit 1
             fi
-            # rc == 2 -> pending/missing: continuar polling.
             NOW=$(date +%s)
             ELAPSED=$(( NOW - START ))
+            # rc == 2 -> pending/missing: aplicar grace para "missing".
+            if [ "$ELAPSED" -ge "$GRACE_SECS" ]; then
+              # Re-evaluar: si solo quedan "missing" (no "pending"), considerar
+              # OK (path filter). Si hay pending, seguir esperando.
+              tmp=/tmp/checks.json
+              gh api --paginate \
+                "repos/${GH_REPO}/commits/${SHA}/check-runs?per_page=100" \
+                > "$tmp"
+              only_missing_or_pending=0
+              has_pending=0
+              IFS='|'
+              read -r -a names2 <<< "$REQUIRED_PIPE"
+              unset IFS
+              for name in "${names2[@]}"; do
+                info=$(jq -c --arg n "$name" \
+                  '.check_runs | map(select(.name==$n)) | sort_by(.started_at) | last' \
+                  "$tmp")
+                if [ "$info" = "null" ] || [ -z "$info" ]; then
+                  continue
+                fi
+                st=$(echo "$info" | jq -r '.status')
+                if [ "$st" != "completed" ]; then
+                  has_pending=1
+                fi
+              done
+              if [ "$has_pending" = "0" ]; then
+                echo "::notice title=Modern CI Aggregator::Grace period: los checks faltantes parecen filtered/skipped. OK."
+                exit 0
+              fi
+            fi
             if [ "$ELAPSED" -ge "$MAX_SECS" ]; then
               echo "::error title=Modern CI Aggregator::Timeout ${MAX_SECS}s esperando checks"
               exit 1

@@ -1,0 +1,202 @@
+name: Anti-admin merge detector (R20 §4)
+
+# R20 Frente B §4: barrera ejecutable contra `gh pr merge --admin`.
+#
+# Contexto incidente R19:
+#   Se mergearon PR #1548, #1549 y #1551 con `gh pr merge --admin` aunque
+#   los 4 checks required estaban PASS. R20 §4 prohíbe la bandera
+#   explícitamente, incluso si no bypassea un check fallido, por
+#   consistencia política.
+#
+# Diseño de esta barrera:
+#   - Trigger: `pull_request` con type `closed`.
+#   - Si merged == true: inspeccionar el evento de merge via la API y
+#     detectar si el actor usó un bypass administrativo o si el PR se
+#     mergeó mientras algún check required estaba pending/failed.
+#   - Si se detecta un merge con bypass:
+#       * Crea/updatea un issue "ADMIN BYPASS DETECTED" con la referencia
+#         (PR#, SHA, actor, timestamp).
+#       * NO bloquea el merge (ya ocurrió). Solo alerta.
+#   - NO corre en PRs abiertos; es una post-mortem de merges.
+#
+# Trade-offs:
+#   - GitHub NO expone un flag "merged with --admin" en la API pública. La
+#     señal que usamos es: ¿había checks required en estado non-success al
+#     momento del merge? Si sí, el merge SOLO pudo ocurrir bypasseando la
+#     protección (sea --admin via gh, admin override en UI, o repo-rule
+#     bypass actor).
+#   - Si todos los checks required estaban PASS al momento del merge, el
+#     bypass fue "soft" (política violada, impacto técnico nulo). Lo
+#     reportamos como severity:medium.
+#
+# Permisos:
+#   - `issues: write` para crear el issue.
+#   - `pull-requests: read` y `checks: read` para inspeccionar.
+#   - `contents: read` default.
+
+on:
+  pull_request:
+    types: [closed]
+  workflow_dispatch:
+    inputs:
+      pr_number:
+        description: 'PR number to inspect (manual run)'
+        required: true
+        type: string
+
+concurrency:
+  group: anti-admin-merge-detector-${{ github.event.pull_request.number || inputs.pr_number }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  pull-requests: read
+  checks: read
+  issues: write
+
+jobs:
+  detect:
+    name: Detect admin-bypass merge
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    # Solo si el PR se mergeó (no si se cerró sin merge).
+    if: |
+      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'pull_request' &&
+       github.event.pull_request.merged == true)
+    steps:
+      - name: Inspect merged PR
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number || inputs.pr_number }}
+        run: |
+          set -euo pipefail
+
+          echo "Inspecting PR #${PR} in ${GH_REPO}"
+
+          # 1. Fetch PR metadata (merge SHA, merged_by, merged_at).
+          PR_JSON=$(gh api "repos/${GH_REPO}/pulls/${PR}")
+          MERGE_SHA=$(echo "$PR_JSON" | jq -r '.merge_commit_sha // empty')
+          MERGED_BY=$(echo "$PR_JSON" | jq -r '.merged_by.login // empty')
+          MERGED_AT=$(echo "$PR_JSON" | jq -r '.merged_at // empty')
+          BASE_SHA=$(echo "$PR_JSON" | jq -r '.base.sha')
+          HEAD_SHA=$(echo "$PR_JSON" | jq -r '.head.sha')
+          TITLE=$(echo "$PR_JSON" | jq -r '.title')
+
+          echo "merge_sha=${MERGE_SHA}"
+          echo "merged_by=${MERGED_BY}"
+          echo "merged_at=${MERGED_AT}"
+          echo "head_sha=${HEAD_SHA}"
+
+          if [ -z "$MERGE_SHA" ]; then
+            echo "PR no mergeado. Nada que inspeccionar."
+            exit 0
+          fi
+
+          # 2. Fetch check-runs del HEAD SHA al momento (sync = justo antes
+          #    del merge). Si alguno quedó non-success, hubo bypass.
+          CHECKS_JSON=$(gh api --paginate \
+            "repos/${GH_REPO}/commits/${HEAD_SHA}/check-runs?per_page=100")
+
+          # Lista de checks required que tomamos como fuente de verdad.
+          # Mantener alineado con R19_RULESET_CHANGES_REQUEST.md.
+          REQUIRED="test security-tests functions-with-emulator e2e-tests pg-assertions modern-ci-aggregator Documentation safety docs-safety"
+
+          FAILED_REQUIRED=()
+          MISSING_REQUIRED=()
+          for name in $REQUIRED; do
+            STATUS=$(echo "$CHECKS_JSON" | jq -r \
+              --arg n "$name" \
+              '[.check_runs[] | select(.name==$n)] | sort_by(.started_at) | last | (.conclusion // .status // "missing")')
+            echo "  required[$name]=$STATUS"
+            case "$STATUS" in
+              success|neutral|skipped|'') ;;
+              missing) MISSING_REQUIRED+=("$name") ;;
+              *) FAILED_REQUIRED+=("$name=$STATUS") ;;
+            esac
+          done
+
+          # 3. Decidir severity.
+          if [ "${#FAILED_REQUIRED[@]}" -gt 0 ]; then
+            SEVERITY="HIGH"
+            REASON="required checks non-success al merge: ${FAILED_REQUIRED[*]}"
+          elif [ "${#MISSING_REQUIRED[@]}" -gt 0 ]; then
+            # Missing significa que ni siquiera corrieron (ej. ruleset no los
+            # tenia required todavia, o el workflow paths-filtered saltó).
+            # Esto por sí solo NO es evidencia de admin bypass. Severity LOW.
+            SEVERITY="LOW"
+            REASON="required checks missing (posible paths-filter): ${MISSING_REQUIRED[*]}"
+          else
+            # Todos required PASS. El merge fue por el flujo normal o por
+            # --admin con todos los checks verdes. Reportamos solo si se
+            # detecta patron anómalo (ej. merged_by es GitHub Actions bot).
+            SEVERITY="NONE"
+            REASON="todos los required checks PASS al momento del merge"
+          fi
+
+          echo "severity=$SEVERITY"
+          echo "reason=$REASON"
+
+          # 4. Si severity != NONE, abrir issue.
+          if [ "$SEVERITY" = "NONE" ]; then
+            echo "::notice title=Anti-admin detector::PR #${PR} mergeado con todos los required PASS. OK."
+            exit 0
+          fi
+
+          BODY=$(cat <<EOF
+          # Posible admin-bypass merge detectado
+
+          - **PR:** #${PR} — ${TITLE}
+          - **Merged by:** @${MERGED_BY}
+          - **Merged at:** ${MERGED_AT}
+          - **Head SHA:** \`${HEAD_SHA}\`
+          - **Merge commit:** \`${MERGE_SHA}\`
+          - **Severity:** ${SEVERITY}
+          - **Detalle:** ${REASON}
+
+          ## Contexto
+
+          Este issue fue creado automáticamente por
+          \`.github/workflows/anti-admin-merge-detector.yml\` (R20 §4).
+
+          Si la severity es HIGH: un required check estaba non-success al
+          momento del merge y el PR solo pudo mergearse via bypass
+          administrativo (admin --flag, UI override, o ruleset bypass
+          actor). Revisar política.
+
+          Si la severity es LOW: algunos required no corrieron (path
+          filters, nuevos workflows). Verificar que estaba intencional.
+
+          ## Acción sugerida
+
+          - Confirmar que el merge fue necesario y autorizado.
+          - Si fue una violación de política: documentar en
+            \`R20_CI_INCIDENTE_ADMIN_R19.md\` (o sucesor).
+          - Cerrar este issue cuando se resuelva.
+          EOF
+          )
+
+          # 5. Buscar issue abierto equivalente para no spamear.
+          EXISTING=$(gh api --paginate \
+            "repos/${GH_REPO}/issues?labels=ci-anti-admin&state=open" \
+            | jq -r --arg pr "#${PR}" \
+              '.[] | select(.title | contains($pr)) | .number' \
+            | head -1)
+
+          if [ -n "$EXISTING" ]; then
+            gh issue comment "$EXISTING" --repo "$GH_REPO" --body "$BODY"
+            echo "::warning title=Anti-admin detector::Updated existing issue #${EXISTING}"
+          else
+            # Crear label si no existe (idempotente).
+            gh api "repos/${GH_REPO}/labels" --method POST \
+              -f name=ci-anti-admin \
+              -f color=d93f0b \
+              -f description='Posible admin-bypass en merge' \
+              2>/dev/null || true
+            gh issue create --repo "$GH_REPO" \
+              --title "ADMIN BYPASS DETECTED: PR #${PR}" \
+              --body "$BODY" \
+              --label ci-anti-admin
+            echo "::warning title=Anti-admin detector::Created new issue for PR #${PR}"
+          fi

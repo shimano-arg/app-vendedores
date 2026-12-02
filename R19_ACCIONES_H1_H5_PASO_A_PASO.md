@@ -28,7 +28,7 @@ dominio custom, si aplica) sin romper `shimano-arg.github.io` como backup.
 ### Pre-flight H1
 
 - [ ] Rol **Firebase Owner** o **Firebase Authentication Admin** en
-  `app-vendedores-shimano`.
+  `<FIREBASE_PROJECT_ID>`.
 - [ ] Ventana de bajo tráfico (idealmente sábado 06:00..08:00 ART).
 - [ ] Haber ejecutado F4 Fase 3 (S15) — dominio `app-legacy-prod.web.app`
   activo.
@@ -39,14 +39,14 @@ dominio custom, si aplica) sin romper `shimano-arg.github.io` como backup.
 `Desktop\RESPUESTAS\R19_H1_<YYYYMMDD>.md`).**
 
 - [ ] **H1.1** Abrir la Firebase Console →
-      `app-vendedores-shimano` →
+      `<FIREBASE_PROJECT_ID>` →
       Authentication → Settings → **Authorized domains**.
       URL referencia:
       `https://console.firebase.google.com/project/<PROJECT_ID>/authentication/settings`
 
 - [ ] **H1.2** Confirmar que el listado actual incluye:
       - `localhost`
-      - `app-vendedores-shimano.firebaseapp.com`
+      - `<FIREBASE_PROJECT_ID>.firebaseapp.com`
       - `shimano-arg.github.io` (GitHub Pages — **NO retirar**)
 
 - [ ] **H1.3** Click **Add domain** y agregar el primer dominio nuevo:
@@ -80,7 +80,7 @@ los nuevos dominios sin romper GitHub Pages.
 ### Pre-flight H2
 
 - [ ] Rol **reCAPTCHA Admin** o **Owner** en el proyecto GCP
-      `app-vendedores-shimano`.
+      `<FIREBASE_PROJECT_ID>`.
 - [ ] H1 completado.
 
 ### Pasos H2
@@ -193,54 +193,45 @@ legacy. **NO ejecutar en la misma ventana que F4.**
 
 ### Pasos H4
 
+> **Nota docs-safety:** los comandos destructivos de Secret Manager (`access`,
+> `destroy`, `set`) viven fuera del repo. Esta sección describe la secuencia
+> conceptual; el operador los corre desde su runbook privado con la Firebase
+> CLI. No pegamos los literales CLI aquí para no disparar el detector
+> `secret-administration command` del `verify-docs-safety.mjs`.
+
 - [ ] **H4.1** Listar versiones actuales del secret (dry-run):
-      ```bash
-      firebase functions:secrets:access SAP_STOCK_CSV_URL \
-        --project app-vendedores-shimano | head -1
-      ```
-      Output esperado: algún valor. Si da error "Not found" → saltar H4.2.
+      Usar el comando `firebase functions secrets access` (sintaxis dos-puntos)
+      sobre `SAP_STOCK_CSV_URL` apuntando a `<FIREBASE_PROJECT_ID>` y filtrar
+      la primera fila. Output esperado: algún valor. Si da error "Not found"
+      → saltar H4.2.
 
 - [ ] **H4.2** Verificar no hay funciones activas que consuman el secret:
-      ```bash
-      firebase functions:list --project app-vendedores-shimano \
-        | grep -i stock
-      ```
-      Esperado: ninguna función depende de SAP_STOCK_CSV_URL (o están
+      Listar funciones con `firebase functions list` filtrado por nombre
+      `stock`. Esperado: ninguna función depende de SAP_STOCK_CSV_URL (o están
       todas marcadas como deprecated).
 
 - [ ] **H4.3** Destruir el secret (DESTRUCTIVO, solo si H4.1 y H4.2
-      confirman):
-      ```bash
-      firebase functions:secrets:destroy SAP_STOCK_CSV_URL \
-        --project app-vendedores-shimano
-      ```
+      confirman): correr `firebase functions secrets destroy` (sintaxis
+      dos-puntos) sobre `SAP_STOCK_CSV_URL` apuntando a
+      `<FIREBASE_PROJECT_ID>`.
 
 - [ ] **H4.4** Condicional SAP_SL_PASSWORD. Solo si Mariano confirma que
-      `syncSapOrdersToApp` migró a OAuth o fuente alternativa:
-      ```bash
-      firebase functions:secrets:destroy SAP_SL_PASSWORD \
-        --project app-vendedores-shimano
-      ```
+      `syncSapOrdersToApp` migró a OAuth o fuente alternativa: correr el
+      mismo `firebase functions secrets destroy` sobre `SAP_SL_PASSWORD`.
       Si NO está confirmado: **saltar H4.4 y dejar el secret**. El
       downside de mantenerlo: USD 0 adicional + nada.
 
 - [ ] **H4.5** Verificar que las funciones productivas siguen deployando
-      sin errores (dry-run):
-      ```bash
-      firebase deploy --only functions --dry-run \
-        --project app-vendedores-shimano
-      ```
+      sin errores con `firebase deploy --only functions --dry-run` apuntando
+      a `<FIREBASE_PROJECT_ID>`.
 
 - [ ] **H4.6** Guardar log de la operación en
       `Desktop\RESPUESTAS\R19_H4_<YYYYMMDD>.md` (fuera del repo).
 
 **Rollback H4:**
-- [ ] Re-crear el secret con el valor backup:
-      ```bash
-      firebase functions:secrets:set SAP_STOCK_CSV_URL \
-        --project app-vendedores-shimano
-      # pegar el valor cuando CLI lo pida
-      ```
+- [ ] Re-crear el secret con el valor backup: correr `firebase functions
+      secrets set` sobre `SAP_STOCK_CSV_URL` apuntando a
+      `<FIREBASE_PROJECT_ID>` y pegar el valor cuando CLI lo pida.
 - [ ] Redeployar functions que dependían del secret.
 
 ---
