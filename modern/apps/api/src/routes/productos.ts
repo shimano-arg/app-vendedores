@@ -2,12 +2,12 @@ import { Hono } from 'hono';
 import { zValidator } from '@hono/zod-validator';
 import { z } from 'zod';
 import {
-  FIXTURE_PRODUCTOS,
   ProductoQuerySchema,
   SKU_REGEX,
-  type Producto,
   type ProductoListResponse,
 } from '@shimano/shared';
+import { createProductosRepository } from '../repositories/productos.repository.js';
+import { getDb } from '../db.js';
 
 export const productosRoute = new Hono();
 
@@ -16,32 +16,24 @@ export const productosRoute = new Hono();
  * - GET /productos        -> listado paginado con filtros (marca/familia/activo/q).
  * - GET /productos/:sku   -> detalle de un producto.
  *
- * En produccion: queries Kysely sobre tabla productos (ver 003_productos.sql).
- * Aqui: fixtures sinteticos filtrados en memoria.
+ * R24 P7 — ahora delega al repositorio `productos.repository` (modo dual):
+ *   - con USE_PG=true -> Kysely contra tabla `productos` (filtros marca/familia/
+ *     activo + ILIKE sobre sku/nombre + LIMIT/OFFSET).
+ *   - sin USE_PG -> fixtures en memoria (comportamiento previo).
+ *
+ * El shape del response se mantiene: `{ data, total, limit, offset }`.
  */
-
-function matchProducto(p: Producto, q: ReturnType<typeof ProductoQuerySchema.parse>): boolean {
-  if (q.marca !== undefined && p.marca !== q.marca) return false;
-  if (q.familia !== undefined && p.familia !== q.familia) return false;
-  if (q.activo !== undefined && p.activo !== q.activo) return false;
-  if (q.q !== undefined) {
-    const needle = q.q.toLowerCase();
-    const haystack = `${p.sku} ${p.nombre}`.toLowerCase();
-    if (!haystack.includes(needle)) return false;
-  }
-  return true;
-}
 
 productosRoute.get(
   '/productos',
   zValidator('query', ProductoQuerySchema),
-  (c) => {
+  async (c) => {
     const query = c.req.valid('query');
-    const filtered = FIXTURE_PRODUCTOS.filter((p) => matchProducto(p, query));
-    const page = filtered.slice(query.offset, query.offset + query.limit);
+    const repo = createProductosRepository({ db: getDb() });
+    const { data, total } = await repo.listProductos(query);
     const response: ProductoListResponse = {
-      data: [...page],
-      total: filtered.length,
+      data: [...data],
+      total,
       limit: query.limit,
       offset: query.offset,
     };
@@ -55,9 +47,10 @@ productosRoute.get(
     'param',
     z.object({ sku: z.string().regex(SKU_REGEX) }),
   ),
-  (c) => {
+  async (c) => {
     const { sku } = c.req.valid('param');
-    const producto = FIXTURE_PRODUCTOS.find((p) => p.sku.toUpperCase() === sku.toUpperCase());
+    const repo = createProductosRepository({ db: getDb() });
+    const producto = await repo.getBySku(sku);
     if (!producto) {
       return c.json({ error: 'producto_not_found', sku }, 404);
     }
