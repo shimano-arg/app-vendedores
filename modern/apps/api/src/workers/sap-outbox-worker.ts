@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import type { Kysely } from 'kysely';
 import { sql } from 'kysely';
 import type { Database, SapOutboxState } from '@shimano/db';
@@ -68,6 +69,13 @@ export interface SapOutboxWorkerOptions {
   readonly inflightTtlMs?: number;
   /** workerId: identificador textual para debug/logging. */
   readonly workerId?: string;
+  /**
+   * R24 P1.B — TTL del claim_token. Tras `claimTokenTtlMs` desde
+   * el claim, `cleanupExpiredClaims()` libera el row. Default 30s.
+   * Debe ser < inflightTtlMs para que el token expire ANTES que
+   * el inflight recovery lo tome como huerfano.
+   */
+  readonly claimTokenTtlMs?: number;
 }
 
 export interface SapOutboxTickResult {
@@ -77,6 +85,13 @@ export interface SapOutboxTickResult {
   readonly ambiguous: number;
   readonly failed: number;
   readonly recovered: number;
+  /**
+   * R24 P1.B — filas donde el ack/mark fue rechazado porque el
+   * `claim_token` ya no era de este worker (lo libero el cleanup
+   * o lo tomo otro worker). NO contamos en ack/ambiguous/failed
+   * porque no mutamos el row localmente.
+   */
+  readonly ownershipMismatch: number;
   readonly errors: ReadonlyArray<{ id: string; message: string }>;
   readonly workerId: string;
 }
@@ -119,17 +134,32 @@ export function createSapOutboxWorker(deps: SapOutboxWorkerDeps, opts: SapOutbox
   const retryDelayMs = opts.retryDelayMs ?? 30_000;
   const inflightTtlMs = opts.inflightTtlMs ?? 5 * 60_000;
   const workerId = opts.workerId ?? nextId('worker');
+  const claimTokenTtlMs = opts.claimTokenTtlMs ?? 30_000;
 
   /**
    * PG-native claim: atomico, multi-worker safe via SKIP LOCKED.
    * Tambien recupera inflights huerfanos (`sent` con updated_at > ttl).
+   *
+   * R24 P1.B — Genera un `claim_token` UUID por batch y lo graba en
+   * la fila junto con `claim_expires_at` (NOW() + claimTokenTtlMs) y
+   * `claim_worker_id`. Solo considera filas con `claim_token IS NULL`
+   * (libres) para no pisar un claim ajeno. La recuperacion de
+   * inflights huerfanos sigue basada en `updated_at < inflightCutoff`
+   * — defensa en profundidad para rows legacy o claims zombie que
+   * pasaron el cleanup scheduled.
    */
   async function claimBatchPg(): Promise<readonly SapOutboxRecord[]> {
+    const batchToken = randomUUID();
     if (!db) {
       // Fallback a repo (fixture-mode).
-      return outboxRepo.claimPending(batchSize);
+      return outboxRepo.claimPending(batchSize, {
+        token: batchToken,
+        ttlMs: claimTokenTtlMs,
+        workerId,
+      });
     }
     const inflightCutoffIso = new Date(Date.now() - inflightTtlMs).toISOString();
+    const claimExpiresIso = new Date(Date.now() + claimTokenTtlMs).toISOString();
     return db.transaction().execute(async (trx) => {
       // Un solo UPDATE que abarca:
       //   - pending (siempre)
@@ -137,15 +167,25 @@ export function createSapOutboxWorker(deps: SapOutboxWorkerDeps, opts: SapOutbox
       //   - sent huerfano (updated_at < inflightCutoff)
       // FOR UPDATE SKIP LOCKED en el inner SELECT garantiza que
       // 2 workers no se pelean el mismo row.
+      //
+      // R24 P1.B — adicional: filtramos `claim_token IS NULL` para
+      // que un row ya tokenizado por otro worker (claim fresco y no
+      // expirado) no sea tomado aca. El sweep de inflights huerfanos
+      // con updated_at viejo sigue tomandolos aunque tengan token
+      // (el claim murio, el cleanup todavia no corrio).
       const candidates = await trx
         .selectFrom('sap_outbox')
         .select(['id'])
         .where((eb) =>
           eb.or([
-            eb('state', '=', 'pending' as SapOutboxState),
+            eb.and([
+              eb('state', '=', 'pending' as SapOutboxState),
+              eb('claim_token', 'is', null),
+            ]),
             eb.and([
               eb('state', '=', 'ambiguous' as SapOutboxState),
               eb('next_retry_at', '<=', sql<Date>`NOW()`),
+              eb('claim_token', 'is', null),
             ]),
             eb.and([
               eb('state', '=', 'sent' as SapOutboxState),
@@ -166,6 +206,9 @@ export function createSapOutboxWorker(deps: SapOutboxWorkerDeps, opts: SapOutbox
         .set({
           state: 'sent' as SapOutboxState,
           attempts: sql<number>`attempts + 1`,
+          claim_token: batchToken,
+          claim_expires_at: claimExpiresIso,
+          claim_worker_id: workerId,
         })
         .where('id', 'in', ids)
         .returningAll()
@@ -179,7 +222,13 @@ export function createSapOutboxWorker(deps: SapOutboxWorkerDeps, opts: SapOutbox
     | { readonly status: 'acknowledged'; readonly docNum: number }
     | { readonly status: 'ambiguous'; readonly reason: string; readonly retryInMs: number }
     | { readonly status: 'failed'; readonly reason: string }
+    | { readonly status: 'ownership_mismatch'; readonly reason: string }
   > {
+    // R24 P1.B — token que tenia el row cuando lo reclamamos. Lo pasamos
+    // en todos los marks para que el UPDATE solo aplique si el token
+    // sigue siendo nuestro. Si otro worker/cleanup lo libero, el mark
+    // retorna null y abortamos sin dejar efecto local.
+    const expectedToken = rec.claimToken ?? undefined;
     try {
       const resp = await adapter.sendToSAP({
         aggregateType: rec.aggregateType,
@@ -190,11 +239,23 @@ export function createSapOutboxWorker(deps: SapOutboxWorkerDeps, opts: SapOutbox
       });
 
       if (resp.ok) {
-        await outboxRepo.markAcknowledged(
+        const ack = await outboxRepo.markAcknowledged(
           rec.id,
           resp.docNum,
           'response' in resp ? resp.response : null,
+          expectedToken,
         );
+        if (!ack) {
+          // R24 P1.B — otro worker ya reclamo este row (nuestro token
+          // expiro y cleanup lo libero, o worker-B lo retomo). SAP ya
+          // recibio el envio via adapter, pero idempotency_key lo
+          // deduplica en el lado SAP real. Aca no escribimos nada
+          // extra: el row quedo en manos del nuevo owner.
+          return {
+            status: 'ownership_mismatch',
+            reason: 'ack_rejected_claim_token_mismatch',
+          };
+        }
         return { status: 'acknowledged', docNum: resp.docNum };
       }
 
@@ -204,30 +265,79 @@ export function createSapOutboxWorker(deps: SapOutboxWorkerDeps, opts: SapOutbox
         // attempts=2), al tercer try (attempts=3) si vuelve ambiguous,
         // promover a failed.
         if (rec.attempts >= maxAttempts) {
-          await outboxRepo.markFailed(
+          const failed = await outboxRepo.markFailed(
             rec.id,
             `ambiguous_max_attempts:${maxAttempts}:${resp.error ?? ''}`.slice(0, 2000),
+            expectedToken,
           );
+          if (!failed) {
+            return {
+              status: 'ownership_mismatch',
+              reason: 'failed_rejected_claim_token_mismatch',
+            };
+          }
           return { status: 'failed', reason: 'ambiguous_max_attempts_exceeded' };
         }
         const backoff = computeBackoffMs(rec.attempts, retryDelayMs);
-        await outboxRepo.markAmbiguous(rec.id, resp.error ?? 'sap_ambiguous', backoff);
+        const amb = await outboxRepo.markAmbiguous(
+          rec.id,
+          resp.error ?? 'sap_ambiguous',
+          backoff,
+          expectedToken,
+        );
+        if (!amb) {
+          return {
+            status: 'ownership_mismatch',
+            reason: 'ambiguous_rejected_claim_token_mismatch',
+          };
+        }
         return { status: 'ambiguous', reason: resp.error ?? 'sap_ambiguous', retryInMs: backoff };
       }
 
       // Error claro no-retriable (validacion, 4xx semantico).
-      await outboxRepo.markFailed(rec.id, (resp.error ?? 'sap_error').slice(0, 2000));
+      const failed = await outboxRepo.markFailed(
+        rec.id,
+        (resp.error ?? 'sap_error').slice(0, 2000),
+        expectedToken,
+      );
+      if (!failed) {
+        return {
+          status: 'ownership_mismatch',
+          reason: 'failed_rejected_claim_token_mismatch',
+        };
+      }
       return { status: 'failed', reason: resp.error ?? 'sap_error' };
     } catch (err) {
       // Error inesperado del adapter (red, timeout, etc) -> ambiguous
       // porque no sabemos si SAP guardo o no.
       const msg = err instanceof Error ? err.message : 'unknown_adapter_error';
       if (rec.attempts >= maxAttempts) {
-        await outboxRepo.markFailed(rec.id, `adapter_error_max:${msg}`.slice(0, 2000));
+        const failed = await outboxRepo.markFailed(
+          rec.id,
+          `adapter_error_max:${msg}`.slice(0, 2000),
+          expectedToken,
+        );
+        if (!failed) {
+          return {
+            status: 'ownership_mismatch',
+            reason: 'failed_rejected_claim_token_mismatch',
+          };
+        }
         return { status: 'failed', reason: 'adapter_error_max' };
       }
       const backoff = computeBackoffMs(rec.attempts, retryDelayMs);
-      await outboxRepo.markAmbiguous(rec.id, `adapter_error:${msg}`.slice(0, 2000), backoff);
+      const amb = await outboxRepo.markAmbiguous(
+        rec.id,
+        `adapter_error:${msg}`.slice(0, 2000),
+        backoff,
+        expectedToken,
+      );
+      if (!amb) {
+        return {
+          status: 'ownership_mismatch',
+          reason: 'ambiguous_rejected_claim_token_mismatch',
+        };
+      }
       return { status: 'ambiguous', reason: msg, retryInMs: backoff };
     }
   }
@@ -241,6 +351,7 @@ export function createSapOutboxWorker(deps: SapOutboxWorkerDeps, opts: SapOutbox
     let acknowledged = 0;
     let ambiguous = 0;
     let failed = 0;
+    let ownershipMismatch = 0;
     const errors: Array<{ id: string; message: string }> = [];
 
     for (const rec of claimed) {
@@ -248,9 +359,10 @@ export function createSapOutboxWorker(deps: SapOutboxWorkerDeps, opts: SapOutbox
       const r = await processOne(rec);
       if (r.status === 'acknowledged') acknowledged += 1;
       else if (r.status === 'ambiguous') ambiguous += 1;
-      else failed += 1;
+      else if (r.status === 'failed') failed += 1;
+      else ownershipMismatch += 1;
       if (r.status !== 'acknowledged') {
-        errors.push({ id: rec.id, message: r.status === 'ambiguous' ? r.reason : r.reason });
+        errors.push({ id: rec.id, message: r.reason });
       }
     }
 
@@ -260,6 +372,7 @@ export function createSapOutboxWorker(deps: SapOutboxWorkerDeps, opts: SapOutbox
       ambiguous,
       failed,
       recovered,
+      ownershipMismatch,
       errors,
       workerId,
     };
@@ -346,12 +459,14 @@ export function createSapOutboxWorker(deps: SapOutboxWorkerDeps, opts: SapOutbox
     let acknowledged = 0;
     let ambiguous = 0;
     let failed = 0;
+    let ownershipMismatch = 0;
     const errors: Array<{ id: string; message: string }> = [];
     for (const rec of stuck) {
       const r = await processOne(rec);
       if (r.status === 'acknowledged') acknowledged += 1;
       else if (r.status === 'ambiguous') ambiguous += 1;
-      else failed += 1;
+      else if (r.status === 'failed') failed += 1;
+      else ownershipMismatch += 1;
     }
     return {
       claimed: stuck.length,
@@ -359,19 +474,57 @@ export function createSapOutboxWorker(deps: SapOutboxWorkerDeps, opts: SapOutbox
       ambiguous,
       failed,
       recovered: stuck.length,
+      ownershipMismatch,
       errors,
       workerId,
     };
+  }
+
+  /**
+   * R24 P1.B — cleanup scheduled. Libera claim_token de rows cuyo
+   * claim_expires_at ya paso (worker zombie). El row vuelve a
+   * state='pending' con claim_token=NULL, listo para re-claim por
+   * el proximo tick. Diseñada para correr cada ~60s via cron o
+   * un simple setInterval en el host del worker.
+   *
+   * Thread-safe: dos invocaciones concurrentes dan resultado
+   * idempotente, el UPDATE filtra por claim_token IS NOT NULL.
+   *
+   * Retorna cantidad de rows liberados en este sweep.
+   */
+  async function cleanup(): Promise<number> {
+    return outboxRepo.cleanupExpiredClaims();
   }
 
   return {
     tick,
     onSapResponse,
     reconcile,
+    cleanup,
     get options() {
-      return { batchSize, maxAttempts, retryDelayMs, inflightTtlMs, workerId };
+      return {
+        batchSize,
+        maxAttempts,
+        retryDelayMs,
+        inflightTtlMs,
+        workerId,
+        claimTokenTtlMs,
+      };
     },
   };
+}
+
+/**
+ * R24 P1.B — cleanup scheduled standalone.
+ *
+ * Variante top-level para callers que no construyen un worker
+ * completo (p.ej. un cron job separado): solo necesita el repo.
+ * Thread-safe e idempotente, retorna cantidad liberada.
+ */
+export async function cleanupExpiredClaims(
+  outboxRepo: SapOutboxRepository,
+): Promise<number> {
+  return outboxRepo.cleanupExpiredClaims();
 }
 
 export type SapOutboxRealWorker = ReturnType<typeof createSapOutboxWorker>;
@@ -397,6 +550,10 @@ function rowToRecord(row: {
   processed_at: Date | string | null;
   created_at: Date | string;
   updated_at: Date | string;
+  // R24 P1.B — opcionales por compat con ambientes pre-039.
+  claim_token?: string | null;
+  claim_expires_at?: Date | string | null;
+  claim_worker_id?: string | null;
 }): SapOutboxRecord {
   const toIso = (d: Date | string | null | undefined): string => {
     if (d == null) return new Date().toISOString();
@@ -422,5 +579,8 @@ function rowToRecord(row: {
     processedAt: toIsoN(row.processed_at),
     createdAt: toIso(row.created_at),
     updatedAt: toIso(row.updated_at),
+    claimToken: row.claim_token ?? null,
+    claimExpiresAt: toIsoN(row.claim_expires_at ?? null),
+    claimWorkerId: row.claim_worker_id ?? null,
   };
 }
