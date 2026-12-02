@@ -95,5 +95,41 @@ export default defineConfig({
       },
       testMatch: /smoke-20-modulos\.spec\.ts$/,
     },
+    /**
+     * R24 P5.H — proyectos `visual-desktop` y `visual-mobile`.
+     *
+     * Corren `visual-regression.spec.ts` con `toHaveScreenshot()` y
+     * baselines versionados bajo `e2e/visual-regression.spec.ts-snapshots/`.
+     *
+     * Soft assertions (`expect.soft`) para no abortar al primer diff:
+     * el HTML report lista todas las rutas con diferencia visual.
+     *
+     * Requiere web :3000 arriba. Si API no corre, varios módulos
+     * mostrarán estado "sin datos" pero el shell sigue siendo auditable.
+     */
+    {
+      name: 'visual-desktop',
+      use: {
+        ...devices['Desktop Chrome'],
+        viewport: { width: 1440, height: 900 },
+        deviceScaleFactor: 1,
+      },
+      testMatch: /e2e\/visual-regression\.spec\.ts$/,
+    },
+    {
+      name: 'visual-mobile',
+      use: {
+        // iPhone 14 Pro viewport (393×852 CSS px, DPR 3).
+        viewport: { width: 393, height: 852 },
+        deviceScaleFactor: 3,
+        isMobile: true,
+        hasTouch: true,
+        userAgent:
+          devices['iPhone 13 Pro']?.userAgent ??
+          'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15',
+        browserName: 'chromium',
+      },
+      testMatch: /e2e\/visual-regression\.spec\.ts$/,
+    },
   ],
 });
