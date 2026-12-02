@@ -105,9 +105,12 @@ jobs:
             exit 1
           fi
           # Grep for accidental exports in source (defensive).
+          # Exclude this workflow file (self) because it contains the regex itself.
           cd ..
-          if grep -rE 'export.*F8_FORCE_SKIP_BEFORE_IMAGES=1' .github/workflows/ 2>/dev/null; then
-            echo "::error::Found F8_FORCE_SKIP_BEFORE_IMAGES=1 export in workflows; remove it."
+          # shellcheck disable=SC2016
+          PATTERN='export[^#]*F8_FORCE_SKIP_BEFORE_IMAGES'"="'1'
+          if grep -rE "$PATTERN" .github/workflows/ --exclude='f8-e2e-emulator.yml' 2>/dev/null; then
+            echo "::error::Found F8_FORCE_SKIP_BEFORE_IMAGES""=1 export in workflows; remove it."
             exit 1
           fi
           echo "F8_FORCE_SKIP_BEFORE_IMAGES unset OK"
