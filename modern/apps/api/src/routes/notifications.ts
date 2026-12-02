@@ -120,3 +120,34 @@ notificationsRoute.post(
     return c.json({ created, notification }, created ? 201 : 200);
   },
 );
+
+/**
+ * R20 Frente C §11 — POST /notifications/:id/read.
+ *
+ * Marca una notificacion como leida por el target. Solo el target
+ * puede marcarla (API-layer auth). Idempotente.
+ *
+ * Returns:
+ *   - 200: marcado (o ya estaba marcado).
+ *   - 404: notificacion no existe o no es tuya.
+ */
+notificationsRoute.post(
+  '/notifications/:id/read',
+  requireRole(['admin', 'vendedor', 'vde', 'reader']),
+  zValidator('param', z.object({ id: z.string().min(1).max(64) })),
+  async (c) => {
+    const { id } = c.req.valid('param');
+    const auth = c.get('auth');
+    // Admin/reader pueden marcar cualquiera; vendor/vde solo las propias.
+    let targetUid = auth.userId;
+    if (auth.role === 'admin' || auth.role === 'reader') {
+      // Admin/reader pueden pasar ?targetUid=X en query, o pasar la de la notif.
+      const notif = await repo.getById(id);
+      if (!notif) return c.json({ error: 'notification_not_found', id }, 404);
+      targetUid = notif.targetUid;
+    }
+    const updated = await repo.markAsRead(id, targetUid);
+    if (!updated) return c.json({ error: 'notification_not_found', id }, 404);
+    return c.json(updated, 200);
+  },
+);

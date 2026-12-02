@@ -55,7 +55,13 @@ exportsRoute.get(
       vendedor: query.vendedor ?? (auth.role === 'admin' ? null : auth.vendorKey),
       format: query.format,
     });
-    const body = typeof result.body === 'string' ? result.body : result.body.toString('utf8');
+    // R20 §11: XLSX es Buffer binario (OpenXML ZIP); CSV es string UTF-8.
+    // No decodear el Buffer: romperia el ZIP.
+    const body =
+      typeof result.body === 'string'
+        ? result.body
+        : // Buffer -> Uint8Array view para Response (binario intacto).
+          new Uint8Array(result.body.buffer, result.body.byteOffset, result.body.byteLength);
     return new Response(body, {
       status: 200,
       headers: {
@@ -79,7 +85,13 @@ exportsRoute.get(
       vendedor: null,
       format: query.format,
     });
-    const body = typeof result.body === 'string' ? result.body : result.body.toString('utf8');
+    // R20 §11: XLSX es Buffer binario (OpenXML ZIP); CSV es string UTF-8.
+    // No decodear el Buffer: romperia el ZIP.
+    const body =
+      typeof result.body === 'string'
+        ? result.body
+        : // Buffer -> Uint8Array view para Response (binario intacto).
+          new Uint8Array(result.body.buffer, result.body.byteOffset, result.body.byteLength);
     return new Response(body, {
       status: 200,
       headers: {

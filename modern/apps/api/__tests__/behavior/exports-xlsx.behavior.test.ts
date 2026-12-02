@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeEach } from 'vitest';
+import ExcelJS from 'exceljs';
 import { buildApp } from '../../src/app.js';
 import { _repos as _txRepos } from '../../src/routes/transaccional.js';
 import { mintToken, bearer } from '../_helpers/jwt.js';
@@ -7,6 +8,12 @@ import {
   STOCK_EXPORT_COLUMNS,
   contentTypeFor,
 } from '@shimano/shared';
+
+/**
+ * R20 §11 — Este test usaba stub TSV. Ahora valida XLSX REAL OpenXML.
+ * El set canonico de validaciones vive en `exports-xlsx-openxml.behavior.test.ts`;
+ * aqui mantenemos un subset minimal (back-compat) traducido a OpenXML.
+ */
 
 /**
  * R19 Frente E §1 — G8 XLSX export BEHAVIOR test (REAL download).
@@ -89,32 +96,43 @@ async function seedPedido(
 }
 
 /**
- * Parsea el payload XLSX-stub actual (`#XLSX-STUB\tv1\n<header>\n<rows>`).
- *
- * Al migrar a exceljs real, reemplazar con:
- *   const wb = new ExcelJS.Workbook();
- *   await wb.xlsx.load(buffer);
- *   const sheet = wb.getWorksheet('Pedidos');
- *   const header = sheet.getRow(1).values;
- *   const rows = sheet.getSheetValues().slice(2);
+ * R20 §11 — parser REAL OpenXML via exceljs.
+ * Devuelve el workbook completo + helpers para que los tests legacy
+ * puedan seguir asertando sobre header/rows.
  */
-function parseXlsxStub(payload: string): {
-  readonly magic: string;
+async function parseXlsxReal(buf: Buffer): Promise<{
+  readonly workbook: ExcelJS.Workbook;
   readonly header: readonly string[];
-  readonly rows: readonly (readonly string[])[];
-} {
-  const lines = payload.split('\n');
-  const magicLine = lines[0] ?? '';
-  const magicParts = magicLine.split('\t');
-  const magic = magicParts[0] ?? '';
-  const header = (lines[1] ?? '').split('\t');
-  const rows: string[][] = [];
-  for (let i = 2; i < lines.length; i++) {
-    const line = lines[i];
-    if (line === undefined || line === '') continue;
-    rows.push(line.split('\t'));
+  readonly rows: readonly (readonly (string | number | null)[])[];
+  readonly sheetName: string;
+}> {
+  const wb = new ExcelJS.Workbook();
+  const u8 = new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength);
+  await wb.xlsx.load(u8 as unknown as ArrayBuffer);
+  const ws = wb.worksheets[0];
+  if (!ws) throw new Error('empty_workbook');
+  const headerRow = ws.getRow(1);
+  const header: string[] = [];
+  const colCount = ws.columnCount;
+  for (let i = 1; i <= colCount; i++) {
+    const v = headerRow.getCell(i).value;
+    if (v == null) break;
+    header.push(String(v));
   }
-  return { magic, header, rows };
+  const rows: (string | number | null)[][] = [];
+  for (let r = 2; r <= ws.rowCount; r++) {
+    const row: (string | number | null)[] = [];
+    const rr = ws.getRow(r);
+    for (let c = 1; c <= header.length; c++) {
+      const v = rr.getCell(c).value;
+      if (v instanceof Date) row.push(v.toISOString());
+      else if (typeof v === 'number' || typeof v === 'string' || v === null) row.push(v);
+      else if (v === undefined) row.push(null);
+      else row.push(String(v));
+    }
+    rows.push(row);
+  }
+  return { workbook: wb, header, rows, sheetName: ws.name };
 }
 
 beforeEach(() => {
@@ -178,9 +196,9 @@ describe('G8 — XLSX export (behavior, real download via buildApp)', () => {
       const buf = Buffer.from(arrBuf);
       expect(buf.byteLength).toBeGreaterThan(0);
 
-      // Parse payload (stub XLSX today; exceljs tomorrow)
-      const parsed = parseXlsxStub(buf.toString('utf8'));
-      expect(parsed.magic).toBe('#XLSX-STUB');
+      // Parse payload REAL OpenXML via exceljs (R20 §11).
+      const parsed = await parseXlsxReal(buf);
+      expect(parsed.sheetName).toBe('Pedidos');
       expect(parsed.header).toEqual([...PEDIDO_EXPORT_COLUMNS]);
     });
 
@@ -193,7 +211,8 @@ describe('G8 — XLSX export (behavior, real download via buildApp)', () => {
         headers: { ...bearer(adminToken) },
       });
       expect(res.status).toBe(200);
-      const parsed = parseXlsxStub(await res.text());
+      const buf = Buffer.from(await res.arrayBuffer());
+      const parsed = await parseXlsxReal(buf);
       expect(parsed.rows.length).toBeGreaterThanOrEqual(2);
 
       const rowCount = Number(res.headers.get('x-row-count') ?? '0');
@@ -215,7 +234,8 @@ describe('G8 — XLSX export (behavior, real download via buildApp)', () => {
       const res = await app.request('/exports/pedidos?format=xlsx', {
         headers: { ...bearer(adminToken) },
       });
-      const parsed = parseXlsxStub(await res.text());
+      const buf = Buffer.from(await res.arrayBuffer());
+      const parsed = await parseXlsxReal(buf);
       const priceIdx = parsed.header.indexOf('line_precio_unitario_ars');
       const subtotalIdx = parsed.header.indexOf('line_subtotal_bruto_ars');
       expect(priceIdx).toBeGreaterThanOrEqual(0);
@@ -223,15 +243,14 @@ describe('G8 — XLSX export (behavior, real download via buildApp)', () => {
 
       const sampleRow = parsed.rows[0];
       expect(sampleRow).toBeDefined();
-      const priceCell = sampleRow![priceIdx] ?? '';
-      const subtotalCell = sampleRow![subtotalIdx] ?? '';
+      const priceCell = sampleRow![priceIdx];
+      const subtotalCell = sampleRow![subtotalIdx];
 
-      // Must be a plain numeric literal (no 'k', 'M', '$', nor miles separators).
-      expect(priceCell).toMatch(/^\d+(\.\d{1,2})?$/);
-      expect(subtotalCell).toMatch(/^\d+(\.\d{1,2})?$/);
-      expect(priceCell).not.toMatch(/[kKmM$,]/);
-      expect(subtotalCell).not.toMatch(/[kKmM$,]/);
-      expect(Number(priceCell)).toBeCloseTo(1234567.89, 2);
+      // Celda OpenXML numerica: ExcelJS devuelve number literal.
+      expect(typeof priceCell).toBe('number');
+      expect(typeof subtotalCell).toBe('number');
+      expect(priceCell as number).toBeCloseTo(1234567.89, 2);
+      expect(subtotalCell as number).toBeCloseTo(3 * 1234567.89, 2);
     });
 
     it('fecha created_at formato ISO-8601', async () => {
@@ -241,13 +260,14 @@ describe('G8 — XLSX export (behavior, real download via buildApp)', () => {
       const res = await app.request('/exports/pedidos?format=xlsx', {
         headers: { ...bearer(adminToken) },
       });
-      const parsed = parseXlsxStub(await res.text());
+      const buf = Buffer.from(await res.arrayBuffer());
+      const parsed = await parseXlsxReal(buf);
       const createdAtIdx = parsed.header.indexOf('created_at');
       expect(createdAtIdx).toBeGreaterThanOrEqual(0);
 
       const sampleRow = parsed.rows[0];
       expect(sampleRow).toBeDefined();
-      const createdCell = sampleRow![createdAtIdx] ?? '';
+      const createdCell = String(sampleRow![createdAtIdx] ?? '');
       // ISO-8601: YYYY-MM-DDTHH:MM:SS(.sss)?Z
       expect(createdCell).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}/);
     });
@@ -273,7 +293,8 @@ describe('G8 — XLSX export (behavior, real download via buildApp)', () => {
         { headers: { ...bearer(adminToken) } },
       );
       expect(res.status).toBe(200);
-      const parsed = parseXlsxStub(await res.text());
+      const buf = Buffer.from(await res.arrayBuffer());
+      const parsed = await parseXlsxReal(buf);
       expect(parsed.header).toEqual([...PEDIDO_EXPORT_COLUMNS]);
     });
 
@@ -286,7 +307,8 @@ describe('G8 — XLSX export (behavior, real download via buildApp)', () => {
         { headers: { ...bearer(adminToken) } },
       );
       expect(res.status).toBe(200);
-      const parsed = parseXlsxStub(await res.text());
+      const buf = Buffer.from(await res.arrayBuffer());
+      const parsed = await parseXlsxReal(buf);
       expect(parsed.header).toEqual([...PEDIDO_EXPORT_COLUMNS]);
     });
   });
@@ -323,8 +345,9 @@ describe('G8 — XLSX export (behavior, real download via buildApp)', () => {
         headers: { ...bearer(adminToken) },
       });
       expect(res.status).toBe(200);
-      const parsed = parseXlsxStub(await res.text());
-      expect(parsed.magic).toBe('#XLSX-STUB');
+      const buf = Buffer.from(await res.arrayBuffer());
+      const parsed = await parseXlsxReal(buf);
+      expect(parsed.sheetName).toBe('Stock');
       expect(parsed.header).toEqual([...STOCK_EXPORT_COLUMNS]);
     });
 
@@ -370,7 +393,8 @@ describe('G8 — XLSX export (behavior, real download via buildApp)', () => {
       });
 
       const csvHeaderLine = (await csvRes.text()).split('\r\n')[0] ?? '';
-      const parsedXlsx = parseXlsxStub(await xlsxRes.text());
+      const xlsxBuf = Buffer.from(await xlsxRes.arrayBuffer());
+      const parsedXlsx = await parseXlsxReal(xlsxBuf);
       expect(csvHeaderLine.split(',')).toEqual([...parsedXlsx.header]);
     });
   });

@@ -39,7 +39,8 @@ export const API_URL = process.env.API_URL ?? 'http://localhost:8787';
 
 export interface TestClaims {
   readonly sub: string;
-  readonly role: 'admin' | 'vendedor' | 'vde';
+  // R20 Frente C §11: reader agregado para completar 4 roles API canonicos.
+  readonly role: 'admin' | 'vendedor' | 'vde' | 'reader';
   readonly vendorKey: string | null;
 }
 

@@ -12,6 +12,8 @@ import {
 } from '@shimano/shared';
 import type { PedidosTxRepository } from './pedidos-tx.repository.js';
 import type { StockRepository } from './stock.repository.js';
+import { generatePedidosXlsx } from '../exports/pedidos-xlsx.js';
+import { generateStockXlsx } from '../exports/stock-xlsx.js';
 
 /**
  * R15 Bloque C §9 — Exportaciones (módulo 18).
@@ -117,6 +119,16 @@ export function createExportsRepository(deps: ExportsRepoDeps) {
     readonly isAdmin: boolean;
   }): Promise<SerializedExport> {
     const rows = await pedidosRows(args);
+    if (args.query.format === 'xlsx') {
+      // R20 §11 — XLSX REAL OpenXML via exceljs.
+      const gen = await generatePedidosXlsx({ rows });
+      return {
+        body: gen.buffer,
+        rowCount: gen.rowCount,
+        byteLength: gen.byteLength,
+        checksum: naiveChecksumBuf(gen.buffer),
+      };
+    }
     const tuples = rows.map(pedidoRowToTuple);
     return serialize({
       format: args.query.format,
@@ -130,6 +142,16 @@ export function createExportsRepository(deps: ExportsRepoDeps) {
     readonly query: ExportStockQuery;
   }): Promise<SerializedExport> {
     const rows = await stockRows(args);
+    if (args.query.format === 'xlsx') {
+      // R20 §11 — XLSX REAL OpenXML via exceljs.
+      const gen = await generateStockXlsx({ rows });
+      return {
+        body: gen.buffer,
+        rowCount: gen.rowCount,
+        byteLength: gen.byteLength,
+        checksum: naiveChecksumBuf(gen.buffer),
+      };
+    }
     const tuples = rows.map(stockRowToTuple);
     return serialize({
       format: args.query.format,
@@ -174,23 +196,8 @@ function serialize(args: {
   readonly columns: readonly string[];
   readonly tuples: readonly (readonly unknown[])[];
 }): SerializedExport {
-  if (args.format === 'xlsx') {
-    // Stub XLSX: TSV wrapped con cabecera semántica para que los tests puedan
-    // verificar bytes/rows sin requerir una lib binaria en el scaffold.
-    // Mantiene las MISMAS columnas que el CSV (invariante — sin divergencia).
-    const header = args.columns.join('\t');
-    const body = args.tuples
-      .map((r) => r.map((v) => stringifyTsv(v)).join('\t'))
-      .join('\n');
-    const payload = `#XLSX-STUB\tv1\n${header}\n${body}${body.length ? '\n' : ''}`;
-    return {
-      body: payload,
-      rowCount: args.tuples.length,
-      byteLength: Buffer.byteLength(payload, 'utf8'),
-      checksum: naiveChecksum(payload),
-    };
-  }
-
+  // XLSX se maneja fuera de serialize (R20 §11 - via exceljs real).
+  // Aqui solo queda el path CSV.
   const csv = buildCsv(args.columns, args.tuples);
   const final = args.withBom ? withUtf8Bom(csv) : csv;
   return {
@@ -201,19 +208,18 @@ function serialize(args: {
   };
 }
 
-function stringifyTsv(v: unknown): string {
-  if (v === null || v === undefined) return '';
-  if (typeof v === 'number') return Number.isFinite(v) ? String(v) : '';
-  if (typeof v === 'boolean') return v ? 'true' : 'false';
-  if (v instanceof Date) return Number.isNaN(v.getTime()) ? '' : v.toISOString();
-  // Escape de tabs y newlines para TSV estricto.
-  return String(v).replace(/\t/g, ' ').replace(/\r?\n/g, ' ');
-}
-
 function naiveChecksum(s: string): number {
   let h = 0;
   for (let i = 0; i < s.length; i++) {
     h = (h + s.charCodeAt(i)) | 0;
+  }
+  return h;
+}
+
+function naiveChecksumBuf(b: Buffer): number {
+  let h = 0;
+  for (let i = 0; i < b.length; i++) {
+    h = (h + b[i]!) | 0;
   }
   return h;
 }

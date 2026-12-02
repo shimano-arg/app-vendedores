@@ -90,6 +90,29 @@ export default async function NotificationsPage({
 
       {!error && (
         <>
+          {/* R20 §11 — Banner con unread count. */}
+          {(() => {
+            const unread = data.filter((n) => n.readAt == null).length;
+            if (unread === 0) return null;
+            return (
+              <div
+                role="status"
+                aria-label="notificaciones sin leer"
+                data-test-id="notifications-banner"
+                data-unread-count={unread}
+                style={{
+                  background: '#fef3c7',
+                  border: '1px solid #f59e0b',
+                  borderRadius: 6,
+                  padding: '0.75rem 1rem',
+                  marginBottom: '1rem',
+                  fontSize: 14,
+                }}
+              >
+                <strong>{unread}</strong> notificacion{unread === 1 ? '' : 'es'} sin leer.
+              </div>
+            );
+          })()}
           <p>
             Mostrando {data.length} de {total} notificaciones.
           </p>
@@ -97,6 +120,7 @@ export default async function NotificationsPage({
             <thead>
               <tr style={{ borderBottom: '2px solid #ddd', textAlign: 'left' }}>
                 <th style={{ padding: 8 }}>State</th>
+                <th style={{ padding: 8 }}>Read</th>
                 <th style={{ padding: 8 }}>Type</th>
                 <th style={{ padding: 8 }}>Channel</th>
                 <th style={{ padding: 8 }}>Target</th>
@@ -107,7 +131,13 @@ export default async function NotificationsPage({
             </thead>
             <tbody>
               {data.map((n) => (
-                <tr key={n.id} style={{ borderBottom: '1px solid #eee' }}>
+                <tr
+                  key={n.id}
+                  data-test-id="notification-row"
+                  data-notif-id={n.id}
+                  data-read={n.readAt == null ? 'false' : 'true'}
+                  style={{ borderBottom: '1px solid #eee' }}
+                >
                   <td style={{ padding: 8 }}>
                     <span
                       style={{
@@ -120,6 +150,31 @@ export default async function NotificationsPage({
                     >
                       {n.state}
                     </span>
+                  </td>
+                  <td style={{ padding: 8 }}>
+                    {n.readAt == null ? (
+                      <span
+                        aria-label="sin leer"
+                        data-test-id="unread-dot"
+                        style={{
+                          display: 'inline-block',
+                          width: 8,
+                          height: 8,
+                          borderRadius: '50%',
+                          background: '#ef4444',
+                        }}
+                      />
+                    ) : (
+                      <span
+                        aria-label="leida"
+                        style={{
+                          fontSize: 11,
+                          color: '#6b7280',
+                        }}
+                      >
+                        {new Date(n.readAt).toISOString().slice(0, 10)}
+                      </span>
+                    )}
                   </td>
                   <td style={{ padding: 8 }}>
                     <code>{n.type}</code>

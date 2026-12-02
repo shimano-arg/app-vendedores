@@ -40,6 +40,10 @@ const PROTECTED_PREFIXES = [
   '/catalog', // sera redirigido, pero el gate aplica igual
   '/permisos',
   '/usuarios',
+  // R20 §11: completar paridad de rol-gate a las rutas nuevas R18.
+  // Nota: /productos es read-only por decision legacy; no se gatear aqui.
+  '/planner',
+  '/exportaciones',
 ] as const;
 
 function isProtected(pathname: string): boolean {
