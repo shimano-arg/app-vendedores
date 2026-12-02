@@ -64,6 +64,10 @@ $env:NEXT_PUBLIC_API_BASE_URL = "http://localhost:$apiPort"
 $env:NEXT_PUBLIC_APP_ENV = 'dev'
 $env:NEXT_PUBLIC_WEB_URL = "http://localhost:$webPort"
 $env:API_BASE_URL = "http://localhost:$apiPort"
+# R20 Frente A: habilita el Firebase Auth client-side a conectar al emulator.
+$env:NEXT_PUBLIC_AUTH_EMULATOR_HOST = "127.0.0.1:$authEmulatorPort"
+$env:NEXT_PUBLIC_FIREBASE_PROJECT_ID = 'shimano-vendedores-local-demo'
+$env:NEXT_PUBLIC_FIREBASE_API_KEY = 'fake-api-key'
 
 function Write-Step([string]$msg) {
     Write-Host "[staging-local] $msg" -ForegroundColor Cyan

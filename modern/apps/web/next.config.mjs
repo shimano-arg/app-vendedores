@@ -14,6 +14,11 @@ const nextConfig = {
     // typedRoutes y optimizePackageImports vienen por default en Next 16.
   },
 
+  // R20: transpilar @shimano/shared para que Next.js resuelva su
+  // dependencia transitiva de zod al bundlear. Sin esto, el build
+  // falla "Can't resolve 'zod'" porque pnpm no hoistea zod al root.
+  transpilePackages: ['@shimano/shared'],
+
   env: {
     NEXT_PUBLIC_APP_ENV: process.env.NEXT_PUBLIC_APP_ENV ?? 'dev',
   },

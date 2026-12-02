@@ -6,12 +6,14 @@
     "dev": "next dev -p 3000",
     "build": "next build",
     "start": "next start -p 3000",
-    "lint": "eslint \"app/**/*.{ts,tsx}\" \"__tests__/**/*.{ts,tsx}\"",
+    "lint": "eslint \"app/**/*.{ts,tsx}\" \"__tests__/**/*.{ts,tsx}\" \"src/**/*.{ts,tsx}\"",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run"
+    "test": "vitest run",
+    "test:e2e:20-modulos": "playwright test smoke-20-modulos --project=e2e-live"
   },
   "dependencies": {
     "@shimano/shared": "workspace:*",
+    "firebase": "^13.4.0",
     "next": "^16.4.6",
     "react": "19.0.0",
     "react-dom": "19.0.0"
