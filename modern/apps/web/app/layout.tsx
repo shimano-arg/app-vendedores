@@ -3,6 +3,7 @@ import type { ReactNode } from 'react';
 import { Navigation } from './components/Navigation';
 import { Providers } from './components/Providers';
 import { SwRegister } from './components/SwRegister';
+import { AppShellConditional } from '../src/components/shell/AppShellConditional';
 import './globals.css';
 
 /**
@@ -46,8 +47,12 @@ export const metadata: Metadata = {
   manifest: '/manifest.json',
   robots: { index: false, follow: false },
   icons: {
-    icon: [{ url: '/icons/icon-192.svg', sizes: '192x192', type: 'image/svg+xml' }],
-    apple: [{ url: '/icons/icon-192.svg', sizes: '192x192' }],
+    icon: [
+      { url: '/icons/icon-192.svg', sizes: '192x192', type: 'image/svg+xml' },
+      { url: '/icons/icon-192.png', sizes: '192x192', type: 'image/png' },
+      { url: '/icons/icon-512.png', sizes: '512x512', type: 'image/png' },
+    ],
+    apple: [{ url: '/icons/icon-192.png', sizes: '192x192' }],
   },
 };
 
@@ -55,9 +60,23 @@ export const viewport: Viewport = {
   width: 'device-width',
   initialScale: 1,
   maximumScale: 5,
-  themeColor: '#000000',
+  themeColor: '#00A9E0',
 };
 
+/**
+ * R24 P5.B — App Shell condicional.
+ *
+ * AppShellConditional detecta la ruta en el cliente:
+ *   - Protected (`/pedidos`, `/clientes`, etc.) → monta `<AppShell>` con
+ *     Sidebar + Header + main.
+ *   - `/` (landing anonima) → render `legacyNav` (Navigation global
+ *     horizontal) + children. Preserva navigation.spec / smoke.spec.
+ *   - `/login`, `/offline` → sin chrome (form full-width).
+ *
+ * Nota: AppShell ya expone `<main id="main">` cuando se monta. En rutas
+ * publicas (landing / login / offline), este layout renderiza su propio
+ * `<main>` para preservar skip-link + structure.
+ */
 export default function RootLayout({
   children,
 }: {
@@ -74,8 +93,9 @@ export default function RootLayout({
           Saltar al contenido principal
         </a>
         <Providers>
-          <Navigation />
-          <main id="main">{children}</main>
+          <AppShellConditional legacyNav={<Navigation />}>
+            {children}
+          </AppShellConditional>
           <SwRegister />
           <BuildInfoFooter />
         </Providers>
