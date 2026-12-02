@@ -27,7 +27,19 @@
 --   -- ninguna query existente (NULL por default).
 --
 -- Idempotente (ADD COLUMN IF NOT EXISTS).
+--
+-- Defensivo contra setups de test que ejecutan los .sql del directorio
+-- migrations/ directamente contra un pool sin pasar por `ensureMigrationsTable`
+-- del runner: si la tabla `_migrations` todavia no existe (nunca se corrio el
+-- runner), la creamos aqui con el shape canonico. En runs productivos el
+-- runner ya llamo a ensureMigrationsTable y este bloque es no-op.
 -- ============================================================
+
+CREATE TABLE IF NOT EXISTS _migrations (
+  name TEXT PRIMARY KEY,
+  applied_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  checksum TEXT NULL
+);
 
 ALTER TABLE _migrations
   ADD COLUMN IF NOT EXISTS checksum TEXT NULL;

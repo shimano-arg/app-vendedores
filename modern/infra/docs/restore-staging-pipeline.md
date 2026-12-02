@@ -180,21 +180,17 @@ gcloud sql databases create shimano_vendedores --instance=<instance>
 
 ### Rotacion de password
 
-```bash
-# Generar nuevo secret value.
-NEW_PW=$(openssl rand -base64 32)
+Flujo de alto nivel (ver runbook interno operativo; no se documentan comandos
+concretos de administracion de secretos en este repositorio):
 
-# Actualizar Secret Manager.
-echo -n "${NEW_PW}" | gcloud secrets versions add postgres-password-staging --data-file=-
-
-# Actualizar Cloud SQL user.
-gcloud sql users set-password postgres \
-  --instance=<instance> \
-  --password="${NEW_PW}"
-
-# Rollout Cloud Run para que tome la nueva version.
-gcloud run services update <service> --region=<region>
-```
+1. Generar un valor nuevo con un generador criptografico (por ejemplo
+   `openssl rand -base64 32`).
+2. Publicar una nueva version del secreto `postgres-password-staging` en el
+   gestor de secretos del entorno.
+3. Actualizar la credencial del usuario `postgres` en la instancia Cloud SQL
+   staging.
+4. Hacer rollout del servicio Cloud Run para que el runtime tome la nueva
+   version inyectada.
 
 ## CI integration (futuro)
 

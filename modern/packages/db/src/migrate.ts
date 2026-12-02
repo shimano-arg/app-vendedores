@@ -27,11 +27,20 @@ function sha256Hex(content: string): string {
 }
 
 async function ensureMigrationsTable(pool: Pool): Promise<void> {
+  // R24 P1.D-i §A: la tabla se crea con la columna checksum desde el inicio.
+  // Si una DB legacy no tiene la columna (pre-040 historicos), el ADD COLUMN
+  // IF NOT EXISTS defensivo la agrega sin romper. Esto evita el deadlock de
+  // orden: el INSERT INTO _migrations(name, checksum) necesita la columna
+  // ANTES de aplicar la 040 que la agrega.
   await pool.query(`
     CREATE TABLE IF NOT EXISTS _migrations (
       name TEXT PRIMARY KEY,
-      applied_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      applied_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      checksum TEXT NULL
     );
+  `);
+  await pool.query(`
+    ALTER TABLE _migrations ADD COLUMN IF NOT EXISTS checksum TEXT NULL;
   `);
 }
 
