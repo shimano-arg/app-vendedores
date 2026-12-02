@@ -6389,7 +6389,7 @@ _logT('script start');
 // Se loguea apenas arranca el script asi en F12 -> Console se ve clarito
 // que version esta corriendo. Tambien chequeamos contra la version del SW
 // para detectar desync (HTML nuevo + SW viejo o viceversa).
-const APP_VERSION = 'v1593';
+const APP_VERSION = 'v1594';
 window.APP_VERSION = APP_VERSION;
 
 // v1581 (2026-11-25): helper debounce global para buscadores pesados.
@@ -7384,7 +7384,7 @@ async function loadStockSnapshot(){
         return;
       }
     }
-    STOCK_MAP = data.stock || {};
+    STOCK_MAP = _normalizePriceMap(data.stock);
     STOCK_UPDATED_AT = data.updatedAt || null;
     if (_sf) {
       STOCK_FRESHNESS = _sf.buildFreshness('stockJson', incomingMs, Date.now());
@@ -33426,7 +33426,7 @@ window.syncSapStock = async function(){
     // R8 §3: syncSapStock escribe Firestore y luego aplica in-memory. El
     // listener en otros tabs recibirá el update por Firestore con el mismo
     // timestamp — la prioridad firestore>syncSapStock lo deja consistente.
-    STOCK_MAP = r.stockMap;
+    STOCK_MAP = _normalizePriceMap(r.stockMap);
     const _nowMs = Date.now();
     STOCK_UPDATED_AT = new Date(_nowMs).toISOString();
     const _sfSync = window.__phase0 && window.__phase0.pure && window.__phase0.pure.stockFreshness;
@@ -33890,7 +33890,7 @@ function _applyStockSnapshotDoc(d, source) {
     const _inv = window.__phase0 && window.__phase0.pure && window.__phase0.pure.stockBreakdown && window.__phase0.pure.stockBreakdown.invalidateStockBreakdownCache;
     if (typeof _inv === 'function') _inv();
   } catch (_e) {}
-  STOCK_MAP = d.stock || {};
+  STOCK_MAP = _normalizePriceMap(d.stock);
   if (typeof d.quantities === 'string') {
     try { STOCK_QUANTITIES = JSON.parse(d.quantities) || {}; }
     catch(e) { console.warn('[stock] no pude parsear quantities:', e); STOCK_QUANTITIES = {}; }
@@ -33922,7 +33922,7 @@ function _applyStockSnapshotDoc(d, source) {
     DISCONTINUED_SKUS.forEach((sku) => { delete STOCK_BACKORDER[sku]; });
   }
   if (typeof d.preLanzamientoBySku === 'string') {
-    try { STOCK_PRE_LANZAMIENTO = JSON.parse(d.preLanzamientoBySku) || {}; }
+    try { STOCK_PRE_LANZAMIENTO = _normalizePriceMap(JSON.parse(d.preLanzamientoBySku)); }
     catch(e) { console.warn('[stock] no pude parsear preLanzamientoBySku:', e); STOCK_PRE_LANZAMIENTO = {}; }
   } else {
     STOCK_PRE_LANZAMIENTO = {};
@@ -34230,11 +34230,12 @@ let unsubTemporalPriceList = null;
 // ultima lista guardada al instante y el listener la reemplaza al llegar.
 // Los precios cambian poco: unos segundos con la lista anterior no es riesgo.
 const PRICE_CACHE_KEY = 'shimano_price_cache_v1';
-// v1593 (2026-12-02): keys de PRICE_LIST_MAP normalizadas a uppercase.
-// Bug previo: getPriceInfo hacia sku.toUpperCase() pero el map guardaba las
-// keys case-original como venian del sync SAP (ej. 'GLF-26Blue'). Entonces
-// un SKU con minusculas quedaba sin match → UI mostraba "(sin precio)"
-// pese a que Firestore si tenia el precio. Fix: normalizar al escribir.
+// v1593+v1594 (2026-12-02): keys de PRICE_LIST_MAP + STOCK_MAP + STOCK_PRE_LANZAMIENTO
+// normalizadas a uppercase. Bug previo: getPriceInfo / hasStock / isPreLanzamiento
+// hacian sku.toUpperCase() pero los maps guardaban las keys case-original como
+// venian del sync SAP (ej. 'GLF-26Blue'). Entonces un SKU con minusculas quedaba
+// sin match → UI mostraba "(sin precio)" o "SIN DATO". Fix: normalizar al escribir.
+// Nombrada _normalizePriceMap por compat con v1593; sirve para cualquier map SKU->value.
 function _normalizePriceMap(raw){
   if (!raw || typeof raw !== 'object') return {};
   const out = {};
