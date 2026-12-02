@@ -135,9 +135,13 @@ test.describe('[E2E R21 Usuarios+Permisos] 5 perfiles contra API Hono real', () 
   }
 
   // ===================================================================
-  // Vendor scope: vdi/vde NO pueden crear target ajeno.
+  // R22 Frente C (2026-12-02): write /targets es admin-ONLY (equiv legacy
+  // `isAdminOrGerente()`). vdi/vde/reader NO pueden POST aunque sea su
+  // propio vendor (contrato legacy admin-only para create/update/delete).
   // ===================================================================
-  test('[vdi] POST /targets de SU vendor = 201', async ({ apiClient }) => {
+  test('[vdi] POST /targets de SU vendor = 403 (R22 §7 admin-only)', async ({
+    apiClient,
+  }) => {
     const res = await apiClient.post('/targets', {
       headers: { Authorization: `Bearer ${TOKENS.vdi}` },
       data: {
@@ -148,11 +152,11 @@ test.describe('[E2E R21 Usuarios+Permisos] 5 perfiles contra API Hono real', () 
     });
     expect(
       res.status(),
-      `POST propio status=${res.status()} — R21 §4 NO 400/409 como exito`,
-    ).toBe(201);
+      `[vdi] POST status=${res.status()} — R22 §7 admin-only`,
+    ).toBe(403);
   });
 
-  test('[vdi] POST /targets ajeno = 403 (vendor scope violation)', async ({
+  test('[vdi] POST /targets ajeno = 403 (role_not_allowed; NO vendor_scope_violation)', async ({
     apiClient,
   }) => {
     const res = await apiClient.post('/targets', {
@@ -164,6 +168,25 @@ test.describe('[E2E R21 Usuarios+Permisos] 5 perfiles contra API Hono real', () 
       },
     });
     expect(res.status()).toBe(403);
+    const body = (await res.json()) as { error: string; code?: string };
+    expect(body.code).toBe('role_not_allowed');
+  });
+
+  test('[apoyo] POST /targets = 403 (R22 §7 fix H1; NO 201 DRIFT)', async ({
+    apiClient,
+  }) => {
+    const res = await apiClient.post('/targets', {
+      headers: { Authorization: `Bearer ${TOKENS.apoyo}` },
+      data: {
+        vendedorId: 'vendedor-1',
+        periodo: '2027-09',
+        montoMeta: 999_999,
+      },
+    });
+    expect(
+      res.status(),
+      `[apoyo] POST status=${res.status()} — R22 §7 admin-only`,
+    ).toBe(403);
   });
 
   // ===================================================================

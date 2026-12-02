@@ -19,14 +19,26 @@ export const targetsRoute = new Hono<{ Variables: AuthVariables }>();
 /**
  * Targets (R15 §9 Bloque C 3).
  *
- * Permisos (equiv legacy firestore.rules):
- *   - GET /targets, /targets/:vendedorId*: isReader() → todos los roles.
- *     Pero vendor-scoped: un vendedor solo ve lo suyo. assertVendorScope
- *     para endpoints detallados.
- *   - PUT /targets/:vendedorId/:year/:month: isAdminOrGerente() → admin.
- *   - DELETE idem.
- *   - GET/PUT /target-altas: isAdminOrGerente() || isInterno() || isVendor() →
- *     admin + vendedor/vde con su propio vendorKey.
+ * Permisos (equiv legacy firestore.rules match /targets):
+ *   - allow read: isReader()  — admin + viewer + vendedor + interno + gerente
+ *   - allow create, update: isAdminOrGerente()
+ *   - allow delete: isAdminOrGerente()
+ *
+ * Mapeo legacy → modern (R22 Frente C, R22 §7):
+ *   | Legacy  | Modern   | Puede POST /targets | Puede GET /targets |
+ *   |---------|----------|---------------------|--------------------|
+ *   | admin   | admin    | YES                 | YES                |
+ *   | gerente | admin    | YES  (merge legacy) | YES                |
+ *   | viewer  | reader   | NO                  | YES                |
+ *   | interno | vendedor | solo si scope match | YES                |
+ *   | vendedor| vendedor | solo si scope match | YES                |
+ *
+ * R22 §7: `reader` (apoyo/operaciones) es equivalente a `viewer` legacy:
+ *   read-only sobre Targets. El drift H1 de R21 (reader podia POST /targets)
+ *   queda corregido aqui excluyendo `reader` del whitelist en writes.
+ *
+ * R22 Frente C — WRITE_ROLES en un solo lugar para auditability:
+ *   escrituras admin-only (gerente mapea a admin en modern canon).
  */
 
 const VendedorYearMonthParam = z.object({
@@ -36,17 +48,31 @@ const VendedorYearMonthParam = z.object({
 });
 const VendedorParam = z.object({ vendedorId: z.string().min(1).max(64) });
 
-targetsRoute.use('/targets', requireAuth, requireRole(['admin', 'reader', 'vendedor', 'vde']));
-targetsRoute.use('/targets/*', requireAuth, requireRole(['admin', 'reader', 'vendedor', 'vde']));
+/**
+ * R22 Frente C — whitelist por verbo.
+ *
+ * READ: admin + reader + vendedor + vde (equiv isReader() legacy).
+ * WRITE on /targets (POST/PUT/DELETE): admin ONLY (equiv isAdminOrGerente()
+ *   legacy; gerente mergeado a admin en modern canon).
+ * WRITE on /target-altas (PUT): admin + vendedor + vde (equiv legacy
+ *   isAdminOrGerente() || isInterno() || isVendor()). VDI puede escribir
+ *   su propio target-altas.
+ */
+const TARGETS_READ_ROLES = ['admin', 'reader', 'vendedor', 'vde'] as const;
+const TARGETS_WRITE_ROLES = ['admin'] as const;
+const TARGET_ALTAS_WRITE_ROLES = ['admin', 'vendedor', 'vde'] as const;
+
+targetsRoute.use('/targets', requireAuth, requireRole(TARGETS_READ_ROLES));
+targetsRoute.use('/targets/*', requireAuth, requireRole(TARGETS_READ_ROLES));
 targetsRoute.use(
   '/target-altas',
   requireAuth,
-  requireRole(['admin', 'vendedor', 'vde']),
+  requireRole(TARGET_ALTAS_WRITE_ROLES),
 );
 targetsRoute.use(
   '/target-altas/*',
   requireAuth,
-  requireRole(['admin', 'vendedor', 'vde']),
+  requireRole(TARGET_ALTAS_WRITE_ROLES),
 );
 
 /**
@@ -81,10 +107,19 @@ const PostTargetBodySchema = z.object({
   targetVisitas: z.number().int().nonnegative().nullable().optional(),
 });
 
-targetsRoute.post('/targets', zValidator('json', PostTargetBodySchema), async (c) => {
+targetsRoute.post(
+  '/targets',
+  requireRole(TARGETS_WRITE_ROLES),
+  zValidator('json', PostTargetBodySchema),
+  async (c) => {
   const body = c.req.valid('json');
   const auth = c.get('auth');
 
+  // R22 §7: requireRole(TARGETS_WRITE_ROLES) ya excluye reader (viewer
+  // legacy) + vendedor/vde con 403 role_not_allowed. El vendor-scope
+  // check queda como guard de defensa en profundidad si en el futuro
+  // se vuelve a permitir vendedor/vde (NO recomendado; legacy es
+  // admin/gerente only).
   if (
     (auth.role === 'vendedor' || auth.role === 'vde') &&
     !assertVendorScope(auth, body.vendedorId)
@@ -224,10 +259,10 @@ targetsRoute.get(
   },
 );
 
-// Write solo admin.
+// Write solo admin (R22 §7: admin+gerente legacy merge, reader/vendedor/vde EXCLUDE).
 targetsRoute.put(
   '/targets/:vendedorId/:year/:month',
-  requireRole(['admin']),
+  requireRole(TARGETS_WRITE_ROLES),
   zValidator('param', VendedorYearMonthParam),
   async (c) => {
     const { vendedorId, year, month } = c.req.valid('param');
@@ -254,7 +289,7 @@ targetsRoute.put(
 
 targetsRoute.delete(
   '/targets/:vendedorId/:year/:month',
-  requireRole(['admin']),
+  requireRole(TARGETS_WRITE_ROLES),
   zValidator('param', VendedorYearMonthParam),
   async (c) => {
     const { vendedorId, year, month } = c.req.valid('param');
