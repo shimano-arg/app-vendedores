@@ -1,8 +1,16 @@
 {
   "projects": {
-    "default": "app-vendedores-shimano"
+    "default": "app-vendedores-shimano",
+    "staging": "app-vendedores-staging"
   },
   "targets": {
+    "app-vendedores-shimano": {
+      "hosting": {
+        "app-vendedores-shimano": [
+          "app-vendedores-shimano"
+        ]
+      }
+    },
     "app-vendedores-staging": {
       "hosting": {
         "app2-staging": [
