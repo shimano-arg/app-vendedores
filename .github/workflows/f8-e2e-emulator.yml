@@ -115,6 +115,26 @@ jobs:
           fi
           echo "F8_FORCE_SKIP_BEFORE_IMAGES unset OK"
 
+      # R22 Frente B §6 — enforcement: F8_ALLOW_TIMESTAMP_FALLBACK prohibido.
+      # El fallback timestamp (R20 §10) fue eliminado para migraciones
+      # productivas. Setear esta variable deja escapar el check y permite
+      # overwrites peligrosos; se bloquea en el workflow.
+      - name: Enforce F8_ALLOW_TIMESTAMP_FALLBACK is NOT set
+        run: |
+          set -euo pipefail
+          if [ -n "${F8_ALLOW_TIMESTAMP_FALLBACK:-}" ]; then
+            echo "::error::F8_ALLOW_TIMESTAMP_FALLBACK must NOT be set in real pipelines (R22 Frente B §6)."
+            exit 1
+          fi
+          cd ..
+          # shellcheck disable=SC2016
+          PATTERN='export[^#]*F8_ALLOW_TIMESTAMP_FALLBACK'"="'true'
+          if grep -rE "$PATTERN" .github/workflows/ --exclude='f8-e2e-emulator.yml' 2>/dev/null; then
+            echo "::error::Found F8_ALLOW_TIMESTAMP_FALLBACK=true export in workflows; remove it."
+            exit 1
+          fi
+          echo "F8_ALLOW_TIMESTAMP_FALLBACK unset OK"
+
       - name: Setup pnpm
         uses: pnpm/action-setup@v4
         with:
@@ -265,6 +285,21 @@ jobs:
       - name: Run F8 commercial-mods E2E emulator R20 tests
         run: |
           pnpm --filter @shimano/db-f8-migrate exec vitest run __tests__/pg-end-to-end-emulator-commercial-mods.test.ts
+        env:
+          FIRESTORE_EMULATOR_HOST: 127.0.0.1:8080
+          GCLOUD_PROJECT: f8-test
+          F8_READER: emulator
+
+      # R22 Frente B §6 — tests POST-write checksum + rollback mode=production.
+      - name: Run F8 rollback-checksum-v2 R22 tests (REQUIRE_PG=1)
+        run: |
+          pnpm --filter @shimano/db-f8-migrate exec vitest run __tests__/pg-rollback-checksum-v2.test.ts
+        env:
+          REQUIRE_PG: '1'
+
+      - name: Run F8 E2E emulator R22 tests
+        run: |
+          pnpm --filter @shimano/db-f8-migrate exec vitest run __tests__/pg-end-to-end-emulator-r22.test.ts
         env:
           FIRESTORE_EMULATOR_HOST: 127.0.0.1:8080
           GCLOUD_PROJECT: f8-test

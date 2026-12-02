@@ -1,47 +1,35 @@
 /**
- * R19 Frente C §6 + R20 Frente D §10 — rollback definitivo seguro para F8.
+ * R19 Frente C §6 + R20 Frente D §10 + R22 Frente B §6 — rollback definitivo seguro F8.
  *
- * Cambios respecto a R18 §6:
- *   1. FAIL-CLOSED (problema 2): si migration_before_images o la
- *      columna source no existen, lanza Error inmediatamente. NO
- *      fallback a rollback legacy (eliminado completamente — problema 1).
- *   2. Filtra solo updates F8 (problema 4): WHERE source = 'f8-migration'.
- *      Ops comerciales con otro source NO se revierten.
- *   3. Primera modificacion preservada (problema 3): UNIQUE en 033
- *      garantiza una sola before-image por (run_id, pk). restore = al
- *      estado PRE-primer-update.
- *   4. Topological sort explicito (problema 5): hojas antes de padres
- *      para no violar FKs al DELETE. Si hay tabla no listada, va al final
- *      pero con warning.
- *   5. Advisory lock loss abort (problema 6): usa SERIALIZABLE + verifica
- *      que el lock siga vivo al cierre. Si lo perdio, ROLLBACK + throw.
- *   6. Reconciliacion incluida: el caller puede comparar reporte antes/despues.
- *
- * R20 Frente D §10 — protege contra modificaciones comerciales posteriores
- *   7. updated_at check: si la fila destino tiene `updated_at` > before_image
- *      captured_at (migration_before_images.created_at), significa que una
- *      op comercial post-migracion modifico esa fila. NO se revierte.
- *      Va a quarantine con reason='rollback_conflict:modified_post_capture'.
- *   8. Esto complementa la deteccion de otro before-image mas reciente (por
- *      run_id distinto): aqui atrapamos escrituras directas sin before-image
- *      (ops comerciales que no usan el pipeline F8).
- *   9. El check se skipea para la tabla si NO tiene columna `updated_at`:
- *      tablas append-only (notifications/forecast_point) se saltean.
+ * Cambios R22 (critica a R21/037):
+ *   - El R21 usaba row_checksum = sha256(estado PRE-write). Error: despues
+ *     del UPSERT la fila ya no esta en ese estado; el checksum nunca
+ *     matchea el actual. Peor: una modificacion LEGITIMA de F8 se confundia
+ *     con cambio comercial.
+ *   - R22 usa post_write_checksum = sha256(estado POST-write). Durante
+ *     rollback: current_checksum vs post_write_checksum.
+ *       match -> fila sigue como F8 la dejo -> restaurar pre_write_row_json.
+ *       mismatch -> hubo cambio comercial posterior -> quarantine.
+ *   - Fallback timestamp R20 §10 ELIMINADO para operation != 'test'. Si
+ *     post_write_checksum IS NULL para una before-image que requeriria
+ *     verificacion, lanza error explicito.
+ *   - Soporta operation='delete' (F8 borro una fila): si current row sigue
+ *     NULL, re-INSERT pre_write_row_json; si current row existe, quarantine.
+ *   - TOCTOU: SELECT current + compute + UPDATE/DELETE todo en BEGIN...COMMIT
+ *     SERIALIZABLE (ya se hacia en R19/R20; R22 refuerza).
+ *   - Multiples UPSERTs intra-run: usa MAX(operation_sequence) para obtener
+ *     el post_write_checksum VIGENTE (ultimo write).
  */
 
 import type { Pool } from 'pg';
 import type { QuarantineRow } from '../quarantine.js';
-import { checkBeforeImagesAvailability, F8_BEFORE_IMAGE_SOURCE } from './before-images-writer.js';
+import {
+  checkBeforeImagesAvailability,
+  computeRowChecksum,
+  F8_BEFORE_IMAGE_SOURCE,
+} from './before-images-writer.js';
 
-/**
- * Orden topologico: hojas primero (sin dependencias), raices al final.
- * Un DELETE sobre pedidos antes de pedido_lineas violaria FK.
- *
- * R19: documentado aqui como invariante del codigo. Si se agrega una
- * tabla F8 nueva con FK, agregar a este orden antes de mergear.
- */
 const TABLES_TOPOLOGICAL_ORDER: readonly string[] = [
-  // Nivel 0 (hojas, no son padres de nadie)
   'notifications',
   'tasks',
   'visit_photos',
@@ -52,14 +40,12 @@ const TABLES_TOPOLOGICAL_ORDER: readonly string[] = [
   'forecast_point',
   'forecast_subfamilia_output',
   'forecast_config',
-  // Nivel 1 (padres de las hojas)
   'visits',
   'targets',
   'client_buyer_stats',
   'forecast_run',
   'stock_snapshots',
   'pedido_lineas',
-  // Nivel 2 (padres de nivel 1)
   'pedidos',
   'productos',
   'clientes',
@@ -67,46 +53,30 @@ const TABLES_TOPOLOGICAL_ORDER: readonly string[] = [
 ];
 
 export interface RollbackSafeOptions {
-  /**
-   * runId del run a rollbackear.
-   */
   runId: string;
-  /**
-   * Flag defensivo R19 §6 problema 6: si el advisory lock de dominio se
-   * pierde mid-run, abort inmediato. El caller debe pasar el key del lock
-   * adquirido con tryAcquireRunLockHandle. Si se omite (test), se skipea
-   * la verificacion.
-   */
   domainLockKey?: string;
   /**
-   * R20 Frente D §10 — tolerancia para el check updated_at > captured_at.
-   * El F8 puede hacer multiples UPSERTs en el mismo run; cada uno dispara
-   * el trigger set_updated_at. Para no atrapar al propio F8 como una op
-   * comercial, usamos una ventana de tolerancia. Un write que caiga dentro
-   * de esta ventana (post-boundary) se asume F8; mas alla, se asume
-   * comercial.
+   * R20 Frente D §10 — tolerancia timestamp. SOLO aplicable para
+   * operation='test' (tests legacy). Para operations productivas R22
+   * exige post_write_checksum en todas las filas y NO cae a timestamp.
    *
-   * Default: 2000ms. Cubre runs F8 realistas (1-2s) sin afectar la
-   * deteccion de ops comerciales que suelen ocurrir segundos o minutos
-   * despues del rollback.
+   * @deprecated R22: no se usa en path productivo. Mantenido para tests legacy.
    */
   commercialModToleranceMs?: number;
+  /**
+   * R22 §6 — modo operation. Default 'production'. 'test' habilita el
+   * fallback timestamp para rows pre-R22 (back-compat). En PROD nunca
+   * se activa el fallback: si post_write_checksum falta, throw.
+   */
+  mode?: 'production' | 'test';
 }
 
 export interface RollbackResult {
-  /** Counts por tabla: cuantas filas se revirtieron. */
   counts: Record<string, number>;
-  /** Filas que quedaron en quarantine (rollback_conflict / FK / lock perdido). */
   quarantineCount: number;
-  /** True si la verificacion de lock al cierre paso. */
   lockHealthy: boolean;
 }
 
-/**
- * Error especifico R19 para distinguir del flujo R18 legacy.
- * Permite al caller (orchestrator) decidir si reportar al usuario con
- * instrucciones de remediacion.
- */
 export class RollbackFailClosedError extends Error {
   constructor(message: string) {
     super(message);
@@ -121,40 +91,47 @@ export class AdvisoryLockLostError extends Error {
   }
 }
 
+export class PostWriteChecksumMissingError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'PostWriteChecksumMissingError';
+  }
+}
+
 /**
- * Rollback seguro definitivo. NO tiene fallback legacy.
+ * Rollback R22 definitivo. NO tiene fallback legacy (excepto mode='test').
  *
  * Pre-condiciones:
- *   - migration_before_images existe (migracion 031).
- *   - Columna `source` existe (migracion 033).
- *   - UNIQUE (run_id, table_name, pk_json::text) existe (migracion 033).
- *
- * Si alguna pre-condicion falta, lanza RollbackFailClosedError.
+ *   - migrations 031 + 033 + 038 aplicadas (tabla + source + R22 cols).
  */
 export async function rollbackByRunIdSafe(
   pool: Pool,
   opts: RollbackSafeOptions,
 ): Promise<RollbackResult> {
   const { runId, domainLockKey } = opts;
+  const mode = opts.mode ?? 'production';
   const commercialModToleranceMs = opts.commercialModToleranceMs ?? 2000;
   const result: Record<string, number> = {};
   const quarantineRows: QuarantineRow[] = [];
 
-  // 1. FAIL-CLOSED check: migracion 031 + 033 aplicadas.
+  // 1. FAIL-CLOSED check: migraciones 031 + 033 + 038 aplicadas.
   const clientCheck = await pool.connect();
   try {
     const avail = await checkBeforeImagesAvailability(clientCheck);
     if (avail === 'missing_table') {
       throw new RollbackFailClosedError(
-        'F8 cannot rollback without before-images table. ' +
-          'Run migration 031_f8_before_images.sql before attempting rollback.',
+        'F8 cannot rollback without before-images table. Run migration 031.',
       );
     }
     if (avail === 'missing_source') {
       throw new RollbackFailClosedError(
-        'F8 cannot rollback without source column. ' +
-          'Run migration 033_f8_before_images_source.sql before attempting rollback. ' +
-          'Legacy rollback via f8_run_id DELETE has been removed (R19 Frente C §6 problema 1).',
+        'F8 cannot rollback without source column. Run migration 033.',
+      );
+    }
+    if (avail === 'missing_r22_cols') {
+      throw new RollbackFailClosedError(
+        'F8 cannot rollback without R22 cols (pre_write_row_json/post_write_checksum/operation_sequence). ' +
+          'Run migration 038_f8_before_images_post_write_checksum.sql.',
       );
     }
   } finally {
@@ -170,55 +147,63 @@ export async function rollbackByRunIdSafe(
   );
   const tableSet = new Set(tables.map((r) => r.table_name));
 
-  // Topological order + warning si hay tablas desconocidas.
   const orderedTables = TABLES_TOPOLOGICAL_ORDER.filter((t) => tableSet.has(t));
   const unknownTables = Array.from(tableSet).filter(
     (t) => !TABLES_TOPOLOGICAL_ORDER.includes(t),
   );
   if (unknownTables.length > 0) {
-    // Las agregamos al final; si causan FK violation, van a quarantine.
     orderedTables.push(...unknownTables);
     // eslint-disable-next-line no-console
     console.warn(
-      `[rollback-safe] Tablas sin orden topologico declarado: ${unknownTables.join(', ')}. ` +
-        'Agregar a TABLES_TOPOLOGICAL_ORDER en rollback-safe.ts.',
+      `[rollback-safe R22] Tablas sin orden topologico: ${unknownTables.join(', ')}. ` +
+        'Agregar a TABLES_TOPOLOGICAL_ORDER.',
     );
   }
 
-  // 3. Txn SERIALIZABLE + verificacion de lock al cierre.
+  // 3. Txn SERIALIZABLE (TOCTOU-safe).
   const client = await pool.connect();
   let lockHealthy = true;
   try {
     await client.query('BEGIN');
     await client.query('SET TRANSACTION ISOLATION LEVEL SERIALIZABLE');
 
-    // R20 §10: antes del loop de tablas, resolvemos si cada tabla tiene
-    // columna `updated_at`. Las que no tienen, se saltan el check temporal.
+    // R22 §6: resolve si tabla tiene updated_at (solo para mode='test' fallback).
     const tableHasUpdatedAt: Record<string, boolean> = {};
-    for (const tbl of orderedTables) {
-      const { rows: hasUa } = await client.query<{ exists: boolean }>(
-        `SELECT EXISTS (
-           SELECT 1 FROM information_schema.columns
-            WHERE table_name = $1 AND column_name = 'updated_at'
-         ) AS exists`,
-        [tbl],
-      );
-      tableHasUpdatedAt[tbl] = hasUa[0]?.exists === true;
+    if (mode === 'test') {
+      for (const tbl of orderedTables) {
+        const { rows: hasUa } = await client.query<{ exists: boolean }>(
+          `SELECT EXISTS (
+             SELECT 1 FROM information_schema.columns
+              WHERE table_name = $1 AND column_name = 'updated_at'
+           ) AS exists`,
+          [tbl],
+        );
+        tableHasUpdatedAt[tbl] = hasUa[0]?.exists === true;
+      }
     }
 
     for (const tbl of orderedTables) {
       let tableCount = 0;
 
-      // 3a. Lee before-images (filtradas por source F8, UNIQUE garantiza 1 por pk).
-      //     R20 §10: incluye created_at (captured_at) para el check temporal.
+      // R22 §6: lee before-images con MAX(operation_sequence) para obtener el
+      // post_write_checksum VIGENTE. En multiples UPSERTs intra-run, el ultimo
+      // write determina el checksum esperado del current state.
+      //
+      // ON CONFLICT DO NOTHING preserva el primer pre_write_row_json (A), pero
+      // post_write_checksum + operation_sequence se UPDATE-an en cada finalize.
       const { rows: images } = await client.query<{
         id: string;
         pk_json: Record<string, unknown>;
         before_state: Record<string, unknown> | null;
-        operation: 'insert' | 'update';
+        pre_write_row_json: Record<string, unknown> | null;
+        post_write_checksum: string | null;
+        operation_sequence: string | null;
+        operation: 'insert' | 'update' | 'delete';
         captured_at: Date | string;
       }>(
-        `SELECT id, pk_json, before_state, operation, created_at AS captured_at
+        `SELECT id, pk_json, before_state, pre_write_row_json,
+                post_write_checksum, operation_sequence::text AS operation_sequence,
+                operation, created_at AS captured_at
            FROM migration_before_images
           WHERE run_id = $1::uuid
             AND table_name = $2
@@ -228,9 +213,7 @@ export async function rollbackByRunIdSafe(
       );
 
       for (const img of images) {
-        // 3b. Optimistic lock: otro run con id > img.id modifico la misma pk?
-        //     Significa que otro proceso (otro run_id) toco el registro
-        //     post-migracion. No sobreescribir.
+        // 3a. Conflicto con otro run F8 mas reciente?
         const { rows: conflicts } = await client.query<{ run_id: string }>(
           `SELECT run_id FROM migration_before_images
             WHERE table_name = $1
@@ -254,81 +237,94 @@ export async function rollbackByRunIdSafe(
           continue;
         }
 
-        // 3c. R20 §10 — updated_at check: op comercial directa (sin before-image)
-        //     modifico la fila despues del capture?
-        //
-        //     Diseno: comparamos updated_at (de la fila destino) contra el
-        //     MAX created_at de before-images F8 del mismo pk (para TODOS
-        //     los run_ids F8). Esto se debe a que el MISMO run_id F8 puede
-        //     hacer multiples UPDATEs que actualizan updated_at. La primera
-        //     captura preserva el estado PRE-primer-update (correcto), pero
-        //     las siguientes NO crean before-images (ON CONFLICT DO NOTHING).
-        //     Por ende, la "frontera temporal F8" para este pk es
-        //     max(created_at). Cualquier updated_at > ese max fue post-F8.
-        //
-        //     Si ninguna otra F8 before-image existe, el max = img.captured_at.
-        if (tableHasUpdatedAt[tbl]) {
-          const whereClauseCheck = buildPkWhere(img.pk_json);
-          const { rows: tsRows } = await client.query<{ updated_at: Date | string | null }>(
-            `SELECT updated_at FROM ${tbl} WHERE ${whereClauseCheck.sql} LIMIT 1`,
-            whereClauseCheck.values,
-          );
-          if (tsRows.length > 0 && tsRows[0]?.updated_at != null) {
-            // R20 §10: frontera = max(created_at) de todas las F8 before-images
-            // para este pk (no solo la de este run).
-            const { rows: boundaryRows } = await client.query<{ latest_f8: Date | string }>(
-              `SELECT MAX(created_at) AS latest_f8
-                 FROM migration_before_images
-                WHERE table_name = $1
-                  AND pk_json = $2::jsonb
-                  AND source = $3`,
-              [tbl, JSON.stringify(img.pk_json), F8_BEFORE_IMAGE_SOURCE],
+        // 3b. R22 §6 — SELECT current row dentro de la txn serializable (TOCTOU-safe).
+        const whereClauseChk = buildPkWhere(img.pk_json);
+        const { rows: currentRows } = await client.query<Record<string, unknown>>(
+          `SELECT * FROM ${tbl} WHERE ${whereClauseChk.sql} LIMIT 1`,
+          whereClauseChk.values,
+        );
+        const currentRow = currentRows[0] ?? null;
+
+        // 3c. R22 §6 — post_write_checksum requerido en modo production.
+        if (img.post_write_checksum == null && img.operation !== 'delete') {
+          // operation='delete' no tiene post_write_checksum (fila ya no existe).
+          // Para insert/update en modo production, exigimos post_write_checksum.
+          if (mode === 'production') {
+            throw new PostWriteChecksumMissingError(
+              `F8 rollback R22 PROD: before-image id=${img.id} (table=${tbl}, pk=${JSON.stringify(
+                img.pk_json,
+              )}, operation=${img.operation}) tiene post_write_checksum IS NULL. ` +
+                'No fallback timestamp disponible en mode=production. ' +
+                'Verifica que el writer R22 (finalizePostWriteChecksum) se invoque tras cada UPSERT.',
             );
-            const latestF8 =
-              boundaryRows[0]?.latest_f8 != null
-                ? new Date(boundaryRows[0].latest_f8 as string)
-                : new Date(img.captured_at as string);
-            const updatedAt = new Date(tsRows[0].updated_at as string);
-            // Tolerancia configurable: el F8 puede hacer multiples UPSERTs
-            // en un mismo run; cada uno dispara set_updated_at. Para no
-            // atrapar esos UPSERTs intra-run como "op comercial", toleramos
-            // una ventana (default 2s). Writes mas alla de la ventana
-            // post-boundary se consideran ops comerciales.
-            if (updatedAt.getTime() > latestF8.getTime() + commercialModToleranceMs) {
-              quarantineRows.push({
-                runId,
-                sourceSystem: 'firestore',
-                entity: tbl,
-                sourceDocId: JSON.stringify(img.pk_json),
-                reasonCode: 'rollback_conflict',
-                reasonDetail:
-                  `modified_post_capture: updated_at=${updatedAt.toISOString()} > ` +
-                  `latest_f8_boundary=${latestF8.toISOString()} (operation=${img.operation})`,
-                rawJson: {
-                  pk: img.pk_json,
-                  before_state: img.before_state,
-                  operation: img.operation,
-                  updated_at: updatedAt.toISOString(),
-                  latest_f8_boundary: latestF8.toISOString(),
-                  captured_at: new Date(img.captured_at as string).toISOString(),
-                },
-              });
-              continue;
-            }
+          }
+          // mode='test': fallback timestamp R20 §10 (solo si tabla tiene updated_at).
+          const isComm = await legacyTimestampCheck(
+            client,
+            tbl,
+            img.pk_json,
+            new Date(img.captured_at as string),
+            commercialModToleranceMs,
+            tableHasUpdatedAt[tbl] ?? false,
+          );
+          if (isComm) {
+            quarantineRows.push({
+              runId,
+              sourceSystem: 'firestore',
+              entity: tbl,
+              sourceDocId: JSON.stringify(img.pk_json),
+              reasonCode: 'rollback_conflict',
+              reasonDetail: 'commercial_modification_post_f8_timestamp_fallback',
+              rawJson: { pk: img.pk_json, operation: img.operation, mode },
+            });
+            continue;
           }
         }
 
+        // 3d. R22 §6 — compute checksum del current row + compare.
         if (img.operation === 'insert') {
-          // DELETE la fila insertada por el run.
-          const whereClause = buildPkWhere(img.pk_json);
+          // Caso Insert F8: F8 creo la fila. post_write_checksum es el estado
+          // que F8 escribio. current_row == NULL significa: fila fue borrada
+          // post-F8 (comercialmente o por otro proceso) -> no re-insertar
+          // (seria resurrect). SKIP silencioso (no es rollback_conflict en el
+          // sentido estricto porque no hay que preservar nada).
+          //
+          // current_row != NULL + checksum match -> F8-inserted intacta -> DELETE.
+          // current_row != NULL + checksum mismatch -> fila modificada post-insert
+          //   -> QUARANTINE (no borrar algo que fue modificado).
+          if (currentRow == null) {
+            // Nothing to delete; silent skip.
+            continue;
+          }
+          const currentChecksum = computeRowChecksum(currentRow);
+          if (img.post_write_checksum != null && currentChecksum !== img.post_write_checksum) {
+            quarantineRows.push({
+              runId,
+              sourceSystem: 'firestore',
+              entity: tbl,
+              sourceDocId: JSON.stringify(img.pk_json),
+              reasonCode: 'rollback_conflict',
+              reasonDetail:
+                `commercial_modification_post_f8 (modified_post_capture): operation=insert, ` +
+                `expected_post_checksum=${img.post_write_checksum.slice(0, 16)}..., ` +
+                `current_checksum=${currentChecksum?.slice(0, 16) ?? 'null'}...`,
+              rawJson: {
+                pk: img.pk_json,
+                operation: img.operation,
+                expected_post: img.post_write_checksum,
+                current: currentChecksum,
+              },
+            });
+            continue;
+          }
+          // Checksum match (o modo test sin checksum): DELETE.
           try {
             const delRes = await client.query(
-              `DELETE FROM ${tbl} WHERE ${whereClause.sql}`,
-              whereClause.values,
+              `DELETE FROM ${tbl} WHERE ${whereClauseChk.sql}`,
+              whereClauseChk.values,
             );
             tableCount += delRes.rowCount ?? 0;
           } catch (err) {
-            // FK violation u otro error. Quarantine + continue.
             const msg = err instanceof Error ? err.message : String(err);
             quarantineRows.push({
               runId,
@@ -336,22 +332,62 @@ export async function rollbackByRunIdSafe(
               entity: tbl,
               sourceDocId: JSON.stringify(img.pk_json),
               reasonCode: 'rollback_conflict',
-              reasonDetail: `delete failed (FK or other): ${msg.slice(0, 200)}`,
+              reasonDetail: `delete failed: ${msg.slice(0, 200)}`,
               rawJson: { pk: img.pk_json },
             });
-            // Re-abrir txn tras error PG (abort state).
             await client.query('ROLLBACK');
             await client.query('BEGIN');
             await client.query('SET TRANSACTION ISOLATION LEVEL SERIALIZABLE');
           }
-        } else {
-          // UPDATE restore: aplica before_state.
-          if (img.before_state === null) continue;
-          const whereClause = buildPkWhere(img.pk_json);
+        } else if (img.operation === 'update') {
+          // Caso Update F8: F8 cambio valores existentes. pre_write_row_json = A.
+          // post_write_checksum = B (estado que F8 escribio).
+          // current_row == NULL -> fila fue borrada post-F8 -> QUARANTINE.
+          // current_row match B -> intacta -> restaurar A.
+          // current_row != B -> cambio comercial -> QUARANTINE.
+          if (currentRow == null) {
+            quarantineRows.push({
+              runId,
+              sourceSystem: 'firestore',
+              entity: tbl,
+              sourceDocId: JSON.stringify(img.pk_json),
+              reasonCode: 'rollback_conflict',
+              reasonDetail: 'row_deleted_post_f8_update (operation=update, current=null)',
+              rawJson: { pk: img.pk_json, operation: img.operation },
+            });
+            continue;
+          }
+          const currentChecksum = computeRowChecksum(currentRow);
+          if (img.post_write_checksum != null && currentChecksum !== img.post_write_checksum) {
+            quarantineRows.push({
+              runId,
+              sourceSystem: 'firestore',
+              entity: tbl,
+              sourceDocId: JSON.stringify(img.pk_json),
+              reasonCode: 'rollback_conflict',
+              reasonDetail:
+                `commercial_modification_post_f8 (modified_post_capture): operation=update, ` +
+                `expected_post_checksum=${img.post_write_checksum.slice(0, 16)}..., ` +
+                `current_checksum=${currentChecksum?.slice(0, 16) ?? 'null'}...`,
+              rawJson: {
+                pk: img.pk_json,
+                operation: img.operation,
+                expected_post: img.post_write_checksum,
+                current: currentChecksum,
+                pre_write_row_json: img.pre_write_row_json,
+              },
+            });
+            continue;
+          }
+          // checksum match: restaurar pre_write_row_json (A). Si pre es null (no
+          // deberia pasar en operation=update R22, pero back-compat), fallback a
+          // before_state.
+          const restoreState = img.pre_write_row_json ?? img.before_state;
+          if (restoreState == null) continue;
           const setCols: string[] = [];
           const setVals: unknown[] = [];
-          let idx = whereClause.values.length;
-          for (const [col, val] of Object.entries(img.before_state)) {
+          let idx = whereClauseChk.values.length;
+          for (const [col, val] of Object.entries(restoreState)) {
             if (col in img.pk_json) continue;
             idx += 1;
             setCols.push(`${col} = $${idx}`);
@@ -362,8 +398,8 @@ export async function rollbackByRunIdSafe(
             }
           }
           if (setCols.length === 0) continue;
-          const sql = `UPDATE ${tbl} SET ${setCols.join(', ')} WHERE ${whereClause.sql}`;
-          const params = [...whereClause.values, ...setVals];
+          const sql = `UPDATE ${tbl} SET ${setCols.join(', ')} WHERE ${whereClauseChk.sql}`;
+          const params = [...whereClauseChk.values, ...setVals];
           try {
             const updRes = await client.query(sql, params);
             tableCount += updRes.rowCount ?? 0;
@@ -376,7 +412,58 @@ export async function rollbackByRunIdSafe(
               sourceDocId: JSON.stringify(img.pk_json),
               reasonCode: 'rollback_conflict',
               reasonDetail: `restore failed: ${msg.slice(0, 200)}`,
-              rawJson: { pk: img.pk_json, before_state: img.before_state },
+              rawJson: { pk: img.pk_json, pre_write_row_json: img.pre_write_row_json },
+            });
+            await client.query('ROLLBACK');
+            await client.query('BEGIN');
+            await client.query('SET TRANSACTION ISOLATION LEVEL SERIALIZABLE');
+          }
+        } else {
+          // operation === 'delete': F8 borro la fila. pre_write_row_json = A.
+          // post_write_checksum IS NULL (fila ya no existe en PG post-F8).
+          // current_row == NULL -> F8 dejo borrada -> re-INSERT pre.
+          // current_row != NULL -> alguien re-inserto post-F8 -> QUARANTINE.
+          if (currentRow != null) {
+            quarantineRows.push({
+              runId,
+              sourceSystem: 'firestore',
+              entity: tbl,
+              sourceDocId: JSON.stringify(img.pk_json),
+              reasonCode: 'rollback_conflict',
+              reasonDetail:
+                `row_reinserted_post_f8_delete: alguien re-inserto la fila ` +
+                `despues del DELETE F8 (pk=${JSON.stringify(img.pk_json)})`,
+              rawJson: {
+                pk: img.pk_json,
+                operation: img.operation,
+                current_row_sample_keys: Object.keys(currentRow).slice(0, 10),
+              },
+            });
+            continue;
+          }
+          const restore = img.pre_write_row_json ?? img.before_state;
+          if (restore == null) continue;
+          const cols = Object.keys(restore);
+          const ph = cols.map((_c, i) => `$${i + 1}`);
+          const vals = cols.map((c) => {
+            const v = (restore as Record<string, unknown>)[c];
+            if (v !== null && typeof v === 'object') return JSON.stringify(v);
+            return v;
+          });
+          const sql = `INSERT INTO ${tbl} (${cols.join(',')}) VALUES (${ph.join(',')})`;
+          try {
+            const insRes = await client.query(sql, vals);
+            tableCount += insRes.rowCount ?? 0;
+          } catch (err) {
+            const msg = err instanceof Error ? err.message : String(err);
+            quarantineRows.push({
+              runId,
+              sourceSystem: 'firestore',
+              entity: tbl,
+              sourceDocId: JSON.stringify(img.pk_json),
+              reasonCode: 'rollback_conflict',
+              reasonDetail: `re-insert failed: ${msg.slice(0, 200)}`,
+              rawJson: { pk: img.pk_json, pre_write_row_json: img.pre_write_row_json },
             });
             await client.query('ROLLBACK');
             await client.query('BEGIN');
@@ -388,16 +475,7 @@ export async function rollbackByRunIdSafe(
       if (tableCount > 0) result[tbl] = tableCount;
     }
 
-    // 4. Verificacion de advisory lock al cierre (R19 §6 problema 6).
-    //    Si el caller provee domainLockKey y NO existe una sesion viva
-    //    manteniendo el lock, abortamos: la sesion que lo tenia pudo
-    //    haber muerto mid-run y otra sesion podria haber tocado datos.
-    //
-    //    Estrategia: usar pg_try_advisory_lock en otra conexion dedicada.
-    //    Si el lock esta tomado por alguien -> pg_try retorna false ->
-    //    lock vivo (OK). Si pg_try retorna true -> lock libre -> nadie lo
-    //    tiene -> lo perdio -> abort y liberamos inmediatamente para no
-    //    dejar un lock colgando en esta nueva sesion.
+    // 4. Advisory lock health check.
     if (domainLockKey) {
       const probeClient = await pool.connect();
       try {
@@ -407,7 +485,6 @@ export async function rollbackByRunIdSafe(
         );
         const freed = tryR[0]?.acquired === true;
         if (freed) {
-          // Nadie lo tenia -> acabamos de adquirirlo accidentalmente. Liberar.
           await probeClient.query('SELECT pg_advisory_unlock($1::bigint)', [domainLockKey]);
           lockHealthy = false;
         } else {
@@ -420,35 +497,31 @@ export async function rollbackByRunIdSafe(
       if (!lockHealthy) {
         await client.query('ROLLBACK');
         throw new AdvisoryLockLostError(
-          `F8 rollback aborted: advisory lock (key=${domainLockKey}) was lost mid-run. ` +
-            'No partial commit. Re-run rollback after reacquiring the lock.',
+          `F8 rollback aborted: advisory lock (key=${domainLockKey}) was lost mid-run.`,
         );
       }
     }
 
-    // 5. Log + commit.
     await client.query(
       `INSERT INTO migration_log (run_id, collection, op, severity, message)
        VALUES ($1::uuid, '_run', 'rollback', 'INFO', $2)`,
       [
         runId,
-        `rollback R19 safe OK: counts=${JSON.stringify(result)} quarantine=${quarantineRows.length}`,
+        `rollback R22 OK (mode=${mode}): counts=${JSON.stringify(result)} quarantine=${quarantineRows.length}`,
       ],
     );
     await client.query('COMMIT');
   } catch (err) {
-    // Si el BEGIN ya se deshizo, ROLLBACK sigue siendo seguro (no-op).
     try {
       await client.query('ROLLBACK');
     } catch {
-      /* ignore nested rollback */
+      /* ignore */
     }
     throw err;
   } finally {
     client.release();
   }
 
-  // 6. Flush quarantine conflictos en txn aparte (append-only).
   if (quarantineRows.length > 0) {
     await flushQuarantineLocal(pool, quarantineRows);
   }
@@ -460,10 +533,7 @@ export async function rollbackByRunIdSafe(
   };
 }
 
-function buildPkWhere(pkJson: Record<string, unknown>): {
-  sql: string;
-  values: unknown[];
-} {
+function buildPkWhere(pkJson: Record<string, unknown>): { sql: string; values: unknown[] } {
   const cols = Object.keys(pkJson);
   const values = cols.map((c) => pkJson[c]);
   const sql = cols.map((c, i) => `${c} = $${i + 1}`).join(' AND ');
@@ -471,9 +541,40 @@ function buildPkWhere(pkJson: Record<string, unknown>): {
 }
 
 /**
- * Flush quarantine local (duplicado minimal de pg-writer.flushQuarantine).
- * Separado para no crear import cycle rollback-safe <-> pg-writer.
+ * Legacy timestamp check (R20 §10). SOLO en mode='test'.
+ * Retorna true si la fila fue modificada post-captura segun updated_at.
  */
+async function legacyTimestampCheck(
+  client: import('pg').PoolClient,
+  tbl: string,
+  pkJson: Record<string, unknown>,
+  capturedAt: Date,
+  toleranceMs: number,
+  tableHasUpdatedAt: boolean,
+): Promise<boolean> {
+  if (!tableHasUpdatedAt) return false;
+  const whereClauseChk = buildPkWhere(pkJson);
+  const { rows: tsRows } = await client.query<{ updated_at: Date | string | null }>(
+    `SELECT updated_at FROM ${tbl} WHERE ${whereClauseChk.sql} LIMIT 1`,
+    whereClauseChk.values,
+  );
+  if (tsRows.length === 0 || tsRows[0]?.updated_at == null) return false;
+  const { rows: boundaryRows } = await client.query<{ latest_f8: Date | string }>(
+    `SELECT MAX(created_at) AS latest_f8
+       FROM migration_before_images
+      WHERE table_name = $1
+        AND pk_json = $2::jsonb
+        AND source = $3`,
+    [tbl, JSON.stringify(pkJson), F8_BEFORE_IMAGE_SOURCE],
+  );
+  const latestF8 =
+    boundaryRows[0]?.latest_f8 != null
+      ? new Date(boundaryRows[0].latest_f8 as string)
+      : capturedAt;
+  const updatedAt = new Date(tsRows[0].updated_at as string);
+  return updatedAt.getTime() > latestF8.getTime() + toleranceMs;
+}
+
 async function flushQuarantineLocal(
   pool: Pool,
   rows: readonly QuarantineRow[],
