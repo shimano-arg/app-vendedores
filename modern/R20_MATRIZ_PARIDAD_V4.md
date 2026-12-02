@@ -39,7 +39,7 @@ R20 §11 PROHIBE marcar como IMPL si:
 | 15 | Vendedor | /vendedor + /vendedor/:cardCode | /vendedor + /vendedor-secure | PG vendedores_dim | smoke.spec.ts | requireAuth | IMPL | heredado |
 | 16 | Catalog redirect | /catalog -> /productos (308) | /catalog/* legacy mantiene | n/a (redirect) | navigation.spec.ts | middleware 308 | IMPL | heredado |
 | 17 | Permisos | /permisos | /permissions/* | PG + overrides | permisos.page.test.tsx | admin-only | PARTIAL (E2E ausente) | sin R20 |
-| 18 | Usuarios | /usuarios | /users/* | PG users | usuarios.page.test.tsx | admin-only | PARTIAL (E2E ausente) | sin R20 |
+| 18 | Usuarios | /usuarios | API usuarios (route `users`) | PG users | usuarios.page.test.tsx | admin-only | PARTIAL (E2E ausente) | sin R20 |
 | 19 | Reparto Import | parte de /reparto | POST /tx/repartos/import | PG + CSV/XLSX parse | reparto.spec.ts | admin-only | IMPL | heredado |
 | 20 | Transaccional core | (API only — base de 1-6) | /tx/pedidos/:id/confirm, lines, cancel | PG + state machine + idempotency | transaccional-smoke.spec.ts + behavior/* | requireAuth + vendor scope | IMPL | heredado |
 
