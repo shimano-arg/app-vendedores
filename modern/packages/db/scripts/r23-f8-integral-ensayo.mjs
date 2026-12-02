@@ -173,7 +173,9 @@ async function test_firestore_to_pg_flow() {
   const { rows: u } = await pool.query("SELECT count(*)::int AS n FROM users WHERE uid='U-R23-001'");
   checkpoint('F8_USERS', u[0].n === 1, `rows=${u[0].n}`);
 
-  // H) UPDATE sobre cliente existente (op=update: pre NOT NULL, post NOT NULL)
+  // H) UPDATE sobre cliente existente usando distinto run_id para evitar UQ (run,table,pk).
+  //    Este patrón simula un 2do run F8 que modifica un cliente ya migrado.
+  const runId2 = randomUUID();
   await pool.query('BEGIN');
   try {
     const { rows: before } = await pool.query("SELECT * FROM clientes WHERE id='CLI-R23-001'");
@@ -182,14 +184,34 @@ async function test_firestore_to_pg_flow() {
     const postChecksum = sha256json(after[0]);
     await pool.query(
       `INSERT INTO migration_before_images (run_id, table_name, pk_json, before_state, operation, source, pre_write_row_json, post_write_checksum, operation_sequence)
-       VALUES ($1, 'clientes', '{"id":"CLI-R23-001"}', $2, 'update', 'f8-r23-test', $3, $4, 100)`,
-      [runId, before[0], before[0], postChecksum]
+       VALUES ($1, 'clientes', '{"id":"CLI-R23-001"}', $2, 'update', 'f8-r23-test', $3, $4, 1)`,
+      [runId2, before[0], before[0], postChecksum]
     );
     await pool.query('COMMIT');
-    checkpoint('F8_UPDATE_OP', true, 'update con pre NOT NULL + post NOT NULL OK');
+    checkpoint('F8_UPDATE_OP', true, 'update con pre NOT NULL + post NOT NULL OK (run_id2)');
   } catch (e) {
     await pool.query('ROLLBACK');
     checkpoint('F8_UPDATE_OP', false, e.message);
+  }
+
+  // H2) Segundo UPSERT dentro del MISMO run → ON CONFLICT DO NOTHING preserva pre A1
+  await pool.query('BEGIN');
+  try {
+    await pool.query(
+      `INSERT INTO migration_before_images (run_id, table_name, pk_json, before_state, operation, source, pre_write_row_json, post_write_checksum, operation_sequence)
+       VALUES ($1, 'clientes', '{"id":"CLI-R23-001"}', '{"a":"intento_duplicado"}', 'update', 'f8-r23-test', '{"a":"intento_duplicado"}', 'f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1', 2)
+       ON CONFLICT (run_id, table_name, (pk_json::text)) DO NOTHING`,
+      [runId2]
+    );
+    const { rows: n } = await pool.query(
+      "SELECT count(*)::int AS n FROM migration_before_images WHERE run_id=$1 AND table_name='clientes' AND (pk_json::text)='{\"id\": \"CLI-R23-001\"}'",
+      [runId2]
+    );
+    checkpoint('F8_ONCONFLICT_PRESERVA_PRIMER_PRE', n[0].n === 1, `rows post-duplicado=${n[0].n} (esperado 1)`);
+    await pool.query('COMMIT');
+  } catch (e) {
+    await pool.query('ROLLBACK');
+    checkpoint('F8_ONCONFLICT_PRESERVA_PRIMER_PRE', false, e.message);
   }
 
   // I) DELETE (op=delete: pre NOT NULL, post NULL)
