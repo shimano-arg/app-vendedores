@@ -47,6 +47,10 @@ export interface SapOutboxRecord {
   readonly processedAt: string | null;
   readonly createdAt: string;
   readonly updatedAt: string;
+  // R24 P1.B — claim_token fencing (migration 039).
+  readonly claimToken: string | null;
+  readonly claimExpiresAt: string | null;
+  readonly claimWorkerId: string | null;
 }
 
 export interface EnqueueInput {
@@ -135,6 +139,10 @@ export function createSapOutboxRepository(deps: SapOutboxRepoDeps = {}) {
         processedAt: null,
         createdAt: now,
         updatedAt: now,
+        // R24 P1.B — inicializan NULL, el worker setea al reclamar.
+        claimToken: null,
+        claimExpiresAt: null,
+        claimWorkerId: null,
       };
       fixture.set(id, rec);
       byAggregateEvent.set(aKey, id);
@@ -207,12 +215,28 @@ export function createSapOutboxRepository(deps: SapOutboxRepoDeps = {}) {
    * Claim atomico: toma hasta `limit` filas en state=pending (o ambiguous
    * con next_retry_at <= now), las marca `sent`, y las devuelve. Usa
    * FOR UPDATE SKIP LOCKED para permitir workers en paralelo.
+   *
+   * R24 P1.B — Opcionalmente setea `claim_token`, `claim_expires_at`
+   * y `claim_worker_id` (fencing fuerte). El caller pasa `opts.token`
+   * (UUID), `opts.ttlMs` (default 30_000) y `opts.workerId`. Si no se
+   * pasan, se mantiene el comportamiento legacy (sin token).
    */
-  async function claimPending(limit = 10): Promise<readonly SapOutboxRecord[]> {
+  async function claimPending(
+    limit = 10,
+    opts?: { token?: string; ttlMs?: number; workerId?: string },
+  ): Promise<readonly SapOutboxRecord[]> {
+    const token = opts?.token;
+    const ttlMs = opts?.ttlMs ?? 30_000;
+    const workerIdOpt = opts?.workerId ?? null;
     if (!db) {
       const now = isoNow();
+      const expiresAt = token
+        ? new Date(Date.now() + ttlMs).toISOString()
+        : null;
       const arr = Array.from(fixture.values())
         .filter((r) => {
+          // R24 P1.B — no reclamar rows ya tokenizados por otro worker.
+          if (r.claimToken !== null) return false;
           if (r.state === 'pending') return true;
           if (r.state === 'ambiguous' && r.nextRetryAt && r.nextRetryAt <= now) return true;
           return false;
@@ -226,6 +250,9 @@ export function createSapOutboxRepository(deps: SapOutboxRepoDeps = {}) {
           state: 'sent',
           attempts: r.attempts + 1,
           updatedAt: now,
+          claimToken: token ?? null,
+          claimExpiresAt: expiresAt,
+          claimWorkerId: token ? workerIdOpt : null,
         };
         fixture.set(r.id, updated);
       }
@@ -237,11 +264,15 @@ export function createSapOutboxRepository(deps: SapOutboxRepoDeps = {}) {
         .selectFrom('sap_outbox')
         .select(['id'])
         .where((eb) =>
-          eb.or([
-            eb('state', '=', 'pending'),
-            eb.and([
-              eb('state', '=', 'ambiguous'),
-              eb('next_retry_at', '<=', sql<Date>`NOW()`),
+          eb.and([
+            // R24 P1.B — rows libres (sin token).
+            eb('claim_token', 'is', null),
+            eb.or([
+              eb('state', '=', 'pending'),
+              eb.and([
+                eb('state', '=', 'ambiguous'),
+                eb('next_retry_at', '<=', sql<Date>`NOW()`),
+              ]),
             ]),
           ]),
         )
@@ -252,12 +283,27 @@ export function createSapOutboxRepository(deps: SapOutboxRepoDeps = {}) {
         .execute();
       if (candidates.length === 0) return [];
       const ids = candidates.map((c) => c.id);
+      const expiresAtIso = token
+        ? new Date(Date.now() + ttlMs).toISOString()
+        : null;
+      const setPayload: {
+        state: SapOutboxState;
+        attempts: ReturnType<typeof sql<number>>;
+        claim_token?: string | null;
+        claim_expires_at?: string | null;
+        claim_worker_id?: string | null;
+      } = {
+        state: 'sent' as const,
+        attempts: sql<number>`attempts + 1`,
+      };
+      if (token) {
+        setPayload.claim_token = token;
+        setPayload.claim_expires_at = expiresAtIso;
+        setPayload.claim_worker_id = workerIdOpt;
+      }
       const updated = await trx
         .updateTable('sap_outbox')
-        .set({
-          state: 'sent' as const,
-          attempts: sql<number>`attempts + 1`,
-        })
+        .set(setPayload)
         .where('id', 'in', ids)
         .returningAll()
         .execute();
@@ -265,15 +311,34 @@ export function createSapOutboxRepository(deps: SapOutboxRepoDeps = {}) {
     });
   }
 
+  /**
+   * markAcknowledged — cierra OK el row.
+   *
+   * R24 P1.B — `expectedToken` opcional: si se provee, el UPDATE
+   * requiere `claim_token = expectedToken`. Si otro worker ya
+   * reclamo el row (token difiere) o el cleanup lo libero
+   * (token=NULL), el UPDATE retorna 0 rows y la funcion devuelve
+   * `null` -> el caller debe tratarlo como "ownership_mismatch"
+   * (no-op, no doble escritura a SAP local).
+   *
+   * Si `expectedToken` es `undefined`, se mantiene el comportamiento
+   * legacy (UPDATE por id, sin check de token). Util para workers
+   * que no se migraron o para reconciliacion fuera-de-banda.
+   *
+   * En ambos caminos exitosos (fixture y DB), limpiamos las
+   * columnas claim_* para liberar el row una vez cerrado.
+   */
   async function markAcknowledged(
     id: string,
     docNum: number,
     response: unknown,
+    expectedToken?: string,
   ): Promise<SapOutboxRecord | null> {
     const now = isoNow();
     if (!db) {
       const r = fixture.get(id);
       if (!r) return null;
+      if (expectedToken !== undefined && r.claimToken !== expectedToken) return null;
       const updated: SapOutboxRecord = {
         ...r,
         state: 'acknowledged',
@@ -282,11 +347,14 @@ export function createSapOutboxRepository(deps: SapOutboxRepoDeps = {}) {
         processedAt: now,
         lastError: null,
         updatedAt: now,
+        claimToken: null,
+        claimExpiresAt: null,
+        claimWorkerId: null,
       };
       fixture.set(id, updated);
       return updated;
     }
-    const row = await db
+    let qb = db
       .updateTable('sap_outbox')
       .set({
         state: 'acknowledged' as const,
@@ -294,10 +362,15 @@ export function createSapOutboxRepository(deps: SapOutboxRepoDeps = {}) {
         sap_response: response as never,
         processed_at: now,
         last_error: null,
+        claim_token: null,
+        claim_expires_at: null,
+        claim_worker_id: null,
       })
-      .where('id', '=', id)
-      .returningAll()
-      .executeTakeFirst();
+      .where('id', '=', id);
+    if (expectedToken !== undefined) {
+      qb = qb.where('claim_token', '=', expectedToken);
+    }
+    const row = await qb.returningAll().executeTakeFirst();
     return row ? rowToRecord(row) : null;
   }
 
@@ -305,60 +378,86 @@ export function createSapOutboxRepository(deps: SapOutboxRepoDeps = {}) {
     id: string,
     error: string,
     retryDelayMs = 30_000,
+    expectedToken?: string,
   ): Promise<SapOutboxRecord | null> {
     const now = isoNow();
     const nextRetryAt = new Date(Date.now() + retryDelayMs).toISOString();
     if (!db) {
       const r = fixture.get(id);
       if (!r) return null;
+      if (expectedToken !== undefined && r.claimToken !== expectedToken) return null;
       const updated: SapOutboxRecord = {
         ...r,
         state: 'ambiguous',
         lastError: error.slice(0, 2000),
         nextRetryAt,
         updatedAt: now,
+        // Al pasar a ambiguous liberamos el claim para que el proximo
+        // tick (que ve state='ambiguous' + next_retry_at<=now) pueda
+        // volver a reclamar con un token fresco.
+        claimToken: null,
+        claimExpiresAt: null,
+        claimWorkerId: null,
       };
       fixture.set(id, updated);
       return updated;
     }
-    const row = await db
+    let qb = db
       .updateTable('sap_outbox')
       .set({
         state: 'ambiguous' as const,
         last_error: error.slice(0, 2000),
         next_retry_at: nextRetryAt,
+        claim_token: null,
+        claim_expires_at: null,
+        claim_worker_id: null,
       })
-      .where('id', '=', id)
-      .returningAll()
-      .executeTakeFirst();
+      .where('id', '=', id);
+    if (expectedToken !== undefined) {
+      qb = qb.where('claim_token', '=', expectedToken);
+    }
+    const row = await qb.returningAll().executeTakeFirst();
     return row ? rowToRecord(row) : null;
   }
 
-  async function markFailed(id: string, error: string): Promise<SapOutboxRecord | null> {
+  async function markFailed(
+    id: string,
+    error: string,
+    expectedToken?: string,
+  ): Promise<SapOutboxRecord | null> {
     const now = isoNow();
     if (!db) {
       const r = fixture.get(id);
       if (!r) return null;
+      if (expectedToken !== undefined && r.claimToken !== expectedToken) return null;
       const updated: SapOutboxRecord = {
         ...r,
         state: 'failed',
         lastError: error.slice(0, 2000),
         processedAt: now,
         updatedAt: now,
+        claimToken: null,
+        claimExpiresAt: null,
+        claimWorkerId: null,
       };
       fixture.set(id, updated);
       return updated;
     }
-    const row = await db
+    let qb = db
       .updateTable('sap_outbox')
       .set({
         state: 'failed' as const,
         last_error: error.slice(0, 2000),
         processed_at: now,
+        claim_token: null,
+        claim_expires_at: null,
+        claim_worker_id: null,
       })
-      .where('id', '=', id)
-      .returningAll()
-      .executeTakeFirst();
+      .where('id', '=', id);
+    if (expectedToken !== undefined) {
+      qb = qb.where('claim_token', '=', expectedToken);
+    }
+    const row = await qb.returningAll().executeTakeFirst();
     return row ? rowToRecord(row) : null;
   }
 
@@ -385,6 +484,67 @@ export function createSapOutboxRepository(deps: SapOutboxRepoDeps = {}) {
     return rows.map(rowToRecord);
   }
 
+  /**
+   * cleanupExpiredClaims — R24 P1.B.
+   *
+   * Libera rows cuyo `claim_expires_at < NOW()` devolviendolos a
+   * `pending` con claim_token/claim_expires_at/claim_worker_id en
+   * NULL. Diseñada para correr scheduled cada ~60s via
+   * `runCleanup()` del worker.
+   *
+   * Idempotente: dos invocaciones concurrentes no corrompen estado
+   * porque el UPDATE filtra por `claim_token IS NOT NULL AND
+   * claim_expires_at < NOW()`; una vez liberado el row, la segunda
+   * invocacion no lo toca.
+   *
+   * Compat: rows legacy con `claim_token IS NULL` NO son tocados.
+   *
+   * Solo opera sobre rows en `state='sent'`. Si el row ya esta en
+   * `acknowledged`/`failed` no deberia tener claim (se limpia al
+   * cerrar), pero el filtro adicional es defensivo.
+   *
+   * Retorna el numero de rows liberados.
+   */
+  async function cleanupExpiredClaims(): Promise<number> {
+    const nowIso = isoNow();
+    if (!db) {
+      let released = 0;
+      for (const [id, r] of fixture) {
+        if (
+          r.claimToken !== null &&
+          r.claimExpiresAt !== null &&
+          r.claimExpiresAt < nowIso &&
+          r.state === 'sent'
+        ) {
+          fixture.set(id, {
+            ...r,
+            state: 'pending',
+            claimToken: null,
+            claimExpiresAt: null,
+            claimWorkerId: null,
+            updatedAt: nowIso,
+          });
+          released += 1;
+        }
+      }
+      return released;
+    }
+    const rows = await db
+      .updateTable('sap_outbox')
+      .set({
+        state: 'pending' as const,
+        claim_token: null,
+        claim_expires_at: null,
+        claim_worker_id: null,
+      })
+      .where('claim_token', 'is not', null)
+      .where('claim_expires_at', '<', sql<Date>`NOW()`)
+      .where('state', '=', 'sent')
+      .returning(['id'])
+      .execute();
+    return rows.length;
+  }
+
   return {
     enqueue,
     getById,
@@ -394,6 +554,7 @@ export function createSapOutboxRepository(deps: SapOutboxRepoDeps = {}) {
     markAmbiguous,
     markFailed,
     listStuck,
+    cleanupExpiredClaims,
     _fixtureReset(): void {
       fixture.clear();
       byIdempotencyKey.clear();
@@ -430,6 +591,11 @@ function rowToRecord(row: {
   processed_at: Date | string | null;
   created_at: Date | string;
   updated_at: Date | string;
+  // R24 P1.B — nuevas columnas (migration 039). Pueden faltar en
+  // ambientes con esquema anterior; usamos acceso opcional.
+  claim_token?: string | null;
+  claim_expires_at?: Date | string | null;
+  claim_worker_id?: string | null;
 }): SapOutboxRecord {
   return {
     id: row.id,
@@ -447,6 +613,9 @@ function rowToRecord(row: {
     processedAt: toIsoNullable(row.processed_at),
     createdAt: toIso(row.created_at),
     updatedAt: toIso(row.updated_at),
+    claimToken: row.claim_token ?? null,
+    claimExpiresAt: toIsoNullable(row.claim_expires_at ?? null),
+    claimWorkerId: row.claim_worker_id ?? null,
   };
 }
 
