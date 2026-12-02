@@ -1,9 +1,6 @@
 import type { Kysely } from 'kysely';
 import type { Database } from '@shimano/db';
 import {
-  FIXTURE_FORECAST_RUN,
-  FIXTURE_FORECAST_SUBFAMILIAS,
-  FIXTURE_FORECAST_CONFIG,
   ForecastQuerySchema,
   ForecastUploadSchema,
   ForecastSubfamiliaOutputSchema,
@@ -18,8 +15,23 @@ import {
   type ForecastConfigBucket,
 } from '@shimano/shared';
 
+/**
+ * R24 P9 — Forecast repository. PG-only.
+ *
+ * El fallback a FIXTURE_FORECAST_* (fixtures sinteticos de @shimano/shared)
+ * fue removido: la fuente de verdad es la tabla forecast_run/forecast_subfamilia_output/
+ * forecast_point/forecast_config (migrations 016). El seed-dev-full.ts (R24 P9)
+ * puebla ~20 subfamilias y 240 puntos + 5 config entries por corrida.
+ *
+ * Si `db` es undefined al momento de usar el repo, tira `Error('db required for forecast')`.
+ */
 export interface ForecastRepoDeps {
   readonly db?: Kysely<Database>;
+}
+
+function requireDb(db: Kysely<Database> | undefined): Kysely<Database> {
+  if (!db) throw new Error('db required for forecast');
+  return db;
 }
 
 function numOrNull(v: unknown): number | null {
@@ -43,8 +55,8 @@ export function createForecastRepository(deps: ForecastRepoDeps = {}) {
 
   return {
     async getCurrentRun(): Promise<ForecastRun | null> {
-      if (!db) return FIXTURE_FORECAST_RUN;
-      const r = await db
+      const d = requireDb(db);
+      const r = await d
         .selectFrom('forecast_run')
         .selectAll()
         .where('is_current', '=', true)
@@ -69,41 +81,12 @@ export function createForecastRepository(deps: ForecastRepoDeps = {}) {
      */
     async listForecast(rawQuery: unknown): Promise<ForecastListResponse> {
       const query: ForecastQuery = ForecastQuerySchema.parse(rawQuery);
-
-      if (!db) {
-        let items = FIXTURE_FORECAST_SUBFAMILIAS.map((s) => ({
-          subfamiliaSlug: s.subfamiliaSlug,
-          subfamilia: s.subfamilia,
-          approach: s.approach,
-          wape: s.metrics.wape,
-          horizon: s.config.horizon,
-          nPoints: s.forecast.length,
-        }));
-        if (query.subfamilia !== undefined) {
-          const needle = query.subfamilia.toLowerCase();
-          items = items.filter(
-            (i) =>
-              i.subfamiliaSlug.toLowerCase().includes(needle) ||
-              i.subfamilia.toLowerCase().includes(needle),
-          );
-        }
-        if (query.minWape !== undefined) items = items.filter((i) => (i.wape ?? 999) >= query.minWape!);
-        if (query.maxWape !== undefined) items = items.filter((i) => (i.wape ?? 999) <= query.maxWape!);
-        const sorted = [...items].sort((a, b) => (a.wape ?? 999) - (b.wape ?? 999));
-        const page = sorted.slice(query.offset, query.offset + query.limit);
-        return {
-          data: page,
-          total: items.length,
-          limit: query.limit,
-          offset: query.offset,
-          run: FIXTURE_FORECAST_RUN,
-        };
-      }
+      const d = requireDb(db);
 
       const versionId =
         query.versionId ??
         (
-          await db
+          await d
             .selectFrom('forecast_run')
             .select('version_id')
             .where('is_current', '=', true)
@@ -115,7 +98,7 @@ export function createForecastRepository(deps: ForecastRepoDeps = {}) {
         return { data: [], total: 0, limit: query.limit, offset: query.offset, run: null };
       }
 
-      let qb = db
+      let qb = d
         .selectFrom('forecast_subfamilia_output as s')
         .leftJoin(
           (eb) =>
@@ -138,7 +121,7 @@ export function createForecastRepository(deps: ForecastRepoDeps = {}) {
           'p.n_points as n_points',
         ])
         .where('s.version_id', '=', versionId);
-      let countQb = db
+      let countQb = d
         .selectFrom('forecast_subfamilia_output as s')
         .select((eb) => eb.fn.countAll<number>().as('n'))
         .where('s.version_id', '=', versionId);
@@ -189,21 +172,18 @@ export function createForecastRepository(deps: ForecastRepoDeps = {}) {
 
     async getForecastBySubfamilia(slug: string): Promise<ForecastSubfamiliaOutput | null> {
       if (typeof slug !== 'string' || slug.length === 0 || slug.length > 128) return null;
-      if (!db) {
-        const found = FIXTURE_FORECAST_SUBFAMILIAS.find((s) => s.subfamiliaSlug === slug);
-        return found ?? null;
-      }
+      const d = requireDb(db);
       const run = await this.getCurrentRun();
       if (!run) return null;
 
-      const head = await db
+      const head = await d
         .selectFrom('forecast_subfamilia_output')
         .selectAll()
         .where('version_id', '=', run.versionId)
         .where('subfamilia_slug', '=', slug)
         .executeTakeFirst();
       if (!head) return null;
-      const pts = await db
+      const pts = await d
         .selectFrom('forecast_point')
         .selectAll()
         .where('version_id', '=', run.versionId)
@@ -245,10 +225,8 @@ export function createForecastRepository(deps: ForecastRepoDeps = {}) {
      */
     async uploadForecast(raw: unknown): Promise<ForecastRun> {
       const payload: ForecastUpload = ForecastUploadSchema.parse(raw);
-      if (!db) {
-        return payload.run;
-      }
-      await db.transaction().execute(async (trx) => {
+      const d = requireDb(db);
+      await d.transaction().execute(async (trx) => {
         // Si ya existe una fila con este versionId, hace replace; caso
         // contrario crea nueva. Para simplicidad, si is_current=true en
         // payload se baja el flag al resto.
@@ -332,10 +310,8 @@ export function createForecastRepository(deps: ForecastRepoDeps = {}) {
     },
 
     async listConfig(bucket: ForecastConfigBucket): Promise<readonly ForecastConfigEntry[]> {
-      if (!db) {
-        return FIXTURE_FORECAST_CONFIG.filter((c) => c.bucket === bucket);
-      }
-      const rows = await db
+      const d = requireDb(db);
+      const rows = await d
         .selectFrom('forecast_config')
         .selectAll()
         .where('bucket', '=', bucket)

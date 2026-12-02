@@ -55,39 +55,74 @@ describe('GET /notifications auth', () => {
   });
 });
 
+/**
+ * R24 P9 — Tests de GET /notifications/:id usan notifs creadas ad-hoc
+ * (FIXTURE_NOTIFICATIONS seed removido). Cada test crea su propia notif
+ * via POST /notifications/send y luego la consulta por id.
+ */
 describe('GET /notifications/:id', () => {
-  it('200 admin obtiene notif-1', async () => {
+  async function createAs(
+    app: ReturnType<typeof buildApp>,
+    targetUid: string,
+    idempotencyKey: string,
+  ): Promise<string> {
+    const adminToken = mintToken({ sub: 'admin', role: 'admin', vendorKey: null });
+    const res = await app.request('/notifications/send', {
+      method: 'POST',
+      headers: { ...bearer(adminToken), 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        idempotencyKey,
+        type: 'generic',
+        targetUid,
+        fromUid: 'ignored',
+        title: `Seed ${idempotencyKey}`,
+      }),
+    });
+    const json = (await res.json()) as { notification: { id: string } };
+    return json.notification.id;
+  }
+
+  it('200 admin obtiene notif que acaba de crear', async () => {
     const app = buildApp();
+    const id = await createAs(
+      app,
+      'uid-user-vendedor-1',
+      'get-id-admin-' + Math.random(),
+    );
     const token = mintToken({ sub: 'admin', role: 'admin', vendorKey: null });
-    const res = await app.request('/notifications/notif-1', { headers: bearer(token) });
+    const res = await app.request(`/notifications/${id}`, { headers: bearer(token) });
     expect(res.status).toBe(200);
     const json = (await res.json()) as { id: string };
-    expect(json.id).toBe('notif-1');
+    expect(json.id).toBe(id);
   });
 
   it('404 notificacion inexistente', async () => {
     const app = buildApp();
     const token = mintToken({ sub: 'admin', role: 'admin', vendorKey: null });
-    const res = await app.request('/notifications/notif-xxx', { headers: bearer(token) });
+    const res = await app.request('/notifications/notif-xxx-ghost', {
+      headers: bearer(token),
+    });
     expect(res.status).toBe(404);
   });
 
-  it('403 vendedor consulta notif ajena', async () => {
+  it('403 vendedor consulta notif ajena (target scope mismatch)', async () => {
     const app = buildApp();
+    const id = await createAs(
+      app,
+      'uid-user-vendedor-1',
+      'get-id-ajeno-' + Math.random(),
+    );
     const token = mintToken({ sub: 'otro-uid', role: 'vendedor', vendorKey: 'v-1' });
-    // notif-1 tiene targetUid=uid-user-vendedor-1.
-    const res = await app.request('/notifications/notif-1', { headers: bearer(token) });
+    const res = await app.request(`/notifications/${id}`, { headers: bearer(token) });
     expect(res.status).toBe(403);
   });
 
   it('200 vendedor consulta notif propia', async () => {
     const app = buildApp();
-    const token = mintToken({
-      sub: 'uid-user-vendedor-1',
-      role: 'vendedor',
-      vendorKey: 'v-1',
-    });
-    const res = await app.request('/notifications/notif-1', { headers: bearer(token) });
+    const targetUid = 'uid-user-vendedor-1';
+    const id = await createAs(app, targetUid, 'get-id-propia-' + Math.random());
+    const token = mintToken({ sub: targetUid, role: 'vendedor', vendorKey: 'v-1' });
+    const res = await app.request(`/notifications/${id}`, { headers: bearer(token) });
     expect(res.status).toBe(200);
   });
 });

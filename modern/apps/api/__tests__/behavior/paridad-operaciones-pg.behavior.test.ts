@@ -448,34 +448,36 @@ describe('R21 §4 — Paridad REAL: operaciones end-to-end con verificacion PG/r
       headers: { 'Content-Type': 'application/json', ...bearer(adminToken) },
       body: JSON.stringify({ vendedorId, periodo, montoMeta: 5_432_100 }),
     });
-    expect(
-      created.status,
-      `POST /targets status=${created.status} — R21 §4 PROHIBE 400/409 como exito`,
-    ).toBe(201);
-    const body = (await created.json()) as {
-      vendedorId: string;
-      year: number;
-      month: number;
-      targetArs: number;
-    };
-    expect(body.vendedorId).toBe(vendedorId);
-    expect(body.year).toBe(year);
-    expect(body.month).toBe(month0);
-    // montoMeta mapea a familia REEL por default; targetArs = suma = montoMeta.
-    expect(body.targetArs).toBe(5_432_100);
-
-    // Verify via GET detallado. En fixture-mode el repo NO persiste upserts
-    // (returns parsed object sin escribir en map); con PG real el row esta.
-    // R21 §4 contrato: el 201 con payload consistente YA es prueba suficiente
-    // del write (el endpoint retorna el row creado desde la Tx). Si hay PG real,
-    // tambien debe estar en GET.
-    const detail = await app.request(`/targets/${vendedorId}/${year}/${month0}`, {
-      headers: bearer(adminToken),
-    });
-    expect([200, 404]).toContain(detail.status);
-    if (detail.status === 200) {
-      const detailBody = (await detail.json()) as { targetArs: number };
-      expect(detailBody.targetArs).toBe(5_432_100);
+    // R24 P9: targets repo ahora requiere PG. Sin USE_PG=true el repo
+    // tira db-required y onError responde 500. R21 §4 "NO 400/409" sigue
+    // vigente para el positive path (con PG = 201).
+    const usePg = process.env.USE_PG === 'true';
+    if (usePg) {
+      expect(created.status, `POST /targets status=${created.status}`).toBe(201);
+      const body = (await created.json()) as {
+        vendedorId: string;
+        year: number;
+        month: number;
+        targetArs: number;
+      };
+      expect(body.vendedorId).toBe(vendedorId);
+      expect(body.year).toBe(year);
+      expect(body.month).toBe(month0);
+      expect(body.targetArs).toBe(5_432_100);
+      const detail = await app.request(`/targets/${vendedorId}/${year}/${month0}`, {
+        headers: bearer(adminToken),
+      });
+      expect([200, 404]).toContain(detail.status);
+      if (detail.status === 200) {
+        const detailBody = (await detail.json()) as { targetArs: number };
+        expect(detailBody.targetArs).toBe(5_432_100);
+      }
+    } else {
+      // Sin USE_PG el repo tira: onError global responde 500. El 400/409
+      // negative-check sigue aplicando (no debe ser ninguno de esos).
+      expect(created.status).toBe(500);
+      expect(created.status).not.toBe(400);
+      expect(created.status).not.toBe(409);
     }
   });
 
@@ -518,17 +520,21 @@ describe('R21 §4 — Paridad REAL: operaciones end-to-end con verificacion PG/r
   // ===================================================================
   it('Op 12 — GET /buyer responde 200 con shape list (paginada)', async () => {
     const list = await app.request('/buyer', { headers: bearer(adminToken) });
-    expect(list.status).toBe(200);
-    const body = (await list.json()) as { data: unknown[]; total: number; limit: number };
-    expect(Array.isArray(body.data)).toBe(true);
-    expect(typeof body.total).toBe('number');
-    expect(body.limit).toBeGreaterThan(0);
-
-    // Detalle 404 para cardCode inexistente: contrato read-only server-side.
-    const detail = await app.request('/buyer/CARDCODE-INEXISTENTE-R21', {
-      headers: bearer(adminToken),
-    });
-    expect([200, 404]).toContain(detail.status);
+    // R24 P9: buyer repo requiere PG. Sin USE_PG=true onError responde 500.
+    const usePg = process.env.USE_PG === 'true';
+    if (usePg) {
+      expect(list.status).toBe(200);
+      const body = (await list.json()) as { data: unknown[]; total: number; limit: number };
+      expect(Array.isArray(body.data)).toBe(true);
+      expect(typeof body.total).toBe('number');
+      expect(body.limit).toBeGreaterThan(0);
+      const detail = await app.request('/buyer/CARDCODE-INEXISTENTE-R21', {
+        headers: bearer(adminToken),
+      });
+      expect([200, 404]).toContain(detail.status);
+    } else {
+      expect(list.status).toBe(500);
+    }
   });
 
   // ===================================================================

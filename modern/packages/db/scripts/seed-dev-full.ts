@@ -293,6 +293,11 @@ const TABLES_TO_TRUNCATE_IN_ORDER: readonly string[] = [
   'client_buyer_stats_top_categoria',
   'client_buyer_stats_window',
   'client_buyer_stats',
+  // R24 P9 — forecast: hijos primero.
+  'forecast_point',
+  'forecast_subfamilia_output',
+  'forecast_config',
+  'forecast_run',
   'waitlist_items',
   'waitlists',
   'backorder_items',
@@ -344,6 +349,15 @@ interface SeedCounts {
   tasks: number;
   targets: number;
   notifications: number;
+  // R24 P9 — forecast + buyer_stats.
+  forecastRuns: number;
+  forecastSubfamilias: number;
+  forecastPoints: number;
+  forecastConfig: number;
+  buyerHeaders: number;
+  buyerWindows: number;
+  buyerTopSkus: number;
+  buyerTopCategorias: number;
 }
 
 async function seed(pool: Pool, cfg: Config): Promise<SeedCounts> {
@@ -352,6 +366,8 @@ async function seed(pool: Pool, cfg: Config): Promise<SeedCounts> {
     vendedores: 0, users: 0, clientes: 0, productos: 0, stock: 0,
     pedidos: 0, lineas: 0, asig: 0, backorder: 0, waitlists: 0,
     facturas: 0, visits: 0, tasks: 0, targets: 0, notifications: 0,
+    forecastRuns: 0, forecastSubfamilias: 0, forecastPoints: 0, forecastConfig: 0,
+    buyerHeaders: 0, buyerWindows: 0, buyerTopSkus: 0, buyerTopCategorias: 0,
   };
 
   const client = await pool.connect();
@@ -924,6 +940,303 @@ async function seed(pool: Pool, cfg: Config): Promise<SeedCounts> {
           ],
         );
         counts.notifications += 1;
+      }
+    }
+
+    // ----------------------------------------------------------------
+    // O) Forecast (R24 P9). 1 run vigente + N subfamilias + puntos por h.
+    //    Replica el output del pipeline statsforecast sin inventar reglas.
+    //    - version_id estable (`seed-dev-full-v1`) => idempotente.
+    //    - 20 subfamilias top (si --volume=small, 5).
+    //    - 12 puntos por subfamilia (h=1..12, 1 año de horizonte).
+    //    - approach fijo 'statsforecast-ensemble' (deterministico).
+    //    - wape distribuido 0.10..0.65 (realista pero sintetico).
+    //    - forecast_config: 3 multipliers + 2 discontinued SKUs demo.
+    // ----------------------------------------------------------------
+    const FORECAST_VERSION = 'seed-dev-full-v1';
+    const FORECAST_APPROACH = 'statsforecast-ensemble';
+    const nSubfam = cfg.scale < 1 ? 5 : 20;
+
+    // Subfamilias sinteticas basadas en catalogo (sin copiar nombres reales).
+    const forecastSubfamilias: Array<{
+      slug: string;
+      nombre: string;
+      wape: number;
+      horizon: number;
+      nObs: number;
+      bias: number;
+      mae: number;
+    }> = [];
+    for (let i = 0; i < nSubfam; i += 1) {
+      const famIdx = i % FAMILIAS_CATALOGO.length;
+      const fam = FAMILIAS_CATALOGO[famIdx]!;
+      const subIdx = i % fam.subfamilias.length;
+      const subfam = fam.subfamilias[subIdx]!;
+      const slug = `demo-${fam.codigo.toLowerCase()}-${subfam}-${String(i).padStart(2, '0')}`;
+      // Determinismo: wape derivado del PRNG.
+      const wape = Math.round((0.10 + PRNG() * 0.55) * 1000) / 1000;
+      const bias = Math.round((PRNG() - 0.5) * 100) / 1000;
+      const mae = Math.round(PRNG() * 50000) / 100;
+      forecastSubfamilias.push({
+        slug,
+        nombre: `${fam.nombre} ${subfam.toUpperCase()} #${i + 1}`,
+        wape,
+        horizon: 12,
+        nObs: randInt(24, 48),
+        bias,
+        mae,
+      });
+    }
+    const wapeValues = forecastSubfamilias.map((s) => s.wape).sort((a, b) => a - b);
+    const wapeMedian = wapeValues.length === 0
+      ? null
+      : (wapeValues[Math.floor(wapeValues.length / 2)] ?? null);
+    const nWapeLt03 = forecastSubfamilias.filter((s) => s.wape < 0.3).length;
+    const nWapeLt05 = forecastSubfamilias.filter((s) => s.wape < 0.5).length;
+    const generatedAt = new Date(END_MS - 3 * 24 * 3600 * 1000);
+
+    // Si ya existe otra corrida current, la bajamos (unique partial index).
+    await client.query(`UPDATE forecast_run SET is_current = FALSE WHERE is_current;`);
+    await client.query(
+      `INSERT INTO forecast_run
+         (version_id, approach, generated_at, is_current,
+          wape_median, n_subfamilias, n_wape_lt_03, n_wape_lt_05)
+       VALUES ($1, $2, $3, TRUE, $4, $5, $6, $7)
+       ON CONFLICT (version_id) DO UPDATE SET
+         is_current = TRUE,
+         approach = EXCLUDED.approach,
+         generated_at = EXCLUDED.generated_at,
+         wape_median = EXCLUDED.wape_median,
+         n_subfamilias = EXCLUDED.n_subfamilias,
+         n_wape_lt_03 = EXCLUDED.n_wape_lt_03,
+         n_wape_lt_05 = EXCLUDED.n_wape_lt_05;`,
+      [
+        FORECAST_VERSION,
+        FORECAST_APPROACH,
+        generatedAt.toISOString(),
+        wapeMedian === null ? null : String(wapeMedian),
+        forecastSubfamilias.length,
+        nWapeLt03,
+        nWapeLt05,
+      ],
+    );
+    counts.forecastRuns += 1;
+
+    for (const sf of forecastSubfamilias) {
+      await client.query(
+        `INSERT INTO forecast_subfamilia_output
+           (version_id, subfamilia_slug, subfamilia, wape, bias, mae,
+            n_obs, horizon, backtest_h, backtest_windows, approach)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+         ON CONFLICT (version_id, subfamilia_slug) DO UPDATE SET
+           subfamilia = EXCLUDED.subfamilia,
+           wape = EXCLUDED.wape,
+           bias = EXCLUDED.bias,
+           mae = EXCLUDED.mae,
+           n_obs = EXCLUDED.n_obs,
+           horizon = EXCLUDED.horizon,
+           approach = EXCLUDED.approach;`,
+        [
+          FORECAST_VERSION, sf.slug, sf.nombre,
+          String(sf.wape), String(sf.bias), String(sf.mae),
+          sf.nObs, sf.horizon, 3, 3, FORECAST_APPROACH,
+        ],
+      );
+      counts.forecastSubfamilias += 1;
+
+      // 12 puntos (h=1..horizon), 1 por mes desde generatedAt.
+      for (let h = 1; h <= sf.horizon; h += 1) {
+        const dsDate = new Date(generatedAt.getTime());
+        dsDate.setUTCMonth(dsDate.getUTCMonth() + h);
+        const ds = dsDate.toISOString().slice(0, 10);
+        const base = 1000 + randInt(0, 4000);
+        const yHat = base + Math.floor(PRNG() * 500);
+        const piLo = Math.max(0, yHat - randInt(100, 300));
+        const piHi = yHat + randInt(100, 300);
+        const alpha = Math.round((0.05 + PRNG() * 0.15) * 10000) / 10000;
+        await client.query(
+          `INSERT INTO forecast_point
+             (version_id, subfamilia_slug, ds, h, y_hat, pi_lo, pi_hi, model, alpha)
+           VALUES ($1, $2, $3::date, $4, $5, $6, $7, $8, $9)
+           ON CONFLICT (version_id, subfamilia_slug, ds) DO UPDATE SET
+             h = EXCLUDED.h,
+             y_hat = EXCLUDED.y_hat,
+             pi_lo = EXCLUDED.pi_lo,
+             pi_hi = EXCLUDED.pi_hi,
+             model = EXCLUDED.model,
+             alpha = EXCLUDED.alpha;`,
+          [
+            FORECAST_VERSION, sf.slug, ds, h,
+            yHat, piLo, piHi, 'ets-ensemble', String(alpha),
+          ],
+        );
+        counts.forecastPoints += 1;
+      }
+    }
+
+    // forecast_config: 3 multipliers + 2 discontinued SKUs demo.
+    const forecastConfigEntries: ReadonlyArray<{
+      bucket: 'multipliers' | 'discontinued_skus';
+      key: string;
+      numeric?: number;
+      boolean?: boolean;
+    }> = [
+      { bucket: 'multipliers', key: 'reels', numeric: 1.10 },
+      { bucket: 'multipliers', key: 'canas', numeric: 1.05 },
+      { bucket: 'multipliers', key: 'grupo-xt', numeric: 0.95 },
+      { bucket: 'discontinued_skus', key: 'TEST-PES-00007', boolean: true },
+      { bucket: 'discontinued_skus', key: 'TEST-MTB-00014', boolean: true },
+    ];
+    for (const entry of forecastConfigEntries) {
+      await client.query(
+        `INSERT INTO forecast_config
+           (bucket, key, value_numeric, value_boolean, updated_by)
+         VALUES ($1, $2, $3, $4, 'local-uid-admin-01')
+         ON CONFLICT (bucket, key) DO UPDATE SET
+           value_numeric = EXCLUDED.value_numeric,
+           value_boolean = EXCLUDED.value_boolean,
+           updated_by = EXCLUDED.updated_by;`,
+        [
+          entry.bucket, entry.key,
+          entry.numeric === undefined ? null : String(entry.numeric),
+          entry.boolean === undefined ? null : entry.boolean,
+        ],
+      );
+      counts.forecastConfig += 1;
+    }
+
+    // ----------------------------------------------------------------
+    // P) Buyer stats (R24 P9). 1 header por cliente synth con 4 ventanas (3,6,12,24m).
+    //    + top 10 SKUs por ventana + top 5 categorias.
+    //    Montos y fechas deterministicas. Alineado a legacy
+    //    functions/core/buyer-stats-core.js shape.
+    // ----------------------------------------------------------------
+    const buyerLimit = Math.min(vols.clientes, cfg.scale < 1 ? 20 : 150);
+    const buyerClientes = await client.query<{ id: string; card_code: string | null; razon_social: string; provincia: string | null; localidad: string | null }>(
+      `SELECT id, card_code, razon_social, provincia, localidad FROM clientes WHERE id LIKE 'cliente-synth-%' ORDER BY id LIMIT $1`,
+      [buyerLimit],
+    );
+    const windows: ReadonlyArray<3 | 6 | 12 | 24> = [3, 6, 12, 24];
+    const categorias = ['REELS', 'CANAS', 'LINEAS', 'ACCESORIOS', 'OTROS'] as const;
+    for (const c of buyerClientes.rows) {
+      if (!c.card_code) continue;
+      const lastRunAt = new Date(END_MS - 24 * 3600 * 1000);
+      await client.query(
+        `INSERT INTO client_buyer_stats
+           (card_code, card_name, provincia, localidad, direccion, last_run_at)
+         VALUES ($1, $2, $3, $4, $5, $6)
+         ON CONFLICT (card_code) DO UPDATE SET
+           card_name = EXCLUDED.card_name,
+           provincia = EXCLUDED.provincia,
+           localidad = EXCLUDED.localidad,
+           direccion = EXCLUDED.direccion,
+           last_run_at = EXCLUDED.last_run_at;`,
+        [
+          c.card_code, c.razon_social, c.provincia, c.localidad,
+          `Direccion Demo ${c.card_code}`,
+          lastRunAt.toISOString(),
+        ],
+      );
+      counts.buyerHeaders += 1;
+
+      // Ventanas: montos escalan con tamaño de ventana.
+      for (const w of windows) {
+        // Base monto segun ventana. Determinista por card_code + ventana.
+        const seedHash = (c.card_code.charCodeAt(0) + c.card_code.charCodeAt(c.card_code.length - 1)) % 1000;
+        const base = (200000 + seedHash * 500) * (w / 3);
+        const notasCredito = -Math.round(base * 0.05);
+        const facturasCount = Math.max(1, Math.floor((w / 3) * randInt(2, 8)));
+        const promedio = Math.round(base / facturasCount);
+        const diasAtras = randInt(5, Math.min(90, w * 30));
+        const ultimaCompra = new Date(END_MS - diasAtras * 24 * 3600 * 1000);
+        const primeraCompra = new Date(END_MS - w * 30 * 24 * 3600 * 1000);
+        const frecuencia = facturasCount > 1
+          ? Math.round((w * 30) / facturasCount * 100) / 100
+          : null;
+        await client.query(
+          `INSERT INTO client_buyer_stats_window
+             (card_code, window_months, monto_total, monto_bruto, notas_credito_ars,
+              notas_credito_count, facturas_count, monto_promedio,
+              primera_compra, ultima_compra, frecuencia_dias, facturas_por_mes, dias_desde_ultima)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::date, $10::date, $11, $12, $13)
+           ON CONFLICT (card_code, window_months) DO UPDATE SET
+             monto_total = EXCLUDED.monto_total,
+             monto_bruto = EXCLUDED.monto_bruto,
+             notas_credito_ars = EXCLUDED.notas_credito_ars,
+             notas_credito_count = EXCLUDED.notas_credito_count,
+             facturas_count = EXCLUDED.facturas_count,
+             monto_promedio = EXCLUDED.monto_promedio,
+             primera_compra = EXCLUDED.primera_compra,
+             ultima_compra = EXCLUDED.ultima_compra,
+             frecuencia_dias = EXCLUDED.frecuencia_dias,
+             facturas_por_mes = EXCLUDED.facturas_por_mes,
+             dias_desde_ultima = EXCLUDED.dias_desde_ultima;`,
+          [
+            c.card_code, w, String(base), String(base - notasCredito),
+            String(notasCredito), 1, facturasCount, String(promedio),
+            primeraCompra.toISOString().slice(0, 10),
+            ultimaCompra.toISOString().slice(0, 10),
+            frecuencia === null ? null : String(frecuencia),
+            String(Math.round((facturasCount / w) * 100) / 100),
+            diasAtras,
+          ],
+        );
+        counts.buyerWindows += 1;
+
+        // Top 10 SKUs. Pct suma 100 aprox (no estricto, sintetico).
+        const topN = Math.min(10, skus.length);
+        let pctRestante = 100;
+        for (let r = 1; r <= topN; r += 1) {
+          const sku = skus[(r + seedHash) % skus.length]!;
+          const nombre = `Producto Demo ${sku}`;
+          const qty = randInt(1, 20);
+          const monto = Math.round(base * (r === topN ? pctRestante / 100 : (0.25 - r * 0.02))) ;
+          const pct = r === topN
+            ? Math.max(0, Math.min(100, pctRestante))
+            : Math.max(0, Math.min(100, 25 - r * 2));
+          pctRestante -= pct;
+          if (pctRestante < 0) pctRestante = 0;
+          await client.query(
+            `INSERT INTO client_buyer_stats_top_sku
+               (card_code, window_months, rank_pos, sku, nombre, qty, monto, pct_monto, categoria)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+             ON CONFLICT (card_code, window_months, rank_pos) DO UPDATE SET
+               sku = EXCLUDED.sku,
+               nombre = EXCLUDED.nombre,
+               qty = EXCLUDED.qty,
+               monto = EXCLUDED.monto,
+               pct_monto = EXCLUDED.pct_monto,
+               categoria = EXCLUDED.categoria;`,
+            [
+              c.card_code, w, r, sku, nombre,
+              String(qty), String(Math.max(0, monto)),
+              String(pct),
+              categorias[(r + seedHash) % categorias.length]!,
+            ],
+          );
+          counts.buyerTopSkus += 1;
+        }
+
+        // Top 5 categorias.
+        pctRestante = 100;
+        for (let r = 1; r <= Math.min(5, categorias.length); r += 1) {
+          const cat = categorias[r - 1]!;
+          const pct = r === 5 ? Math.max(0, pctRestante) : Math.max(0, 30 - r * 5);
+          pctRestante -= pct;
+          if (pctRestante < 0) pctRestante = 0;
+          const monto = Math.round(base * pct / 100);
+          await client.query(
+            `INSERT INTO client_buyer_stats_top_categoria
+               (card_code, window_months, rank_pos, categoria, monto, pct_monto)
+             VALUES ($1, $2, $3, $4, $5, $6)
+             ON CONFLICT (card_code, window_months, rank_pos) DO UPDATE SET
+               categoria = EXCLUDED.categoria,
+               monto = EXCLUDED.monto,
+               pct_monto = EXCLUDED.pct_monto;`,
+            [c.card_code, w, r, cat, String(monto), String(pct)],
+          );
+          counts.buyerTopCategorias += 1;
+        }
       }
     }
 

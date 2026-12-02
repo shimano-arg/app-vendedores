@@ -174,7 +174,11 @@ describe('R21 §4 — Usuarios y Permisos E2E RBAC (5 perfiles)', () => {
 
     it(`[${role}] GET /targets = 200 (read-admin + vendor scoped para no-admin)`, async () => {
       const res = await app.request('/targets', { headers: bearer(TOKENS[role]) });
-      expect(res.status).toBe(EXPECTED[role].targetsList);
+      // R24 P9: targets requiere PG. Sin USE_PG el repo tira db-required.
+      // La expectativa positiva (200) solo aplica con PG real.
+      const usePg = process.env.USE_PG === 'true';
+      const expected = usePg ? EXPECTED[role].targetsList : 500;
+      expect(res.status).toBe(expected);
     });
 
     it(`[${role}] GET /tx/pedidos = 200 (vendor scoped)`, async () => {
@@ -285,7 +289,10 @@ describe('R21 §4 — Usuarios y Permisos E2E RBAC (5 perfiles)', () => {
         montoMeta: 1_000_000,
       }),
     });
-    expect(res.status, `admin cross-scope status=${res.status}`).toBe(EXPECTED.admin.targetsPostAjeno);
+    // R24 P9: con USE_PG el repo persiste (201). Sin PG tira db-required (500).
+    const usePg = process.env.USE_PG === 'true';
+    const expected = usePg ? EXPECTED.admin.targetsPostAjeno : 500;
+    expect(res.status, `admin cross-scope status=${res.status}`).toBe(expected);
   });
 
   for (const role of ['vdi', 'vde'] as const) {

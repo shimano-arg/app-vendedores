@@ -1,77 +1,122 @@
+/**
+ * R24 P9 — NotificationsRepository unit tests.
+ *
+ * El fixture seed (FIXTURE_NOTIFICATIONS) se removio en R24 P9: el repo
+ * empieza con array in-memory vacio. El seed-dev-full.ts puebla PG con
+ * 3-5 notifs por usuario synth (via idempotency keys estables).
+ *
+ * Los tests verifican el contrato in-memory (sin db):
+ *   - lista vacia al arrancar.
+ *   - sendNotification + list reflejan el nuevo registro.
+ *   - idempotency (targetUid, idempotencyKey) devuelve el existente.
+ */
 import { describe, it, expect } from 'vitest';
 import { createNotificationsRepository } from '../src/repositories/notifications.repository';
-import { FIXTURE_NOTIFICATIONS } from '@shimano/shared';
 
-describe('createNotificationsRepository.listNotifications (fixtures)', () => {
-  it('sin filtros devuelve >0', async () => {
+describe('createNotificationsRepository.listNotifications (in-memory, R24 P9)', () => {
+  it('lista vacia al arrancar (sin FIXTURE_NOTIFICATIONS hardcoded)', async () => {
     const repo = createNotificationsRepository();
     const r = await repo.listNotifications({});
-    expect(r.total).toBe(FIXTURE_NOTIFICATIONS.length);
+    expect(r.total).toBe(0);
+    expect(r.data).toEqual([]);
+  });
+
+  it('despues de sendNotification, list refleja el nuevo', async () => {
+    const repo = createNotificationsRepository();
+    await repo.sendNotification({
+      idempotencyKey: 'u1:k1',
+      type: 'generic',
+      targetUid: 'uid-target-1',
+      fromUid: 'uid-system',
+      title: 'Primera',
+    });
+    const r = await repo.listNotifications({});
+    expect(r.total).toBe(1);
+    expect(r.data[0]!.targetUid).toBe('uid-target-1');
+  });
+
+  it('filtra por targetUid, state, type, channel', async () => {
+    const repo = createNotificationsRepository();
+    await repo.sendNotification({
+      idempotencyKey: 'u1:k1',
+      type: 'generic',
+      channel: 'in_app',
+      targetUid: 'uid-A',
+      fromUid: 'uid-sys',
+      title: 'A',
+    });
+    await repo.sendNotification({
+      idempotencyKey: 'u2:k1',
+      type: 'waitlist_new',
+      channel: 'email',
+      targetUid: 'uid-B',
+      fromUid: 'uid-sys',
+      title: 'B',
+    });
+    expect((await repo.listNotifications({ targetUid: 'uid-A' })).total).toBe(1);
+    expect((await repo.listNotifications({ type: 'waitlist_new' })).total).toBe(1);
+    expect((await repo.listNotifications({ channel: 'email' })).total).toBe(1);
+    expect((await repo.listNotifications({ state: 'queued' })).total).toBe(2);
   });
 
   it('ordena desc por createdAt', async () => {
     const repo = createNotificationsRepository();
+    await repo.sendNotification({
+      idempotencyKey: 'k1',
+      type: 'generic',
+      targetUid: 'uid-t',
+      fromUid: 'uid-s',
+      title: 'Primera',
+    });
+    // Delay sintetico para desempatar createdAt isostring.
+    await new Promise((r) => setTimeout(r, 2));
+    await repo.sendNotification({
+      idempotencyKey: 'k2',
+      type: 'generic',
+      targetUid: 'uid-t',
+      fromUid: 'uid-s',
+      title: 'Segunda',
+    });
     const r = await repo.listNotifications({});
-    for (let i = 1; i < r.data.length; i++) {
-      expect(r.data[i - 1]!.createdAt >= r.data[i]!.createdAt).toBe(true);
-    }
-  });
-
-  it('filtra por targetUid', async () => {
-    const repo = createNotificationsRepository();
-    const r = await repo.listNotifications({ targetUid: 'uid-user-vendedor-1' });
-    for (const n of r.data) expect(n.targetUid).toBe('uid-user-vendedor-1');
-  });
-
-  it('filtra por state=queued', async () => {
-    const repo = createNotificationsRepository();
-    const r = await repo.listNotifications({ state: 'queued' });
-    for (const n of r.data) expect(n.state).toBe('queued');
-  });
-
-  it('filtra por state=sent', async () => {
-    const repo = createNotificationsRepository();
-    const r = await repo.listNotifications({ state: 'sent' });
-    for (const n of r.data) expect(n.state).toBe('sent');
-  });
-
-  it('filtra por state=skipped', async () => {
-    const repo = createNotificationsRepository();
-    const r = await repo.listNotifications({ state: 'skipped' });
-    for (const n of r.data) expect(n.state).toBe('skipped');
-  });
-
-  it('filtra por type=waitlist_new', async () => {
-    const repo = createNotificationsRepository();
-    const r = await repo.listNotifications({ type: 'waitlist_new' });
-    for (const n of r.data) expect(n.type).toBe('waitlist_new');
-  });
-
-  it('filtra por channel=email', async () => {
-    const repo = createNotificationsRepository();
-    const r = await repo.listNotifications({ channel: 'email' });
-    for (const n of r.data) expect(n.channel).toBe('email');
+    expect(r.data[0]!.title).toBe('Segunda');
+    expect(r.data[1]!.title).toBe('Primera');
   });
 
   it('paginacion limit=1 reduce data length', async () => {
     const repo = createNotificationsRepository();
+    for (let i = 0; i < 3; i += 1) {
+      await repo.sendNotification({
+        idempotencyKey: `k${i}`,
+        type: 'generic',
+        targetUid: `uid-${i}`,
+        fromUid: 'uid-s',
+        title: `n${i}`,
+      });
+    }
     const r = await repo.listNotifications({ limit: 1 });
-    expect(r.data.length).toBeLessThanOrEqual(1);
-    expect(r.total).toBe(FIXTURE_NOTIFICATIONS.length);
+    expect(r.data.length).toBe(1);
+    expect(r.total).toBe(3);
   });
 });
 
 describe('createNotificationsRepository.getById', () => {
   it('devuelve notificacion existente', async () => {
     const repo = createNotificationsRepository();
-    const n = await repo.getById('notif-1');
+    const created = await repo.sendNotification({
+      idempotencyKey: 'id-k',
+      type: 'generic',
+      targetUid: 'uid-t',
+      fromUid: 'uid-s',
+      title: 'Para get',
+    });
+    const n = await repo.getById(created.notification.id);
     expect(n).not.toBeNull();
-    expect(n?.id).toBe('notif-1');
+    expect(n?.id).toBe(created.notification.id);
   });
 
   it('devuelve null si no existe', async () => {
     const repo = createNotificationsRepository();
-    expect(await repo.getById('notif-xxx')).toBeNull();
+    expect(await repo.getById('notif-xxx-no-existe')).toBeNull();
   });
 
   it('rechaza id vacio', async () => {

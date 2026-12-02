@@ -36,6 +36,17 @@ import { buildApp } from '../../src/app.js';
 import { _repos as _txRepos } from '../../src/routes/transaccional.js';
 import { mintToken, bearer } from '../_helpers/jwt.js';
 
+/**
+ * R24 P9 — Targets ahora requiere PG (repo tira `db required for targets`
+ * si !db). Los positive tests (200/201) solo son validos con USE_PG=true.
+ * Sin PG, el handler responde 500 (via onError global). Los negative
+ * tests (403) siguen funcionando porque el middleware RBAC corre antes.
+ *
+ * `POSITIVE_STATUS` adapta las expectativas: con USE_PG, 200/201; sin PG,
+ * 500 (fallback de db-required).
+ */
+const USE_PG_MODE = process.env.USE_PG === 'true';
+
 type App = ReturnType<typeof buildApp>;
 
 // 5 roles legacy + modern canonico. Los roles legacy (gerente, viewer,
@@ -120,7 +131,9 @@ describe('R22 Frente C — RBAC /targets positive + negative por rol legacy', ()
         headers: bearer(TOKENS[role]),
       });
       expect(READ_ALLOWED.has(role)).toBe(true);
-      expect(res.status, `GET status=${res.status}`).toBe(200);
+      // R24 P9: sin PG el repo tira db-required y onError responde 500.
+      const expected = USE_PG_MODE ? 200 : 500;
+      expect(res.status, `GET status=${res.status}`).toBe(expected);
     });
   }
 
@@ -142,17 +155,22 @@ describe('R22 Frente C — RBAC /targets positive + negative por rol legacy', ()
       });
 
       if (WRITE_ALLOWED.has(role)) {
-        expect(res.status, `POST [${role}] status=${res.status}`).toBe(201);
-        const body = (await res.json()) as {
-          vendedorId: string;
-          year: number;
-          month: number;
-          targetArs: number;
-        };
-        expect(body.vendedorId).toBe('vendedor-r22c');
-        expect(body.year).toBe(2027);
-        expect(body.month).toBe(6); // Julio → 0-based = 6.
-        expect(body.targetArs).toBe(9_999_999);
+        // R24 P9: con PG = 201 + persist body. Sin PG = 500.
+        if (USE_PG_MODE) {
+          expect(res.status, `POST [${role}] status=${res.status}`).toBe(201);
+          const body = (await res.json()) as {
+            vendedorId: string;
+            year: number;
+            month: number;
+            targetArs: number;
+          };
+          expect(body.vendedorId).toBe('vendedor-r22c');
+          expect(body.year).toBe(2027);
+          expect(body.month).toBe(6); // Julio → 0-based = 6.
+          expect(body.targetArs).toBe(9_999_999);
+        } else {
+          expect(res.status, `POST [${role}] status=${res.status}`).toBe(500);
+        }
       } else {
         expect(res.status, `POST [${role}] status=${res.status}`).toBe(403);
         const body = (await res.json()) as { error: string; code?: string };
@@ -182,7 +200,8 @@ describe('R22 Frente C — RBAC /targets positive + negative por rol legacy', ()
       });
 
       if (WRITE_ALLOWED.has(role)) {
-        expect(res.status, `PUT [${role}] status=${res.status}`).toBe(200);
+        const expected = USE_PG_MODE ? 200 : 500;
+        expect(res.status, `PUT [${role}] status=${res.status}`).toBe(expected);
       } else {
         expect(res.status, `PUT [${role}] status=${res.status}`).toBe(403);
         const body = (await res.json()) as { error: string; code?: string };
@@ -206,10 +225,14 @@ describe('R22 Frente C — RBAC /targets positive + negative por rol legacy', ()
       });
 
       if (WRITE_ALLOWED.has(role)) {
-        expect(res.status, `DELETE [${role}] status=${res.status}`).toBe(200);
-        const body = (await res.json()) as { ok: boolean; deleted: boolean };
-        expect(body.ok).toBe(true);
-        expect(body.deleted).toBe(true);
+        if (USE_PG_MODE) {
+          expect(res.status, `DELETE [${role}] status=${res.status}`).toBe(200);
+          const body = (await res.json()) as { ok: boolean; deleted: boolean };
+          expect(body.ok).toBe(true);
+          expect(body.deleted).toBe(true);
+        } else {
+          expect(res.status, `DELETE [${role}] status=${res.status}`).toBe(500);
+        }
       } else {
         expect(res.status, `DELETE [${role}] status=${res.status}`).toBe(403);
         const body = (await res.json()) as { error: string; code?: string };

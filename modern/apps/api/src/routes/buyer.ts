@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { BuyerQuerySchema, BuyerUpsertSchema } from '@shimano/shared';
 import { requireAuth, requireRole, type AuthVariables } from '../middleware/auth.js';
 import { createBuyerRepository } from '../repositories/buyer.repository.js';
+import { getDb } from '../db.js';
 
 export const buyerRoute = new Hono<{ Variables: AuthVariables }>();
 
@@ -26,7 +27,7 @@ buyerRoute.use('/buyer/*', requireAuth, requireRole(['admin', 'reader', 'vendedo
 
 buyerRoute.get('/buyer', zValidator('query', BuyerQuerySchema), async (c) => {
   const query = c.req.valid('query');
-  const repo = createBuyerRepository({});
+  const repo = createBuyerRepository({ db: getDb() });
   const result = await repo.listBuyers(query);
   return c.json(result);
 });
@@ -36,7 +37,7 @@ buyerRoute.get(
   zValidator('param', CardCodeParam),
   async (c) => {
     const { cardCode } = c.req.valid('param');
-    const repo = createBuyerRepository({});
+    const repo = createBuyerRepository({ db: getDb() });
     const stats = await repo.getBuyerByCardCode(cardCode);
     if (!stats) {
       return c.json({ error: 'buyer_not_found', cardCode }, 404);
@@ -62,7 +63,7 @@ buyerRoute.post(
         400,
       );
     }
-    const repo = createBuyerRepository({});
+    const repo = createBuyerRepository({ db: getDb() });
     const result = await repo.upsertBuyer(payload);
     return c.json(result, 201);
   },
@@ -74,7 +75,7 @@ buyerRoute.delete(
   zValidator('param', CardCodeParam),
   async (c) => {
     const { cardCode } = c.req.valid('param');
-    const repo = createBuyerRepository({});
+    const repo = createBuyerRepository({ db: getDb() });
     const ok = await repo.deleteBuyer(cardCode);
     if (!ok) return c.json({ error: 'buyer_not_found', cardCode }, 404);
     return c.json({ ok: true, cardCode });

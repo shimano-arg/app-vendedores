@@ -1,13 +1,10 @@
 import type { Kysely } from 'kysely';
 import type { Database } from '@shimano/db';
 import {
-  FIXTURE_BUYER_STATS,
   BuyerQuerySchema,
   BuyerStatsSchema,
   BuyerUpsertSchema,
-  type BuyerListItem,
   type BuyerListResponse,
-  type BuyerQuery,
   type BuyerStats,
   type BuyerUpsert,
   type BuyerWindow,
@@ -17,10 +14,11 @@ import {
 /**
  * R15 §9 Bloque C (1) — Repositorio Buyer.
  *
- * Patron:
- *   - Funciones puras sobre Kysely inyectado (optional).
- *   - Sin db => fixtures sinteticos (dev/test offline).
- *   - Validation en boundary: cada row parsea via Zod antes de salir.
+ * R24 P9 — PG-only. Fallback a FIXTURE_BUYER_STATS removido. La fuente
+ * de verdad es la tabla `client_buyer_stats` + `_window` + `_top_sku`
+ * + `_top_categoria` (migration 015). seed-dev-full.ts (R24 P9) puebla
+ * ~150 clientes con 4 ventanas (3/6/12/24m), 10 top SKUs y 5 categorias
+ * por ventana.
  *
  * Autorizacion vive en el route handler (requireAuth + requireRole).
  * El write SOLO admin simula el CF server-side de legacy.
@@ -28,6 +26,11 @@ import {
 
 export interface BuyerRepoDeps {
   readonly db?: Kysely<Database>;
+}
+
+function requireDb(db: Kysely<Database> | undefined): Kysely<Database> {
+  if (!db) throw new Error('db required for buyer');
+  return db;
 }
 
 function num(v: unknown): number {
@@ -50,38 +53,6 @@ function isoUtc(v: unknown): string | null {
   return null;
 }
 
-function filterFixtures(query: BuyerQuery): readonly BuyerStats[] {
-  return FIXTURE_BUYER_STATS.filter((s) => {
-    if (query.provincia !== undefined && s.provincia !== query.provincia) return false;
-    if (query.q !== undefined) {
-      const needle = query.q.toLowerCase();
-      const hay = `${s.cardCode} ${s.cardName ?? ''}`.toLowerCase();
-      if (!hay.includes(needle)) return false;
-    }
-    if (query.minMonto24m !== undefined) {
-      const w = s.windows.find((w) => w.windowMonths === 24);
-      const monto = w ? w.montoTotal : 0;
-      if (monto < query.minMonto24m) return false;
-    }
-    return true;
-  });
-}
-
-function toListItem(s: BuyerStats): BuyerListItem {
-  const w24 = s.windows.find((w) => w.windowMonths === 24);
-  const w12 = s.windows.find((w) => w.windowMonths === 12);
-  const wPick = w24 ?? w12 ?? s.windows[0];
-  return {
-    cardCode: s.cardCode,
-    cardName: s.cardName,
-    provincia: s.provincia,
-    montoTotal24m: w24 ? w24.montoTotal : wPick?.montoTotal ?? 0,
-    facturasCount24m: w24 ? w24.facturasCount : wPick?.facturasCount ?? 0,
-    ultimaCompra: wPick?.ultimaCompra ?? null,
-    diasDesdeUltima: wPick?.diasDesdeUltima ?? null,
-  };
-}
-
 export function createBuyerRepository(deps: BuyerRepoDeps = {}) {
   const { db } = deps;
 
@@ -91,25 +62,10 @@ export function createBuyerRepository(deps: BuyerRepoDeps = {}) {
      */
     async listBuyers(rawQuery: unknown): Promise<BuyerListResponse> {
       const query = BuyerQuerySchema.parse(rawQuery);
-
-      if (!db) {
-        const all = filterFixtures(query);
-        const sorted = [...all].sort((a, b) => {
-          const wa = a.windows.find((w) => w.windowMonths === 24)?.montoTotal ?? 0;
-          const wb = b.windows.find((w) => w.windowMonths === 24)?.montoTotal ?? 0;
-          return wb - wa;
-        });
-        const page = sorted.slice(query.offset, query.offset + query.limit);
-        return {
-          data: page.map(toListItem),
-          total: all.length,
-          limit: query.limit,
-          offset: query.offset,
-        };
-      }
+      const d = requireDb(db);
 
       // DB: join header + window 24m para montoTotal/facturasCount/ultimaCompra.
-      let qb = db
+      let qb = d
         .selectFrom('client_buyer_stats as h')
         .leftJoin(
           (eb) =>
@@ -145,7 +101,7 @@ export function createBuyerRepository(deps: BuyerRepoDeps = {}) {
       }
 
       // total
-      let countQb = db
+      let countQb = d
         .selectFrom('client_buyer_stats as h')
         .leftJoin(
           (eb) =>
@@ -204,32 +160,29 @@ export function createBuyerRepository(deps: BuyerRepoDeps = {}) {
       if (typeof cardCode !== 'string' || cardCode.length === 0 || cardCode.length > 64) {
         return null;
       }
-      if (!db) {
-        const found = FIXTURE_BUYER_STATS.find((s) => s.cardCode === cardCode);
-        return found ?? null;
-      }
+      const d = requireDb(db);
 
-      const header = await db
+      const header = await d
         .selectFrom('client_buyer_stats')
         .selectAll()
         .where('card_code', '=', cardCode)
         .executeTakeFirst();
       if (!header) return null;
 
-      const winRows = await db
+      const winRows = await d
         .selectFrom('client_buyer_stats_window')
         .selectAll()
         .where('card_code', '=', cardCode)
         .orderBy('window_months', 'asc')
         .execute();
 
-      const skuRows = await db
+      const skuRows = await d
         .selectFrom('client_buyer_stats_top_sku')
         .selectAll()
         .where('card_code', '=', cardCode)
         .orderBy(['window_months', 'rank_pos'])
         .execute();
-      const catRows = await db
+      const catRows = await d
         .selectFrom('client_buyer_stats_top_categoria')
         .selectAll()
         .where('card_code', '=', cardCode)
@@ -290,11 +243,8 @@ export function createBuyerRepository(deps: BuyerRepoDeps = {}) {
      */
     async upsertBuyer(raw: unknown): Promise<BuyerStats> {
       const payload: BuyerUpsert = BuyerUpsertSchema.parse(raw);
-      if (!db) {
-        // En fixtures devolvemos el payload parseado sin mutar.
-        return payload;
-      }
-      await db.transaction().execute(async (trx) => {
+      const d = requireDb(db);
+      await d.transaction().execute(async (trx) => {
         await trx
           .deleteFrom('client_buyer_stats_top_sku')
           .where('card_code', '=', payload.cardCode)
@@ -396,10 +346,8 @@ export function createBuyerRepository(deps: BuyerRepoDeps = {}) {
      */
     async deleteBuyer(cardCode: string): Promise<boolean> {
       if (typeof cardCode !== 'string' || cardCode.length === 0) return false;
-      if (!db) {
-        return FIXTURE_BUYER_STATS.some((s) => s.cardCode === cardCode);
-      }
-      const r = await db
+      const d = requireDb(db);
+      const r = await d
         .deleteFrom('client_buyer_stats')
         .where('card_code', '=', cardCode)
         .executeTakeFirst();
