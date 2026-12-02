@@ -93,7 +93,7 @@ Esto es lo que se usó en la carga sintética R23.
 
 ## 8. Recursos existentes y créditos
 
-- Proyecto GCP productivo: `app-vendedores-shimano`.
+- Proyecto GCP productivo: `<PROJECT_PROD>`.
 - Proyecto GCP staging: `app-vendedores-staging` (billing enabled, verificado por `gcloud billing projects describe`).
 - Billing account: `01D52D-BC3AA7-8D2ADB` (shared).
 - Créditos Firebase / GCP no se declaran aquí (información sensible — vive fuera del repo).

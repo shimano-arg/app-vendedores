@@ -27,15 +27,15 @@ Get-Command: Cannot find terraform.
 Opción 1 — descarga directa desde HashiCorp:
 ```powershell
 # 1. Descargar https://releases.hashicorp.com/terraform/1.9.8/terraform_1.9.8_windows_amd64.zip
-# 2. Extraer terraform.exe a un folder del PATH, ej. C:\Users\shimano.sandbox\bin\
-New-Item -ItemType Directory -Force "C:\Users\shimano.sandbox\bin"
+# 2. Extraer terraform.exe a un folder del PATH, ej. %USERPROFILE%\bin\
+New-Item -ItemType Directory -Force "%USERPROFILE%\bin"
 Invoke-WebRequest -Uri "https://releases.hashicorp.com/terraform/1.9.8/terraform_1.9.8_windows_amd64.zip" -OutFile "$env:TEMP\terraform.zip"
-Expand-Archive "$env:TEMP\terraform.zip" -DestinationPath "C:\Users\shimano.sandbox\bin\" -Force
+Expand-Archive "$env:TEMP\terraform.zip" -DestinationPath "%USERPROFILE%\bin\" -Force
 
 # 3. Agregar al PATH (una sola vez, como admin si global, o solo usuario)
 $userPath = [Environment]::GetEnvironmentVariable("Path", "User")
 if ($userPath -notlike "*shimano.sandbox\bin*") {
-  [Environment]::SetEnvironmentVariable("Path", $userPath + ";C:\Users\shimano.sandbox\bin", "User")
+  [Environment]::SetEnvironmentVariable("Path", $userPath + ";%USERPROFILE%\bin", "User")
 }
 
 # 4. Abrir nueva terminal y verificar
@@ -50,11 +50,11 @@ choco install terraform -y
 
 ### 1.2 H-Cloud-Apply-Auth (menor, se resuelve en sesión)
 
-**Causa:** el agente tiene `gcloud auth list` activo con `bot.shimano.pesca@gmail.com`, no con la cuenta owner `erbinomariano@gmail.com`. Además, la aplicación de ADC (`gcloud auth application-default login`) puede requerir reautenticación para Terraform.
+**Causa:** el agente tiene `gcloud auth list` activo con `bot.shimano.pesca@<REDACTED-R23>`, no con la cuenta owner `owner@<REDACTED-R23>`. Además, la aplicación de ADC (`gcloud auth application-default login`) puede requerir reautenticación para Terraform.
 
 **Resolución humana (2 minutos):**
 ```powershell
-gcloud config set account erbinomariano@gmail.com
+gcloud config set account owner@<REDACTED-R23>
 gcloud auth application-default login --no-launch-browser
 # seguir el flujo browser, pegar código
 gcloud auth application-default set-quota-project app-vendedores-staging
@@ -65,13 +65,13 @@ gcloud auth application-default set-quota-project app-vendedores-staging
 Después de resolver 1.1 y 1.2:
 
 ```powershell
-cd "C:\Users\shimano.sandbox\Desktop\APP VENDEDORES\modern\infra\terraform\r23-staging"
+cd "%USERPROFILE%\Desktop\APP VENDEDORES\modern\infra\terraform\r23-staging"
 
 # 1. Preparar tfvars
 Copy-Item staging.tfvars.example staging.tfvars
 # Editar staging.tfvars — Mariano completa:
 #   billing_account_id  (verificado 2026-12-02: 01D52D-BC3AA7-8D2ADB)
-#   finops_alert_email  (ej: erbinomariano@gmail.com)
+#   finops_alert_email  (ej: owner@<REDACTED-R23>)
 
 # 2. Inicializar providers
 terraform init

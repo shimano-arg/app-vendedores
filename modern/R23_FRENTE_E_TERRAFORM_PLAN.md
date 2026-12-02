@@ -32,7 +32,7 @@ Por lo tanto el **plan efectivo se declara como "simulación documental"**, no u
 
 ### 1.2 Resources enumerados (lo que crearía un `terraform apply`)
 
-Total: **27 recursos nuevos** en el proyecto `app-vendedores-staging`. Cero recursos modificados o destruidos en producción (`app-vendedores-shimano` NO se toca).
+Total: **27 recursos nuevos** en el proyecto `app-vendedores-staging`. Cero recursos modificados o destruidos en producción (`<PROJECT_PROD>` NO se toca).
 
 | # | Tipo | Nombre lógico | Región/scope | Nota |
 |---:|---|---|---|---|
@@ -66,7 +66,7 @@ Nota sobre numeración: algunas filas agrupan N recursos (ej. 13 APIs, 5 IAM). C
 
 | Regla | Verificación | OK |
 |---|---|---|
-| No destruir recursos productivos | `provider.project = var.project_id` que es `app-vendedores-staging`; NO se tocan recursos del proyecto `app-vendedores-shimano` | ✅ |
+| No destruir recursos productivos | `provider.project = var.project_id` que es `app-vendedores-staging`; NO se tocan recursos del proyecto `<PROJECT_PROD>` | ✅ |
 | No exponer PG públicamente | `ip_configuration.ipv4_enabled = false`; `private_network = google_compute_network.vpc.id` | ✅ |
 | No secretos en código | `random_password.db_app_password`; `secret_data` con `lifecycle.ignore_changes`; `tfvars` en `.gitignore` | ✅ |
 | No credenciales prod en staging | SA separados; env=staging; project aislado | ✅ |
@@ -123,8 +123,8 @@ terraform plan -var-file=staging.tfvars -out=staging.tfplan
 #   + cloud_sql_private_ip    = (sensitive value)
 #   + db_url_secret           = "shimano-staging-db-url"
 #   + estimated_monthly_usd   = "~12.13 USD/mes..."
-#   + service_account_api     = "shimano-staging-api-sa@app-vendedores-staging.iam.gserviceaccount.com"
-#   + service_account_web     = "shimano-staging-web-sa@app-vendedores-staging.iam.gserviceaccount.com"
+#   + service_account_api     = "shimano-staging-api-sa@<SA-DOMAIN-REDACTED>"
+#   + service_account_web     = "shimano-staging-web-sa@<SA-DOMAIN-REDACTED>"
 #   + vpc_connector_id        = (known after apply)
 ```
 

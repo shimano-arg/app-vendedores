@@ -27,8 +27,10 @@ Todo el material para el staging cloud post-apply está listo:
 - Post-apply: ejecutar apuntando a Cloud SQL vía Cloud SQL Proxy + VPC connector:
   ```powershell
   gcloud sql connect shimano-staging-pg --user=shimano_app --project=app-vendedores-staging
-  # obtener DATABASE_URL del Secret Manager:
-  gcloud secrets versions access latest --secret=shimano-staging-db-url --project=app-vendedores-staging
+  # obtener DATABASE_URL desde Secret Manager (runbook operativo fuera del repo).
+  # Referencia conceptual: leer la versión 'latest' del secret 'shimano-staging-db-url'
+  # mediante los procedimientos de acceso autorizados (ver `procedimientos de acceso`
+  # en CLAUDE.md §seguridad).
   # ejecutar seed desde workstation con Cloud SQL Proxy activo
   ```
 
@@ -84,7 +86,7 @@ Las URLs reales se conocen post-apply (output `cloud_run_api_url` y `cloud_run_w
 | Bases | DB name `shimano_vendedores` en staging ≠ nombre prod |
 | Secretos | Secret Manager namespace `shimano-staging-*` prefijo; sin credenciales prod |
 | Red | VPC `shimano-staging-vpc` aislada; no peering con prod |
-| Permisos escritura prod | 0 — SAs staging no tienen rol alguno en `app-vendedores-shimano` |
+| Permisos escritura prod | 0 — SAs staging no tienen rol alguno en `<PROJECT_PROD>` |
 | Datos reales | 0 — solo sintéticos |
 
 ## 5. Entrega post-apply a Mariano
