@@ -22,6 +22,21 @@ const EnvSchema = z.object({
   POSTGRES_PASSWORD: z.string().default('change_me_local_only'),
   DATABASE_URL: z.string().optional(),
 
+  /**
+   * R24 P7 — Activa Kysely+PG real en las rutas Hono (clientes, productos,
+   * vendedor). Default `false`: las rutas siguen cayendo al modo fixture del
+   * repositorio dual. En dev local (pg levantado + seed) se habilita con
+   * USE_PG=true para que la UI vea los 11.400 registros reales.
+   *
+   * Los tests unitarios no setean USE_PG, asi que siguen trabajando contra
+   * fixtures (comportamiento previo intacto).
+   */
+  USE_PG: z
+    .union([z.literal('true'), z.literal('false')])
+    .optional()
+    .default('false')
+    .transform((v) => v === 'true'),
+
   // Auth: provider y secret.
   // - test: HS256 con shared secret. Solo dev/scaffold/tests.
   // - firebase: verifyIdToken via firebase-admin. Requiere credenciales GCP.

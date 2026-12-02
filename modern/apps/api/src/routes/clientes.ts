@@ -1,7 +1,8 @@
 import { Hono } from 'hono';
 import { zValidator } from '@hono/zod-validator';
 import { z } from 'zod';
-import { FIXTURE_CLIENTES, type Cliente } from '@shimano/shared';
+import { createClientesRepository } from '../repositories/clientes.repository.js';
+import { getDb } from '../db.js';
 
 export const clientesRoute = new Hono();
 
@@ -10,8 +11,12 @@ export const clientesRoute = new Hono();
  * - GET /clientes                 -> listado paginado + filtro por vendedorId / search.
  * - GET /clientes/:id             -> detalle.
  *
- * En produccion: tabla clientes (schema 001_init.sql) con index trgm en razon_social.
- * Aqui: fixtures sinteticos filtrados en memoria.
+ * R24 P7 — ahora delega al repositorio `clientes.repository` (modo dual):
+ *   - con USE_PG=true -> Kysely contra tabla `clientes` (ILIKE sobre
+ *     razon_social/id/card_code, filtro vendedor_id, paginacion LIMIT/OFFSET).
+ *   - sin USE_PG -> fixtures en memoria (misma logica que antes).
+ *
+ * El contrato publico del endpoint no cambia: `{ data, total, limit, offset }`.
  */
 
 const ClientesQuery = z.object({
@@ -21,26 +26,16 @@ const ClientesQuery = z.object({
   offset: z.coerce.number().int().nonnegative().default(0),
 });
 
-function matchCliente(c: Cliente, q: z.infer<typeof ClientesQuery>): boolean {
-  if (q.vendedorId !== undefined && c.vendedorId !== q.vendedorId) return false;
-  if (q.q !== undefined) {
-    const needle = q.q.toLowerCase();
-    const hay = `${c.id} ${c.razonSocial} ${c.cardCode ?? ''}`.toLowerCase();
-    if (!hay.includes(needle)) return false;
-  }
-  return true;
-}
-
 clientesRoute.get(
   '/clientes',
   zValidator('query', ClientesQuery),
-  (c) => {
+  async (c) => {
     const query = c.req.valid('query');
-    const filtered = FIXTURE_CLIENTES.filter((cli) => matchCliente(cli, query));
-    const page = filtered.slice(query.offset, query.offset + query.limit);
+    const repo = createClientesRepository({ db: getDb() });
+    const { data, total } = await repo.listClientes(query);
     return c.json({
-      data: page,
-      total: filtered.length,
+      data,
+      total,
       limit: query.limit,
       offset: query.offset,
     });
@@ -53,9 +48,10 @@ clientesRoute.get(
     'param',
     z.object({ id: z.string().min(1).max(64) }),
   ),
-  (c) => {
+  async (c) => {
     const { id } = c.req.valid('param');
-    const cliente = FIXTURE_CLIENTES.find((cli) => cli.id === id);
+    const repo = createClientesRepository({ db: getDb() });
+    const cliente = await repo.getById(id);
     if (!cliente) {
       return c.json({ error: 'cliente_not_found', id }, 404);
     }
