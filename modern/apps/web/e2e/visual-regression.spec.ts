@@ -125,7 +125,17 @@ test.beforeEach(async ({ context }) => {
   });
 });
 
+// Opt-in: solo corre si VISUAL_REGRESSION=1. En CI default se skipea el spec
+// completo porque todavía no hay baselines versionados (se generan localmente
+// con `pnpm --filter @shimano/web exec playwright test visual-regression
+// --update-snapshots`). Sin este gate, cada CI run falla por "snapshot doesn't
+// exist" en soft asserts y rompe el aggregator.
 test.describe('R24 P5.H — Visual regression modern App Shell', () => {
+  test.skip(
+    process.env.VISUAL_REGRESSION !== '1',
+    'opt-in: setear VISUAL_REGRESSION=1 para activar. Falta baseline versionado.',
+  );
+
   for (const r of ROUTES) {
     test(`[visual] ${r.path}`, async ({ adminContext }) => {
       // adminContext ya trae cookie sv_token con role=admin → cubre
