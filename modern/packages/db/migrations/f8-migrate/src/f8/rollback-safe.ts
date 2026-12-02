@@ -1,37 +1,48 @@
 /**
- * R19 Frente C §6 + R20 Frente D §10 — rollback definitivo seguro para F8.
+ * R19 Frente C §6 + R20 Frente D §10 + R21 Frente B §7 — rollback seguro F8.
  *
- * Cambios respecto a R18 §6:
- *   1. FAIL-CLOSED (problema 2): si migration_before_images o la
- *      columna source no existen, lanza Error inmediatamente. NO
- *      fallback a rollback legacy (eliminado completamente — problema 1).
- *   2. Filtra solo updates F8 (problema 4): WHERE source = 'f8-migration'.
- *      Ops comerciales con otro source NO se revierten.
- *   3. Primera modificacion preservada (problema 3): UNIQUE en 033
- *      garantiza una sola before-image por (run_id, pk). restore = al
- *      estado PRE-primer-update.
- *   4. Topological sort explicito (problema 5): hojas antes de padres
- *      para no violar FKs al DELETE. Si hay tabla no listada, va al final
- *      pero con warning.
- *   5. Advisory lock loss abort (problema 6): usa SERIALIZABLE + verifica
- *      que el lock siga vivo al cierre. Si lo perdio, ROLLBACK + throw.
- *   6. Reconciliacion incluida: el caller puede comparar reporte antes/despues.
+ * Capas de proteccion (de mas fuerte a mas debil):
  *
- * R20 Frente D §10 — protege contra modificaciones comerciales posteriores
- *   7. updated_at check: si la fila destino tiene `updated_at` > before_image
- *      captured_at (migration_before_images.created_at), significa que una
- *      op comercial post-migracion modifico esa fila. NO se revierte.
- *      Va a quarantine con reason='rollback_conflict:modified_post_capture'.
- *   8. Esto complementa la deteccion de otro before-image mas reciente (por
- *      run_id distinto): aqui atrapamos escrituras directas sin before-image
- *      (ops comerciales que no usan el pipeline F8).
- *   9. El check se skipea para la tabla si NO tiene columna `updated_at`:
- *      tablas append-only (notifications/forecast_point) se saltean.
+ *   A. CHECKSUM OPTIMISTIC LOCK (R21 §7, migracion 037):
+ *      Pre-rollback compara SHA-256 del estado actual de la fila destino
+ *      contra `migration_before_images.row_checksum` (capturado con el
+ *      estado PRE-write). Mismatch -> SKIP + quarantine. INDEPENDIENTE
+ *      DE TIMESTAMPS: cubre modificaciones intra-tolerancia (<2s) y
+ *      tablas sin updated_at (ej. forecast_point, notifications).
+ *
+ *   B. CHECK TIMESTAMP (R20 §10, fallback):
+ *      Si `row_checksum` es NULL (rows pre-R21) y la tabla tiene
+ *      `updated_at`, se compara contra MAX(created_at) de before-images
+ *      F8 del mismo pk. Modificaciones dentro de la ventana tolerada
+ *      (default 2s) se asumen F8-interno; mas alla se asumen comerciales.
+ *
+ *   C. CROSS-RUN F8 CONFLICT (R19 §6):
+ *      Detecta otra before-image F8 mas reciente para el mismo pk
+ *      (otro run toco el registro post-captura). SKIP + quarantine.
+ *
+ *   D. SOURCE FILTER (R19 §6):
+ *      WHERE source='f8-migration'. Ops registradas con otro source NO
+ *      se revierten.
+ *
+ *   E. FAIL-CLOSED (R19 §6):
+ *      Sin migration_before_images / sin columna source -> Error (no
+ *      silent fallback legacy). Sin row_checksum (037) la capa A se
+ *      degrada a la B automaticamente.
+ *
+ * Invariantes transversales:
+ *   - Topological sort (hojas antes que padres) para no romper FK (R19 §6).
+ *   - TX SERIALIZABLE + verificacion de advisory lock al cierre (R19 §6).
+ *   - Multiples UPSERT del mismo run: la PRIMERA captura por (run_id, pk)
+ *     persiste (ON CONFLICT DO NOTHING + UNIQUE), estado PRE-primer-update.
  */
 
 import type { Pool } from 'pg';
 import type { QuarantineRow } from '../quarantine.js';
-import { checkBeforeImagesAvailability, F8_BEFORE_IMAGE_SOURCE } from './before-images-writer.js';
+import {
+  checkBeforeImagesAvailability,
+  computeRowChecksum,
+  F8_BEFORE_IMAGE_SOURCE,
+} from './before-images-writer.js';
 
 /**
  * Orden topologico: hojas primero (sin dependencias), raices al final.
@@ -206,19 +217,37 @@ export async function rollbackByRunIdSafe(
       tableHasUpdatedAt[tbl] = hasUa[0]?.exists === true;
     }
 
+    // R21 §7: detecta si migration_before_images.row_checksum existe (037).
+    //     Cuando esta disponible, es la estrategia PRIMARIA para detectar
+    //     modificaciones externas al pipeline F8, independientemente de
+    //     timestamps. El check timestamp R20 §10 pasa a fallback para rows
+    //     pre-R21 donde row_checksum es NULL.
+    const { rows: hasChecksumCol } = await client.query<{ exists: boolean }>(
+      `SELECT EXISTS (
+         SELECT 1 FROM information_schema.columns
+          WHERE table_name = 'migration_before_images' AND column_name = 'row_checksum'
+       ) AS exists`,
+    );
+    const checksumColPresent = hasChecksumCol[0]?.exists === true;
+
     for (const tbl of orderedTables) {
       let tableCount = 0;
 
       // 3a. Lee before-images (filtradas por source F8, UNIQUE garantiza 1 por pk).
       //     R20 §10: incluye created_at (captured_at) para el check temporal.
+      //     R21 §7: incluye row_checksum para el optimistic lock por contenido.
+      const selectCols = checksumColPresent
+        ? 'id, pk_json, before_state, operation, created_at AS captured_at, row_checksum'
+        : "id, pk_json, before_state, operation, created_at AS captured_at, NULL::text AS row_checksum";
       const { rows: images } = await client.query<{
         id: string;
         pk_json: Record<string, unknown>;
         before_state: Record<string, unknown> | null;
         operation: 'insert' | 'update';
         captured_at: Date | string;
+        row_checksum: string | null;
       }>(
-        `SELECT id, pk_json, before_state, operation, created_at AS captured_at
+        `SELECT ${selectCols}
            FROM migration_before_images
           WHERE run_id = $1::uuid
             AND table_name = $2
@@ -254,6 +283,79 @@ export async function rollbackByRunIdSafe(
           continue;
         }
 
+        // 3b-R21. §7 — checksum optimistic lock (PRIMARIO).
+        //
+        //     Diseno: computamos el checksum del estado ACTUAL de la fila
+        //     destino (si existe) y lo comparamos contra img.row_checksum
+        //     (que capturamos como el estado PRE-write).
+        //
+        //     Casos:
+        //       - img.operation='update' + row_checksum NOT NULL:
+        //           * current_row existe + current_checksum == row_checksum ->
+        //             la fila sigue exactamente en el estado F8 escribio;
+        //             rollback puede proceder (restore before_state).
+        //           * current_row existe + current_checksum != row_checksum ->
+        //             la fila fue modificada fuera del pipeline F8 (puede
+        //             ser una op comercial intra-tolerancia que R20 §10
+        //             dejaria pasar, o una modificacion en una tabla sin
+        //             updated_at). SKIP + quarantine.
+        //           * current_row NO existe: fila fue DELETE-eada
+        //             post-captura. No reinsertamos (R20 §10 caso C).
+        //       - img.operation='insert' + row_checksum NULL (no habia fila):
+        //           * current_row existe + current_checksum matchea con
+        //             el estado que F8 inserto -> rollback DELETE OK.
+        //           * current_row existe pero fue modificada -> SKIP +
+        //             quarantine (preserva el cambio comercial).
+        //           Nota: img.row_checksum es NULL (no habia fila previa),
+        //           entonces para INSERT reusamos el checksum del
+        //           before_state... pero before_state ES NULL. Para el
+        //           caso INSERT, R21 §7 toma como "estado esperado" el
+        //           estado que F8 escribio, no el before. El caller
+        //           (upsert*) NO expone eso facilmente. Workaround:
+        //           para INSERT, el check checksum se SKIPEA y cae al
+        //           check timestamp R20 §10 (que YA cubre el caso insert).
+        //
+        //     Back-compat: si row_checksum IS NULL (fila pre-037), saltamos
+        //     este check y seguimos al check timestamp R20 §10.
+        if (checksumColPresent && img.row_checksum != null && img.operation === 'update') {
+          const whereClauseChk = buildPkWhere(img.pk_json);
+          // SELECT * para obtener la fila completa (necesario para checksum).
+          const { rows: currentRows } = await client.query<Record<string, unknown>>(
+            `SELECT * FROM ${tbl} WHERE ${whereClauseChk.sql} LIMIT 1`,
+            whereClauseChk.values,
+          );
+          if (currentRows.length > 0 && currentRows[0] != null) {
+            const currentChecksum = computeRowChecksum(currentRows[0]);
+            if (currentChecksum !== img.row_checksum) {
+              // Fila modificada: podria ser una op comercial directa O
+              // una re-escritura del mismo F8 (si por alguna razon cambia
+              // valores en cada corrida). Como el checksum es el estado
+              // PRE-write, un cambio == alguien modifico post-captura.
+              // SKIP + quarantine (preserva el estado comercial).
+              quarantineRows.push({
+                runId,
+                sourceSystem: 'firestore',
+                entity: tbl,
+                sourceDocId: JSON.stringify(img.pk_json),
+                reasonCode: 'rollback_conflict',
+                reasonDetail:
+                  `checksum_mismatch: before_image.row_checksum=${img.row_checksum.slice(0, 16)}... ` +
+                  `!= current=${currentChecksum?.slice(0, 16) ?? 'null'}... ` +
+                  `(operation=${img.operation}, lock=optimistic_checksum)`,
+                rawJson: {
+                  pk: img.pk_json,
+                  before_state: img.before_state,
+                  operation: img.operation,
+                  expected_checksum: img.row_checksum,
+                  current_checksum: currentChecksum,
+                  current_row_fragment: fragmentForAudit(currentRows[0]),
+                },
+              });
+              continue;
+            }
+          }
+        }
+
         // 3c. R20 §10 — updated_at check: op comercial directa (sin before-image)
         //     modifico la fila despues del capture?
         //
@@ -266,6 +368,9 @@ export async function rollbackByRunIdSafe(
         //     Por ende, la "frontera temporal F8" para este pk es
         //     max(created_at). Cualquier updated_at > ese max fue post-F8.
         //
+        //     R21 §7: este check se mantiene como FALLBACK para rows pre-037
+        //     (row_checksum NULL) o para operation='insert'. Para tablas sin
+        //     updated_at tampoco aplica (se salta y se confia en checksum).
         //     Si ninguna otra F8 before-image existe, el max = img.captured_at.
         if (tableHasUpdatedAt[tbl]) {
           const whereClauseCheck = buildPkWhere(img.pk_json);
@@ -468,6 +573,30 @@ function buildPkWhere(pkJson: Record<string, unknown>): {
   const values = cols.map((c) => pkJson[c]);
   const sql = cols.map((c, i) => `${c} = $${i + 1}`).join(' AND ');
   return { sql, values };
+}
+
+/**
+ * R21 §7 — fragmento compacto de la fila para audit log en quarantine.
+ *
+ * Trunca cada valor string a 120 chars + omite columnas con '_at' sufijo
+ * (timestamps) para que raw_json se mantenga manejable. Solo se guarda
+ * para debuggear por que el checksum no matcheo; el valor exacto esta
+ * en la fila (BQ ingresa clientes en SAP; el DB es fuente).
+ */
+function fragmentForAudit(row: Record<string, unknown>): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  let n = 0;
+  for (const [k, v] of Object.entries(row)) {
+    if (n >= 8) break; // tope defensivo
+    if (k.endsWith('_at')) continue;
+    if (typeof v === 'string' && v.length > 120) {
+      out[k] = `${v.slice(0, 117)}...`;
+    } else {
+      out[k] = v;
+    }
+    n += 1;
+  }
+  return out;
 }
 
 /**

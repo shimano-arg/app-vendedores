@@ -21,10 +21,54 @@
  *     or both rollback).
  */
 
+import { createHash } from 'node:crypto';
 import type { PoolClient } from 'pg';
 
 /** Marker de source canonico F8. */
 export const F8_BEFORE_IMAGE_SOURCE = 'f8-migration' as const;
+
+/**
+ * R21 §7 — serializacion canonica para checksum.
+ *
+ * Reglas:
+ *   - keys ordenadas alfabeticamente (recursivo).
+ *   - sin whitespace (JSON compacto).
+ *   - null preservado (JSON.stringify(null) === 'null').
+ *   - fechas convertidas via toISOString() si traen el metodo (pg devuelve Date).
+ *   - buffers / tipos no serializables: fallback a String(value) para no explotar.
+ *
+ * Deterministico: la misma fila (independiente del orden de keys de PG)
+ * produce el mismo checksum.
+ */
+export function canonicalJsonForChecksum(value: unknown): string {
+  return JSON.stringify(normalizeForChecksum(value));
+}
+
+function normalizeForChecksum(value: unknown): unknown {
+  if (value === null || value === undefined) return null;
+  if (value instanceof Date) return value.toISOString();
+  if (typeof value === 'bigint') return value.toString();
+  if (Array.isArray(value)) return value.map(normalizeForChecksum);
+  if (typeof value === 'object') {
+    const obj = value as Record<string, unknown>;
+    const keys = Object.keys(obj).sort();
+    const out: Record<string, unknown> = {};
+    for (const k of keys) out[k] = normalizeForChecksum(obj[k]);
+    return out;
+  }
+  // string | number | boolean
+  return value;
+}
+
+/**
+ * Computa SHA-256 hex del estado de una fila usando JSON canonico.
+ * Export separado para que tests y rollback usen la misma logica.
+ */
+export function computeRowChecksum(row: Record<string, unknown> | null | undefined): string | null {
+  if (row == null) return null;
+  const canonical = canonicalJsonForChecksum(row);
+  return createHash('sha256').update(canonical, 'utf8').digest('hex');
+}
 
 export interface CaptureBeforeImagesParams {
   table: string;
@@ -102,7 +146,18 @@ export async function captureBeforeImagesAppendOnly(
     existingMap.set(pkJson, r);
   }
 
-  // 2. Construye INSERT append-only.
+  // 2. Detecta si la columna row_checksum existe (R21 §7, migracion 037).
+  //    Si la migracion 037 no esta aplicada, back-compat: omitimos el valor
+  //    y el rollback cae al check timestamp R20 §10.
+  const { rows: hasChecksumCol } = await client.query<{ exists: boolean }>(
+    `SELECT EXISTS (
+       SELECT 1 FROM information_schema.columns
+        WHERE table_name = 'migration_before_images' AND column_name = 'row_checksum'
+     ) AS exists`,
+  );
+  const checksumColPresent = hasChecksumCol[0]?.exists === true;
+
+  // 3. Construye INSERT append-only.
   //    INSERT ... ON CONFLICT (run_id, table_name, (pk_json::text)) DO NOTHING
   //    garantiza que solo la PRIMERA captura por (run_id, pk) persista.
   const insPlaceholders: string[] = [];
@@ -114,18 +169,31 @@ export async function captureBeforeImagesAppendOnly(
     const prev = existingMap.get(pkJson);
     const beforeState = prev ? JSON.stringify(prev) : null;
     const operation = prev ? 'update' : 'insert';
-    const b = i * 6;
-    insPlaceholders.push(
-      `($${b + 1}::uuid, $${b + 2}, $${b + 3}::jsonb, $${b + 4}::jsonb, $${b + 5}, $${b + 6})`,
-    );
-    insVals.push(runId, table, pkJson, beforeState, operation, source);
+    // R21 §7: checksum sobre el estado PRE-write (null para operation=insert).
+    const rowChecksum = prev ? computeRowChecksum(prev) : null;
+    const colsPerRow = checksumColPresent ? 7 : 6;
+    const b = i * colsPerRow;
+    if (checksumColPresent) {
+      insPlaceholders.push(
+        `($${b + 1}::uuid, $${b + 2}, $${b + 3}::jsonb, $${b + 4}::jsonb, $${b + 5}, $${b + 6}, $${b + 7})`,
+      );
+      insVals.push(runId, table, pkJson, beforeState, operation, source, rowChecksum);
+    } else {
+      insPlaceholders.push(
+        `($${b + 1}::uuid, $${b + 2}, $${b + 3}::jsonb, $${b + 4}::jsonb, $${b + 5}, $${b + 6})`,
+      );
+      insVals.push(runId, table, pkJson, beforeState, operation, source);
+    }
   });
 
   // ON CONFLICT DO NOTHING: si ya existe before-image para (run_id, table, pk_json::text),
   // mantenemos la primera (que es el estado PRE-primer-update genuino).
+  const colsList = checksumColPresent
+    ? '(run_id, table_name, pk_json, before_state, operation, source, row_checksum)'
+    : '(run_id, table_name, pk_json, before_state, operation, source)';
   await client.query(
     `INSERT INTO migration_before_images
-       (run_id, table_name, pk_json, before_state, operation, source)
+       ${colsList}
      VALUES ${insPlaceholders.join(',')}
      ON CONFLICT (run_id, table_name, (pk_json::text)) DO NOTHING`,
     insVals,

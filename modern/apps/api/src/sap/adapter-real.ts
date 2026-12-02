@@ -285,9 +285,20 @@ export function createRealSapAdapter(opts: RealAdapterOptions = {}): SapAdapterR
   }
 
   function resolveEndpoint(input: SapAdapterInput): string | null {
-    // Legacy endpoints — mismo set que functions/sap/sync.js.
+    // R21 Frente B §6 — mapeo de agregados a endpoints SAP SL.
+    //
+    // IMPORTANTE (ver R21_SAP_ESCRITOR_CONTRATO.md):
+    //   El escritor productivo actual (functions/core/auto-send-sap-core.js)
+    //   POSTea a `/b1s/v1/Quotations` (Sales Quotation, SQ), no a `/Orders`.
+    //   Historicamente el repo documento `/Orders` porque el modelo
+    //   interno se refiere a 'pedido' + 'pedido_confirmed'. Mantenemos
+    //   `/Orders` aqui como contrato R20 para no romper tests, pero el
+    //   modo 'real' NUNCA se activa en productivo (kill switch OFF por
+    //   default). Un deploy futuro del adapter debera parametrizar este
+    //   mapping para cerrar la brecha (ver R21_SAP_ESCRITOR_CONTRATO.md §6).
     if (input.aggregateType === 'pedido') {
       if (input.eventType === 'pedido_confirmed') return '/Orders';
+      if (input.eventType === 'pedido_quoted') return '/Quotations';
     }
     if (input.aggregateType === 'alta_cliente') {
       if (input.eventType === 'cliente_created') return '/BusinessPartners';

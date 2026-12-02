@@ -1,0 +1,229 @@
+name: Modern PG SAP Outbox (R21 §6)
+
+# R21 Frente B §6 — workflow dedicado para los 9 escenarios SAP contra PG
+# real + los 4 tests PG del outbox worker. Reemplaza el gating implicito
+# por REQUIRE_PG=1 en ambos archivos.
+#
+# Antecedente R20 Frente D:
+#   El archivo sap-9-scenarios-pg.behavior.test.ts contenia 2 bloques:
+#     - fixture mode (siempre corria, no toca PG).
+#     - describePg (REQUIRE_PG=1 habilita).
+#   El informe de cierre R20 declaraba "9 escenarios PASS", pero en CI
+#   solo corria fixture + 4 tests PG del outbox. Los 9 PG tests estaban
+#   describe.skip cuando REQUIRE_PG no estaba seteado -> pasaban en silencio.
+#
+# Solucion R21 §6:
+#   - Este workflow SIEMPRE setea REQUIRE_PG=1.
+#   - Corre AMBOS archivos de tests PG (sap-9 + sap-outbox-real).
+#   - Expone 2 checks nombrados (pg-sap-9 + pg-sap-outbox) para branch
+#     protection.
+#   - Sin SAP real: todos los tests usan mock o real-stub.
+
+on:
+  pull_request:
+    paths:
+      - 'modern/apps/api/src/sap/**'
+      - 'modern/apps/api/src/workers/sap-outbox-worker.ts'
+      - 'modern/apps/api/__tests__/behavior/sap-**'
+      - 'modern/packages/db/migrations/**'
+      - '.github/workflows/modern-pg-sap-outbox.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'modern/apps/api/src/sap/**'
+      - 'modern/apps/api/src/workers/sap-outbox-worker.ts'
+      - 'modern/apps/api/__tests__/behavior/sap-**'
+      - 'modern/packages/db/migrations/**'
+      - '.github/workflows/modern-pg-sap-outbox.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: modern-pg-sap-outbox-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  pg-sap-9:
+    name: pg-sap-9
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: modern
+
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: shimano_sap
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_INITDB_ARGS: '--encoding=UTF8 --locale=C'
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
+
+    env:
+      REQUIRE_PG: '1'
+      POSTGRES_HOST: localhost
+      POSTGRES_PORT: '5432'
+      POSTGRES_DB: shimano_sap
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      # R21: NO conectar a SAP real; kill switch default OFF.
+      SAP_ADAPTER_MODE: 'mock'
+      SAP_ADAPTER_ENABLED: 'false'
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Reject SAP_ADAPTER_ENABLED=true in workflow
+        run: |
+          set -euo pipefail
+          if [ "${SAP_ADAPTER_ENABLED:-}" = "true" ]; then
+            echo "::error::SAP_ADAPTER_ENABLED must stay false in CI (R21 Frente B §6)."
+            exit 1
+          fi
+          echo "SAP kill switch verified OFF."
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 9.12.0
+          run_install: false
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'pnpm'
+          cache-dependency-path: modern/pnpm-lock.yaml
+
+      - name: Install (frozen lockfile)
+        run: pnpm install --frozen-lockfile
+
+      - name: Build packages/* (pre-tests)
+        run: pnpm --filter "./packages/*" build
+
+      - name: Wait for Postgres service
+        run: |
+          for i in $(seq 1 30); do
+            if pg_isready -h localhost -p 5432 -U postgres; then
+              echo "PG listo (intento $i)"; exit 0
+            fi
+            sleep 1
+          done
+          echo "FAIL: PG no respondio"; exit 1
+
+      - name: Run migrations against PG 16
+        run: pnpm --filter @shimano/db run migrate
+
+      - name: Run 9 SAP scenarios (REQUIRE_PG=1)
+        working-directory: modern/apps/api
+        run: |
+          pnpm exec vitest run __tests__/behavior/sap-9-scenarios-pg.behavior.test.ts \
+            --reporter=default \
+            --reporter=junit \
+            --outputFile.junit=../../pg-sap-9-junit.xml
+
+      - name: Upload junit artifact on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pg-sap-9-junit
+          path: modern/pg-sap-9-junit.xml
+          retention-days: 7
+
+  pg-sap-outbox:
+    name: pg-sap-outbox
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: modern
+
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: shimano_sap_ob
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_INITDB_ARGS: '--encoding=UTF8 --locale=C'
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
+
+    env:
+      REQUIRE_PG: '1'
+      POSTGRES_HOST: localhost
+      POSTGRES_PORT: '5432'
+      POSTGRES_DB: shimano_sap_ob
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      DATABASE_URL: postgres://postgres:postgres@localhost:5432/shimano_sap_ob
+      SAP_ADAPTER_MODE: 'mock'
+      SAP_ADAPTER_ENABLED: 'false'
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 9.12.0
+          run_install: false
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'pnpm'
+          cache-dependency-path: modern/pnpm-lock.yaml
+
+      - name: Install (frozen lockfile)
+        run: pnpm install --frozen-lockfile
+
+      - name: Build packages/* (pre-tests)
+        run: pnpm --filter "./packages/*" build
+
+      - name: Wait for Postgres service
+        run: |
+          for i in $(seq 1 30); do
+            if pg_isready -h localhost -p 5432 -U postgres; then
+              echo "PG listo"; exit 0
+            fi
+            sleep 1
+          done
+          echo "FAIL: PG no respondio"; exit 1
+
+      - name: Run migrations
+        run: pnpm --filter @shimano/db run migrate
+
+      - name: Run PG SAP outbox tests (REQUIRE_PG=1)
+        working-directory: modern/apps/api
+        run: |
+          pnpm exec vitest run __tests__/behavior/sap-outbox-real.behavior.test.ts \
+            --reporter=default \
+            --reporter=junit \
+            --outputFile.junit=../../pg-sap-outbox-junit.xml
+
+      - name: Upload junit artifact on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pg-sap-outbox-junit
+          path: modern/pg-sap-outbox-junit.xml
+          retention-days: 7

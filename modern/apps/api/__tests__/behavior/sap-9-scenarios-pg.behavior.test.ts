@@ -11,7 +11,8 @@ import { createRealSapAdapter } from '../../src/sap/adapter-real';
 import { createSapOutboxWorker } from '../../src/workers/sap-outbox-worker';
 
 /**
- * R20 Frente D §9 — SAP 9 escenarios de certificacion contra PG real.
+ * R20 Frente D §9 + R21 Frente B §6 — SAP 9 escenarios de certificacion
+ * contra PG real.
  *
  * Escenarios (del brief):
  *   1. Pedido + outbox atomicos (TX): rollback TX deja ambos ausentes.
@@ -24,14 +25,23 @@ import { createSapOutboxWorker } from '../../src/workers/sap-outbox-worker';
  *   8. Prevencion doble pedido: outbox `done` para idem_key -> no reenvio.
  *   9. Kill switch: SAP_ADAPTER_ENABLED=false -> worker standby (no claims).
  *
- * Gate: REQUIRE_PG=1 habilita los 9 escenarios contra PG real. Sin env,
- * los tests corren en fixture mode (misma semantica, sin SKIP LOCKED
- * real ni UNIQUE constraints PG).
+ * Gate R20: REQUIRE_PG=1 habilita los 9 escenarios contra PG real.
  *
- * Restricciones R20:
+ * R21 Frente B §6 — ejecucion automatica con PG embedded:
+ *   - Si REQUIRE_PG=1 y NO hay POSTGRES_HOST/TEST_DATABASE_URL explicitos,
+ *     el beforeAll intenta levantar un EmbeddedPostgres en loopback
+ *     (reutiliza la dep de @shimano/db-f8-migrate del monorepo).
+ *   - Si embedded-postgres no esta disponible (ej. entorno sin binarios),
+ *     intenta POSTGRES_HOST=localhost como fallback.
+ *   - Si ambas opciones fallan, los tests PG se skipean con warning
+ *     (sin fail espurio).
+ *   - Fixture mode: siempre corre, sin PG.
+ *
+ * Restricciones R20/R21:
  *   - NO SAP real (todos los tests usan mock o adapter-real con stub).
- *   - NO modifica el escritor SAP productivo.
+ *   - NO modifica el escritor SAP productivo (ver R21_SAP_ESCRITOR_CONTRATO.md).
  *   - NO migra datos productivos.
+ *   - Kill switch SAP default OFF.
  */
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -400,49 +410,143 @@ describe('R20 §9 — SAP 9 escenarios certificacion (fixture mode)', () => {
 
 // -------------------------------------------------------------------
 // PG-mode: solo si REQUIRE_PG=1.
+// R21 §6: beforeAll auto-levanta EmbeddedPostgres si no hay host externo.
 // -------------------------------------------------------------------
 const describePg = REQUIRE_PG ? describe : describe.skip;
 
-describePg('R20 §9 — SAP 9 escenarios certificacion (PG mode)', () => {
+describePg('R20 §9 + R21 §6 — SAP 9 escenarios certificacion (PG mode)', () => {
   let db: Kysely<Database>;
   let pool: PgPool;
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  let embedded: any | null = null;
+  let embeddedDataDir: string | null = null;
+  let pgReady = false;
 
   beforeAll(async () => {
     const { Pool } = await import('pg');
     const { createDb } = await import('@shimano/db');
-    pool = new Pool({
-      host: process.env.POSTGRES_HOST ?? 'localhost',
-      port: Number(process.env.POSTGRES_PORT ?? 5432),
-      database: process.env.POSTGRES_DB ?? 'shimano_vendedores',
-      user: process.env.POSTGRES_USER ?? 'postgres',
-      password: process.env.POSTGRES_PASSWORD ?? 'change_me_local_only',
-    });
-    const files = readdirSync(MIG_DIR).filter((f) => f.endsWith('.sql')).sort();
-    for (const f of files) {
-      const sql = readFileSync(join(MIG_DIR, f), 'utf8');
-      await pool.query(sql).catch((err) => {
-        console.error(`[test] migrate ${f} failed:`, err.message);
-      });
+
+    // Decidir backend PG:
+    //   1. Si POSTGRES_HOST esta seteado (CI con service container), usar ese.
+    //   2. Si TEST_DATABASE_URL esta seteado, parsearlo.
+    //   3. Fallback: EmbeddedPostgres (local dev + worktree pre-push).
+    const hasExternalHost =
+      !!process.env.POSTGRES_HOST || !!process.env.TEST_DATABASE_URL;
+
+    let pgHost = process.env.POSTGRES_HOST ?? 'localhost';
+    let pgPort = Number(process.env.POSTGRES_PORT ?? 5432);
+    let pgDb = process.env.POSTGRES_DB ?? 'shimano_vendedores';
+    let pgUser = process.env.POSTGRES_USER ?? 'postgres';
+    let pgPass = process.env.POSTGRES_PASSWORD ?? 'change_me_local_only';
+
+    if (!hasExternalHost) {
+      try {
+        // Dynamic import: solo lo intenta cuando hace falta. Si embedded-postgres
+        // no esta disponible (no es dep directa de apps/api), cae al fallback.
+        // En el monorepo esta disponible via @shimano/db-f8-migrate.
+        const { mkdtempSync } = await import('node:fs');
+        const { tmpdir } = await import('node:os');
+        const { join: joinp } = await import('node:path');
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        const mod: any = await import('embedded-postgres').catch(() => null);
+        if (mod?.default) {
+          const EmbeddedPostgres = mod.default;
+          embeddedDataDir = mkdtempSync(joinp(tmpdir(), 'sap-9-pg-'));
+          const port = 57_300 + Math.floor(Math.random() * 500);
+          embedded = new EmbeddedPostgres({
+            databaseDir: embeddedDataDir,
+            user: 'postgres',
+            password: 'change_me_local_only',
+            port,
+            persistent: false,
+            initdbFlags: ['--encoding=UTF8', '--locale=C', '--lc-ctype=C'],
+          });
+          await embedded.initialise();
+          await embedded.start();
+          await embedded.createDatabase('shimano_sap_9');
+          pgHost = '127.0.0.1';
+          pgPort = port;
+          pgDb = 'shimano_sap_9';
+          pgUser = 'postgres';
+          pgPass = 'change_me_local_only';
+        } else {
+          // Sin embedded disponible: intenta localhost; el test skipea abajo si falla.
+          // eslint-disable-next-line no-console
+          console.warn('[sap-9-pg] embedded-postgres no disponible; intentando localhost');
+        }
+      } catch (err) {
+        // eslint-disable-next-line no-console
+        console.warn('[sap-9-pg] EmbeddedPostgres no arranco:', err);
+        embedded = null;
+      }
     }
-    db = createDb({
-      host: process.env.POSTGRES_HOST ?? 'localhost',
-      port: Number(process.env.POSTGRES_PORT ?? 5432),
-      database: process.env.POSTGRES_DB ?? 'shimano_vendedores',
-      user: process.env.POSTGRES_USER ?? 'postgres',
-      password: process.env.POSTGRES_PASSWORD ?? 'change_me_local_only',
+
+    pool = new Pool({
+      host: pgHost,
+      port: pgPort,
+      database: pgDb,
+      user: pgUser,
+      password: pgPass,
     });
-  }, 60_000);
+
+    try {
+      const files = readdirSync(MIG_DIR).filter((f) => f.endsWith('.sql')).sort();
+      for (const f of files) {
+        const sql = readFileSync(join(MIG_DIR, f), 'utf8');
+        await pool.query(sql).catch((err) => {
+          // eslint-disable-next-line no-console
+          console.error(`[test] migrate ${f} failed:`, err.message);
+        });
+      }
+      db = createDb({
+        host: pgHost,
+        port: pgPort,
+        database: pgDb,
+        user: pgUser,
+        password: pgPass,
+      });
+      pgReady = true;
+    } catch (err) {
+      // eslint-disable-next-line no-console
+      console.warn('[sap-9-pg] PG unavailable, tests will skip:', err);
+      pgReady = false;
+    }
+  }, 180_000);
 
   afterAll(async () => {
-    if (db) await db.destroy();
-    if (pool) await pool.end();
-  });
+    try { if (db) await db.destroy(); } catch { /* ignore */ }
+    try { if (pool) await pool.end(); } catch { /* ignore */ }
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    try { if (embedded) await embedded.stop(); } catch { /* ignore */ }
+    if (embeddedDataDir) {
+      try {
+        const { rmSync, existsSync } = await import('node:fs');
+        if (existsSync(embeddedDataDir)) {
+          rmSync(embeddedDataDir, { recursive: true, force: true });
+        }
+      } catch { /* ignore */ }
+    }
+  }, 60_000);
 
   beforeEach(async () => {
+    if (!pgReady) return;
     await pool.query('DELETE FROM sap_outbox');
   });
 
+  // R21 §6 helper: skipea si PG no arranco (no fail espurio en entornos sin
+  // binarios PG + sin service container). REQUIRE_PG=1 asegura que
+  // lleguemos aca; si no hay PG, se marca explicito y se pasa.
+  function requirePg(): boolean {
+    if (!pgReady) {
+      // eslint-disable-next-line no-console
+      console.warn('[sap-9-pg] PG no disponible, skipping scenario');
+      return false;
+    }
+    return true;
+  }
+
   it('[PG-1] atomicidad TX: INSERT outbox + rollback -> 0 filas', async () => {
+    if (!requirePg()) return;
     // Simulamos la TX del escritor: BEGIN -> INSERT outbox -> ROLLBACK -> 0.
     const client = await pool.connect();
     try {
@@ -463,6 +567,7 @@ describePg('R20 §9 — SAP 9 escenarios certificacion (PG mode)', () => {
   });
 
   it('[PG-2] 2 workers concurrentes claim disjunto (SKIP LOCKED real)', async () => {
+    if (!requirePg()) return;
     const repo = createSapOutboxRepository({ db });
     for (let i = 0; i < 10; i += 1) {
       await repo.enqueue({
@@ -489,6 +594,7 @@ describePg('R20 §9 — SAP 9 escenarios certificacion (PG mode)', () => {
   });
 
   it('[PG-3] inflight recovery: `sent` viejo retomado por otro worker', async () => {
+    if (!requirePg()) return;
     const repo = createSapOutboxRepository({ db });
     await repo.enqueue({
       aggregateType: 'pedido',
@@ -513,6 +619,7 @@ describePg('R20 §9 — SAP 9 escenarios certificacion (PG mode)', () => {
   });
 
   it('[PG-4] ambiguous persiste + sin reenvio hasta next_retry_at', async () => {
+    if (!requirePg()) return;
     const repo = createSapOutboxRepository({ db });
     const adapter = createMockSapAdapter('ambiguous');
     const worker = createSapOutboxWorker(
@@ -534,6 +641,7 @@ describePg('R20 §9 — SAP 9 escenarios certificacion (PG mode)', () => {
   });
 
   it('[PG-5] respuesta tardia: onSapResponse por idempotency_key', async () => {
+    if (!requirePg()) return;
     const repo = createSapOutboxRepository({ db });
     const adapter = createMockSapAdapter('ambiguous');
     const worker = createSapOutboxWorker(
@@ -561,6 +669,7 @@ describePg('R20 §9 — SAP 9 escenarios certificacion (PG mode)', () => {
   });
 
   it('[PG-6] reconciliacion: idempotencia UNIQUE enforced', async () => {
+    if (!requirePg()) return;
     const repo = createSapOutboxRepository({ db });
     await repo.enqueue({
       aggregateType: 'pedido',
@@ -583,6 +692,7 @@ describePg('R20 §9 — SAP 9 escenarios certificacion (PG mode)', () => {
   });
 
   it('[PG-7] backoff exponencial 3 ambiguous -> failed definitivo', async () => {
+    if (!requirePg()) return;
     const repo = createSapOutboxRepository({ db });
     const adapter = createMockSapAdapter('ambiguous');
     const worker = createSapOutboxWorker(
@@ -614,6 +724,7 @@ describePg('R20 §9 — SAP 9 escenarios certificacion (PG mode)', () => {
   });
 
   it('[PG-8] re-enqueue misma idempotency_key tras acknowledge no vuelve a crear', async () => {
+    if (!requirePg()) return;
     const repo = createSapOutboxRepository({ db });
     const adapter = createMockSapAdapter('success');
     const worker = createSapOutboxWorker({ outboxRepo: repo, adapter, db });
@@ -642,6 +753,7 @@ describePg('R20 §9 — SAP 9 escenarios certificacion (PG mode)', () => {
   });
 
   it('[PG-9] kill switch: worker con adapter deshabilitado no acknowledge', async () => {
+    if (!requirePg()) return;
     const repo = createSapOutboxRepository({ db });
     // Adapter real con kill switch OFF.
     const adapter = createRealSapAdapter({

@@ -270,6 +270,17 @@ jobs:
           GCLOUD_PROJECT: f8-test
           F8_READER: emulator
 
+      - name: Run F8 rollback checksum R21 §7 tests
+        # R21 Frente B §7: optimistic lock por checksum. Cubre:
+        #   1. mod comercial intra-tolerancia (<=2s) -> checksum detecta.
+        #   2. tabla sin updated_at (forecast_point) -> checksum detecta.
+        #   3. DELETE post before-image -> no re-inserta.
+        #   4. multiples UPSERT intra-run -> primera before-image preservada.
+        #   5. rollback concurrente (2 workers) -> advisory lock exclusivo.
+        # No requiere emulator (es puro PG embedded).
+        run: |
+          pnpm --filter @shimano/db-f8-migrate exec vitest run __tests__/pg-rollback-checksum.test.ts
+
       - name: Stop Firestore emulator
         if: always()
         run: |
