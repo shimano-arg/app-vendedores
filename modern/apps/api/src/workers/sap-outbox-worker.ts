@@ -527,6 +527,90 @@ export async function cleanupExpiredClaims(
   return outboxRepo.cleanupExpiredClaims();
 }
 
+/**
+ * R24 P1.B — scheduler cleanup para hosts long-running.
+ *
+ * Arma un setInterval autoajustable que llama a
+ * `cleanupExpiredClaims(repo)` cada `intervalMs` (default 60s).
+ * Loguea rebotes via `onSweep` opcional. Retorna un `stop()` que
+ * cancela el interval y espera a que termine el sweep en vuelo.
+ *
+ * Uso tipico:
+ *   const scheduler = createCleanupScheduler(repo, { intervalMs: 60_000 });
+ *   // ...
+ *   await scheduler.stop(); // en shutdown graceful.
+ *
+ * Intencionalmente simple: sin backoff ni jitter. En caso de que
+ * dos procesos corran scheduler en paralelo, el UPDATE del repo
+ * ya es idempotente (filtra claim_token IS NOT NULL) y no hay
+ * duplicacion de efecto.
+ *
+ * Preserva requisitos R24: no toca sincronizacion stock 5 min ni
+ * auto-confirm 2 min; es un cron NUEVO solo para claim_token.
+ */
+export interface CleanupSchedulerOptions {
+  /** Default 60_000ms. Debe ser > claimTokenTtlMs del worker. */
+  readonly intervalMs?: number;
+  /** Callback con el count liberado. Se llama en cada sweep. */
+  readonly onSweep?: (released: number) => void;
+  /** Callback cuando el sweep arroja. Default: console.error. */
+  readonly onError?: (err: unknown) => void;
+}
+
+export function createCleanupScheduler(
+  outboxRepo: SapOutboxRepository,
+  opts: CleanupSchedulerOptions = {},
+): { readonly stop: () => Promise<void> } {
+  const intervalMs = opts.intervalMs ?? 60_000;
+  const onSweep = opts.onSweep;
+  const onError =
+    opts.onError ??
+
+    ((err: unknown) => console.error('[sap-cleanup] sweep error', err));
+
+  let running = false;
+  let currentSweep: Promise<void> | null = null;
+  let stopped = false;
+
+  async function runOnce(): Promise<void> {
+    if (stopped) return;
+    if (running) return; // overlap guard; proximo tick lo toma.
+    running = true;
+    try {
+      const released = await cleanupExpiredClaims(outboxRepo);
+      if (onSweep) onSweep(released);
+    } catch (err) {
+      onError(err);
+    } finally {
+      running = false;
+    }
+  }
+
+  const handle = setInterval(() => {
+    currentSweep = runOnce();
+  }, intervalMs);
+
+  // Node-specific: evitar que el interval mantenga el proceso vivo
+  // en contextos de test.
+  if (typeof (handle as { unref?: () => unknown }).unref === 'function') {
+    (handle as { unref: () => unknown }).unref();
+  }
+
+  async function stop(): Promise<void> {
+    stopped = true;
+    clearInterval(handle);
+    if (currentSweep) {
+      try {
+        await currentSweep;
+      } catch {
+        /* ignore, onError ya reporto */
+      }
+    }
+  }
+
+  return { stop };
+}
+
 export type SapOutboxRealWorker = ReturnType<typeof createSapOutboxWorker>;
 
 /**
