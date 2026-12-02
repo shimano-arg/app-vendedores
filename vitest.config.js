@@ -13,6 +13,9 @@
 // 2026-11-30 (R11 §10): sumado modern/** — scaffold Next.js + Hono con su
 // propio pnpm workspace y vitest config. No lo ejecuta el vitest root del
 // repo; vive bajo `pnpm -r run test` desde modern/.
+// 2026-12-02 (R22 Frente F §4): sumado archive/** — carpeta donde
+// backend-new/ + frontend-new/ fueron archivadas preservando Git. Contiene
+// tests legacy que no deben correr con el vitest root ni con el root tsconfig.
 import { defineConfig } from 'vitest/config';
 
 export default defineConfig({
@@ -26,6 +29,7 @@ export default defineConfig({
       'frontend-new/**',
       'tmp-*/**',
       'modern/**',
+      'archive/**',
     ],
   },
 });
