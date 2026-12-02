@@ -1,7 +1,9 @@
 import { Hono } from 'hono';
 import { zValidator } from '@hono/zod-validator';
 import { z } from 'zod';
-import { FIXTURE_VENDEDORES, type Vendedor } from '@shimano/shared';
+import type { Vendedor } from '@shimano/shared';
+import { createVendedoresRepository } from '../repositories/vendedores.repository.js';
+import { getDb } from '../db.js';
 
 export const vendedorRoute = new Hono();
 
@@ -10,8 +12,14 @@ export const vendedorRoute = new Hono();
  * - GET /vendedor           -> listado completo + filtro activo/zona.
  * - GET /vendedor/:id       -> detalle.
  *
- * En produccion: tabla vendedores (schema 001_init.sql).
- * Aqui: fixtures sinteticos. Nombres neutros, sin PII real.
+ * R24 P7 — ahora delega al repositorio `vendedores.repository` (modo dual):
+ *   - con USE_PG=true -> Kysely contra tabla `vendedores`.
+ *   - sin USE_PG -> fixtures en memoria.
+ *
+ * Los filtros `activo` y `zona` se aplican en memoria tras el listado del repo
+ * (listAll ya trae todos los vendedores ordenados por nombre). Mantener la
+ * logica aqui preserva el contrato publico sin forzar al repo a conocer
+ * cada query knob del route layer.
  */
 
 const VendedorQuery = z.object({
@@ -31,9 +39,11 @@ function matchVendedor(v: Vendedor, q: z.infer<typeof VendedorQuery>): boolean {
 vendedorRoute.get(
   '/vendedor',
   zValidator('query', VendedorQuery),
-  (c) => {
+  async (c) => {
     const query = c.req.valid('query');
-    const filtered = FIXTURE_VENDEDORES.filter((v) => matchVendedor(v, query));
+    const repo = createVendedoresRepository({ db: getDb() });
+    const all = await repo.listAll();
+    const filtered = all.filter((v) => matchVendedor(v, query));
     return c.json({ data: filtered, total: filtered.length });
   },
 );
@@ -41,9 +51,10 @@ vendedorRoute.get(
 vendedorRoute.get(
   '/vendedor/:id',
   zValidator('param', z.object({ id: z.string().min(1).max(64) })),
-  (c) => {
+  async (c) => {
     const { id } = c.req.valid('param');
-    const vendedor = FIXTURE_VENDEDORES.find((v) => v.id === id);
+    const repo = createVendedoresRepository({ db: getDb() });
+    const vendedor = await repo.getById(id);
     if (!vendedor) {
       return c.json({ error: 'vendedor_not_found', id }, 404);
     }
