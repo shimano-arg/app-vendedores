@@ -35,7 +35,18 @@ const TEST_SECRET =
   process.env.AUTH_JWT_SECRET ??
   'dev-only-secret-nunca-usar-en-prod-xxxxxxxxxxxx';
 
-export const API_URL = process.env.API_URL ?? 'http://localhost:8787';
+/**
+ * API_URL — default alineado al staging local real.
+ *
+ * R24 P1.C-coll: el script `pnpm staging:local` levanta la API Hono en
+ * `:3001` (ver `modern/scripts/staging-local-start.{ps1,sh}`). El schema
+ * del env de la API (modern/apps/api/src/env.ts) default `8787`, pero ese
+ * default sólo rige para `pnpm --filter @shimano/api dev` directo sin
+ * staging launcher. Alinear el default del fixture a `:3001` evita que
+ * los specs queden silenciosamente skipeados cuando se corren contra
+ * staging local sin setear `API_URL` manualmente (falsa seguridad).
+ */
+export const API_URL = process.env.API_URL ?? 'http://localhost:3001';
 
 export interface TestClaims {
   readonly sub: string;
@@ -139,16 +150,34 @@ export const test = base.extend<Fixtures>({
   },
   apiSkipIfDown: async ({ apiClient }, use) => {
     const check = async () => {
+      // R24 P1.C-coll: si `E2E_REQUIRE_API=1`, un fallo de /health se escala
+      // a `throw` en lugar de `test.skip`. Así evitamos la falsa seguridad
+      // de ver "0 failed" cuando en realidad N tests quedaron silenciosamente
+      // skipeados por API caída. En CI/staging: setear E2E_REQUIRE_API=1.
+      const requireApi = process.env.E2E_REQUIRE_API === '1';
+      const timeoutMs = 3000;
       try {
-        const res = await apiClient.get('/health', { timeout: 2000 });
+        const res = await apiClient.get('/health', { timeout: timeoutMs });
         if (!res.ok()) {
-          test.skip(true, `API no respondio /health (${res.status()})`);
+          const msg = `API no respondio OK a ${API_URL}/health (status=${res.status()}). Levantar con \`pnpm staging:local\` o \`pnpm --filter @shimano/api dev\`.`;
+          if (requireApi) {
+            throw new Error(
+              `[E2E_REQUIRE_API=1] ${msg} tests requieren API viva, no corras skipped.`,
+            );
+          }
+          test.skip(true, msg);
         }
       } catch (err) {
-        test.skip(
-          true,
-          `API no respondio /health: ${err instanceof Error ? err.message : err}`,
-        );
+        if (err instanceof Error && err.message.startsWith('[E2E_REQUIRE_API=1]')) {
+          throw err;
+        }
+        const msg = `API no respondio /health en ${timeoutMs}ms a ${API_URL}: ${err instanceof Error ? err.message : String(err)}. Levantar con \`pnpm staging:local\` o \`pnpm --filter @shimano/api dev\`.`;
+        if (requireApi) {
+          throw new Error(
+            `[E2E_REQUIRE_API=1] ${msg} tests requieren API viva, no corras skipped.`,
+          );
+        }
+        test.skip(true, msg);
       }
     };
     await use(check);
