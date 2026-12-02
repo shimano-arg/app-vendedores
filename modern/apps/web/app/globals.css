@@ -1,11 +1,90 @@
+/*
+ * R24 P5.B — Globals + design tokens Shimano (look Apple).
+ *
+ * Reemplaza los pocos --color-* historicos por el namespace --sv-*
+ * generado desde src/design-system/tokens.ts. Los antiguos quedan como
+ * alias para no romper usos preexistentes.
+ *
+ * Mantener en sync con `src/design-system/tokens.ts::cssVars`.
+ */
+
 :root {
-  --color-bg: #ffffff;
-  --color-fg: #0a0a0a;
-  --color-accent: #0051a5;
-  --tap-target: 44px;
+  /* Colores (Apple palette v653). */
+  --sv-color-primary: #49A2DA;
+  --sv-color-primary-hover: #2F8ACC;
+  --sv-color-bg: #ffffff;
+  --sv-color-bg-secondary: #f5f5f7;
+  --sv-color-card: #ffffff;
+  --sv-color-border: #e5e5ea;
+  --sv-color-border-light: #d2d2d7;
+  --sv-color-text: #1d1d1f;
+  --sv-color-text-secondary: #86868b;
+  --sv-color-muted: #86868b;
+  --sv-color-success: #34c759;
+  --sv-color-warning: #ff9f0a;
+  --sv-color-danger: #ff3b30;
+  --sv-color-info: #49A2DA;
+  --sv-color-overlay: rgba(0, 0, 0, 0.35);
+  --sv-color-focus: rgba(73, 162, 218, 0.20);
+
+  /* Tipografia. */
+  --sv-font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', system-ui, sans-serif;
+  --sv-font-size-xs: 10px;
+  --sv-font-size-sm: 11px;
+  --sv-font-size-base: 14px;
+  --sv-font-size-md: 16px;
+  --sv-font-size-lg: 22px;
+  --sv-font-size-xl: 26px;
+
+  /* Espaciado. */
+  --sv-space-xs: 2px;
+  --sv-space-sm: 4px;
+  --sv-space-md: 6px;
+  --sv-space-base: 8px;
+  --sv-space-lg: 12px;
+  --sv-space-xl: 16px;
+  --sv-space-2xl: 20px;
+  --sv-space-3xl: 24px;
+  --sv-space-4xl: 28px;
+  --sv-space-5xl: 36px;
+
+  /* Radio. */
+  --sv-radius-sm: 8px;
+  --sv-radius-md: 10px;
+  --sv-radius-lg: 14px;
+  --sv-radius-xl: 16px;
+  --sv-radius-pill: 980px;
+
+  /* Sombras. */
+  --sv-shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.03);
+  --sv-shadow-md: 0 1px 3px rgba(73, 162, 218, 0.35);
+  --sv-shadow-lg: 0 24px 48px rgba(0, 0, 0, 0.18), 0 4px 12px rgba(0, 0, 0, 0.08);
+  --sv-shadow-focus: 0 0 0 3px rgba(73, 162, 218, 0.20);
+
+  /* Transiciones. */
+  --sv-transition-fast: 150ms ease-out;
+  --sv-transition-base: 180ms cubic-bezier(0.32, 0.72, 0, 1);
+  --sv-transition-slow: 300ms cubic-bezier(0.32, 0.72, 0, 1);
+
+  /* Layout. */
+  --sv-layout-sidebar-width: 260px;
+  --sv-layout-sidebar-collapsed-width: 72px;
+  --sv-layout-header-height: 56px;
+  --sv-layout-mobile-nav-height: 64px;
+  --sv-layout-tap-target: 44px;
+  --sv-layout-content-max-width: 1280px;
+
+  /* Aliases historicos (no romper usos previos). */
+  --color-bg: var(--sv-color-bg);
+  --color-fg: var(--sv-color-text);
+  --color-accent: var(--sv-color-primary);
+  --tap-target: var(--sv-layout-tap-target);
 }
 
 @media (prefers-color-scheme: dark) {
+  /* Dark mode queda intencionalmente pasivo: el legacy es light-first
+     (apple-design v653). Preservamos solo los alias historicos para
+     evitar regresion visual en pantallas puntuales. */
   :root {
     --color-bg: #0a0a0a;
     --color-fg: #f5f5f5;
@@ -21,19 +100,22 @@ html,
 body {
   margin: 0;
   padding: 0;
-  background: var(--color-bg);
-  color: var(--color-fg);
-  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif;
+  background: var(--sv-color-bg);
+  color: var(--sv-color-text);
+  font-family: var(--sv-font-family);
+  font-size: var(--sv-font-size-base);
   min-height: 100vh;
+  letter-spacing: -0.01em;
 }
 
 a {
-  color: var(--color-accent);
+  color: var(--sv-color-primary);
 }
 
-/* R17 Frente E — utilidades mobile responsive (sin Tailwind). */
+/* ========================================================================
+ * Utilidades R17 Frente E (mobile responsive, sin Tailwind).
+ * ======================================================================*/
 
-/* Scroll horizontal controlado para tablas densas. */
 .sv-table-wrap {
   overflow-x: auto;
   -webkit-overflow-scrolling: touch;
@@ -46,7 +128,6 @@ a {
   border-collapse: collapse;
 }
 
-/* Fallback global: tablas sin wrap explicito tambien scrollean en mobile. */
 @media (max-width: 767px) {
   table {
     display: block;
@@ -57,41 +138,47 @@ a {
   }
 }
 
-/* Botones tappables mobile: min 44x44 por recomendacion WCAG 2.1. */
 .sv-btn,
 button.sv-btn,
 a.sv-btn {
-  min-height: var(--tap-target);
-  min-width: var(--tap-target);
+  min-height: var(--sv-layout-tap-target);
+  min-width: var(--sv-layout-tap-target);
   padding: 0.5rem 1rem;
   cursor: pointer;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 0.35rem;
-  border: 1px solid #ccc;
-  background: #fff;
-  color: #111;
+  border: 1px solid var(--sv-color-border-light);
+  background: var(--sv-color-card);
+  color: var(--sv-color-text);
   text-decoration: none;
-  border-radius: 4px;
+  border-radius: var(--sv-radius-sm);
+  font-family: inherit;
+  font-size: var(--sv-font-size-base);
 }
 .sv-btn-primary {
-  background: #111;
+  background: var(--sv-color-primary);
   color: #fff;
-  border-color: #111;
+  border-color: var(--sv-color-primary);
 }
 
-/* Inputs: tap-friendly por defecto. */
 .sv-input {
-  min-height: var(--tap-target);
+  min-height: var(--sv-layout-tap-target);
   padding: 0.5rem;
   width: 100%;
-  border: 1px solid #ccc;
-  border-radius: 4px;
-  font-size: 1rem;
+  border: 1px solid var(--sv-color-border-light);
+  border-radius: var(--sv-radius-sm);
+  font-size: var(--sv-font-size-md);
+  font-family: inherit;
+  color: var(--sv-color-text);
+  background: var(--sv-color-card);
 }
 
-/* Drawer / hamburguesa — mobile nav colapsable. */
+/* ========================================================================
+ * Drawer / hamburguesa — mobile nav colapsable (legacy preservado).
+ * ======================================================================*/
+
 .sv-nav-drawer-toggle {
   display: none;
 }
@@ -107,8 +194,8 @@ a.sv-btn {
     flex-direction: column;
     gap: 0.5rem;
     padding: 1rem;
-    background: #fafafa;
-    border-bottom: 1px solid #ddd;
+    background: var(--sv-color-bg-secondary);
+    border-bottom: 1px solid var(--sv-color-border);
   }
   .sv-nav-drawer[hidden] {
     display: none;
@@ -120,16 +207,15 @@ a.sv-btn {
   }
 }
 
-/* Focus visible claro (a11y). */
+/* Focus visible (a11y). */
 .sv-btn:focus-visible,
 .sv-input:focus-visible,
 a:focus-visible,
 button:focus-visible {
-  outline: 2px solid var(--color-accent);
+  outline: 2px solid var(--sv-color-primary);
   outline-offset: 2px;
 }
 
-/* Caption visually hidden para a11y de tablas sin titulo visible. */
 .sv-visually-hidden {
   position: absolute;
   width: 1px;
@@ -140,4 +226,103 @@ button:focus-visible {
   clip: rect(0, 0, 0, 0);
   white-space: nowrap;
   border: 0;
+}
+
+/* ========================================================================
+ * App Shell (R24 P5.B).
+ * ======================================================================*/
+
+.sv-shell {
+  display: grid;
+  grid-template-columns: var(--sv-layout-sidebar-width) 1fr;
+  grid-template-rows: var(--sv-layout-header-height) 1fr;
+  grid-template-areas:
+    'sidebar header'
+    'sidebar main';
+  min-height: 100vh;
+  background: var(--sv-color-bg-secondary);
+}
+.sv-shell > .sv-shell-sidebar { grid-area: sidebar; }
+.sv-shell > .sv-shell-header  { grid-area: header; }
+.sv-shell > .sv-shell-main    { grid-area: main; }
+
+.sv-shell-sidebar {
+  background: var(--sv-color-card);
+  border-right: 1px solid var(--sv-color-border);
+  padding: var(--sv-space-xl) var(--sv-space-lg);
+  overflow-y: auto;
+}
+.sv-shell-header {
+  background: var(--sv-color-card);
+  border-bottom: 1px solid var(--sv-color-border);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 var(--sv-space-3xl);
+  gap: var(--sv-space-xl);
+}
+.sv-shell-main {
+  padding: var(--sv-space-3xl);
+  overflow-x: hidden;
+}
+
+@media (max-width: 767px) {
+  .sv-shell {
+    grid-template-columns: 1fr;
+    grid-template-rows: var(--sv-layout-header-height) 1fr var(--sv-layout-mobile-nav-height);
+    grid-template-areas:
+      'header'
+      'main'
+      'mobilenav';
+  }
+  .sv-shell > .sv-shell-sidebar { display: none; }
+  .sv-shell-header { padding: 0 var(--sv-space-xl); }
+  .sv-shell-main { padding: var(--sv-space-xl); padding-bottom: calc(var(--sv-layout-mobile-nav-height) + var(--sv-space-xl)); }
+}
+
+/* Botones Apple pill primario. */
+.sv-btn-apple {
+  background: var(--sv-color-primary);
+  color: #fff;
+  border: 0;
+  border-radius: var(--sv-radius-pill);
+  padding: 9px 18px;
+  font-weight: 600;
+  font-size: var(--sv-font-size-base);
+  cursor: pointer;
+  transition: background var(--sv-transition-fast);
+}
+.sv-btn-apple:hover { background: var(--sv-color-primary-hover); }
+.sv-btn-apple:disabled { opacity: 0.6; cursor: not-allowed; }
+
+.sv-card {
+  background: var(--sv-color-card);
+  border: 1px solid var(--sv-color-border);
+  border-radius: var(--sv-radius-lg);
+  padding: var(--sv-space-2xl);
+  box-shadow: var(--sv-shadow-sm);
+}
+
+.sv-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  font-size: var(--sv-font-size-sm);
+  font-weight: 600;
+  border-radius: var(--sv-radius-pill);
+  letter-spacing: 0.02em;
+}
+.sv-badge-info    { background: #e8f3fc; color: #2378b2; }
+.sv-badge-success { background: #e4f8e9; color: #1f7a33; }
+.sv-badge-warning { background: #fff3dd; color: #a85f00; }
+.sv-badge-danger  { background: #fde5e4; color: #9b1a13; }
+.sv-badge-neutral { background: var(--sv-color-bg-secondary); color: var(--sv-color-text-secondary); }
+
+/* Reduced motion global defensivo (legacy §14). */
+@media (prefers-reduced-motion: reduce) {
+  * {
+    animation-duration: 180ms !important;
+    transition-duration: 180ms !important;
+  }
 }
