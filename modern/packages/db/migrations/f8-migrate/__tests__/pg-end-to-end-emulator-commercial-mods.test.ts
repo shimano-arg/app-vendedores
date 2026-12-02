@@ -36,7 +36,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import EmbeddedPostgres from 'embedded-postgres';
 import { Pool } from 'pg';
 import { randomUUID } from 'node:crypto';
-import { readFileSync, readdirSync, rmSync, mkdtempSync, existsSync } from 'node:fs';
+import { readFileSync, readdirSync, mkdtempSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { tmpdir } from 'node:os';
@@ -48,6 +48,7 @@ import {
 } from '../src/pg-writer.js';
 import { resolveReaderExtended } from '../src/f8/reader-factory.js';
 import { reconcileAll } from '../src/f8/reconciliation.js';
+import { teardownEmbeddedPg } from './embedded-pg-teardown.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const MIGRATIONS_DIR = join(__dirname, '..', '..', '..', 'migrations');
@@ -100,12 +101,8 @@ beforeAll(async () => {
 }, 180_000);
 
 afterAll(async () => {
-  try { if (pool) await pool.end(); } catch { /* ignore */ }
-  await new Promise((resolve) => setTimeout(resolve, 300));
-  try { if (pg) await pg.stop(); } catch { /* ignore */ }
-  if (dataDir && existsSync(dataDir)) {
-    try { rmSync(dataDir, { recursive: true, force: true }); } catch { /* ignore */ }
-  }
+  // R22 Frente D: teardown unificado.
+  await teardownEmbeddedPg({ pool, pg, dataDir });
 }, 60_000);
 
 /**

@@ -94,6 +94,15 @@ jobs:
       POSTGRES_DB: shimano_test
       POSTGRES_USER: postgres
       POSTGRES_PASSWORD: postgres
+      # R22 Frente D §5: assertTestDatabaseSafety() requiere identificación
+      # POSITIVA de base de test. Tres env vars:
+      #   - TEST_DB_AUTHORIZED=1: opt-in explícito.
+      #   - DATABASE_URL: pattern whitelist matcheado.
+      #   - EXPECTED_TEST_DB_NAME: pin exacto del nombre.
+      TEST_DB_AUTHORIZED: '1'
+      DATABASE_URL: postgres://postgres:postgres@localhost:5432/shimano_test
+      EXPECTED_TEST_DB_NAME: shimano_test
+      NODE_ENV: test
 
     steps:
       - name: Checkout
@@ -180,6 +189,10 @@ jobs:
       POSTGRES_USER: postgres
       POSTGRES_PASSWORD: postgres
       DATABASE_URL: postgres://postgres:postgres@localhost:5432/shimano_test
+      # R22 Frente D §5: identificación positiva base de test.
+      TEST_DB_AUTHORIZED: '1'
+      EXPECTED_TEST_DB_NAME: shimano_test
+      NODE_ENV: test
 
     steps:
       - name: Checkout
