@@ -60,15 +60,17 @@ export function ErrorPanel({
   status,
   error,
   code,
+  testId,
 }: {
   readonly title: string;
   readonly status: number;
   readonly error: string;
   readonly code?: string;
+  readonly testId?: string;
 }) {
   return (
     <section style={{ padding: '2rem', maxWidth: 720, margin: '0 auto' }}>
-      <h1>{title}</h1>
+      <h1 data-testid={testId}>{title}</h1>
       <Alert variant="error">
         No se pudo cargar la informacion ({error}
         {status > 0 ? ` - HTTP ${status}` : ''}

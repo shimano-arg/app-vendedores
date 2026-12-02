@@ -34,9 +34,15 @@ test.describe('[E2E R20] Mobile viewport responsive', () => {
       test.skip(true, 'middleware prod redirect — fuera de scope mobile');
       return;
     }
-    // h1 visible en viewport mobile. DragDropBoard emite su propio h1 ademas
-    // del h1 de PlannerPage; usar .first() para evitar strict mode violation.
-    await expect(page.locator('h1').first()).toBeVisible();
+    // R23 §5.3 — selector determinista por data-testid del h1 unico de Planner.
+    // El antiguo workaround `.first()` ocultaba una supuesta duplicacion;
+    // R23 §5.3 verifico que no hay duplicacion real (DragDropBoard emite h2,
+    // no h1) y agrego data-testid="planner-heading" al unico h1 de /planner.
+    const plannerH1 = page.getByTestId('planner-heading').or(
+      page.getByTestId('planner-heading-error'),
+    );
+    await expect(plannerH1).toHaveCount(1);
+    await expect(plannerH1).toBeVisible();
     // Al menos una columna (role=listitem o data-column).
     const columnCount = await page.locator('[data-column]').count();
     expect(columnCount).toBeGreaterThanOrEqual(1);
