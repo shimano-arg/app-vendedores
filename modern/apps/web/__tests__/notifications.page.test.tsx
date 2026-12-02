@@ -1,5 +1,23 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen } from '@testing-library/react';
+
+// Mocks previo al import (R24 P5.E: la page ahora propaga Bearer token
+// via getAuthToken() y usa Server Actions que requieren next/cache).
+vi.mock('next/link', () => ({
+  default: ({ href, children }: { href: string; children: React.ReactNode }) => (
+    <a href={href}>{children}</a>
+  ),
+}));
+vi.mock('next/headers', () => ({
+  cookies: async () => ({ get: (_k: string) => undefined }),
+}));
+vi.mock('next/cache', () => ({
+  revalidatePath: vi.fn(),
+}));
+vi.mock('next/navigation', () => ({
+  redirect: vi.fn(),
+}));
+
 import NotificationsPage from '../app/notifications/page';
 import { FIXTURE_NOTIFICATIONS } from '@shimano/shared';
 

@@ -109,7 +109,7 @@ describe('LoginPage', () => {
     fireEvent.click(screen.getByTestId('login-submit'));
     await waitFor(() => {
       expect(screen.getByTestId('login-error')).toHaveTextContent(
-        /Credenciales invalidas/i,
+        /Credenciales inv[aá]lidas/i,
       );
     });
     expect(mockReplace).not.toHaveBeenCalled();
