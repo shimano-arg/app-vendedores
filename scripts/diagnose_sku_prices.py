@@ -164,6 +164,24 @@ def collect_skus() -> list:
     return skus
 
 
+def fetch_item_groups(cfg: dict, session: requests.Session) -> dict:
+    """Devuelve {Number: GroupName} de todos los ItemGroups de SAP."""
+    url = f"{cfg['url']}/b1s/v1/ItemGroups?$select=Number,GroupName"
+    resp = session.get(url, timeout=30)
+    if not resp.ok:
+        log(f'[WARN] GET /ItemGroups HTTP {resp.status_code} - {resp.text[:200]}')
+        return {}
+    resp.encoding = 'utf-8'
+    out = {}
+    for g in resp.json().get('value', []) or []:
+        no = g.get('Number')
+        if no is None:
+            continue
+        out[int(no)] = g.get('GroupName') or ''
+    log(f'[SL] ItemGroups traidos: {len(out)}')
+    return out
+
+
 def fetch_price_lists(cfg: dict, session: requests.Session) -> dict:
     """Devuelve {PriceListNo: {name, basePriceList, factor}}.
 
@@ -293,11 +311,31 @@ def main() -> int:
     sl_login(cfg, session)
 
     price_lists = fetch_price_lists(cfg, session)
+    item_groups = fetch_item_groups(cfg, session)
+
+    # Dump de contexto: que numero de grupo es PESCA (el que usa el sync)
+    # y que grupos existen (para interpretar el GroupCode de cada SKU).
+    pesca_matches = [n for n, name in item_groups.items() if 'PESCA' in name.upper()]
+    print()
+    print('=' * 76)
+    print('ITEMGROUPS EN SAP (nro -> nombre):')
+    print('=' * 76)
+    for no in sorted(item_groups):
+        marker = '  <-- PESCA (el sync filtra por este)' if no in pesca_matches else ''
+        print(f'  #{no:<4} {item_groups[no]}{marker}')
+    print()
+    print(f'Grupos con "PESCA" en el nombre: {pesca_matches}')
 
     results = []
     for sku in skus:
         item = fetch_item(cfg, session, sku)
-        results.append(report_item(sku, item, price_lists))
+        result = report_item(sku, item, price_lists)
+        if item is not None:
+            gc = item.get('ItemsGroupCode')
+            group_name = item_groups.get(int(gc), '???') if gc is not None else '???'
+            print(f'  Grupo: #{gc} = "{group_name}"')
+            result['group_name'] = group_name
+        results.append(result)
 
     print()
     print('=' * 76)
