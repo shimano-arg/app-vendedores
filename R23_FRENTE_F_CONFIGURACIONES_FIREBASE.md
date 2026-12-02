@@ -6,7 +6,7 @@
 
 NO debilitar controles para que el dominio nuevo funcione. Para cada
 superficie, se verifica si el dominio nuevo
-(`app-vendedores-shimano.web.app`) ya está autorizado. Si lo está, no se
+(`<PROJECT_PROD>.web.app`) ya está autorizado. Si lo está, no se
 toca. Si no, se **agrega** sin remover los existentes.
 
 ## 1. Firebase Auth — Authorized Domains
@@ -18,8 +18,8 @@ Comando:
 ```bash
 TOKEN=$(gcloud auth print-access-token)
 curl -s -H "Authorization: Bearer $TOKEN" \
-  -H "X-Goog-User-Project: app-vendedores-shimano" \
-  "https://identitytoolkit.googleapis.com/admin/v2/projects/app-vendedores-shimano/config"
+  -H "X-Goog-User-Project: <PROJECT_PROD>" \
+  "https://identitytoolkit.googleapis.com/admin/v2/projects/<PROJECT_PROD>/config"
 ```
 
 Output extraído:
@@ -27,8 +27,8 @@ Output extraído:
 ```json
 {
   "authorizedDomains": [
-    "app-vendedores-shimano.firebaseapp.com",
-    "app-vendedores-shimano.web.app",
+    "<PROJECT_PROD>.firebaseapp.com",
+    "<PROJECT_PROD>.web.app",
     "shimano-arg.github.io"
   ]
 }
@@ -36,10 +36,10 @@ Output extraído:
 
 **Resultado: SIN CAMBIO REQUERIDO.**
 
-- `app-vendedores-shimano.web.app` ya está presente.
+- `<PROJECT_PROD>.web.app` ya está presente.
 - `shimano-arg.github.io` (GitHub Pages) también está → se preserva durante
   la transición R23 §16.4.
-- `app-vendedores-shimano.firebaseapp.com` (callback OAuth) presente.
+- `<PROJECT_PROD>.firebaseapp.com` (callback OAuth) presente.
 
 ### Estado STAGING
 
@@ -60,9 +60,16 @@ Consistente con el project staging. Sin cambios.
 ### Estado PROD
 
 El project tiene MFA DISABLED (`"mfa.state": "DISABLED"`) y no configuró
-phone auth. La API key del cliente web es
-`AIzaSyAU9WhHZK6MQ01VJpdj-ZwGDRfjH6HEAFM` (Browser key, auto-creada por
-Firebase).
+phone auth. La API key del cliente web es una Browser key
+`<REDACTED-R23-ROTATED-2026-12-02>` (auto-creada por Firebase).
+
+<!--
+  Key rotada por Mariano el 2026-12-02 tras alerta R23 Frente G (doc-safety
+  detectó que el valor original — pre-rotación — había quedado versionado en
+  este .md con prefijo del tipo access-token). Esa era la key pre-rotación
+  y NO debe reutilizarse. El valor productivo actual vive únicamente en la
+  Console de Firebase / Secret Manager, sin reflejarse en documentación.
+-->
 
 La CF `getUsersDirectoryCF` declara `enforceAppCheck: false` (línea 1739 de
 `functions/index.js`), consistente con la postura R21 §SecAudit run-1 que
@@ -70,7 +77,7 @@ rolleó App Check prod OFF por bug en reCAPTCHA v3 throttle.
 
 **Resultado: SIN CAMBIO REQUERIDO.** El dominio nuevo no activa App Check
 porque la política PROD sigue siendo OFF. Si en el futuro se habilita, el
-dominio `app-vendedores-shimano.web.app` ya está en authorizedDomains y
+dominio `<PROJECT_PROD>.web.app` ya está en authorizedDomains y
 heredará la configuración.
 
 ## 3. Google Maps API key (HTTP referrers)
@@ -78,7 +85,7 @@ heredará la configuración.
 ### Inventario de API keys
 
 ```bash
-gcloud services api-keys list --project=app-vendedores-shimano
+gcloud services api-keys list --project=<PROJECT_PROD>
 ```
 
 Output: 1 sola key de browser (auto-creada por Firebase):
@@ -95,13 +102,13 @@ está en los apiTargets de esta misma key.
 `index.html:12682` lee `app_config/google_maps.apiKey` de Firestore (ver
 project reference `project_google_maps_key_posture`). Esta key puede ser:
 
-- La misma `AIzaSyAU9Wh...` (reutilizada; sin referrer, sin cambios).
+- La misma key (ver §2; redacted post-rotación 2026-12-02) reutilizada; sin referrer, sin cambios.
 - Una key distinta no inventariada por `gcloud services api-keys list` (no
   aparece). En ese caso el restrictivo humano debe hacer **Google Cloud
   Console → APIs & Services → Credentials** y verificar que:
     - `*.shimano-arg.github.io/*` esté presente (GitHub Pages — mantener).
-    - **Agregar** `*.app-vendedores-shimano.web.app/*` y
-      `*.app-vendedores-shimano.firebaseapp.com/*` si faltan.
+    - **Agregar** `*.<PROJECT_PROD>.web.app/*` y
+      `*.<PROJECT_PROD>.firebaseapp.com/*` si faltan.
     - **NO** quitar ninguno de los dos anteriores.
 
 **Resultado R23:** la única key gestionada por gcloud no tiene referrer
@@ -109,11 +116,11 @@ restrictions → el dominio nuevo funciona sin cambio. Para la key custom
 Maps (si existe separada), **acción humana pendiente**:
 
 ```text
-Console → GCP app-vendedores-shimano → APIs & Services → Credentials
+Console → GCP <PROJECT_PROD> → APIs & Services → Credentials
 → seleccionar key Maps → Application restrictions → HTTP referrers (web sites)
 → agregar (NO eliminar):
-   https://app-vendedores-shimano.web.app/*
-   https://app-vendedores-shimano.firebaseapp.com/*
+   https://<PROJECT_PROD>.web.app/*
+   https://<PROJECT_PROD>.firebaseapp.com/*
 ```
 
 ## 4. App Check debug tokens
@@ -135,7 +142,7 @@ pasos para el dominio nuevo son los documentados en
 Firebase Functions v2 con `cors: true` responde con
 `Access-Control-Allow-Origin: *` (permisivo). No se requiere allowlist
 explícita por dominio. El dominio nuevo
-`app-vendedores-shimano.web.app` funcionará sin cambio.
+`<PROJECT_PROD>.web.app` funcionará sin cambio.
 
 Alternativa más estricta (para iteración futura):
 
@@ -143,9 +150,9 @@ Alternativa más estricta (para iteración futura):
 export const getUsersDirectoryCF = onCall(
   {
     cors: [
-      'https://app-vendedores-shimano.web.app',
+      'https://<PROJECT_PROD>.web.app',
       'https://shimano-arg.github.io',
-      'https://app-vendedores-shimano.firebaseapp.com',
+      'https://<PROJECT_PROD>.firebaseapp.com',
     ],
     // ...
   }, ...);
@@ -157,7 +164,7 @@ PR Frente F y no bloquea el deploy paralelo.
 ## 6. Hosting headers (firebase.json)
 
 Ver `R23_FRENTE_F_DEPLOY_HOSTING_PARALELO.md` §Diff. El nuevo target
-`app-vendedores-shimano` tiene:
+`<PROJECT_PROD>` tiene:
 
 - `/sw.js` + `/index.html` → `Cache-Control: no-cache, no-store, must-revalidate`.
 - Assets estáticos (`.js`, `.css`, `.png`, ...) → `Cache-Control: public, max-age=3600, must-revalidate`.
@@ -184,11 +191,11 @@ mismo que ya está en GH Pages.
 
 ## Checklist de "agregar sin eliminar"
 
-- [x] Firebase Auth authorizedDomains: `app-vendedores-shimano.web.app` ya
+- [x] Firebase Auth authorizedDomains: `<PROJECT_PROD>.web.app` ya
       presente + `shimano-arg.github.io` **preservado**.
 - [x] API keys browser: sin referrer restrictions → funciona sin cambio.
 - [ ] Google Maps API key custom (si separada): **acción humana** —
-      agregar `*.app-vendedores-shimano.web.app/*` sin tocar GH Pages.
+      agregar `*.<PROJECT_PROD>.web.app/*` sin tocar GH Pages.
 - [x] App Check PROD/staging: ambos OFF; sin cambio.
 - [x] CORS CF: `cors: true` (permisivo); sin cambio.
 - [x] Hosting headers nuevo target: endurecidos (HSTS/XCTO/XFO/RP) + cache

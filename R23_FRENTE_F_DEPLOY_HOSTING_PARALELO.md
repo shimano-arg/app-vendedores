@@ -1,7 +1,7 @@
 # R23 Frente F — Deploy Hosting paralelo
 
 **Fecha:** 2026-12-02 · **Estado:** **PREPARADO + DRY-RUN PASS + DEPLOY HUMANO PENDIENTE**
-**Target:** `app-vendedores-shimano.web.app` (Firebase Hosting productivo)
+**Target:** `<PROJECT_PROD>.web.app` (Firebase Hosting productivo)
 **Coexistencia:** GitHub Pages `https://shimano-arg.github.io/app-vendedores/` **se preserva** (R23 §16.4).
 
 ## Qué se cambió en el repo
@@ -9,14 +9,14 @@
 ### `firebase.json`
 
 Se agregó un **tercer** entry al array `hosting[]` correspondiente al site
-`app-vendedores-shimano` (productivo), con la misma raíz `_site` que el
+`<PROJECT_PROD>` (productivo), con la misma raíz `_site` que el
 staging legacy pero con headers endurecidos.
 
 Diff conceptual (nuevo target agregado):
 
 ```json
 {
-  "target": "app-vendedores-shimano",
+  "target": "<PROJECT_PROD>",
   "public": "_site",
   "ignore": ["firebase.json", "**/.*", "**/node_modules/**"],
   "headers": [
@@ -52,25 +52,25 @@ publicación de GitHub Pages.
 
 ### `.firebaserc`
 
-**Sin cambios.** El mapping `app-vendedores-shimano` → site
-`app-vendedores-shimano` ya estaba desde R21 Frente E.
+**Sin cambios.** El mapping `<PROJECT_PROD>` → site
+`<PROJECT_PROD>` ya estaba desde R21 Frente E.
 
 ## Dry-run ejecutado (R23)
 
 ```bash
-firebase deploy --only hosting:app-vendedores-shimano \
-  --project app-vendedores-shimano --dry-run
+firebase deploy --only hosting:<PROJECT_PROD> \
+  --project <PROJECT_PROD> --dry-run
 ```
 
 Output:
 
 ```text
-=== Deploying to 'app-vendedores-shimano'...
+=== Deploying to '<PROJECT_PROD>'...
 i  deploying hosting
 +  Dry run complete!
 
-Project Console: https://console.firebase.google.com/project/app-vendedores-shimano/overview
-Hosting URL: https://app-vendedores-shimano.web.app
+Project Console: https://console.firebase.google.com/project/<PROJECT_PROD>/overview
+Hosting URL: https://<PROJECT_PROD>.web.app
 ```
 
 **Dry-run PASS**: la configuración parsea, el target resuelve al site
@@ -82,9 +82,9 @@ correcto, no hay colisión con los targets `app-legacy-staging` /
 ### Intento ejecutado R23
 
 ```bash
-firebase deploy --only hosting:app-vendedores-shimano \
-  --project app-vendedores-shimano \
-  --message "R23 Frente F — publicación paralela legacy a app-vendedores-shimano.web.app"
+firebase deploy --only hosting:<PROJECT_PROD> \
+  --project <PROJECT_PROD> \
+  --message "R23 Frente F — publicación paralela legacy a <PROJECT_PROD>.web.app"
 ```
 
 Resultado: **DENEGADO por la política del harness** ("prod hosting
@@ -101,40 +101,40 @@ transcript. Esto es consistente con las restricciones duras R23 §14
 Pre-condiciones (1 vez):
 
 ```bash
-cd "C:\Users\shimano.sandbox\Desktop\APP VENDEDORES"
+cd "%USERPROFILE%\Desktop\APP VENDEDORES"
 # 1. Verificar que _site existe y está fresco; si no:
 BUILD_ENV=prod node scripts/pages/build-pages-site.mjs _site
 # 2. Verificar que estoy en el alias/project correcto
 firebase use default
-firebase target --project app-vendedores-shimano
-# Esperado: hosting app-vendedores-shimano (app-vendedores-shimano)
+firebase target --project <PROJECT_PROD>
+# Esperado: hosting <PROJECT_PROD> (<PROJECT_PROD>)
 ```
 
 Deploy:
 
 ```bash
-firebase deploy --only hosting:app-vendedores-shimano \
-  --project app-vendedores-shimano \
+firebase deploy --only hosting:<PROJECT_PROD> \
+  --project <PROJECT_PROD> \
   --message "R23 Frente F — paralelo prod hosting"
 ```
 
 Esperado (basado en dry-run):
 
 ```text
-=== Deploying to 'app-vendedores-shimano'...
+=== Deploying to '<PROJECT_PROD>'...
 i  deploying hosting
-i  hosting[app-vendedores-shimano]: beginning deploy...
-i  hosting[app-vendedores-shimano]: found 31 files in _site
-+  hosting[app-vendedores-shimano]: file upload complete
-i  hosting[app-vendedores-shimano]: finalizing version...
-+  hosting[app-vendedores-shimano]: version finalized
-i  hosting[app-vendedores-shimano]: releasing new version...
-+  hosting[app-vendedores-shimano]: release complete
+i  hosting[<PROJECT_PROD>]: beginning deploy...
+i  hosting[<PROJECT_PROD>]: found 31 files in _site
++  hosting[<PROJECT_PROD>]: file upload complete
+i  hosting[<PROJECT_PROD>]: finalizing version...
++  hosting[<PROJECT_PROD>]: version finalized
+i  hosting[<PROJECT_PROD>]: releasing new version...
++  hosting[<PROJECT_PROD>]: release complete
 
 +  Deploy complete!
 
-Project Console: https://console.firebase.google.com/project/app-vendedores-shimano/overview
-Hosting URL: https://app-vendedores-shimano.web.app
+Project Console: https://console.firebase.google.com/project/<PROJECT_PROD>/overview
+Hosting URL: https://<PROJECT_PROD>.web.app
 ```
 
 Tiempo estimado: 30-60s (3.4 MB * ~30 files).
@@ -147,9 +147,9 @@ Si tras el deploy aparece una regresión atribuible al nuevo hosting:
 
 ```bash
 firebase hosting:clone \
-  app-vendedores-shimano:live \
-  app-vendedores-shimano:live \
-  --project app-vendedores-shimano
+  <PROJECT_PROD>:live \
+  <PROJECT_PROD>:live \
+  --project <PROJECT_PROD>
 ```
 
 (Clonea el canal live sobre sí mismo tomando la versión anterior en la
@@ -160,7 +160,7 @@ Alternativa via Console: Hosting → Release history → Rollback.
 ### Opción B — Despublicar el site del todo
 
 ```bash
-firebase hosting:disable --project app-vendedores-shimano --site app-vendedores-shimano
+firebase hosting:disable --project <PROJECT_PROD> --site <PROJECT_PROD>
 ```
 
 Devuelve el 404 que servía antes. GitHub Pages sigue siendo la URL de
@@ -174,10 +174,10 @@ el deploy nuevo + la anterior; el rollback vía Console toma la anterior en
 
 ## Verificación post-deploy (si se ejecuta)
 
-- [ ] `curl -I https://app-vendedores-shimano.web.app/` → HTTP 200.
-- [ ] `curl -I https://app-vendedores-shimano.web.app/sw.js` → 200 + `Cache-Control: no-cache, no-store, must-revalidate`.
-- [ ] `curl -I https://app-vendedores-shimano.web.app/index.html` → 200 + `Cache-Control: no-cache, no-store, must-revalidate`.
-- [ ] `curl -I https://app-vendedores-shimano.web.app/app.bundle.js` → 200 + `Cache-Control: public, max-age=3600, must-revalidate`.
+- [ ] `curl -I https://<PROJECT_PROD>.web.app/` → HTTP 200.
+- [ ] `curl -I https://<PROJECT_PROD>.web.app/sw.js` → 200 + `Cache-Control: no-cache, no-store, must-revalidate`.
+- [ ] `curl -I https://<PROJECT_PROD>.web.app/index.html` → 200 + `Cache-Control: no-cache, no-store, must-revalidate`.
+- [ ] `curl -I https://<PROJECT_PROD>.web.app/app.bundle.js` → 200 + `Cache-Control: public, max-age=3600, must-revalidate`.
 - [ ] Response headers contienen `Strict-Transport-Security`, `X-Content-Type-Options: nosniff`, `X-Frame-Options: SAMEORIGIN`, `Referrer-Policy: strict-origin-when-cross-origin`.
 - [ ] GitHub Pages `https://shimano-arg.github.io/app-vendedores/` **sigue respondiendo 200** (no se tocó `deploy-pages.yml`).
 

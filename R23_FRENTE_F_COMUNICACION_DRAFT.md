@@ -17,7 +17,7 @@ expresa.
 > Les compartimos que a partir del **DD/MM** el App Vendedores queda
 > publicado también en una nueva URL de Firebase Hosting:
 >
-> **Nueva URL:** `https://app-vendedores-shimano.web.app`
+> **Nueva URL:** `https://<PROJECT_PROD>.web.app`
 > **URL actual (sigue funcionando):** `https://shimano-arg.github.io/app-vendedores/`
 >
 > **¿Qué cambia para vos?**

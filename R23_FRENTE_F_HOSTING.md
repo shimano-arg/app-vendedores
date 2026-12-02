@@ -22,7 +22,7 @@
 ## Qué se cambió en el repo
 
 1. **`firebase.json`** (parent repo root): agregado tercer entry al array
-   `hosting[]` para el target `app-vendedores-shimano` (productivo).
+   `hosting[]` para el target `<PROJECT_PROD>` (productivo).
    Config: `public: _site`, cache no-cache para `sw.js` + `index.html`,
    cache `max-age=3600` para assets, HSTS extendido + XCTO + XFO +
    Referrer-Policy en `**` (headers endurecidos respecto del baseline).
@@ -36,10 +36,10 @@
 ## Dry-run ejecutado
 
 ```bash
-firebase deploy --only hosting:app-vendedores-shimano \
-  --project app-vendedores-shimano --dry-run
+firebase deploy --only hosting:<PROJECT_PROD> \
+  --project <PROJECT_PROD> --dry-run
 # Output: "Dry run complete!"
-# Hosting URL: https://app-vendedores-shimano.web.app
+# Hosting URL: https://<PROJECT_PROD>.web.app
 ```
 
 ## Bloqueos residuales (humanos)

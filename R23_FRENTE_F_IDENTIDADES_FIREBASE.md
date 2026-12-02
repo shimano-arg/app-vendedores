@@ -10,7 +10,7 @@ confirmada en vivo durante R23 (no asume `project_id == site_id`).
 
 | Alias | Project ID | Project Number | Uso |
 |-------|-----------|----------------|-----|
-| `default` | `app-vendedores-shimano` | 746111030735 | **Productivo** (actual, legacy, hosting paralelo) |
+| `default` | `<PROJECT_PROD>` | 746111030735 | **Productivo** (actual, legacy, hosting paralelo) |
 | `staging` | `app-vendedores-staging` | 60275089405 | Staging (hosting legacy + hosting app2 + Functions staging) |
 
 Comando ejecutado:
@@ -19,25 +19,25 @@ Comando ejecutado:
 firebase projects:list
 ```
 
-Output confirmado (bot.shimano.pesca@gmail.com autenticado):
+Output confirmado (bot.shimano.pesca@<REDACTED-R23> autenticado):
 
 ```text
 Project Display Name       Project ID                        Project Number
-app-vendedores-shimano     app-vendedores-shimano (current)  746111030735
+<PROJECT_PROD>     <PROJECT_PROD> (current)  746111030735
 app-vendedores-staging     app-vendedores-staging            60275089405
 ```
 
 ## Hosting sites por project
 
-### `app-vendedores-shimano` (productivo)
+### `<PROJECT_PROD>` (productivo)
 
 ```bash
-firebase hosting:sites:list --project app-vendedores-shimano
+firebase hosting:sites:list --project <PROJECT_PROD>
 ```
 
 | Site ID | Default URL | Último release |
 |---------|-------------|---------------|
-| `app-vendedores-shimano` | https://app-vendedores-shimano.web.app | **2026-06-04 17:18:37** (nunca re-deployed) |
+| `<PROJECT_PROD>` | https://<PROJECT_PROD>.web.app | **2026-06-04 17:18:37** (nunca re-deployed) |
 
 Estado actual: HTTP 404 (sin contenido publicado tras el deploy inicial de
 junio). Para publicar paralelo al GitHub Pages hace falta ejecutar el deploy
@@ -46,14 +46,14 @@ descrito en `R23_FRENTE_F_DEPLOY_HOSTING_PARALELO.md`.
 Comando canal live:
 
 ```bash
-firebase hosting:channel:list --project app-vendedores-shimano --site app-vendedores-shimano
+firebase hosting:channel:list --project <PROJECT_PROD> --site <PROJECT_PROD>
 ```
 
 Output:
 
 ```text
 Channel ID  Last Release Time    URL                                     Expire Time
-live        2026-06-04 17:18:37  https://app-vendedores-shimano.web.app  never
+live        2026-06-04 17:18:37  https://<PROJECT_PROD>.web.app  never
 ```
 
 ### `app-vendedores-staging` (staging)
@@ -72,18 +72,18 @@ Estado actual: ambos devuelven `200 OK`; `app-legacy-staging` tiene bundle de
 
 ## Aliases en `.firebaserc`
 
-Archivo `C:\Users\shimano.sandbox\Desktop\APP VENDEDORES\.firebaserc`:
+Archivo `%USERPROFILE%\Desktop\APP VENDEDORES\.firebaserc`:
 
 ```json
 {
   "projects": {
-    "default": "app-vendedores-shimano",
+    "default": "<PROJECT_PROD>",
     "staging": "app-vendedores-staging"
   },
   "targets": {
-    "app-vendedores-shimano": {
+    "<PROJECT_PROD>": {
       "hosting": {
-        "app-vendedores-shimano": ["app-vendedores-shimano"]
+        "<PROJECT_PROD>": ["<PROJECT_PROD>"]
       }
     },
     "app-vendedores-staging": {
@@ -99,25 +99,25 @@ Archivo `C:\Users\shimano.sandbox\Desktop\APP VENDEDORES\.firebaserc`:
 Observaciones R23:
 
 - El alias `staging` ya existía desde R21 Frente E (PR R21).
-- El target `app-vendedores-shimano` ya estaba mapeado al site productivo.
+- El target `<PROJECT_PROD>` ya estaba mapeado al site productivo.
 - **No se tocó `.firebaserc`** en R23 Frente F — alcanza con lo existente.
-- `firebase use default` → `Now using alias default (app-vendedores-shimano)`.
+- `firebase use default` → `Now using alias default (<PROJECT_PROD>)`.
 
 ## Dependencia con `firebase.json`
 
 En R23 Frente F se agregó un **tercer** entry en el array `hosting[]` del
-`firebase.json`, correspondiente al target `app-vendedores-shimano`
+`firebase.json`, correspondiente al target `<PROJECT_PROD>`
 (productivo). Ver `R23_FRENTE_F_DEPLOY_HOSTING_PARALELO.md` para el diff.
 
 ## Bloqueos residuales
 
 Ninguno de identidad. Firebase CLI autenticado como
-`bot.shimano.pesca@gmail.com` tiene permiso para leer todos los projects y
+`bot.shimano.pesca@<REDACTED-R23>` tiene permiso para leer todos los projects y
 sites. Un hostbot con rol `Firebase Hosting Admin` puede ejecutar el deploy
 descrito en el documento de deploy.
 
 ## Autorización Mariano
 
 R23 §2 decisión 5 + §16 autoriza la publicación paralela a
-`app-vendedores-shimano.web.app` sin trasladar vendedores (R23 §2.2 reserva
+`<PROJECT_PROD>.web.app` sin trasladar vendedores (R23 §2.2 reserva
 ese paso para autorización aparte).

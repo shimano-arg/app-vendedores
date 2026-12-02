@@ -7,7 +7,7 @@
 
 | Target | Estado R23 | Evidencia |
 |--------|-----------|-----------|
-| **PROD** `app-vendedores-shimano` | **ACTIVE + probed** | `gcloud functions describe` + `curl -XPOST` 401 UNAUTHENTICATED |
+| **PROD** `<PROJECT_PROD>` | **ACTIVE + probed** | `gcloud functions describe` + `curl -XPOST` 401 UNAUTHENTICATED |
 | **STAGING** `app-vendedores-staging` | **No deployed** | `firebase functions:list` → `No functions found` |
 
 ## PROD — CF probada
@@ -17,7 +17,7 @@
 ```bash
 gcloud functions describe getUsersDirectoryCF \
   --region southamerica-east1 \
-  --project app-vendedores-shimano
+  --project <PROJECT_PROD>
 ```
 
 Output:
@@ -36,7 +36,7 @@ southamerica-east1.
 
 ```bash
 curl -s -X POST \
-  https://southamerica-east1-app-vendedores-shimano.cloudfunctions.net/getUsersDirectoryCF \
+  https://southamerica-east1-<PROJECT_PROD>.cloudfunctions.net/getUsersDirectoryCF \
   -H "Content-Type: application/json" \
   -d '{"data":{}}' \
   -w "\n--HTTP %{http_code}--\n"
@@ -97,7 +97,7 @@ deploy preparado pero no ejecutado por falta de OK explícito del preflight.
 10 checks del R21:
 
 - PF-1: Firebase CLI 15.27.0 → **OK R23** (verificado `firebase --version`).
-- PF-2: Auth staging → **OK R23** (`firebase login:list` → bot.shimano.pesca@gmail.com).
+- PF-2: Auth staging → **OK R23** (`firebase login:list` → bot.shimano.pesca@<REDACTED-R23>).
 - PF-3: Project staging accesible → **OK R23** (`firebase projects:list`
   muestra `app-vendedores-staging` project 60275089405).
 - PF-4: Alias `staging` en `.firebaserc` → **OK R23** (verificado).
@@ -115,7 +115,7 @@ deploy preparado pero no ejecutado por falta de OK explícito del preflight.
 ### Comando listo (NO ejecutado R23)
 
 ```bash
-cd "C:\Users\shimano.sandbox\Desktop\APP VENDEDORES"
+cd "%USERPROFILE%\Desktop\APP VENDEDORES"
 npm --prefix functions ci
 firebase deploy \
   --only functions:getUsersDirectoryCF \

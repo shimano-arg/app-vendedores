@@ -5,7 +5,7 @@
 
 ## Estado R23
 
-| # | Dimensión | GH Pages `shimano-arg.github.io/app-vendedores/` | Firebase Hosting `app-vendedores-shimano.web.app` |
+| # | Dimensión | GH Pages `shimano-arg.github.io/app-vendedores/` | Firebase Hosting `<PROJECT_PROD>.web.app` |
 |---|-----------|-------------------------------------------------|---------------------------------------------------|
 | 1 | Accesibilidad | **200 OK** — 2883544 bytes | **PENDING deploy** (hoy 404) |
 | 2 | Autenticación | OK — authorizedDomain presente | OK — authorizedDomain ya presente |
@@ -44,7 +44,7 @@ ETag: "6b103dd8-2bffd8"
 ### Headers Firebase Hosting (hoy, pre-deploy paralelo)
 
 ```bash
-curl -I https://app-vendedores-shimano.web.app/
+curl -I https://<PROJECT_PROD>.web.app/
 ```
 
 Output:
@@ -86,7 +86,7 @@ nuevo target prod tendrá el mismo comportamiento más los headers extra
 
 ```bash
 curl -X POST \
-  https://southamerica-east1-app-vendedores-shimano.cloudfunctions.net/getUsersDirectoryCF \
+  https://southamerica-east1-<PROJECT_PROD>.cloudfunctions.net/getUsersDirectoryCF \
   -H "Content-Type: application/json" \
   -d '{"data":{}}' \
   -w "\n--HTTP %{http_code}--\n"
@@ -119,7 +119,7 @@ disable, rollback vía Console a la release de 2026-06-04).
 
 Mariano, al confirmar que el deploy se realizó, deberá:
 
-1. Abrir `https://app-vendedores-shimano.web.app/` en un browser fresh.
+1. Abrir `https://<PROJECT_PROD>.web.app/` en un browser fresh.
 2. Verificar login (el reCAPTCHA Enterprise self-throttle de 24h aplica).
 3. Verificar que un pedido existente abre correctamente (sin crear uno
    nuevo — R23 §16.5 "no destructivas; no generar pedidos comerciales reales").
