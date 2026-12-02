@@ -1,19 +1,25 @@
 import { fetchApi } from '../../lib/api-client';
 import { getAuthToken } from '../../lib/auth-token';
 import type { PermissionListResponse, Resource } from '@shimano/shared';
+import {
+  Badge,
+  Button,
+  Card,
+  colors,
+  radius,
+  spacing,
+  typography,
+} from '../../src/design-system';
 
 /**
- * R14 §10 Bloque A — Pagina /permisos (Server Component).
+ * R24 P5.E — /permisos con grid rol × recurso × accion estilo legacy
+ * sobre design-system Apple.
  *
- * R24 P1.A-i (2026-12-02): el gap detectado era que esta pagina NO
- * propagaba el token Bearer al API, por lo que el gate requireAuth
- * respondia 401 aun con cookie presente. Ahora leemos sv_token via
- * getAuthToken() (igual que /admin/*) y agregamos filtro opcional
- * `?recurso=xxx` + search box, consistente con el resto de los
- * listados admin.
+ * Preserva data-testids: permisos-page, permisos-total, permisos-error,
+ * permisos-filtro-recurso, permisos-grupo-<recurso>.
  *
- * Catalogo de permisos (read-only). Cualquier usuario autenticado
- * puede leerlo (requireAuth sin requireRole en el endpoint).
+ * Catalogo read-only. requireAuth sin requireRole en el API. El filtro
+ * por recurso es progressive enhancement via GET.
  */
 
 interface SearchParams {
@@ -29,6 +35,23 @@ const RESOURCES: readonly Resource[] = [
   'permisos',
   'pedidos',
 ];
+
+const ROLE_ORDER: readonly string[] = ['admin', 'vendedor', 'vde', 'reader'];
+
+function roleBadgeVariant(
+  role: string,
+): 'info' | 'success' | 'warning' | 'neutral' {
+  switch (role) {
+    case 'admin':
+      return 'warning';
+    case 'vendedor':
+      return 'info';
+    case 'vde':
+      return 'success';
+    default:
+      return 'neutral';
+  }
+}
 
 export default async function PermisosPage(
   props: {
@@ -51,14 +74,30 @@ export default async function PermisosPage(
     return (
       <section
         data-testid="permisos-error"
-        style={{ padding: '2rem', maxWidth: 720, margin: '0 auto' }}
+        style={{
+          padding: spacing['3xl'],
+          maxWidth: 720,
+          margin: '0 auto',
+          fontFamily: typography.fontFamily,
+        }}
       >
-        <h1>Permisos</h1>
-        <p role="alert" style={{ color: '#a00' }}>
-          No se pudo cargar el catalogo ({result.error.error}
+        <h1 style={{ color: colors.text }}>Permisos</h1>
+        <div
+          role="alert"
+          style={{
+            padding: spacing.xl,
+            background: '#fde5e4',
+            color: '#9b1a13',
+            border: `1px solid ${colors.danger}`,
+            borderRadius: radius.sm,
+          }}
+        >
+          No se pudo cargar el catálogo ({result.error.error}
           {result.error.status > 0 ? ` · HTTP ${result.error.status}` : ''}).
+        </div>
+        <p style={{ marginTop: spacing.lg, color: colors.textSecondary }}>
+          Es probable que falte autenticación. Logueate y volvé a cargar.
         </p>
-        <p>Es probable que falte autenticacion. Logueate y volve a cargar.</p>
       </section>
     );
   }
@@ -71,30 +110,99 @@ export default async function PermisosPage(
     byResource.set(p.resource, arr);
   }
 
+  const thStyle = {
+    textAlign: 'left' as const,
+    padding: `${spacing.lg} ${spacing.xl}`,
+    borderBottom: `1px solid ${colors.border}`,
+    color: colors.textSecondary,
+    fontSize: typography.sizes.sm,
+    fontWeight: typography.weights.semibold,
+    letterSpacing: typography.letterSpacing.wide,
+    textTransform: 'uppercase' as const,
+    background: colors.bgSecondary,
+  };
+  const tdStyle = {
+    padding: `${spacing.lg} ${spacing.xl}`,
+    borderBottom: `1px solid ${colors.border}`,
+    color: colors.text,
+    fontSize: typography.sizes.base,
+  };
+
   return (
     <section
       data-testid="permisos-page"
-      style={{ padding: '2rem', maxWidth: 960, margin: '0 auto' }}
+      style={{
+        padding: `${spacing['3xl']} ${spacing.xl}`,
+        maxWidth: 1100,
+        margin: '0 auto',
+        fontFamily: typography.fontFamily,
+      }}
     >
-      <h1>Permisos</h1>
-      <p>
-        Total: <strong data-testid="permisos-total">{result.data.total}</strong>{' '}
-        permisos activos.
-      </p>
+      <header style={{ marginBottom: spacing.xl }}>
+        <h1
+          style={{
+            margin: 0,
+            fontSize: typography.sizes.xl,
+            fontWeight: typography.weights.bold,
+            color: colors.text,
+            letterSpacing: typography.letterSpacing.tight,
+          }}
+        >
+          Permisos
+        </h1>
+        <p
+          style={{
+            margin: `${spacing.base} 0 0`,
+            fontSize: typography.sizes.base,
+            color: colors.textSecondary,
+          }}
+        >
+          Catálogo rol × recurso × acción. Total:{' '}
+          <strong data-testid="permisos-total">{result.data.total}</strong>{' '}
+          permisos activos.
+        </p>
+      </header>
 
-      {/* Filtro por recurso (GET-based, sin JS requerido) */}
-      <form
-        method="get"
-        aria-label="Filtrar permisos"
-        style={{ display: 'flex', gap: '0.5rem', alignItems: 'end', marginTop: '0.5rem' }}
-      >
-        <label style={{ display: 'flex', flexDirection: 'column', fontSize: 12 }}>
-          Recurso
+      <Card padded={false} style={{ marginBottom: spacing.xl }}>
+        <form
+          method="get"
+          aria-label="Filtrar permisos"
+          style={{
+            display: 'flex',
+            gap: spacing.base,
+            alignItems: 'center',
+            padding: `${spacing.lg} ${spacing.xl}`,
+            flexWrap: 'wrap',
+          }}
+        >
+          <label
+            htmlFor="permisos-recurso"
+            style={{
+              fontSize: typography.sizes.sm,
+              color: colors.textSecondary,
+              fontWeight: typography.weights.semibold,
+              textTransform: 'uppercase',
+              letterSpacing: typography.letterSpacing.wide,
+            }}
+          >
+            Recurso
+          </label>
           <select
+            id="permisos-recurso"
             name="recurso"
             defaultValue={sp.recurso ?? ''}
             data-testid="permisos-filtro-recurso"
-            style={{ padding: '0.25rem 0.5rem', border: '1px solid #e5e7eb', borderRadius: 4 }}
+            style={{
+              padding: '9px 12px',
+              border: `1px solid ${colors.borderLight}`,
+              borderRadius: radius.sm,
+              fontSize: typography.sizes.base,
+              fontFamily: typography.fontFamily,
+              background: colors.card,
+              color: colors.text,
+              minHeight: 40,
+              minWidth: 160,
+            }}
           >
             <option value="">(todos)</option>
             {RESOURCES.map((r) => (
@@ -103,54 +211,87 @@ export default async function PermisosPage(
               </option>
             ))}
           </select>
-        </label>
-        <button
-          type="submit"
-          style={{
-            padding: '0.4rem 0.8rem',
-            background: '#111827',
-            color: 'white',
-            border: 0,
-            borderRadius: 4,
-            fontWeight: 500,
-          }}
-        >
-          Filtrar
-        </button>
-      </form>
+          <Button type="submit" variant="secondary" size="md">
+            Filtrar
+          </Button>
+        </form>
+      </Card>
 
-      {[...byResource.entries()].sort().map(([resource, perms]) => (
-        <div
-          key={resource}
-          data-testid={`permisos-grupo-${resource}`}
-          style={{ marginTop: '1.5rem' }}
-        >
-          <h2 style={{ textTransform: 'capitalize' }}>{resource}</h2>
-          <table style={{ width: '100%', borderCollapse: 'collapse' }}>
-            <thead>
-              <tr style={{ borderBottom: '2px solid #333' }}>
-                <th style={{ textAlign: 'left', padding: '0.5rem' }}>Rol</th>
-                <th style={{ textAlign: 'left', padding: '0.5rem' }}>Accion</th>
-                <th style={{ textAlign: 'left', padding: '0.5rem' }}>Scoped</th>
-              </tr>
-            </thead>
-            <tbody>
-              {perms
-                .slice()
-                .sort((a, b) => (a.role + a.action).localeCompare(b.role + b.action))
-                .map((p) => (
-                  <tr key={p.id} style={{ borderBottom: '1px solid #eee' }}>
-                    <td style={{ padding: '0.5rem' }}>{p.role}</td>
-                    <td style={{ padding: '0.5rem' }}>{p.action}</td>
-                    <td style={{ padding: '0.5rem' }}>
-                      {p.vendorScoped ? 'vendor-scoped' : 'global'}
-                    </td>
-                  </tr>
-                ))}
-            </tbody>
-          </table>
-        </div>
-      ))}
+      <div style={{ display: 'grid', gap: spacing.xl }}>
+        {[...byResource.entries()]
+          .sort((a, b) => a[0].localeCompare(b[0]))
+          .map(([resource, perms]) => (
+            <Card
+              key={resource}
+              data-testid={`permisos-grupo-${resource}`}
+              title={
+                <span style={{ textTransform: 'capitalize' }}>{resource}</span>
+              }
+              subtitle={`${perms.length} permisos`}
+              padded={false}
+            >
+              <div className="sv-table-wrap">
+                <table style={{ width: '100%', borderCollapse: 'collapse' }}>
+                  <thead>
+                    <tr>
+                      <th style={thStyle}>Rol</th>
+                      <th style={thStyle}>Acción</th>
+                      <th style={thStyle}>Scope</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {perms
+                      .slice()
+                      .sort((a, b) => {
+                        const ra = ROLE_ORDER.indexOf(a.role);
+                        const rb = ROLE_ORDER.indexOf(b.role);
+                        if (ra !== rb) return ra - rb;
+                        return a.action.localeCompare(b.action);
+                      })
+                      .map((p) => (
+                        <tr key={p.id}>
+                          <td style={tdStyle}>
+                            <Badge variant={roleBadgeVariant(p.role)}>
+                              {p.role}
+                            </Badge>
+                          </td>
+                          <td
+                            style={{
+                              ...tdStyle,
+                              fontFamily: 'ui-monospace, Menlo, monospace',
+                            }}
+                          >
+                            {p.action}
+                          </td>
+                          <td style={tdStyle}>
+                            {p.vendorScoped ? (
+                              <Badge variant="info">vendor-scoped</Badge>
+                            ) : (
+                              <Badge variant="neutral">global</Badge>
+                            )}
+                          </td>
+                        </tr>
+                      ))}
+                  </tbody>
+                </table>
+              </div>
+            </Card>
+          ))}
+        {byResource.size === 0 && (
+          <Card>
+            <p
+              style={{
+                textAlign: 'center',
+                color: colors.textSecondary,
+                fontStyle: 'italic',
+                margin: 0,
+              }}
+            >
+              Sin permisos para el filtro actual.
+            </p>
+          </Card>
+        )}
+      </div>
     </section>
   );
 }
