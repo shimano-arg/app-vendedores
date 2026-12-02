@@ -20,7 +20,11 @@ import { defineConfig, devices } from '@playwright/test';
  *    pnpm --filter @shimano/web dev   # next :3000
  */
 export default defineConfig({
-  testDir: './e2e',
+  // R21 Frente A: testDir es `./` (root web) para cubrir `./e2e/*` (R17-R20)
+  // y `./__tests__/e2e/*` (R21, ubicacion mandatoria por §4). Playwright
+  // seguira respetando testIgnore/testMatch por proyecto.
+  testDir: '.',
+  testIgnore: ['node_modules/**', '.next/**', '__tests__/**/*.test.{ts,tsx}'],
   timeout: 30_000,
   retries: 0,
   workers: 1,
@@ -39,12 +43,26 @@ export default defineConfig({
     {
       name: 'e2e-stub-auth',
       use: { ...devices['Desktop Chrome'] },
+      testMatch: /e2e\/.*\.spec\.ts$/,
       testIgnore: /smoke-20-modulos\.spec\.ts$/,
+    },
+    /**
+     * R21 Frente A — proyecto `e2e-r21-paridad`.
+     *
+     * Dedicado a `__tests__/e2e/paridad-operaciones.spec.ts` y
+     * `__tests__/e2e/usuarios-permisos.spec.ts`. Mismos fixtures stub que
+     * `e2e-stub-auth`: requiere la API Hono arriba (:8787); si no lo
+     * esta, `apiSkipIfDown` marca las suites como skipped (no FP).
+     */
+    {
+      name: 'e2e-r21-paridad',
+      use: { ...devices['Desktop Chrome'] },
+      testMatch: /__tests__\/e2e\/.*\.spec\.ts$/,
     },
     {
       name: 'mobile-android',
       use: { ...devices['Pixel 5'] },
-      testMatch: /navigation\.spec\.ts|smoke\.spec\.ts/,
+      testMatch: /e2e\/(navigation|smoke)\.spec\.ts$/,
     },
     {
       name: 'mobile-ios',
@@ -52,7 +70,7 @@ export default defineConfig({
         ...devices['iPhone SE'],
         browserName: 'chromium',
       },
-      testMatch: /navigation\.spec\.ts|smoke\.spec\.ts/,
+      testMatch: /e2e\/(navigation|smoke)\.spec\.ts$/,
     },
     {
       name: 'e2e-prod-auth',
