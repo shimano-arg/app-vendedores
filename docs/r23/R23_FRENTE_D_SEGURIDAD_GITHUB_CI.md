@@ -72,4 +72,32 @@ Acciones:
 
 ## 9. PR
 
-`r23/frente-d-seguridad-github-ci` → `main`, DRAFT. Aggregator esperado: `test` + `security-tests` + `e2e-tests` + `functions-with-emulator` + `Documentation safety` (porque tocamos .md) + `modern-ci-aggregator`.
+`r23/frente-d-seguridad-github-ci` → `main`, DRAFT, #1614.
+
+### CI resultado final (HEAD `4e97d5d7`)
+
+5 required checks del ruleset `Protect main`:
+
+| Check                     | Conclusion |
+|---------------------------|------------|
+| test                      | ✅ success |
+| security-tests            | ✅ success |
+| e2e-tests                 | ✅ success |
+| functions-with-emulator   | ✅ success |
+| modern-ci-aggregator      | ✅ success |
+
+Checks aplicables adicionales (todos verdes):
+
+| Check                           | Conclusion |
+|---------------------------------|------------|
+| Documentation safety            | ✅ success |
+| anti-admin-pre-merge-barrier    | ✅ success |
+| F8 E2E Aggregator               | ✅ success |
+| Analyze (actions/js-ts/python)  | ✅ success |
+| test-modern-aggregator          | ✅ success |
+
+Skipped por path-filter (no aplicables): F8 E2E (emulator + PG), Integration Hono + PG 16, Lint + Typecheck + Test + Build (modern/), Playwright full, Security audit (modern/).
+
+Out-of-scope (no en ruleset): CodeQL (queued, no bloqueante), Vercel (rate-limited 24h, no bloqueante).
+
+PR cumple los 5 required + todos los aplicables. Listo para pasar a non-draft cuando Mariano apruebe la revisión.
