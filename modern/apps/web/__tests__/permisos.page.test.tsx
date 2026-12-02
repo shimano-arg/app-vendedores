@@ -7,6 +7,11 @@ vi.mock('next/link', () => ({
     <a href={href}>{children}</a>
   ),
 }));
+// R24 P1.A-i: getAuthToken ahora se invoca en el render; mock para
+// que corra fuera del request scope Next.js.
+vi.mock('next/headers', () => ({
+  cookies: async () => ({ get: (_k: string) => undefined }),
+}));
 
 const okResponse = (body: unknown): Response =>
   ({

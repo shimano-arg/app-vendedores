@@ -7,6 +7,10 @@ vi.mock('next/link', () => ({
     <a href={href}>{children}</a>
   ),
 }));
+// R24 P1.A-i: getAuthToken ahora se invoca; mock para corrida pura vitest.
+vi.mock('next/headers', () => ({
+  cookies: async () => ({ get: (_k: string) => undefined }),
+}));
 
 const okResponse = (body: unknown): Response =>
   ({
