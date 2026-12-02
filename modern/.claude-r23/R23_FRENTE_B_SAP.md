@@ -4,6 +4,9 @@
 **Rama:** `r23/frente-b-sap-handoff-cert`. **Fecha:** 2026-12-02.
 **Modo:** autonomía controlada, fake SL, sin SAP real.
 
+<!-- CI re-trigger: 2026-12-02 cierre R23 -->
+
+
 ## Hallazgos
 
 **Revalidación 9 escenarios PG:** 30/30 PASS (21 fixture + 9 PG con embedded-postgres). Comando: `REQUIRE_PG=1 pnpm --filter @shimano/api test -- sap-9-scenarios-pg.behavior.test.ts`. Los 9 escenarios R22 cubren happy path, idempotencia NumAtCard duplicada, session+relogin, timeout, 401, 500, ambiguous_but_created, concurrencia multi-worker, recovery inflight.
