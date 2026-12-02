@@ -5,7 +5,7 @@ Hook preventivo `PreToolUse` de Claude Code que bloquea la emisión de comandos 
 ## 1. Archivos
 
 - Script: `.claude/hooks/no-admin-merge.mjs` (repo-local, versionado).
-- Mirror local user-scope: `C:\Users\shimano.sandbox\.claude\hooks\no-admin-merge.mjs`.
+- Mirror local user-scope: `%USERPROFILE%\.claude\hooks\no-admin-merge.mjs`.
 - Snippet de registro: `.claude/governance/settings-hooks-recommended.jsonc` — agregado como PRIMER hook del array `PreToolUse`.
 
 El hook cumple el contrato Claude Code PreToolUse:
@@ -69,7 +69,7 @@ exit=0 ✓
 
 ## 4. Registración en `.claude/settings.json`
 
-El registro en el user-level `C:\Users\shimano.sandbox\.claude\settings.json` requiere modificación manual por parte del operador (Mariano). El agente Claude Code tiene bloqueo de self-modification del `settings.json` global.
+El registro en el user-level `%USERPROFILE%\.claude\settings.json` requiere modificación manual por parte del operador. El agente Claude Code tiene bloqueo de self-modification del `settings.json` global.
 
 **Snippet a aplicar en `~/.claude/settings.json` (merge al objeto raíz):**
 
@@ -82,7 +82,7 @@ El registro en el user-level `C:\Users\shimano.sandbox\.claude\settings.json` re
         "hooks": [
           {
             "type": "command",
-            "command": "node C:\\Users\\shimano.sandbox\\.claude\\hooks\\no-admin-merge.mjs",
+            "command": "node %USERPROFILE%\\.claude\\hooks\\no-admin-merge.mjs",
             "timeout": 3000
           }
         ]

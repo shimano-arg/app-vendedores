@@ -74,8 +74,8 @@ El retiro es `git rm`, no `git rm --cached` ni `git filter-branch`. Historial í
 
 ## 4. Artefactos locales removidos (no versionados)
 
-- `C:/Users/shimano.sandbox/Desktop/APP VENDEDORES/modern/tmp_alert_report.cjs` (helper análisis dependabot).
-- `C:/Users/shimano.sandbox/Desktop/APP VENDEDORES/modern/tmp_ruleset_put.cjs` (builder payload ruleset).
+- `modern/tmp_alert_report.cjs` (helper análisis dependabot).
+- `modern/tmp_ruleset_put.cjs` (builder payload ruleset).
 
 Ambos se autoremovieron durante la sesión. No afectan al PR (nunca staged).
 
