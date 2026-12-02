@@ -1,5 +1,5 @@
 /**
- * R19 Frente C §6 — rollback definitivo seguro para F8.
+ * R19 Frente C §6 + R20 Frente D §10 — rollback definitivo seguro para F8.
  *
  * Cambios respecto a R18 §6:
  *   1. FAIL-CLOSED (problema 2): si migration_before_images o la
@@ -16,6 +16,17 @@
  *   5. Advisory lock loss abort (problema 6): usa SERIALIZABLE + verifica
  *      que el lock siga vivo al cierre. Si lo perdio, ROLLBACK + throw.
  *   6. Reconciliacion incluida: el caller puede comparar reporte antes/despues.
+ *
+ * R20 Frente D §10 — protege contra modificaciones comerciales posteriores
+ *   7. updated_at check: si la fila destino tiene `updated_at` > before_image
+ *      captured_at (migration_before_images.created_at), significa que una
+ *      op comercial post-migracion modifico esa fila. NO se revierte.
+ *      Va a quarantine con reason='rollback_conflict:modified_post_capture'.
+ *   8. Esto complementa la deteccion de otro before-image mas reciente (por
+ *      run_id distinto): aqui atrapamos escrituras directas sin before-image
+ *      (ops comerciales que no usan el pipeline F8).
+ *   9. El check se skipea para la tabla si NO tiene columna `updated_at`:
+ *      tablas append-only (notifications/forecast_point) se saltean.
  */
 
 import type { Pool } from 'pg';
@@ -67,6 +78,19 @@ export interface RollbackSafeOptions {
    * la verificacion.
    */
   domainLockKey?: string;
+  /**
+   * R20 Frente D §10 — tolerancia para el check updated_at > captured_at.
+   * El F8 puede hacer multiples UPSERTs en el mismo run; cada uno dispara
+   * el trigger set_updated_at. Para no atrapar al propio F8 como una op
+   * comercial, usamos una ventana de tolerancia. Un write que caiga dentro
+   * de esta ventana (post-boundary) se asume F8; mas alla, se asume
+   * comercial.
+   *
+   * Default: 2000ms. Cubre runs F8 realistas (1-2s) sin afectar la
+   * deteccion de ops comerciales que suelen ocurrir segundos o minutos
+   * despues del rollback.
+   */
+  commercialModToleranceMs?: number;
 }
 
 export interface RollbackResult {
@@ -112,6 +136,7 @@ export async function rollbackByRunIdSafe(
   opts: RollbackSafeOptions,
 ): Promise<RollbackResult> {
   const { runId, domainLockKey } = opts;
+  const commercialModToleranceMs = opts.commercialModToleranceMs ?? 2000;
   const result: Record<string, number> = {};
   const quarantineRows: QuarantineRow[] = [];
 
@@ -167,17 +192,33 @@ export async function rollbackByRunIdSafe(
     await client.query('BEGIN');
     await client.query('SET TRANSACTION ISOLATION LEVEL SERIALIZABLE');
 
+    // R20 §10: antes del loop de tablas, resolvemos si cada tabla tiene
+    // columna `updated_at`. Las que no tienen, se saltan el check temporal.
+    const tableHasUpdatedAt: Record<string, boolean> = {};
+    for (const tbl of orderedTables) {
+      const { rows: hasUa } = await client.query<{ exists: boolean }>(
+        `SELECT EXISTS (
+           SELECT 1 FROM information_schema.columns
+            WHERE table_name = $1 AND column_name = 'updated_at'
+         ) AS exists`,
+        [tbl],
+      );
+      tableHasUpdatedAt[tbl] = hasUa[0]?.exists === true;
+    }
+
     for (const tbl of orderedTables) {
       let tableCount = 0;
 
       // 3a. Lee before-images (filtradas por source F8, UNIQUE garantiza 1 por pk).
+      //     R20 §10: incluye created_at (captured_at) para el check temporal.
       const { rows: images } = await client.query<{
         id: string;
         pk_json: Record<string, unknown>;
         before_state: Record<string, unknown> | null;
         operation: 'insert' | 'update';
+        captured_at: Date | string;
       }>(
-        `SELECT id, pk_json, before_state, operation
+        `SELECT id, pk_json, before_state, operation, created_at AS captured_at
            FROM migration_before_images
           WHERE run_id = $1::uuid
             AND table_name = $2
@@ -211,6 +252,70 @@ export async function rollbackByRunIdSafe(
             rawJson: { pk: img.pk_json, before_state: img.before_state, operation: img.operation },
           });
           continue;
+        }
+
+        // 3c. R20 §10 — updated_at check: op comercial directa (sin before-image)
+        //     modifico la fila despues del capture?
+        //
+        //     Diseno: comparamos updated_at (de la fila destino) contra el
+        //     MAX created_at de before-images F8 del mismo pk (para TODOS
+        //     los run_ids F8). Esto se debe a que el MISMO run_id F8 puede
+        //     hacer multiples UPDATEs que actualizan updated_at. La primera
+        //     captura preserva el estado PRE-primer-update (correcto), pero
+        //     las siguientes NO crean before-images (ON CONFLICT DO NOTHING).
+        //     Por ende, la "frontera temporal F8" para este pk es
+        //     max(created_at). Cualquier updated_at > ese max fue post-F8.
+        //
+        //     Si ninguna otra F8 before-image existe, el max = img.captured_at.
+        if (tableHasUpdatedAt[tbl]) {
+          const whereClauseCheck = buildPkWhere(img.pk_json);
+          const { rows: tsRows } = await client.query<{ updated_at: Date | string | null }>(
+            `SELECT updated_at FROM ${tbl} WHERE ${whereClauseCheck.sql} LIMIT 1`,
+            whereClauseCheck.values,
+          );
+          if (tsRows.length > 0 && tsRows[0]?.updated_at != null) {
+            // R20 §10: frontera = max(created_at) de todas las F8 before-images
+            // para este pk (no solo la de este run).
+            const { rows: boundaryRows } = await client.query<{ latest_f8: Date | string }>(
+              `SELECT MAX(created_at) AS latest_f8
+                 FROM migration_before_images
+                WHERE table_name = $1
+                  AND pk_json = $2::jsonb
+                  AND source = $3`,
+              [tbl, JSON.stringify(img.pk_json), F8_BEFORE_IMAGE_SOURCE],
+            );
+            const latestF8 =
+              boundaryRows[0]?.latest_f8 != null
+                ? new Date(boundaryRows[0].latest_f8 as string)
+                : new Date(img.captured_at as string);
+            const updatedAt = new Date(tsRows[0].updated_at as string);
+            // Tolerancia configurable: el F8 puede hacer multiples UPSERTs
+            // en un mismo run; cada uno dispara set_updated_at. Para no
+            // atrapar esos UPSERTs intra-run como "op comercial", toleramos
+            // una ventana (default 2s). Writes mas alla de la ventana
+            // post-boundary se consideran ops comerciales.
+            if (updatedAt.getTime() > latestF8.getTime() + commercialModToleranceMs) {
+              quarantineRows.push({
+                runId,
+                sourceSystem: 'firestore',
+                entity: tbl,
+                sourceDocId: JSON.stringify(img.pk_json),
+                reasonCode: 'rollback_conflict',
+                reasonDetail:
+                  `modified_post_capture: updated_at=${updatedAt.toISOString()} > ` +
+                  `latest_f8_boundary=${latestF8.toISOString()} (operation=${img.operation})`,
+                rawJson: {
+                  pk: img.pk_json,
+                  before_state: img.before_state,
+                  operation: img.operation,
+                  updated_at: updatedAt.toISOString(),
+                  latest_f8_boundary: latestF8.toISOString(),
+                  captured_at: new Date(img.captured_at as string).toISOString(),
+                },
+              });
+              continue;
+            }
+          }
         }
 
         if (img.operation === 'insert') {

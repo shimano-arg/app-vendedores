@@ -1,12 +1,14 @@
-name: F8 E2E Emulator (R19 Frente C)
+name: F8 E2E Emulator (R19 Frente C + R20 Frente D)
 
-# R19 Frente C §7: tests end-to-end F8 que levantan Firestore Emulator
-# + PG embedded (dentro del test via embedded-postgres) + reconciliacion.
+# R19 Frente C §7 / R20 Frente D §10: tests end-to-end F8 que levantan
+# Firestore Emulator + PG embedded + reconciliacion + source tracking.
 #
-# Restricciones R19:
+# Restricciones R19/R20:
 #   - NO Firestore prod.
 #   - NO service account real (emulator sin auth).
 #   - Solo fixtures sinteticos.
+#   - FIRESTORE_EMULATOR_HOST OBLIGATORIO en el job (fail if unset).
+#   - F8_FORCE_SKIP_BEFORE_IMAGES PROHIBIDO en ejecuciones reales (fail if set).
 #
 # Gate opcional:
 #   - Candidato a required check. Por ahora corre como check adicional;
@@ -83,6 +85,35 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+
+      # R20 Frente D §10 — enforcement: FIRESTORE_EMULATOR_HOST obligatorio.
+      - name: Enforce FIRESTORE_EMULATOR_HOST set
+        run: |
+          set -euo pipefail
+          if [ -z "${FIRESTORE_EMULATOR_HOST:-}" ]; then
+            echo "::error::FIRESTORE_EMULATOR_HOST must be set at job level (R20 Frente D §10)."
+            exit 1
+          fi
+          echo "FIRESTORE_EMULATOR_HOST=$FIRESTORE_EMULATOR_HOST OK"
+
+      # R20 Frente D §10 — enforcement: F8_FORCE_SKIP_BEFORE_IMAGES prohibido.
+      - name: Enforce F8_FORCE_SKIP_BEFORE_IMAGES is NOT set
+        run: |
+          set -euo pipefail
+          if [ -n "${F8_FORCE_SKIP_BEFORE_IMAGES:-}" ]; then
+            echo "::error::F8_FORCE_SKIP_BEFORE_IMAGES must NOT be set in real pipelines (R20 Frente D §10)."
+            exit 1
+          fi
+          # Grep for accidental exports in source (defensive).
+          # Exclude this workflow file (self) because it contains the regex itself.
+          cd ..
+          # shellcheck disable=SC2016
+          PATTERN='export[^#]*F8_FORCE_SKIP_BEFORE_IMAGES'"="'1'
+          if grep -rE "$PATTERN" .github/workflows/ --exclude='f8-e2e-emulator.yml' 2>/dev/null; then
+            echo "::error::Found F8_FORCE_SKIP_BEFORE_IMAGES""=1 export in workflows; remove it."
+            exit 1
+          fi
+          echo "F8_FORCE_SKIP_BEFORE_IMAGES unset OK"
 
       - name: Setup pnpm
         uses: pnpm/action-setup@v4
@@ -226,6 +257,18 @@ jobs:
       - name: Run F8 rollback-safe R19 tests
         run: |
           pnpm --filter @shimano/db-f8-migrate exec vitest run __tests__/pg-rollback-safe.test.ts
+
+      - name: Run F8 rollback source-tracking R20 tests
+        run: |
+          pnpm --filter @shimano/db-f8-migrate exec vitest run __tests__/pg-rollback-source-tracking.test.ts
+
+      - name: Run F8 commercial-mods E2E emulator R20 tests
+        run: |
+          pnpm --filter @shimano/db-f8-migrate exec vitest run __tests__/pg-end-to-end-emulator-commercial-mods.test.ts
+        env:
+          FIRESTORE_EMULATOR_HOST: 127.0.0.1:8080
+          GCLOUD_PROJECT: f8-test
+          F8_READER: emulator
 
       - name: Stop Firestore emulator
         if: always()
