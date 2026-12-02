@@ -64,6 +64,17 @@ test.describe('[E2E BO] split parcial + persistencia', () => {
     await expect(page.locator('body')).toBeVisible();
   });
 
+  test('R24 P5.C: UI /backorder usa App Shell + filtros + prompt', async ({
+    authedContext,
+  }) => {
+    const page = await authedContext.newPage();
+    await page.goto('/backorder');
+    await expect(page.getByTestId('backorder-heading')).toBeVisible();
+    await expect(page.getByTestId('bo-filtros')).toBeVisible();
+    // Sin filtros -> prompt empty state.
+    await expect(page.getByTestId('bo-prompt')).toBeVisible();
+  });
+
   test('NEGATIVO: anónimo (sin cookie) no ve /backorder data', async ({ browser }) => {
     const anonCtx = await browser.newContext();
     const page = await anonCtx.newPage();

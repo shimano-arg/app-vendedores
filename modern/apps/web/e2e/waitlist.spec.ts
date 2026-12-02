@@ -78,6 +78,18 @@ test.describe('[E2E Waitlist] carga sin reservar + materialize', () => {
     await expect(page.locator('body')).toBeVisible();
   });
 
+  test('R24 P5.C: UI /lista-de-espera muestra regla I3 + form + KPIs', async ({
+    authedContext,
+  }) => {
+    const page = await authedContext.newPage();
+    await page.goto('/lista-de-espera');
+    await expect(page.getByTestId('waitlist-heading')).toBeVisible();
+    // Regla I3/v974 debe estar visible como guard comercial.
+    await expect(page.getByTestId('wl-regla-i3')).toBeVisible();
+    await expect(page.getByTestId('wl-metric-total')).toBeVisible();
+    await expect(page.getByTestId('wl-metric-activas')).toBeVisible();
+  });
+
   test('NEGATIVO: sin auth la creación falla 401', async ({ apiClient }) => {
     const res = await apiClient.post('/tx/waitlists', {
       data: {

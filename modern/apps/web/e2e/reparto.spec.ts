@@ -65,6 +65,18 @@ test.describe('[E2E Reparto] crear + marcar entregado', () => {
     await expect(page.locator('body')).toBeVisible();
   });
 
+  test('R24 P5.C: UI /reparto App Shell + form + buscador + prompt', async ({
+    authedContext,
+  }) => {
+    const page = await authedContext.newPage();
+    await page.goto('/reparto');
+    await expect(page.getByTestId('reparto-heading')).toBeVisible();
+    await expect(page.getByTestId('rep-form-card')).toBeVisible();
+    await expect(page.getByTestId('rep-buscar-card')).toBeVisible();
+    // Sin id → prompt empty state.
+    await expect(page.getByTestId('rep-prompt')).toBeVisible();
+  });
+
   test('NEGATIVO: vendedor no-admin NO puede crear reparto (403)', async ({
     apiClient,
     authToken,

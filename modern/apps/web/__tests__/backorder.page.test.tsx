@@ -25,8 +25,9 @@ describe('BackorderPage', () => {
   it('sin filtros, pide elegir pedido o SKU', async () => {
     const ui = await BackorderPage({ searchParams: Promise.resolve({}) });
     render(ui);
-    expect(screen.getByText('Backorder')).toBeInTheDocument();
-    expect(screen.getByText(/Ingresa un pedido o SKU/i)).toBeInTheDocument();
+    // R24 P5.C: heading identificado por testid.
+    expect(screen.getByTestId('backorder-heading')).toBeInTheDocument();
+    expect(screen.getByText(/Ingresá un pedido o SKU/i)).toBeInTheDocument();
   });
 
   it('con pedidoId renderiza tabla con BO', async () => {
@@ -65,15 +66,17 @@ describe('BackorderPage', () => {
       searchParams: Promise.resolve({ pedidoId: 'pedido-x1' }),
     });
     render(ui);
-    expect(screen.getByText(/Sin backorders para el filtro/i)).toBeInTheDocument();
+    // R24 P5.C: EmptyState copy = "Sin backorders" + description "El filtro no devolvió resultados".
+    expect(screen.getByText(/El filtro no devolvió resultados/i)).toBeInTheDocument();
   });
 
-  it('401 renderiza ErrorPanel', async () => {
+  it('401 renderiza ErrorState', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => failResponse(401, { error: 'unauthorized' })));
     const ui = await BackorderPage({
       searchParams: Promise.resolve({ pedidoId: 'pedido-x1' }),
     });
     render(ui);
+    // R24 P5.C: ErrorState usa role="alert" por aria-live.
     expect(screen.getByRole('alert')).toBeInTheDocument();
   });
 });

@@ -2,21 +2,31 @@ import Link from 'next/link';
 import type { BackorderRecord } from '@shimano/shared';
 import { fetchApi } from '../../lib/api-client';
 import { getAuthToken } from '../../lib/auth-token';
-import { Empty, ErrorPanel, Alert } from '../components/Feedback';
+import {
+  Button,
+  Card,
+  EmptyState,
+  ErrorState,
+  FilterPanel,
+  Input,
+  MetricCard,
+  StatusBadge,
+  Table,
+  type TableColumn,
+} from '../../src/design-system';
 
 /**
- * R17 Frente B — Pantalla /backorder (admin).
+ * R24 P5.C — /backorder replicando visual legacy sobre App Shell.
  *
  * El backend NO expone POST para crear BO manualmente: los BOs se
  * generan en el confirm del pedido cuando el stock no alcanza (split
- * 70/30). La "absorcion" al reaparecer stock la hace el pipeline
- * (BackorderRepository.resolve, fuera del scope actual del API).
+ * 70/30). La "absorción" al reaparecer stock la hace el pipeline.
  *
  * Esta pantalla ofrece 2 modos:
  *   - ?pedidoId=  -> lista BO del pedido (cualquier rol con scope).
  *   - ?sku=       -> lista BO abiertos del SKU (admin-only).
  *
- * TTL 60d (R14 I8): el backend ya purga; aqui solo mostramos edad.
+ * TTL 60d (R14 I8): el backend ya purga; acá solo mostramos edad.
  */
 
 interface PageSearch {
@@ -27,6 +37,11 @@ interface PageSearch {
 interface BoListResponse {
   readonly data: readonly BackorderRecord[];
   readonly total: number;
+}
+
+interface EnrichedBackorder extends BackorderRecord {
+  readonly ageDays: number;
+  readonly nearTTL: boolean;
 }
 
 export default async function BackorderPage({
@@ -61,140 +76,227 @@ export default async function BackorderPage({
 
   if (err && err.status !== 404) {
     return (
-      <ErrorPanel title="Backorder" status={err.status} error={err.error} code={err.code} />
+      <section style={{ padding: '2rem', maxWidth: 1200, margin: '0 auto' }}>
+        <h1 data-testid="backorder-heading">Backorder</h1>
+        <ErrorState
+          title="No pudimos cargar los backorders"
+          description={`${err.error}${err.code ? ` [${err.code}]` : ''}`}
+          data-testid="bo-error"
+        />
+      </section>
     );
   }
 
-  // Pre-calculamos la edad de cada BO en el server component async (fuera
-  // de cualquier render path). Date.now() es permitido server-side porque
-  // el componente corre una vez por request; el linter de React asume
-  // cliente por defecto y no distingue el boundary, por eso el disable.
-  const enriched = records.map((b) => {
+  const enriched: readonly EnrichedBackorder[] = records.map((b) => {
     // eslint-disable-next-line react-hooks/purity -- Server Component, se ejecuta una vez por request
     const ageMs = Date.now() - new Date(b.createdAt).getTime();
     const ageDays = Math.floor(ageMs / 86400000);
     return { ...b, ageDays, nearTTL: ageDays >= 50 };
   });
 
-  return (
-    <section style={{ padding: '2rem', maxWidth: 1100, margin: '0 auto' }}>
-      <h1>Backorder</h1>
-      <p style={{ color: '#555' }}>
-        Lineas de pedido que no alcanzaron stock al confirmar. TTL 60d (purge
-        automatico). Al reaparecer stock, el pipeline las absorbe automaticamente
-        (campo <code>qtyCumplida</code>).
-      </p>
+  const totalPendiente = enriched.reduce((acc, b) => acc + b.qtyPendiente, 0);
+  const totalCumplido = enriched.reduce((acc, b) => acc + b.qtyCumplida, 0);
+  const abiertos = enriched.filter((b) => b.resolvedAt === null).length;
+  const nearTTL = enriched.filter((b) => b.nearTTL).length;
 
-      <form
-        method="GET"
-        action="/backorder"
-        style={{
-          display: 'flex',
-          gap: '0.75rem',
-          flexWrap: 'wrap',
-          alignItems: 'flex-end',
-          marginBottom: '1rem',
-        }}
-      >
-        <label style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-          Por pedido
-          <input
+  const columns: readonly TableColumn<EnrichedBackorder>[] = [
+    {
+      key: 'id',
+      header: 'ID',
+      cell: (b) => <code style={{ fontSize: 11 }}>{b.id}</code>,
+    },
+    {
+      key: 'pedido',
+      header: 'Pedido',
+      cell: (b) => (
+        <Link
+          href={`/pedidos/${encodeURIComponent(b.pedidoId)}`}
+          style={{ fontFamily: 'ui-monospace, monospace', fontSize: 12 }}
+          data-testid={`bo-pedido-link-${b.id}`}
+        >
+          {b.pedidoId}
+        </Link>
+      ),
+    },
+    {
+      key: 'sku',
+      header: 'SKU',
+      sortKey: (b) => b.sku,
+      cell: (b) => <code style={{ fontSize: 12 }}>{b.sku}</code>,
+    },
+    {
+      key: 'pend',
+      header: 'Pendiente',
+      align: 'right',
+      sortKey: (b) => b.qtyPendiente,
+      cell: (b) => <strong>{b.qtyPendiente}</strong>,
+    },
+    {
+      key: 'cumpl',
+      header: 'Cumplido',
+      align: 'right',
+      sortKey: (b) => b.qtyCumplida,
+      cell: (b) => <span>{b.qtyCumplida}</span>,
+    },
+    {
+      key: 'estado',
+      header: 'Estado',
+      cell: (b) => <StatusBadge status={b.resolvedAt ? 'invoiced' : 'BO'} />,
+    },
+    {
+      key: 'creado',
+      header: 'Creado',
+      sortKey: (b) => b.createdAt,
+      cell: (b) => (
+        <span style={{ fontSize: 12, color: b.nearTTL ? '#9b1a13' : '#86868b' }}>
+          {new Date(b.createdAt).toLocaleDateString('es-AR')} ({b.ageDays}d)
+        </span>
+      ),
+    },
+    {
+      key: 'resuelto',
+      header: 'Resuelto',
+      cell: (b) => (
+        <span style={{ fontSize: 12, color: '#86868b' }}>
+          {b.resolvedAt ? new Date(b.resolvedAt).toLocaleDateString('es-AR') : '—'}
+        </span>
+      ),
+    },
+  ];
+
+  return (
+    <section style={{ padding: '2rem', maxWidth: 1200, margin: '0 auto' }}>
+      <header style={{ marginBottom: 20 }}>
+        <h1 data-testid="backorder-heading" style={{ margin: 0, fontSize: 26, letterSpacing: '-0.022em' }}>
+          Backorder
+        </h1>
+        <p style={{ margin: '4px 0 0', color: '#86868b', fontSize: 14 }}>
+          Líneas de pedido que no alcanzaron stock al confirmar. TTL 60d (purge
+          automático). Al reaparecer stock, el pipeline las absorbe (campo{' '}
+          <code>qtyCumplida</code>).
+        </p>
+      </header>
+
+      {mode ? (
+        <div
+          style={{
+            display: 'grid',
+            gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))',
+            gap: 16,
+            marginBottom: 20,
+          }}
+        >
+          <MetricCard label="Abiertos" value={abiertos} data-testid="bo-metric-abiertos" />
+          <MetricCard
+            label="Qty pendiente"
+            value={totalPendiente}
+            deltaVariant="negative"
+            data-testid="bo-metric-pend"
+          />
+          <MetricCard
+            label="Qty cumplida"
+            value={totalCumplido}
+            deltaVariant="positive"
+            data-testid="bo-metric-cumpl"
+          />
+          <MetricCard
+            label="Cerca TTL (≥50d)"
+            value={nearTTL}
+            deltaVariant={nearTTL > 0 ? 'negative' : 'neutral'}
+            data-testid="bo-metric-near-ttl"
+          />
+        </div>
+      ) : null}
+
+      <form method="GET" action="/backorder" style={{ marginBottom: 20 }}>
+        <FilterPanel
+          title="Consultar backorders"
+          data-testid="bo-filtros"
+          actions={
+            <div style={{ display: 'flex', gap: 8 }}>
+              <Button type="submit" variant="primary" size="sm" data-testid="bo-btn-buscar">
+                Buscar
+              </Button>
+              <Link
+                href="/backorder"
+                style={{ fontSize: 13, color: '#49A2DA', alignSelf: 'center' }}
+                data-testid="bo-btn-limpiar"
+              >
+                Limpiar
+              </Link>
+            </div>
+          }
+        >
+          <Input
             name="pedidoId"
-            type="text"
+            label="Por pedido"
             defaultValue={sp.pedidoId ?? ''}
             placeholder="pedido-123"
-            style={{ padding: '0.4rem' }}
+            data-testid="bo-filtro-pedido"
           />
-        </label>
-        <span style={{ color: '#999' }}>o</span>
-        <label style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-          Por SKU (admin)
-          <input
+          <Input
             name="sku"
-            type="text"
+            label="Por SKU (admin)"
             defaultValue={sp.sku ?? ''}
             placeholder="SKU-001"
             pattern="^[A-Z0-9\-]{3,32}$"
-            style={{ padding: '0.4rem', textTransform: 'uppercase' }}
+            data-testid="bo-filtro-sku"
+            style={{ textTransform: 'uppercase' }}
           />
-        </label>
-        <button type="submit" style={{ padding: '0.5rem 1rem' }}>
-          Buscar
-        </button>
-        <Link href="/backorder" style={{ fontSize: 13, color: '#1f6feb' }}>
-          Limpiar
-        </Link>
+        </FilterPanel>
       </form>
 
       {mode === null ? (
-        <p style={{ color: '#555' }}>
-          Ingresa un pedido o SKU para consultar sus backorders.
-        </p>
+        <EmptyState
+          title="Consultá backorders"
+          description="Ingresá un pedido o SKU en los filtros para ver sus backorders."
+          data-testid="bo-prompt"
+        />
       ) : err && err.status === 404 ? (
-        <Empty>Sin backorders para el filtro.</Empty>
+        <EmptyState
+          title="Sin backorders"
+          description="El filtro no devolvió resultados."
+          data-testid="bo-empty-404"
+        />
       ) : records.length === 0 ? (
-        <Empty>Sin backorders abiertos.</Empty>
+        <EmptyState
+          title="Sin backorders abiertos"
+          description="El pedido / SKU consultado no tiene líneas en espera de stock."
+          data-testid="bo-empty"
+        />
       ) : (
         <>
-          <p style={{ color: '#555' }}>
+          <p style={{ color: '#86868b', fontSize: 13, margin: '0 0 8px' }}>
             <strong>{records.length}</strong> registros.
           </p>
-          <BackorderTable records={enriched} />
-          <Alert variant="info">
-            El split de linea (p. ej. 70 confirmed + 30 BO) ocurre en POST
-            /tx/pedidos/:id/confirm cuando el stock disponible es menor a la
-            cantidad pedida. No se crea BO manualmente desde esta pantalla.
-          </Alert>
+          <Card padded={false} data-testid="bo-card">
+            <Table<EnrichedBackorder>
+              rows={enriched}
+              columns={columns}
+              getRowKey={(b) => b.id}
+              sortable
+              caption="Lista de backorders"
+              data-testid="bo-table"
+            />
+          </Card>
+          <Card
+            data-testid="bo-info-split"
+            style={{
+              background: '#e8f3fc',
+              borderColor: '#2378b2',
+              color: '#2378b2',
+              marginTop: 16,
+            }}
+            padded={false}
+          >
+            <div style={{ padding: 12, fontSize: 13 }}>
+              ℹ El split de línea (p. ej. 70 confirmed + 30 BO) ocurre en POST
+              /tx/pedidos/:id/confirm cuando el stock disponible es menor a la
+              cantidad pedida. No se crea BO manualmente desde esta pantalla.
+            </div>
+          </Card>
         </>
       )}
     </section>
-  );
-}
-
-interface EnrichedBackorder extends BackorderRecord {
-  readonly ageDays: number;
-  readonly nearTTL: boolean;
-}
-
-function BackorderTable({ records }: { readonly records: readonly EnrichedBackorder[] }) {
-  return (
-    <div style={{ overflowX: 'auto' }}>
-      <table style={{ width: '100%', borderCollapse: 'collapse' }}>
-        <thead>
-          <tr style={{ borderBottom: '2px solid #333' }}>
-            <th style={{ textAlign: 'left', padding: '0.5rem' }}>ID</th>
-            <th style={{ textAlign: 'left', padding: '0.5rem' }}>Pedido</th>
-            <th style={{ textAlign: 'left', padding: '0.5rem' }}>SKU</th>
-            <th style={{ textAlign: 'right', padding: '0.5rem' }}>Pendiente</th>
-            <th style={{ textAlign: 'right', padding: '0.5rem' }}>Cumplida</th>
-            <th style={{ textAlign: 'left', padding: '0.5rem' }}>Creado</th>
-            <th style={{ textAlign: 'left', padding: '0.5rem' }}>Resuelto</th>
-          </tr>
-        </thead>
-        <tbody>
-          {records.map((b) => (
-            <tr
-              key={b.id}
-              style={{ borderBottom: '1px solid #ddd', background: b.nearTTL ? '#fff3cd' : undefined }}
-            >
-              <td style={{ padding: '0.5rem', fontFamily: 'monospace', fontSize: 11 }}>{b.id}</td>
-              <td style={{ padding: '0.5rem', fontFamily: 'monospace', fontSize: 12 }}>
-                <Link href={`/pedidos/${encodeURIComponent(b.pedidoId)}`}>{b.pedidoId}</Link>
-              </td>
-              <td style={{ padding: '0.5rem', fontFamily: 'monospace' }}>{b.sku}</td>
-              <td style={{ padding: '0.5rem', textAlign: 'right' }}>{b.qtyPendiente}</td>
-              <td style={{ padding: '0.5rem', textAlign: 'right' }}>{b.qtyCumplida}</td>
-              <td style={{ padding: '0.5rem', fontSize: 12 }}>
-                {new Date(b.createdAt).toLocaleDateString('es-AR')}{' '}
-                <span style={{ color: b.nearTTL ? '#a00' : '#999' }}>({b.ageDays}d)</span>
-              </td>
-              <td style={{ padding: '0.5rem', fontSize: 12 }}>
-                {b.resolvedAt ? new Date(b.resolvedAt).toLocaleDateString('es-AR') : '-'}
-              </td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
   );
 }

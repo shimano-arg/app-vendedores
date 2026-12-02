@@ -42,8 +42,10 @@ describe('RepartoPage', () => {
   it('sin id muestra form de nuevo reparto y mensaje de busqueda', async () => {
     const ui = await RepartoPage({ searchParams: Promise.resolve({}) });
     render(ui);
-    expect(screen.getByText('Reparto')).toBeInTheDocument();
-    expect(screen.getByText(/Nuevo reparto/i)).toBeInTheDocument();
+    // R24 P5.C: heading identificado por testid; "Nuevo reparto" aparece
+    // en summary + en empty-state prompt: usar getAllByText.
+    expect(screen.getByTestId('reparto-heading')).toBeInTheDocument();
+    expect(screen.getAllByText(/Nuevo reparto/i).length).toBeGreaterThanOrEqual(1);
   });
 
   it('con id muestra el detalle con items y boton entregar', async () => {

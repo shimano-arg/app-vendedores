@@ -1,22 +1,19 @@
+import Link from 'next/link';
 import { redirect } from 'next/navigation';
 import { createPedidoAction } from '../actions';
-import { Alert } from '../../components/Feedback';
+import {
+  Button,
+  Card,
+  Input,
+  TextArea,
+} from '../../../src/design-system';
 
 /**
- * R17 Frente B — Pantalla /pedidos/nuevo (crear pedido).
+ * R24 P5.C — /pedidos/nuevo replicando visual legacy con design system.
  *
- * Server Component con form basico (no "use client"). El submit dispara
- * el server action createPedidoAction, que valida con PedidoCreateSchema
- * y llama al endpoint POST /tx/pedidos del API Hono.
- *
- * Las lineas se cargan como filas dinamicas via input hidden JSON: para
- * el scaffold inicial, se aceptan hasta 10 lineas con campos sku /
- * cantidad / precio. En un bloque posterior se puede migrar a un form
- * dinamico "use client" con useFieldArray; aqui preservamos
- * progressive-enhancement (funciona sin JS).
- *
- * En caso de error, redirige al /pedidos/nuevo con flash= en search params.
- * En caso de exito, redirige a /pedidos?flash=created&flash_pedido=<id>.
+ * Form basico server-action-driven (progressive enhancement). El campo
+ * `lineas_json` acepta el array JSON mientras no haya builder "use client"
+ * con búsqueda SKU en real-time (queda en backlog para P5.C+1).
  */
 
 interface SearchParams {
@@ -43,82 +40,86 @@ export default async function NuevoPedidoPage({
 
   return (
     <section style={{ padding: '2rem', maxWidth: 820, margin: '0 auto' }}>
-      <h1>Nuevo pedido</h1>
-      <p style={{ color: '#555' }}>
-        Carga de pedido con lineas. Las lineas van como JSON en el campo oculto.
-        {'Formato: ['}
-        <code>
-          {'{"sku":"SKU-001","cantidad":1,"precioUnitario":100}'}
-        </code>
-        {'].'}
-      </p>
+      <nav style={{ fontSize: 13, marginBottom: 12 }}>
+        <Link href="/pedidos" style={{ color: '#49A2DA' }}>
+          Pedidos
+        </Link>
+        <span style={{ color: '#86868b' }}> · </span>
+        <span>Nuevo</span>
+      </nav>
+
+      <header style={{ marginBottom: 20 }}>
+        <h1 data-testid="nuevo-pedido-heading" style={{ margin: 0, fontSize: 26, letterSpacing: '-0.022em' }}>
+          Nuevo pedido
+        </h1>
+        <p style={{ margin: '4px 0 0', color: '#86868b', fontSize: 14 }}>
+          Carga con validación server-side; las líneas van como JSON{' '}
+          <code style={{ fontSize: 12 }}>{'[{"sku":"SKU-001","cantidad":1,"precioUnitario":100}]'}</code>.
+        </p>
+      </header>
 
       {sp.flash ? (
-        <Alert variant="error">
-          Error: {sp.flash}
-          {sp.flash_code ? ` (${sp.flash_code})` : ''}
-        </Alert>
+        <Card
+          data-testid="nuevo-pedido-flash-err"
+          style={{ background: '#fde5e4', borderColor: '#9b1a13', color: '#9b1a13', marginBottom: 16 }}
+          padded={false}
+        >
+          <div style={{ padding: 12 }}>
+            ⊗ Error: {sp.flash}
+            {sp.flash_code ? ` (${sp.flash_code})` : ''}
+          </div>
+        </Card>
       ) : null}
 
-      <form action={submit} style={{ display: 'grid', gap: '0.75rem', marginTop: '1rem' }}>
-        <label style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-          Vendedor ID
-          <input
+      <Card data-testid="nuevo-pedido-card">
+        <form action={submit} style={{ display: 'grid', gap: 16 }}>
+          <Input
             name="vendedorId"
-            type="text"
+            label="Vendedor ID"
             required
             minLength={1}
             maxLength={64}
             placeholder="vendedor-123"
-            style={{ padding: '0.5rem' }}
+            data-testid="input-vendedorId"
           />
-        </label>
-        <label style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-          Cliente ID
-          <input
+          <Input
             name="clienteId"
-            type="text"
+            label="Cliente ID"
             required
             minLength={1}
             maxLength={64}
             placeholder="cliente-123"
-            style={{ padding: '0.5rem' }}
+            data-testid="input-clienteId"
           />
-        </label>
-        <label style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-          Lineas (JSON array)
-          <textarea
+          <TextArea
             name="lineas_json"
+            label="Líneas (JSON array)"
             required
             rows={6}
-            placeholder='[{"sku":"SKU-001","cantidad":1,"precioUnitario":100}]'
-            style={{ padding: '0.5rem', fontFamily: 'monospace', fontSize: 12 }}
             defaultValue='[{"sku":"SKU-001","cantidad":1,"precioUnitario":100}]'
+            hint="SKU alfanumérico 3-32 chars. Precio en ARS sin separadores."
+            data-testid="input-lineas"
+            style={{ fontFamily: 'ui-monospace, monospace', fontSize: 12 }}
           />
-        </label>
-        <label style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-          Notas (opcional)
-          <textarea name="notas" rows={2} maxLength={1024} style={{ padding: '0.5rem' }} />
-        </label>
-        <div style={{ display: 'flex', gap: '0.75rem', marginTop: '0.5rem' }}>
-          <button
-            type="submit"
-            style={{
-              padding: '0.6rem 1.25rem',
-              background: '#1a7f37',
-              color: '#fff',
-              border: 'none',
-              borderRadius: 4,
-              cursor: 'pointer',
-            }}
-          >
-            Crear pedido
-          </button>
-          <a href="/pedidos" style={{ alignSelf: 'center', color: '#555' }}>
-            Cancelar
-          </a>
-        </div>
-      </form>
+          <TextArea
+            name="notas"
+            label="Notas (opcional)"
+            rows={2}
+            maxLength={1024}
+            data-testid="input-notas"
+          />
+          <div style={{ display: 'flex', gap: 12, marginTop: 8 }}>
+            <Button type="submit" variant="primary" size="md" data-testid="btn-crear-pedido">
+              Crear pedido
+            </Button>
+            <Link href="/pedidos" style={{ textDecoration: 'none' }}>
+              <Button type="button" variant="secondary" size="md" data-testid="btn-cancelar-nuevo">
+                Cancelar
+              </Button>
+            </Link>
+          </div>
+        </form>
+      </Card>
     </section>
   );
 }

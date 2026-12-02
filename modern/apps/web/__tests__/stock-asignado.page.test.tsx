@@ -62,9 +62,10 @@ describe('StockAsignadoPage', () => {
     );
     const ui = await StockAsignadoPage({ searchParams: Promise.resolve({}) });
     render(ui);
-    expect(screen.getByText('Stock Asignado (ASIG)')).toBeInTheDocument();
+    // R24 P5.C: heading por testid; prompt empty-state usa "Ingresá".
+    expect(screen.getByTestId('asig-heading')).toBeInTheDocument();
     expect(screen.getByText(/Asignar manualmente/i)).toBeInTheDocument();
-    expect(screen.getByText(/Ingresa un pedido/i)).toBeInTheDocument();
+    expect(screen.getByText(/Ingresá un ID de pedido/i)).toBeInTheDocument();
   });
 
   it('con pedidoId, lista las ASIG del pedido', async () => {
@@ -96,7 +97,8 @@ describe('StockAsignadoPage', () => {
       searchParams: Promise.resolve({ pedidoId: 'pedido-x1' }),
     });
     render(ui);
-    expect(screen.getAllByText(/released/i).length).toBeGreaterThanOrEqual(1);
+    // R24 P5.C: StatusBadge label 'liberada' (en lugar de "released" inline).
+    expect(screen.getAllByText(/liberada/i).length).toBeGreaterThanOrEqual(1);
     expect(screen.queryByRole('button', { name: /Liberar/i })).toBeNull();
   });
 });
