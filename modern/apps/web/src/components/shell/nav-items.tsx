@@ -47,6 +47,7 @@ const ICON_BY_HREF: Record<string, (p: { width?: number; height?: number }) => R
   '/usuarios': UsersIcon,
   '/permisos': ShieldIcon,
   '/seguimiento': MapIcon,
+  '/mapa': MapIcon,
   '/notifications': BellIcon,
   '/stock-asignado': BoxIcon,
   '/backorder': ClockIcon,
@@ -78,6 +79,7 @@ export const EXTRA_SHELL_ITEMS: readonly NavItem[] = [
   { href: '/forecast', label: 'Forecast', resource: null },
   { href: '/targets', label: 'Objetivos', resource: null },
   { href: '/exportaciones', label: 'Exportaciones', resource: null },
+  { href: '/mapa', label: 'Mapa Argentina', resource: null },
 ];
 
 /**
@@ -90,7 +92,7 @@ export interface NavSection {
 }
 
 export function groupNavBySections(items: readonly NavItem[]): readonly NavSection[] {
-  const operatives = ['/inicio', '/', '/catalog', '/productos', '/clientes', '/pedidos', '/stock-asignado', '/backorder', '/lista-de-espera', '/reparto', '/seguimiento', '/notifications'];
+  const operatives = ['/inicio', '/', '/catalog', '/productos', '/clientes', '/pedidos', '/stock-asignado', '/backorder', '/lista-de-espera', '/reparto', '/seguimiento', '/mapa', '/notifications'];
   const planning = ['/planner', '/forecast', '/targets', '/buyer', '/exportaciones'];
   const admin = ['/vendedor', '/usuarios', '/permisos', '/admin'];
 

@@ -5,7 +5,6 @@ import {
   Card,
   MetricCard,
   colors,
-  radius,
   spacing,
   typography,
 } from '../../../src/design-system';

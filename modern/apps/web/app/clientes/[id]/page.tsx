@@ -4,7 +4,6 @@ import { ClienteSchema, type Cliente } from '@shimano/shared';
 import {
   Card,
   colors,
-  radius,
   spacing,
   typography,
 } from '../../../src/design-system';
