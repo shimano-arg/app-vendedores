@@ -182,11 +182,39 @@ export function createRepartoRepository(deps: RepartoRepoDeps = {}) {
   /**
    * Marca entregado: incrementa qty_entregada del item + del ASIG + commit stock (sale del reservado).
    */
+  async function getItem(id: string): Promise<RepartoItemRecord | null> {
+    if (!db) {
+      const i = fixtureItems.get(id);
+      return i ? { ...i } : null;
+    }
+    const row = await db
+      .selectFrom('reparto_items')
+      .selectAll()
+      .where('id', '=', id)
+      .executeTakeFirst();
+    if (!row) return null;
+    return {
+      id: row.id,
+      repartoId: row.reparto_id,
+      stockAsignadoId: row.stock_asignado_id,
+      qtyAEntregar: row.qty_a_entregar,
+      qtyEntregada: row.qty_entregada,
+      entregadoAt: row.entregado_at ? row.entregado_at.toISOString() : null,
+    };
+  }
+
   async function markDelivered(
     itemId: string,
     qtyEntregada: number,
   ): Promise<RepartoItemRecord> {
-    if (qtyEntregada <= 0) throw new Error('qty must be positive');
+    // R24 P11.C: qtyEntregada=0 es no-op (status pendiente); solo devolvemos
+    // el item sin cambios. Los valores negativos siguen bloqueados.
+    if (qtyEntregada < 0) throw new Error('qty must be non-negative');
+    if (qtyEntregada === 0) {
+      const current = await getItem(itemId);
+      if (!current) throw new RepartoItemNotFoundError(itemId);
+      return current;
+    }
     if (!db) {
       const item = fixtureItems.get(itemId);
       if (!item) throw new RepartoItemNotFoundError(itemId);
@@ -309,6 +337,7 @@ export function createRepartoRepository(deps: RepartoRepoDeps = {}) {
     addItem,
     markDelivered,
     getById,
+    getItem,
     listItems,
     _fixtureReset(): void {
       fixtureRepartos.clear();

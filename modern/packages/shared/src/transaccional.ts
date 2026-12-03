@@ -130,8 +130,14 @@ export const RepartoAddItemSchema = z.object({
 });
 export type RepartoAddItemPayload = z.infer<typeof RepartoAddItemSchema>;
 
+/**
+ * R24 P11.C (D3): `qtyEntregada=0` representa "no entrega" (status pendiente)
+ * para habilitar el flujo legacy all-or-nothing. El backend valida el rango
+ * real contra `qtyAEntregar` y, si `REPARTO_PARCIAL_ENABLED=false` (default),
+ * rechaza valores intermedios (`0 < qtyEntregada < qtyAEntregar`).
+ */
 export const RepartoMarkDeliveredSchema = z.object({
   repartoItemId: z.string().min(1).max(64),
-  qtyEntregada: z.number().int().positive(),
+  qtyEntregada: z.number().int().nonnegative(),
 });
 export type RepartoMarkDeliveredPayload = z.infer<typeof RepartoMarkDeliveredSchema>;

@@ -56,6 +56,13 @@ const EnvSchema = z.object({
   // Rechazo si `iat` del token supera esta ventana (defense-in-depth frente a
   // tokens filtrados con expiry larga). R11 §10: "iat reasonable (<24h past)".
   AUTH_JWT_MAX_IAT_AGE_SEC: z.coerce.number().int().positive().default(86400),
+
+  // R24 P11.C (D3) — Feature gate de entrega parcial en reparto.
+  // Default `false`: comportamiento legacy all-or-nothing + allowSobrante.
+  // Si está en `false`, el backend rechaza qty_entregada tal que
+  // `0 < qty_entregada < qty_a_entregar` con 400 `partial_delivery_disabled`.
+  // Flipear a `true` requiere sign-off explícito (ver tarea R24 D3).
+  REPARTO_PARCIAL_ENABLED: z.coerce.boolean().default(false),
 });
 
 export type Env = z.infer<typeof EnvSchema>;
