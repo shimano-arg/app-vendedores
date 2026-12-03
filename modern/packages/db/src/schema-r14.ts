@@ -140,6 +140,29 @@ export interface RepartoItemTable {
   entregado_at: ColumnType<Date | null, string | null | undefined, string | null>;
 }
 
+// -------- R24 P11.E (D5) — asig invariant log --------
+
+export type AsigInvariantRuleId =
+  | 'sku_not_found'
+  | 'client_not_found'
+  | 'orphan_pedido'
+  | 'cancelled_pedido'
+  | 'invoiced_pedido'
+  | 'zombie_asig'
+  | 'qty_mismatch'
+  | 'deposito_inconsistent';
+
+export interface AsigInvariantLogTable {
+  id: Generated<string>;
+  detected_at: ColumnType<Date, string | undefined, never>;
+  rule_id: string;
+  asig_id: ColumnType<string | null, string | null | undefined, string | null>;
+  details: ColumnType<unknown, unknown, unknown>;
+  resolved_at: ColumnType<Date | null, string | null | undefined, string | null>;
+  resolved_by: ColumnType<string | null, string | null | undefined, string | null>;
+  resolved_note: ColumnType<string | null, string | null | undefined, string | null>;
+}
+
 /**
  * Database R14 = Database base + pedidos_r14_view + nuevas tablas.
  *
@@ -157,4 +180,5 @@ export interface DatabaseR14
   waitlist_items: WaitlistItemTable;
   repartos: RepartoTable;
   reparto_items: RepartoItemTable;
+  asig_invariant_log: AsigInvariantLogTable;
 }
