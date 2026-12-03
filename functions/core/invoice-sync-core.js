@@ -30,11 +30,51 @@ const BASE_TYPE_QUOTATION = 23; // Sales Quotation (SO -> SQ)
 const DEFAULT_BATCH_SIZE = 100;
 const SYNC_STATE_DOC = 'app_config/sap_sync_state';
 
+function deleteOrNull(/** @type {any} */ deps) {
+  return deps.FieldValue && typeof deps.FieldValue.delete === 'function'
+    ? deps.FieldValue.delete()
+    : null;
+}
+
+function isAutomaticManualClosure(/** @type {any} */ data) {
+  const t = data && data.transferidoSAP ? data.transferidoSAP : {};
+  return (
+    data &&
+    data.closedReason === 'sap_manual_close' &&
+    data.closedBy === 'cf-auto/syncSapQuotationClosures' &&
+    t.closedManuallyInSap === true
+  );
+}
+
+function appendClosureRepairHistory(
+  /** @type {any} */ data,
+  /** @type {any} */ match,
+  /** @type {string} */ nowIso
+) {
+  const t = data && data.transferidoSAP ? data.transferidoSAP : {};
+  const history = Array.isArray(t.sapClosureHistory) ? [...t.sapClosureHistory] : [];
+  history.push({
+    closedAt: data.closedAt || null,
+    closedReason: data.closedReason || null,
+    closedBy: data.closedBy || null,
+    repairedAt: nowIso,
+    repairReason: 'linked_sap_invoice',
+    evidence: {
+      sqDocEntry: match.sqDocEntry,
+      soDocEntry: match.soDocEntry,
+      invoiceDocEntry: match.invoiceDocEntry,
+      invoiceDocNum: match.invoiceDocNum,
+    },
+  });
+  return history;
+}
+
 /**
  * @typedef {Object} InvoiceSyncDeps
  * @property {(url: string, init?: RequestInit) => Promise<Response>} fetch
  * @property {{ url: string, companyDB: string, userName: string, password: string }} sapConfig
  * @property {any} fbDb Firestore Admin instance.
+ * @property {any} [FieldValue] firestore.FieldValue (para limpiar cierres automáticos falsos).
  * @property {(msg: string, extra?: Record<string, unknown>) => void} [log]
  * @property {number} [batchSize] Cuantas Invoices por corrida (default 100).
  *
@@ -161,7 +201,7 @@ async function resolveLineage(session, invoice, deps) {
   const soCache = new Map();
 
   for (const line of lines) {
-    if (line.BaseType !== BASE_TYPE_ORDER) continue; // solo lineas Invoice->SO
+    if (Number(line.BaseType) !== BASE_TYPE_ORDER) continue; // solo lineas Invoice->SO
     const soDocEntry = Number(line.BaseEntry);
     if (!soDocEntry) continue;
 
@@ -180,7 +220,7 @@ async function resolveLineage(session, invoice, deps) {
       (/** @type {any} */ l) => Number(l.LineNum) === Number(line.BaseLine)
     );
     if (!soLine) continue;
-    if (soLine.BaseType !== BASE_TYPE_QUOTATION) continue;
+    if (Number(soLine.BaseType) !== BASE_TYPE_QUOTATION) continue;
 
     const sqDocEntry = Number(soLine.BaseEntry);
     if (!sqDocEntry) continue;
@@ -198,21 +238,17 @@ async function resolveLineage(session, invoice, deps) {
 }
 
 /**
- * Busca pedidos-app ABIERTOS que matcheen los sqDocEntry dados. Devuelve
+ * Busca pedidos-app que matcheen los sqDocEntry dados. Incluye pedidos con
+ * `closedAt`: una factura de reserva puede llegar después del cierre automático
+ * falso y debe reparar ese estado dentro de la misma transacción. Devuelve
  * un Map<sqDocEntry, [pedidoAppId]> (puede haber multiples pedidos que
  * apunten al mismo sqDocEntry — anomalia, se reporta como orphan).
  *
  * EXPORTED para testing (regression Bug #1).
  *
- * FILTRO closedAt==null (Bug #1 fix): Firestore combinar `in` con otro `==`
- * en el mismo query requiere composite index + puede violar la restriccion
- * de 1 `in`/`array-contains` por query. Resolvemos filtrando in-memory
- * tras el `in` — chunks de 30 maximo, el overhead es despreciable y evita
- * el riesgo de que una Invoice tardia o nota de credito post-cierre
- * mutule un pedido ya cerrado (via sqCancelExpiredCF, recycle manual, o
- * closure por all_invoiced). SKIP_STATES en applyInvoiceMatch protege
- * cancelled/recycled lines, pero confirmed/invoiced lines quedan expuestos
- * a overflow de qtyInvoiced si no filtramos closedAt aca.
+ * No se filtra `closedAt`: la evidencia de lineage SAP es la autorización para
+ * reconciliar. La idempotencia por `appliedInvoiceDocEntries` evita duplicar
+ * cantidades en reintentos.
  *
  * @param {InvoiceSyncDeps} deps
  * @param {number[]} sqDocEntries
@@ -233,9 +269,6 @@ export async function findPedidosBySqDocEntry(deps, sqDocEntries) {
       .get();
     snap.forEach((/** @type {any} */ doc) => {
       const data = doc.data() || {};
-      // Bug #1: skip pedidos ya cerrados. Una Invoice tardia no debe
-      // mutar un pedido que ya cerro (closedAt seteado).
-      if (data.closedAt) return;
       const de = Number(data.transferidoSAP && data.transferidoSAP.docEntry);
       if (!de) return;
       const list = result.get(de) || [];
@@ -383,11 +416,36 @@ export async function applyInvoiceMatch(deps, match) {
     if (applied.length === 0 && !data.firstInvoicedAt) {
       update.firstInvoicedAt = nowIso;
     }
+    const autoManualClosure = isAutomaticManualClosure(data);
+    if (autoManualClosure) {
+      // La factura vinculada demuestra que el cierre automático era falso.
+      // Preservamos el evento en transferidoSAP.sapClosureHistory y solo
+      // limpiamos el estado activo; nunca borramos líneas ni demanda.
+      update['transferidoSAP.closedManuallyInSap'] = deleteOrNull(deps);
+      update['transferidoSAP.sapDocumentStatus'] = deleteOrNull(deps);
+      update['transferidoSAP.closedManuallyDetectedAt'] = deleteOrNull(deps);
+      update['transferidoSAP.sapClosureHistory'] = appendClosureRepairHistory(data, match, nowIso);
+      update['transferidoSAP.sapClosureRepair'] = {
+        repairedAt: nowIso,
+        reason: 'linked_sap_invoice',
+        sqDocEntry: match.sqDocEntry,
+        soDocEntry: match.soDocEntry,
+        invoiceDocEntry: match.invoiceDocEntry,
+        invoiceDocNum: match.invoiceDocNum,
+      };
+    }
     let closed = false;
-    if (!anyStillOpen && !data.closedAt) {
+    if (!anyStillOpen && (!data.closedAt || autoManualClosure)) {
       update.closedAt = nowIso;
       update.closedReason = 'all_invoiced';
+      update.closedBy = deleteOrNull(deps);
       closed = true;
+    } else if (autoManualClosure) {
+      // Facturación parcial: vuelve al flujo normal para que las unidades
+      // restantes no queden ocultas por un candado de cierre manual.
+      update.closedAt = deleteOrNull(deps);
+      update.closedReason = deleteOrNull(deps);
+      update.closedBy = deleteOrNull(deps);
     }
     tx.update(pedidoRef, update);
     return { closed };
@@ -442,6 +500,9 @@ export async function syncSapInvoices(deps) {
     for (const inv of invoices) {
       const docEntry = Number(inv.DocEntry);
       if (docEntry > maxDocEntry) maxDocEntry = docEntry;
+      // Una factura anulada no es evidencia de entrega/facturación. Se deja
+      // pasar el cursor, pero no se arma lineage ni se muta ningún pedido.
+      if (String(inv.Cancelled || inv.Canceled || '') === 'tYES') continue;
       try {
         const lineage = await resolveLineage(session, inv, deps);
         perInvoice.set(docEntry, { invoice: inv, lineage });

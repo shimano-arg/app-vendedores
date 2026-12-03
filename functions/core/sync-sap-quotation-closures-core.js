@@ -10,33 +10,27 @@
  * manual: scripts/close-manual-sap-sqs-2026-09-23.cjs. Este core es el
  * fix estructural para no depender de scripts one-shot cada vez.
  *
- * Diferencia con syncSapOrdersToApp: aquel detecta CONVERSIÓN SQ→SO
- * (BaseType=23 en /Orders/DocumentLines). Este detecta CIERRE MANUAL
- * (DocumentStatus='bost_Close' + Cancelled='tNO' + sin SO/Invoice
- * derivada). Son dos flows disjuntos — un pedido puede terminar por
- * conversion (van a syncSapOrdersToApp) o por cierre manual (aquí).
+ * Diferencia con syncSapOrdersToApp: aquel enriquece el pedido cuando detecta
+ * conversión SQ→SO. Este clasifica una SQ cerrada y solo conserva el motivo
+ * manual cuando una lectura completa confirma que no hay documentos posteriores.
  *
  * Estrategia:
- * 1. Lista pedidos-app `closedAt=null` con `transferidoSAP.docEntry` seteado
- *    (=SQ ya creada en SAP), SIN `orderDocEntry` (=no fue convertida) y sin
- *    `qtyInvoiced` en ninguna línea (=no fue facturada). Estos son candidatos
- *    a ser cerrados si SAP los tiene como bost_Close manual.
- * 2. Enum /Quotations SAP paginado desc con
- *    $filter=DocumentStatus eq 'bost_Close' and Cancelled eq 'tNO'.
- *    Guarda Set<DocEntry>.
- * 3. Para cada candidato pedido-app cuyo docEntry esté en el Set:
- *    - Update Firestore con closedAt=now + reason=sap_manual_close +
- *      transferidoSAP.closedManuallyInSap=true + sapDocumentStatus.
- *    - El pedido desaparece del Planner (listener filtra closedAt==null).
+ * 1. Lista pedidos-app abiertos y cierres automáticos previos para reparación.
+ * 2. Enumera SQs `bost_Close` no anuladas por DocEntry.
+ * 3. Lee la SQ y valida cada SO candidata por BaseType=23, BaseEntry y
+ *    BaseLine. NumAtCard solo sirve para encontrar candidatos; no es evidencia.
+ * 4. Si la lectura está incompleta, queda en retry. Si hay vínculo, persiste la
+ *    SO y limpia únicamente el cierre automático falso. Solo una respuesta
+ *    completa sin destino posterior puede crear `sap_manual_close`.
  *
- * IDEMPOTENCIA: solo actualizamos pedidos con `closedAt=null`. Correr N veces
- * seguidas = mismo resultado.
+ * IDEMPOTENCIA: el cierre se escribe dentro de una transacción y las
+ * reparaciones se activan solo para el sentinel automático. Correr N veces
+ * seguidas no duplica historial ni cantidades.
  *
  * FAIL-SAFE (evita cierres accidentales):
  * - Filtro doble: SAP dice bost_Close + Cancelled=tNO (defensivo por si SAP
- *   cambia el semantics de Cancelled). Adicionalmente asegurar el pedido no
- *   tiene orderDocEntry ni qtyInvoiced ni paidStatus (=nunca facturamos algo
- *   que ya avanzó en el pipeline).
+ *   cambia el semantics de Cancelled). Una consulta fallida, incompleta o
+ *   ambigua no escribe ningún cierre.
  * - Si el listado de pedidos-app está vacío → no consultamos SAP (ahorra 1
  *   login/session).
  *
@@ -49,6 +43,10 @@
 import { sapGet, sapLogin, sapLogout } from './sap-sl-client.js';
 
 const DEFAULT_BATCH_SIZE = 100;
+const BASE_TYPE_QUOTATION = 23;
+const TARGET_TYPE_ORDER = 17;
+const AUTO_CLOSURE_REASON = 'sap_manual_close';
+const AUTO_CLOSURE_BY = 'cf-auto/syncSapQuotationClosures';
 // LOOKAHEAD de SQs cerradas a escanear. Alineado con syncSapOrdersToApp v1045
 // (ORDERS_LOOKAHEAD=2000) y syncSapPaymentsToApp v1048 (INVOICES_LOOKAHEAD=2000).
 // A ~30 SQs/día closed en steady state, 2000 cubre ~66 días — más que suficiente
@@ -112,15 +110,20 @@ export async function listCandidatePedidos(deps, limit) {
     const t = data.transferidoSAP || {};
     const sqDocEntry = Number(t.docEntry);
     if (!Number.isFinite(sqDocEntry) || sqDocEntry <= 0) return;
-    if (t.orderDocEntry) return;
+    // Firestore query below is exact in production; keeping this client-side
+    // guard also makes the repair path safe with emulators/fakes that return a
+    // broader snapshot than requested.
+    if (alreadyClosed && t.closedManuallyInSap !== true) return;
+    if (!alreadyClosed && t.orderDocEntry) return;
     if (!alreadyClosed && t.closedManuallyInSap) return; // ya cerrados van al otro snap
-    if (data.paidStatus === 'partial' || data.paidStatus === 'paid') return;
+    if (!alreadyClosed && (data.paidStatus === 'partial' || data.paidStatus === 'paid')) return;
     const lineas = Array.isArray(data.lines)
       ? data.lines
       : Array.isArray(data.items)
         ? data.items
         : [];
-    if (lineas.some((/** @type {any} */ l) => (Number(l?.qtyInvoiced) || 0) > 0)) return;
+    if (!alreadyClosed && lineas.some((/** @type {any} */ l) => (Number(l?.qtyInvoiced) || 0) > 0))
+      return;
     candidates.push({ id: d.id, sqDocEntry, alreadyClosed });
     seenIds.add(d.id);
   };
@@ -131,6 +134,419 @@ export async function listCandidatePedidos(deps, limit) {
       a.sqDocEntry - b.sqDocEntry
   );
   return candidates.slice(0, limit);
+}
+
+/**
+ * GET de una SQ individual. El endpoint single devuelve DocumentLines inline
+ * (a diferencia de `$expand`, que el Service Layer de esta company rechaza).
+ * La respuesta se considera incompleta si no trae el array de líneas: en ese
+ * caso no tenemos una prueba suficiente para cerrar manualmente.
+ *
+ * @param {import('./sap-sl-client.js').SapSession} session
+ * @param {SyncQuotationClosuresDeps} deps
+ * @param {number} sqDocEntry
+ * @returns {Promise<{ok: true, quotation: any} | {ok: false, error: string}>}
+ */
+export async function fetchQuotationDetail(session, deps, sqDocEntry) {
+  let resp;
+  try {
+    resp = await sapGet(
+      session,
+      `/b1s/v1/Quotations(${sqDocEntry})?$select=${encodeURIComponent('DocEntry,DocNum,DocumentStatus,Cancelled,DocumentLines')}`,
+      deps
+    );
+  } catch (e) {
+    return {
+      ok: false,
+      error: 'Quotation detail threw: ' + ((e && /** @type {any} */ (e).message) || String(e)),
+    };
+  }
+  if (resp.status !== 200) return { ok: false, error: `Quotation detail status=${resp.status}` };
+  const quotation = resp.body || null;
+  if (!quotation || !Array.isArray(quotation.DocumentLines)) {
+    return { ok: false, error: 'Quotation detail sin DocumentLines' };
+  }
+  return { ok: true, quotation };
+}
+
+/**
+ * Obtiene una SO por DocEntry con sus líneas de origen. Se usa únicamente
+ * cuando el DocEntry viene de una relación SAP (TargetEntry) o de una fila
+ * candidata de NumAtCard; nunca se cruza por cliente, fecha o importe.
+ *
+ * @param {import('./sap-sl-client.js').SapSession} session
+ * @param {SyncQuotationClosuresDeps} deps
+ * @param {number} soDocEntry
+ * @returns {Promise<{ok: true, order: any} | {ok: false, error: string}>}
+ */
+export async function fetchSalesOrderDetail(session, deps, soDocEntry) {
+  let resp;
+  try {
+    resp = await sapGet(
+      session,
+      `/b1s/v1/Orders(${soDocEntry})?$select=${encodeURIComponent('DocEntry,DocNum,NumAtCard,DocumentLines')}`,
+      deps
+    );
+  } catch (e) {
+    return {
+      ok: false,
+      error: 'Order detail threw: ' + ((e && /** @type {any} */ (e).message) || String(e)),
+    };
+  }
+  if (resp.status !== 200) return { ok: false, error: `Order detail status=${resp.status}` };
+  const order = resp.body || null;
+  if (!order || !Array.isArray(order.DocumentLines)) {
+    return { ok: false, error: 'Order detail sin DocumentLines' };
+  }
+  return { ok: true, order };
+}
+
+/**
+ * Consulta candidatos por NumAtCard. NumAtCard solo reduce el universo: una
+ * fila coincidente se valida después con BaseType/BaseEntry/BaseLine.
+ *
+ * @param {import('./sap-sl-client.js').SapSession} session
+ * @param {SyncQuotationClosuresDeps} deps
+ * @param {string} pedidoId
+ * @returns {Promise<{ok: true, rows: any[]} | {ok: false, error: string}>}
+ */
+export async function findOrderCandidatesByNumAtCard(session, deps, pedidoId) {
+  const escaped = String(pedidoId).replace(/'/g, "''");
+  let resp;
+  try {
+    resp = await sapGet(
+      session,
+      '/b1s/v1/Orders' +
+        `?$filter=${encodeURIComponent(`NumAtCard eq '${escaped}'`)}` +
+        `&$select=${encodeURIComponent('DocEntry,DocNum,NumAtCard,DocumentLines')}`,
+      deps
+    );
+  } catch (e) {
+    return {
+      ok: false,
+      error: 'Orders NumAtCard threw: ' + ((e && /** @type {any} */ (e).message) || String(e)),
+    };
+  }
+  if (resp.status !== 200) return { ok: false, error: `Orders NumAtCard status=${resp.status}` };
+  if (!resp.body || !Array.isArray(resp.body.value)) {
+    return { ok: false, error: 'Orders NumAtCard sin value completo' };
+  }
+  return { ok: true, rows: resp.body.value };
+}
+
+/**
+ * Verifica una relación SQ -> SO por línea. `BaseLine` debe apuntar a una
+ * línea real de la SQ; así un SO que solo comparte NumAtCard no alcanza.
+ *
+ * @param {any} order
+ * @param {number} sqDocEntry
+ * @param {any[]} quotationLines
+ * @returns {{docEntry: number, docNum: number|null, baseLines: number[]} | null}
+ */
+export function verifySalesOrderQuotationLink(order, sqDocEntry, quotationLines) {
+  const soDocEntry = Number(order && order.DocEntry);
+  if (!Number.isFinite(soDocEntry) || soDocEntry <= 0) return null;
+  const validQuotationLines = new Set(
+    quotationLines
+      .map((/** @type {any} */ l, /** @type {number} */ i) => {
+        const n = Number(l && l.LineNum);
+        return Number.isFinite(n) ? n : i;
+      })
+      .filter((n) => Number.isFinite(n))
+  );
+  const baseLines = [];
+  for (const line of Array.isArray(order.DocumentLines) ? order.DocumentLines : []) {
+    if (Number(line && line.BaseType) !== BASE_TYPE_QUOTATION) continue;
+    if (Number(line && line.BaseEntry) !== Number(sqDocEntry)) continue;
+    const baseLine = Number(line && line.BaseLine);
+    if (!Number.isFinite(baseLine) || !validQuotationLines.has(baseLine)) continue;
+    baseLines.push(baseLine);
+  }
+  if (!baseLines.length) return null;
+  const docNumRaw = Number(order.DocNum);
+  return {
+    docEntry: soDocEntry,
+    docNum: Number.isFinite(docNumRaw) ? docNumRaw : null,
+    baseLines: [...new Set(baseLines)],
+  };
+}
+
+/**
+ * Clasifica un SQ cerrado sin convertir la ausencia de una respuesta en un
+ * cierre manual. Solo una SQ individual completa, sin destinos posteriores,
+ * y una consulta dirigida sin candidatos permiten el cierre manual. Cualquier
+ * error, fila ambigua o vínculo incompleto queda en retry.
+ *
+ * @param {import('./sap-sl-client.js').SapSession} session
+ * @param {SyncQuotationClosuresDeps} deps
+ * @param {{id: string, sqDocEntry: number}} candidate
+ * @returns {Promise<{status: 'linked', order: any, quotation: any} | {status: 'manual', quotation: any} | {status: 'retry', error: string}>}
+ */
+export async function classifyClosedQuotation(session, deps, candidate) {
+  const quoteResult = await fetchQuotationDetail(session, deps, candidate.sqDocEntry);
+  if (!quoteResult.ok) return { status: 'retry', error: quoteResult.error };
+  const quotation = quoteResult.quotation;
+  if (String(quotation.DocumentStatus) !== 'bost_Close' || String(quotation.Cancelled) === 'tYES') {
+    return { status: 'retry', error: 'Quotation detail cambió de estado durante la lectura' };
+  }
+  const quotationLines = quotation.DocumentLines;
+  if (quotationLines.length === 0) {
+    return { status: 'retry', error: 'Quotation detail sin líneas' };
+  }
+  // Para declarar "sin documentos posteriores" SAP debe haber devuelto el
+  // estado de destino de cada línea. Si falta TargetType en alguna línea, la
+  // respuesta es parcial y se reintenta en vez de inventar un cierre manual.
+  if (
+    quotationLines.some(
+      (/** @type {any} */ line) => !line || !Object.keys(line).includes('TargetType')
+    )
+  ) {
+    return { status: 'retry', error: 'Quotation detail sin TargetType completo' };
+  }
+  const targetEntries = [];
+  for (const line of quotationLines) {
+    const targetType = Number(line && line.TargetType);
+    if (!Number.isFinite(targetType)) {
+      return { status: 'retry', error: 'Quotation detail con TargetType inválido' };
+    }
+    if (targetType === -1) continue;
+    if (targetType !== TARGET_TYPE_ORDER) {
+      return {
+        status: 'retry',
+        error: `Quotation detail con TargetType no soportado: ${targetType}`,
+      };
+    }
+    const target = Number(line && (line.TargetEntry ?? line.TrgetEntry));
+    if (!Number.isFinite(target) || target <= 0) {
+      return { status: 'retry', error: 'Quotation detail con TargetType orden sin TargetEntry' };
+    }
+    targetEntries.push(target);
+  }
+
+  const candidatesResult = await findOrderCandidatesByNumAtCard(session, deps, candidate.id);
+  if (!candidatesResult.ok) return { status: 'retry', error: candidatesResult.error };
+  const byDocEntry = new Map();
+  for (const row of candidatesResult.rows) {
+    const de = Number(row && row.DocEntry);
+    if (Number.isFinite(de) && de > 0) byDocEntry.set(de, row);
+  }
+  for (const target of targetEntries) {
+    if (!byDocEntry.has(target)) {
+      const detail = await fetchSalesOrderDetail(session, deps, target);
+      if (!detail.ok) return { status: 'retry', error: detail.error };
+      byDocEntry.set(target, detail.order);
+    }
+  }
+
+  const linked = [];
+  for (const row of byDocEntry.values()) {
+    let order = row;
+    if (!Array.isArray(order.DocumentLines)) {
+      const detail = await fetchSalesOrderDetail(session, deps, Number(order.DocEntry));
+      if (!detail.ok) return { status: 'retry', error: detail.error };
+      order = detail.order;
+    }
+    const link = verifySalesOrderQuotationLink(order, candidate.sqDocEntry, quotationLines);
+    if (link) linked.push({ ...link, order });
+  }
+  if (linked.length > 1) {
+    return { status: 'retry', error: `multiple linked orders for SQ ${candidate.sqDocEntry}` };
+  }
+  if (linked.length === 1) return { status: 'linked', order: linked[0], quotation };
+  if (targetEntries.length > 0 || candidatesResult.rows.length > 0) {
+    return { status: 'retry', error: `unverified order candidates for SQ ${candidate.sqDocEntry}` };
+  }
+  return { status: 'manual', quotation };
+}
+
+function deleteOrNull(/** @type {any} */ deps) {
+  return deps.FieldValue && typeof deps.FieldValue.delete === 'function'
+    ? deps.FieldValue.delete()
+    : null;
+}
+
+function isAutomaticManualClosure(/** @type {any} */ data) {
+  const t = data && data.transferidoSAP ? data.transferidoSAP : {};
+  return (
+    data &&
+    data.closedReason === AUTO_CLOSURE_REASON &&
+    data.closedBy === AUTO_CLOSURE_BY &&
+    t.closedManuallyInSap === true
+  );
+}
+
+function closureHistoryWithRepair(
+  /** @type {any} */ data,
+  /** @type {any} */ evidence,
+  /** @type {string} */ repairedAt
+) {
+  const t = data && data.transferidoSAP ? data.transferidoSAP : {};
+  const history = Array.isArray(t.sapClosureHistory) ? [...t.sapClosureHistory] : [];
+  const prior = {
+    closedAt: data.closedAt || null,
+    closedReason: data.closedReason || null,
+    closedBy: data.closedBy || null,
+    repairedAt,
+    repairReason: 'linked_sap_order',
+    evidence: {
+      sqDocEntry: evidence.sqDocEntry,
+      soDocEntry: evidence.soDocEntry,
+      soDocNum: evidence.soDocNum,
+      baseLines: evidence.baseLines || [],
+    },
+  };
+  const duplicate = history.some(
+    (h) =>
+      h &&
+      h.repairedAt === repairedAt &&
+      h.evidence &&
+      h.evidence.soDocEntry === evidence.soDocEntry
+  );
+  if (!duplicate) history.push(prior);
+  return history;
+}
+
+/**
+ * Persiste el vínculo SQ→SO y, si corresponde, repara un cierre automático
+ * falso. La lectura y la decisión de limpiar corren en una transacción para
+ * no borrar un cierre legítimo que haya llegado en paralelo.
+ */
+async function persistLinkedOrder(
+  /** @type {any} */ deps,
+  /** @type {any} */ candidate,
+  /** @type {any} */ linked,
+  /** @type {string} */ nowIso
+) {
+  const ref = deps.fbDb.doc(`pedidos/${candidate.id}`);
+  const apply = async (/** @type {any} */ tx) => {
+    const snap = await tx.get(ref);
+    if (!snap.exists) return { status: 'gone' };
+    const data = snap.data() || {};
+    /** @type {Record<string, any>} */
+    const patch = {
+      'transferidoSAP.orderDocEntry': linked.docEntry,
+      'transferidoSAP.orderSyncedAt': nowIso,
+    };
+    if (linked.docNum !== null) patch['transferidoSAP.orderDocNum'] = linked.docNum;
+    if (candidate.alreadyClosed && isAutomaticManualClosure(data)) {
+      const del = deleteOrNull(deps);
+      patch.closedAt = del;
+      patch.closedReason = del;
+      patch.closedBy = del;
+      patch['transferidoSAP.closedManuallyInSap'] = del;
+      patch['transferidoSAP.sapDocumentStatus'] = del;
+      patch['transferidoSAP.closedManuallyDetectedAt'] = del;
+      patch['transferidoSAP.sapClosureHistory'] = closureHistoryWithRepair(
+        data,
+        {
+          sqDocEntry: candidate.sqDocEntry,
+          soDocEntry: linked.docEntry,
+          soDocNum: linked.docNum,
+          baseLines: linked.baseLines,
+        },
+        nowIso
+      );
+      patch['transferidoSAP.sapClosureRepair'] = {
+        repairedAt: nowIso,
+        reason: 'linked_sap_order',
+        sqDocEntry: candidate.sqDocEntry,
+        soDocEntry: linked.docEntry,
+        soDocNum: linked.docNum,
+        baseLines: linked.baseLines,
+      };
+    }
+    tx.update(ref, patch);
+    return {
+      status: candidate.alreadyClosed && isAutomaticManualClosure(data) ? 'repaired' : 'linked',
+    };
+  };
+  if (typeof deps.fbDb.runTransaction === 'function') return deps.fbDb.runTransaction(apply);
+  // Unit-test fallback for the minimal fake DB. Production always has
+  // runTransaction; this branch is deliberately conservative and re-reads
+  // before updating.
+  const snap = await ref.get();
+  if (!snap.exists) return { status: 'gone' };
+  const data = snap.data() || {};
+  /** @type {Record<string, any>} */
+  const patch = {
+    'transferidoSAP.orderDocEntry': linked.docEntry,
+    'transferidoSAP.orderSyncedAt': nowIso,
+  };
+  if (linked.docNum !== null) patch['transferidoSAP.orderDocNum'] = linked.docNum;
+  if (candidate.alreadyClosed && isAutomaticManualClosure(data)) {
+    const del = deleteOrNull(deps);
+    patch.closedAt = del;
+    patch.closedReason = del;
+    patch.closedBy = del;
+    patch['transferidoSAP.closedManuallyInSap'] = del;
+    patch['transferidoSAP.sapDocumentStatus'] = del;
+    patch['transferidoSAP.closedManuallyDetectedAt'] = del;
+    patch['transferidoSAP.sapClosureHistory'] = closureHistoryWithRepair(
+      data,
+      {
+        sqDocEntry: candidate.sqDocEntry,
+        soDocEntry: linked.docEntry,
+        soDocNum: linked.docNum,
+        baseLines: linked.baseLines,
+      },
+      nowIso
+    );
+    patch['transferidoSAP.sapClosureRepair'] = {
+      repairedAt: nowIso,
+      reason: 'linked_sap_order',
+      sqDocEntry: candidate.sqDocEntry,
+      soDocEntry: linked.docEntry,
+      soDocNum: linked.docNum,
+      baseLines: linked.baseLines,
+    };
+  }
+  await ref.update(patch);
+  return {
+    status: candidate.alreadyClosed && isAutomaticManualClosure(data) ? 'repaired' : 'linked',
+  };
+}
+
+async function persistManualClosure(
+  /** @type {any} */ deps,
+  /** @type {any} */ candidate,
+  /** @type {string} */ nowIso
+) {
+  const ref = deps.fbDb.doc(`pedidos/${candidate.id}`);
+  const apply = async (/** @type {any} */ tx) => {
+    const snap = await tx.get(ref);
+    if (!snap.exists) return false;
+    const data = snap.data() || {};
+    if (data.closedAt) return false;
+    const existingTsap = data.transferidoSAP || {};
+    tx.update(ref, {
+      closedAt: nowIso,
+      closedReason: AUTO_CLOSURE_REASON,
+      closedBy: AUTO_CLOSURE_BY,
+      transferidoSAP: {
+        ...existingTsap,
+        closedManuallyInSap: true,
+        sapDocumentStatus: 'bost_Close',
+        closedManuallyDetectedAt: nowIso,
+      },
+    });
+    return true;
+  };
+  if (typeof deps.fbDb.runTransaction === 'function') return deps.fbDb.runTransaction(apply);
+  const snap = await ref.get();
+  if (!snap.exists || snap.data().closedAt) return false;
+  const existingTsap = snap.data().transferidoSAP || {};
+  await ref.update({
+    closedAt: nowIso,
+    closedReason: AUTO_CLOSURE_REASON,
+    closedBy: AUTO_CLOSURE_BY,
+    transferidoSAP: {
+      ...existingTsap,
+      closedManuallyInSap: true,
+      sapDocumentStatus: 'bost_Close',
+      closedManuallyDetectedAt: nowIso,
+    },
+  });
+  return true;
 }
 
 /**
@@ -286,134 +702,48 @@ export async function syncSapQuotationClosures(deps) {
       candidatesToCheck: candidates.length,
     });
 
-    // v1102 (2026-09-30): ANTI-RACE guard reescrito. El v1095 usaba
-    // `fetchQuotationsWithDerivedOrder` que enumeraba las 2000 SOs recientes
-    // globales (todas las BUs mezcladas). En prod la mayoría son bike, así
-    // que las SOs pesca correspondientes a las SQ pending caen fuera del scan
-    // y el guard NO detecta la race. Precedente REBORN 2026-09-29 (SQ 2000244
-    // → SO 20067): la CF marcó `sap_manual_close` erróneamente.
-    //
-    // Nuevo approach: para cada candidato en bost_Close, hacer un GET
-    // targeted /Orders?$filter=NumAtCard eq '<pedidoId>'. Si hay match, es
-    // race víctima — saltear (o mejor: poblar orderDocEntry directamente para
-    // evitar depender de otro tick del sync).
-    //
-    // Costo extra: 1 GET por candidato en bost_Close. Steady state esto es
-    // ~1-5 candidatos por tick, costo despreciable.
+    // Para cada SQ cerrada se resuelve la cadena por DocEntry y línea. La
+    // consulta NumAtCard es solamente un índice de candidatos: no alcanza para
+    // afirmar que existe una SO ni para afirmar que no existe. Una respuesta
+    // fallida, incompleta o ambigua queda en retry; jamás escribe
+    // sap_manual_close.
     for (const _c of candidates) {
       const c = /** @type {{id: string, sqDocEntry: number, alreadyClosed?: boolean}} */ (_c);
       if (!closedSet.has(c.sqDocEntry)) continue;
-      // Chequeo anti-race: ¿tiene la SQ una SO derivada?
-      let derivedSo = null;
-      try {
-        const escaped = String(c.id).replace(/'/g, "''");
-        const rSo = await sapGet(
-          session,
-          '/b1s/v1/Orders' +
-            `?$filter=${encodeURIComponent(`NumAtCard eq '${escaped}'`)}` +
-            `&$select=${encodeURIComponent('DocEntry,DocNum')}`,
-          deps
-        );
-        if (rSo.status === 200) {
-          const rows = (rSo.body && rSo.body.value) || [];
-          if (rows.length > 0) {
-            rows.sort(
-              (/** @type {any} */ a, /** @type {any} */ b) =>
-                Number(b.DocEntry) - Number(a.DocEntry)
-            );
-            const soDe = Number(rows[0].DocEntry);
-            const soDnRaw = Number(rows[0].DocNum);
-            if (Number.isFinite(soDe) && soDe > 0) {
-              derivedSo = { docEntry: soDe, docNum: Number.isFinite(soDnRaw) ? soDnRaw : null };
-            }
-          }
-        }
-      } catch (e) {
-        log('[sync-quot-closures] anti-race NumAtCard GET fallo (fail-open)', {
-          pedidoId: c.id,
-          err: e && /** @type {any} */ (e).message ? /** @type {any} */ (e).message : String(e),
-        });
-      }
-      if (derivedSo) {
-        // Race víctima: SQ bost_Close por conversión a SO. Salvar poblando
-        // orderDocEntry/orderDocNum directamente + (si aplica) limpiar los
-        // closure flags que quedaron mal seteados por corridas previas (v1095).
-        try {
-          const nowIso = nowFn().toISOString();
-          /** @type {Record<string, any>} */
-          const patch = {
-            'transferidoSAP.orderDocEntry': derivedSo.docEntry,
-            'transferidoSAP.orderSyncedAt': nowIso,
-          };
-          if (derivedSo.docNum !== null) {
-            patch['transferidoSAP.orderDocNum'] = derivedSo.docNum;
-          }
-          if (c.alreadyClosed) {
-            // Fix retroactivo: pedido ya-cerrado erróneamente por v1095. Limpiar.
-            const delSentinel =
-              deps.FieldValue && typeof deps.FieldValue.delete === 'function'
-                ? deps.FieldValue.delete()
-                : null;
-            patch.closedAt = delSentinel;
-            patch.closedReason = delSentinel;
-            patch.closedBy = delSentinel;
-            patch['transferidoSAP.closedManuallyInSap'] = delSentinel;
-            patch['transferidoSAP.sapDocumentStatus'] = delSentinel;
-            patch['transferidoSAP.closedManuallyDetectedAt'] = delSentinel;
-            patch['transferidoSAP.raceVictimRepairedAt'] = nowIso;
-          }
-          await deps.fbDb.doc(`pedidos/${c.id}`).update(patch);
-          log('[sync-quot-closures] race-victim salvage', {
-            pedidoId: c.id,
-            sqDocEntry: c.sqDocEntry,
-            soDocEntry: derivedSo.docEntry,
-            soDocNum: derivedSo.docNum,
-            wasAlreadyClosed: c.alreadyClosed || false,
-          });
-        } catch (e) {
-          errors++;
-          log('[sync-quot-closures] race-victim salvage fail', {
-            pedidoId: c.id,
-            err: e && /** @type {any} */ (e).message ? /** @type {any} */ (e).message : String(e),
-          });
-        }
-        continue;
-      }
-      // v1102: pedidos ya-cerrados (`alreadyClosed=true`) que NO son race
-      // victims son cierres manuales legítimos — dejarlos como están.
-      if (c.alreadyClosed) continue;
       try {
         const nowIso = nowFn().toISOString();
-        // Read-modify-write para preservar los otros campos de transferidoSAP.
-        // Aceptamos race: si el pedido cambió state (facturación, cobro) entre
-        // el read y write, el mismo update no bloquea nada — closedAt es last-
-        // write-wins, y el listener del Planner igual lo remueve del Kanban.
-        // Los campos qtyInvoiced/paidStatus persisten sin ser tocados.
-        const docRef = deps.fbDb.doc(`pedidos/${c.id}`);
-        const snap = await docRef.get();
-        if (!snap.exists) {
-          log('[sync-quot-closures] pedido gone', { pedidoId: c.id });
+        const classification = await classifyClosedQuotation(session, deps, c);
+        if (classification.status === 'retry') {
+          errors++;
+          log('[sync-quot-closures] evidence incomplete; retry', {
+            pedidoId: c.id,
+            sqDocEntry: c.sqDocEntry,
+            reason: classification.error,
+          });
           continue;
         }
-        const data = snap.data() || {};
-        if (data.closedAt) continue; // ya cerrado en otro tick, skip
-        const existingTsap = data.transferidoSAP || {};
-        await docRef.update({
-          closedAt: nowIso,
-          closedReason: 'sap_manual_close',
-          closedBy: 'cf-auto/syncSapQuotationClosures',
-          transferidoSAP: {
-            ...existingTsap,
-            closedManuallyInSap: true,
-            sapDocumentStatus: 'bost_Close',
-            closedManuallyDetectedAt: nowIso,
-          },
-        });
-        closedInApp++;
-        log('[sync-quot-closures] closed', { pedidoId: c.id, sqDocEntry: c.sqDocEntry });
+        if (classification.status === 'linked') {
+          const persisted = await persistLinkedOrder(deps, c, classification.order, nowIso);
+          log('[sync-quot-closures] linked order verified', {
+            pedidoId: c.id,
+            sqDocEntry: c.sqDocEntry,
+            soDocEntry: classification.order.docEntry,
+            soDocNum: classification.order.docNum,
+            repaired: persisted.status === 'repaired',
+          });
+          continue;
+        }
+        // Una SQ ya cerrada que no expone ningún documento posterior en una
+        // respuesta completa sí es un cierre manual legítimo. Los documentos
+        // ya cerrados por el mismo motivo se dejan intactos (idempotencia).
+        if (c.alreadyClosed) continue;
+        if (await persistManualClosure(deps, c, nowIso)) {
+          closedInApp++;
+          log('[sync-quot-closures] closed', { pedidoId: c.id, sqDocEntry: c.sqDocEntry });
+        }
       } catch (e) {
         errors++;
-        log('[sync-quot-closures] update Firestore fail', {
+        log('[sync-quot-closures] classification/update fail', {
           pedidoId: c.id,
           sqDocEntry: c.sqDocEntry,
           err: e && /** @type {any} */ (e).message ? /** @type {any} */ (e).message : String(e),

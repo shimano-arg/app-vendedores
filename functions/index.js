@@ -335,6 +335,7 @@ export const syncSapInvoicesToApp = onSchedule(
         password: SAP_SL_PASSWORD.value(),
       },
       fbDb: db,
+      FieldValue,
       log: (msg, extra) => console.log(msg, extra || {}),
     });
     // Audit log: 1 doc por corrida. Retention se puede sumar despues (30d TTL).
@@ -827,9 +828,10 @@ export const syncSapDocTotalsToApp = onSchedule(
  * Fatechi, 2000220/2000221 Desiata). Fix manual con
  * scripts/close-manual-sap-sqs-2026-09-23.cjs. Este CF automatiza la detección.
  *
- * Idempotente. Costo: ~100 GETs/corrida (LOOKAHEAD=2000, page 20 default).
- * FAIL-SAFE: solo cierra pedidos SIN orderDocEntry, SIN qtyInvoiced, SIN
- * paidStatus (=nunca facturamos algo que ya avanzó). Ver core para detalles.
+ * Idempotente. Costo: ~100 GETs/corrida (LOOKAHEAD=2000, page 20 default),
+ * más una verificación dirigida por candidato. FAIL-SAFE: NumAtCard solo
+ * encuentra candidatos; el core exige BaseType/BaseEntry/BaseLine y deja en
+ * reintento cualquier consulta incompleta antes de cerrar manualmente.
  */
 export const syncSapQuotationClosuresToApp = onSchedule(
   {
@@ -3759,6 +3761,7 @@ export const triggerPlannerSync = onCall(
         password: SAP_SL_PASSWORD.value(),
       },
       fbDb: db,
+      FieldValue,
       log: (/** @type {string} */ msg, /** @type {Record<string, unknown>} */ extra) =>
         console.log('[triggerPlannerSync]', msg, extra || {}),
     };
