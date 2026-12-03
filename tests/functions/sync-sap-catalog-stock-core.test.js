@@ -149,6 +149,8 @@ describe('§63 Capa 1 — sync-sap-catalog-stock-core', () => {
     const snap = _state.app_config.stock_snapshot;
     expect(snap).toBeTruthy();
     expect(snap.source).toBe('cf-scheduled');
+    expect(snap.stockSnapshotComplete).toBe(true);
+    expect(snap.warehouseBreakdownComplete).toBe(true);
     expect(snap.stock.SKU1).toBe(true);
     // FIX URGENTE 2026-10-23: quantities/warehouseBreakdown/*Breakdown/
     // preLanzamientoBySku ahora son JSON strings (parity con Python).

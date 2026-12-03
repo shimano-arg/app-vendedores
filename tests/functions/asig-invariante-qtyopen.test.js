@@ -63,7 +63,14 @@ function fakeDbPedidos(pedidos) {
   };
 }
 const pedDoc = (id, data) => ({ id, data: () => data });
-const snap = (whs) => ({ warehouseBreakdown: JSON.stringify(whs) });
+const snap = (whs) => ({
+  source: 'SAP',
+  complete: true,
+  stockSnapshotComplete: true,
+  warehouseBreakdownComplete: true,
+  updatedAt: NOW.toISOString(),
+  warehouseBreakdown: JSON.stringify(whs),
+});
 
 describe('revertSobreAsignadas — entregable 0 no deja zombie', () => {
   it('ASIG 2 / físico 0 → la línea vuelve entera a BO, sin ASIG en 0 ni línea extra', async () => {
@@ -80,7 +87,8 @@ describe('revertSobreAsignadas — entregable 0 no deja zombie', () => {
     ]);
     const r = await revertSobreAsignadas(
       { fbDb, now: () => NOW, log: () => {} },
-      snap({ CLC66H2PY: { 11: 0 } })
+      snap({ CLC66H2PY: { 11: 0 } }),
+      { apply: true }
     );
     expect(r.errors).toEqual([]);
     expect(fbDb._updates).toHaveLength(1);
@@ -106,7 +114,11 @@ describe('revertSobreAsignadas — entregable 0 no deja zombie', () => {
         lines: [{ code: 'X', state: 'ASIG', qty: 6, qtyOpen: 6, asigReserva: true, asigAt }],
       }),
     ]);
-    await revertSobreAsignadas({ fbDb, now: () => NOW, log: () => {} }, snap({ X: { 11: 2 } }));
+    await revertSobreAsignadas(
+      { fbDb, now: () => NOW, log: () => {} },
+      snap({ X: { 11: 2 } }),
+      { apply: true }
+    );
     const lines = fbDb._updates[0].data.lines;
     expect(lines.map((l) => [l.state, l.qty, l.qtyOpen])).toEqual([
       ['ASIG', 2, 2],
@@ -126,7 +138,11 @@ describe('revertSobreAsignadas — entregable 0 no deja zombie', () => {
         ],
       }),
     ]);
-    await revertSobreAsignadas({ fbDb, now: () => NOW, log: () => {} }, snap({ X: { 11: 2 } }));
+    await revertSobreAsignadas(
+      { fbDb, now: () => NOW, log: () => {} },
+      snap({ X: { 11: 2 } }),
+      { apply: true }
+    );
     const lines = fbDb._updates[0].data.lines;
     expect(lines.map((l) => [l.state, l.qtyOpen])).toEqual([
       ['ASIG', 2],
