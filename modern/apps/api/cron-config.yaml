@@ -51,6 +51,20 @@ schedulers:
     retries: 2
     timeout_sec: 120
 
+  - name: asig-ttl-sweep
+    section: "R24 P11.H"
+    # 03:00 ART = 06:00 UTC. Coordinado con P11.A (ventana de baja carga).
+    # Cloud Scheduler: timeZone="America/Argentina/Buenos_Aires".
+    schedule: "0 3 * * *"
+    timeZone: "America/Argentina/Buenos_Aires"
+    endpoint: POST /internal/asig-ttl/run
+    body:
+      ttlDays: 60                 # hard TTL. Soft 7d vive en la regla pura.
+      limit: 200
+      dryRun: false
+    retries: 2
+    timeout_sec: 300
+
   - name: notifications-drain
     section: "R18 §10.7"
     schedule: "* * * * *"         # cada 1 min
