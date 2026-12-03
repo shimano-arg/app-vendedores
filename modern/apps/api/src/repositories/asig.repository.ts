@@ -5,6 +5,11 @@ import {
   InsufficientStockError,
   type StockRepository,
 } from './stock.repository.js';
+import {
+  lineReservesStockFisico,
+  RESERVA_TTL_DAYS,
+  type AsigLineaTtl,
+} from '../rules/asig-ttl.js';
 
 /**
  * Stock Asignado (R14 Bloque B).
@@ -239,11 +244,95 @@ export function createAsigRepository(deps: AsigRepoDeps = {}) {
     };
   }
 
+  /**
+   * R24 P11.H — Lista reservas que actualmente bloquean stock fisico.
+   *
+   * Aplica la regla pura `lineReservesStockFisico` (state='activo' +
+   * edad <= RESERVA_TTL_DAYS=7d desde assigned_at). Se usa en los calculos
+   * de "stock libre": las lineas que ya cruzaron el soft TTL siguen vivas
+   * pero NO deben descontarse del libre.
+   *
+   * Semantica:
+   *   - Devuelve lineas con state='activo' que todavia reservan.
+   *   - Las que state='activo' pero edad > 7d (ghost ASIG) NO se devuelven:
+   *     son demanda viva pero NO bloqueante.
+   *   - state in ('expired','released') NO se devuelven.
+   *
+   * Inyectable `now` para tests con reloj controlado.
+   */
+  async function listActiveReservingStock(opts: {
+    sku?: string;
+    deposito?: string;
+    now?: Date;
+  } = {}): Promise<readonly AsigRecord[]> {
+    const now = opts.now ?? new Date();
+    if (!db) {
+      return Array.from(fixtureAsigs.values())
+        .filter((a) => {
+          if (a.releasedAt) return false;
+          if (opts.sku && a.sku !== opts.sku) return false;
+          if (opts.deposito && a.deposito !== opts.deposito) return false;
+          const linea: AsigLineaTtl = {
+            asig_at: new Date(a.assignedAt),
+            state: 'activo',
+          };
+          return lineReservesStockFisico(linea, now);
+        })
+        .map((a) => ({ ...a }));
+    }
+
+    // Edad <= 7d => assigned_at >= cutoff. cutoff = now - 7d.
+    const cutoff = new Date(now.getTime() - RESERVA_TTL_DAYS * 24 * 60 * 60 * 1000);
+    let q = db
+      .selectFrom('stock_asignado')
+      .selectAll()
+      .where('state', '=', 'activo')
+      .where('assigned_at', '>=', cutoff.toISOString());
+    if (opts.sku) q = q.where('sku', '=', opts.sku);
+    if (opts.deposito) q = q.where('deposito', '=', opts.deposito);
+    const rows = await q.orderBy('assigned_at', 'asc').execute();
+    return rows.map((r) => ({
+      id: r.id,
+      pedidoId: r.pedido_id,
+      pedidoLineaId: r.pedido_linea_id,
+      sku: r.sku,
+      deposito: r.deposito,
+      qtyAsignada: r.qty_asignada,
+      qtyEntregada: r.qty_entregada,
+      assignedBy: r.assigned_by,
+      assignedAt: r.assigned_at.toISOString(),
+      releasedAt: r.released_at ? r.released_at.toISOString() : null,
+    }));
+  }
+
+  /**
+   * R24 P11.H — Suma qtyPendiente de reservas que bloquean stock por SKU.
+   * Equivalente moderno a `getAsigBySkuMap` legacy filtrado por TTL 7d.
+   *
+   * Consumer tipico: calculo "stock libre dinamico" en una query que proyecta
+   * desde reservas vivas (sin snapshot materializado).
+   */
+  async function sumActiveReservingBySku(opts: {
+    deposito?: string;
+    now?: Date;
+  } = {}): Promise<ReadonlyMap<string, number>> {
+    const rows = await listActiveReservingStock({ deposito: opts.deposito, now: opts.now });
+    const map = new Map<string, number>();
+    for (const r of rows) {
+      const pendiente = Math.max(0, r.qtyAsignada - r.qtyEntregada);
+      if (pendiente <= 0) continue;
+      map.set(r.sku, (map.get(r.sku) ?? 0) + pendiente);
+    }
+    return map;
+  }
+
   return {
     assign,
     release,
     listByPedido,
     getById,
+    listActiveReservingStock,
+    sumActiveReservingBySku,
     _fixtureReset(): void {
       fixtureAsigs.clear();
     },
