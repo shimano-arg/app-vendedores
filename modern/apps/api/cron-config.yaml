@@ -27,9 +27,22 @@ schedulers:
     retries: 3
     timeout_sec: 60
 
+  - name: asig-ttl-sweep
+    section: "R24 P11.A (D1) - alinear legacy expireAsigLinesTTLCF"
+    schedule: "0 3 * * *"         # diario 03:00 ART (paridad legacy v1274)
+    timeZone: "America/Argentina/Buenos_Aires"
+    endpoint: POST /internal/asig-ttl/run
+    body:
+      olderDays: 60               # TTL legacy v1274 (2026-10-14)
+      limit: 200
+      dryRun: false
+    retries: 1
+    timeout_sec: 300
+
   - name: waitlist-ttl-sweep
-    section: "R18 §10.2"
-    schedule: "0 9 * * *"         # diario 09:00 ART (hora pico mail check)
+    section: "R24 P11.A (D1) - alinear legacy expireStockAsignadoWaitlistsCF"
+    schedule: "0 4 * * *"         # diario 04:00 ART (paridad legacy v1280)
+    timeZone: "America/Argentina/Buenos_Aires"
     endpoint: POST /internal/waitlist-ttl/run
     body:
       olderDays: 7
