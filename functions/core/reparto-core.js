@@ -1849,6 +1849,43 @@ export async function revertSobreAsignadas(deps, snapshot, opts) {
           if (JSON.stringify(Array.isArray(fresh.lines) ? fresh.lines : []) !== _leidas) {
             return 'pedido_cambio_durante_reconcile';
           }
+          // Releasing an over-assigned line must update the same per-SKU/
+          // warehouse ledger atomically with the pedido.  Do not use the
+          // async stock_snapshot_app aggregate here: an enabled ledger row is
+          // the concurrency guard and a missing row fails closed.
+          /** @type {Array<{sku:string, warehouse:number, delta:number}>} */
+          const ledgerDeltas = [];
+          const freshLines = Array.isArray(fresh.lines) ? fresh.lines : [];
+          for (let i = 0; i < freshLines.length; i++) {
+            const oldLine = freshLines[i];
+            if (!oldLine || oldLine.state !== 'ASIG') continue;
+            const oldQty = Number(oldLine.qtyOpen) || 0;
+            if (oldQty <= 0) continue;
+            const newLine = newLines[i];
+            const newQty = newLine && newLine.state === 'ASIG' ? Number(newLine.qtyOpen) || 0 : 0;
+            const released = Math.max(0, oldQty - newQty);
+            if (released <= 0) continue;
+            ledgerDeltas.push({
+              sku: String(oldLine.code || '').toUpperCase(),
+              warehouse: oldLine.enTransito === true ? 12 : 11,
+              delta: -released,
+            });
+          }
+          if (ledgerDeltas.length > 0) {
+            const ledgerContext = await readReservationLedgerInTransaction({
+              tx,
+              fbDb: deps.fbDb,
+              deltas: ledgerDeltas,
+              nowMs,
+            });
+            applyReservationLedgerDeltas({
+              tx,
+              context: ledgerContext,
+              deltas: ledgerDeltas,
+              nowIso,
+              mutation: 'revertSobreAsignadas',
+            });
+          }
           tx.update(pedidoRef, { lines: newLines, updatedAt: nowIso });
           return null;
         });
