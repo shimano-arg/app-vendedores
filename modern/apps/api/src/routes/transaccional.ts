@@ -23,6 +23,7 @@ import {
   PedidoNotFoundError,
   PedidoAccessDeniedError,
   PedidoInvalidStateError,
+  CommitVersionConflictError,
 } from '../repositories/pedidos-tx.repository.js';
 import {
   createStockRepository,
@@ -130,19 +131,56 @@ transaccionalRoute.post(
   '/tx/pedidos/:id/confirm',
   requireRole(['admin', 'vendedor']),
   zValidator('param', z.object({ id: z.string().min(1).max(64) })),
-  zValidator('json', PedidoConfirmSchema),
+  zValidator(
+    'json',
+    PedidoConfirmSchema.extend({
+      /**
+       * R24 P11.G — expected commit_version (optimistic lock).
+       * Si viene junto con header If-Match, el body tiene prioridad.
+       */
+      expectedVersion: z.number().int().nonnegative().optional(),
+    }),
+  ),
   async (c) => {
     const { id } = c.req.valid('param');
     const auth = c.get('auth');
+    const body = c.req.valid('json');
+
+    // R24 P11.G — resolver expectedVersion desde body o header If-Match.
+    let expectedVersion: number | undefined = body.expectedVersion;
+    if (expectedVersion === undefined) {
+      const ifMatch = c.req.header('if-match');
+      if (ifMatch !== undefined) {
+        // Normalizar: puede venir con comillas (ETag style) o sin.
+        const raw = ifMatch.replace(/^W\//, '').replace(/^"|"$/g, '').trim();
+        const parsed = Number.parseInt(raw, 10);
+        if (!Number.isFinite(parsed) || parsed < 0) {
+          return c.json({ error: 'bad_request', code: 'invalid_if_match' }, 400);
+        }
+        expectedVersion = parsed;
+      }
+    }
+
     try {
       const pedido = await pedidosTxRepo.confirm(id, {
         byVendorKey: auth.vendorKey ?? '',
         isAdmin: auth.role === 'admin',
+        expectedVersion,
       });
       return c.json(pedido);
     } catch (err) {
       if (err instanceof PedidoNotFoundError) return c.json({ error: 'not_found', code: err.code }, 404);
       if (err instanceof PedidoAccessDeniedError) return c.json({ error: 'forbidden', code: err.code }, 403);
+      if (err instanceof CommitVersionConflictError)
+        return c.json(
+          {
+            error: 'conflict',
+            code: err.code,
+            expected: err.expected,
+            actual: err.actual,
+          },
+          409,
+        );
       if (err instanceof PedidoInvalidStateError) return c.json({ error: 'conflict', code: err.code }, 409);
       if (err instanceof InsufficientStockError)
         return c.json({ error: 'conflict', code: err.code, sku: err.sku }, 409);

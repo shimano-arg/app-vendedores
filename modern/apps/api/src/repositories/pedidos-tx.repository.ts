@@ -43,6 +43,8 @@ export interface PedidoWithLines {
   readonly source: PedidoSource;
   readonly confirmedAt: string | null;
   readonly createdAt: string;
+  /** R24 P11.G — optimistic lock version. 0 al crear, +1 por cada transicion de state. */
+  readonly commitVersion: number;
   readonly lineas: ReadonlyArray<{
     readonly id: string;
     readonly sku: string;
@@ -58,6 +60,14 @@ export interface ConfirmOpts {
   readonly byVendorKey: string;
   readonly isAdmin: boolean;
   readonly deposito?: string; // default '11'
+  /**
+   * R24 P11.G — expected commit_version. Si viene, el UPDATE condicional
+   * falla con CommitVersionConflictError si otro worker ya avanzo la
+   * version. Si no viene, el repo lee la version actual y usa esa como
+   * esperada (back-compat: una sola llamada funciona igual que antes,
+   * pero dos llamadas concurrentes producen 1 success + 1 conflict).
+   */
+  readonly expectedVersion?: number;
 }
 
 export class PedidoNotFoundError extends Error {
@@ -85,6 +95,25 @@ export class PedidoInvalidStateError extends Error {
     public readonly to: string,
   ) {
     super(`pedido_invalid_state id=${id} from=${from} to=${to}`);
+  }
+}
+
+/**
+ * R24 P11.G — Optimistic lock conflict.
+ *
+ * Se lanza cuando un UPDATE condicionado por `commit_version=$expected`
+ * devuelve RETURNING vacio (otro worker avanzo la version primero).
+ * Equivalente al abort de runTransaction legacy cuando `_commitVersion`
+ * cambia entre el read y el write.
+ */
+export class CommitVersionConflictError extends Error {
+  readonly code = 'commit_version_conflict';
+  constructor(
+    public readonly id: string,
+    public readonly expected: number,
+    public readonly actual: number,
+  ) {
+    super(`commit_version_conflict id=${id} expected=${expected} actual=${actual}`);
   }
 }
 
@@ -121,6 +150,8 @@ interface FixturePedido {
   source: PedidoSource;
   confirmedAt: string | null;
   createdAt: string;
+  /** R24 P11.G — optimistic lock. */
+  commitVersion: number;
   lineas: Array<{
     id: string;
     sku: string;
@@ -167,6 +198,7 @@ export function createPedidosTxRepository(deps: PedidosTxRepoDeps = {}) {
         source: input.source ?? 'app',
         confirmedAt: null,
         createdAt: new Date().toISOString(),
+        commitVersion: 0,
         lineas: input.lineas.map((l) => ({
           id: `linea-${crypto.randomUUID()}`,
           sku: l.sku,
@@ -221,6 +253,7 @@ export function createPedidosTxRepository(deps: PedidosTxRepoDeps = {}) {
         source: pedidoRow.source,
         confirmedAt: null,
         createdAt: pedidoRow.created_at.toISOString(),
+        commitVersion: 0,
         lineas: inserted.map((l) => ({
           id: l.id,
           sku: l.sku,
@@ -273,6 +306,7 @@ export function createPedidosTxRepository(deps: PedidosTxRepoDeps = {}) {
       source: pedido.source,
       confirmedAt: pedido.confirmed_at ? pedido.confirmed_at.toISOString() : null,
       createdAt: pedido.created_at.toISOString(),
+      commitVersion: Number((pedido as { commit_version?: number }).commit_version ?? 0),
       lineas: lineas.map((l) => ({
         id: l.id,
         sku: l.sku,
@@ -312,11 +346,41 @@ export function createPedidosTxRepository(deps: PedidosTxRepoDeps = {}) {
       if (!opts.isAdmin && p.vendedorId !== opts.byVendorKey) {
         throw new PedidoAccessDeniedError(id, opts.byVendorKey);
       }
-      // Idempotente: si ya está confirmed, devolver as-is sin reprocesar.
+
+      // R24 P11.G — optimistic lock check (fixture).
+      //
+      // Semantica: hacer el "compare-and-swap" ANTES de ceder la ejecucion
+      // (await) a otro cualquier await. Si expectedVersion viene, debe
+      // coincidir con p.commitVersion. Si no viene, usar p.commitVersion
+      // actual. Luego, de forma atomica (sincrona en fixture), incrementar
+      // y marcar un token de ownership para serializar.
+      //
+      // Dos Promise.all paralelos: el primero en entrar lee version=0,
+      // incrementa a 1 y continua; el segundo en entrar (siguiente tick)
+      // lee version=1 pero su expected quedo en 0 -> conflict.
+      const expected = opts.expectedVersion ?? p.commitVersion;
+      if (expected !== p.commitVersion) {
+        // Si ya esta confirmed y el caller no envio expected, considerar
+        // idempotente (mismo contrato legacy: "ya esta confirmed → return").
+        // Pero si el caller envio expected y no matchea, es conflict puro.
+        if (opts.expectedVersion === undefined && p.state === 'confirmed') {
+          return toPedidoWithLines(p);
+        }
+        throw new CommitVersionConflictError(id, expected, p.commitVersion);
+      }
+
+      // Idempotente: si ya está confirmed y expected matchea la version
+      // confirmed (p.ej. caller con expected=1 sobre un pedido ya confirmed),
+      // devolver as-is sin reprocesar.
       if (p.state === 'confirmed') return toPedidoWithLines(p);
+
       if (!ALLOWED_TRANSITIONS[p.state]?.includes('confirmed')) {
         throw new PedidoInvalidStateError(id, p.state, 'confirmed');
       }
+
+      // Compare-and-swap: incrementar version AHORA (sincrono, sin await en
+      // medio) para que el segundo entrante vea commitVersion=1 y falle.
+      p.commitVersion = expected + 1;
 
       // order_number idempotente.
       if (!p.orderNumber) {
@@ -386,6 +450,20 @@ export function createPedidosTxRepository(deps: PedidosTxRepoDeps = {}) {
       if (!opts.isAdmin && pedido.vendedor_id !== opts.byVendorKey) {
         throw new PedidoAccessDeniedError(id, opts.byVendorKey);
       }
+
+      // R24 P11.G — optimistic lock check (DB).
+      const currentVersion = Number(
+        (pedido as { commit_version?: number }).commit_version ?? 0,
+      );
+      const expectedVersion = opts.expectedVersion ?? currentVersion;
+      if (expectedVersion !== currentVersion) {
+        if (opts.expectedVersion === undefined && pedido.state === 'confirmed') {
+          const fresh = await getByIdWithTrx(trx, id);
+          if (fresh) return fresh;
+        }
+        throw new CommitVersionConflictError(id, expectedVersion, currentVersion);
+      }
+
       if (pedido.state === 'confirmed') {
         // Idempotente: salir antes de validar transición.
         const fresh = await getByIdWithTrx(trx, id);
@@ -498,14 +576,26 @@ export function createPedidosTxRepository(deps: PedidosTxRepoDeps = {}) {
       }
 
       const confirmedAt = new Date().toISOString();
-      await trx
+      // R24 P11.G — UPDATE condicionado por commit_version (optimistic lock).
+      // Si otro worker ya avanzo la version entre el SELECT y este UPDATE,
+      // RETURNING vacio -> CommitVersionConflictError. Aunque FOR UPDATE ya
+      // serializa, mantener el WHERE commit_version=$expected cumple el
+      // contrato definido por el repo fixture y protege ante cambios de
+      // isolation level (RR vs RC).
+      const updated = await trx
         .updateTable('pedidos')
         .set({
           state: 'confirmed',
           confirmed_at: confirmedAt,
+          commit_version: expectedVersion + 1,
         })
         .where('id', '=', id)
-        .execute();
+        .where('commit_version', '=', expectedVersion)
+        .returning('id')
+        .executeTakeFirst();
+      if (!updated) {
+        throw new CommitVersionConflictError(id, expectedVersion, currentVersion + 1);
+      }
 
       // R18 §9 — Transactional Outbox: MISMA transaccion. Idempotente
       // por (aggregate_type, aggregate_id, event_type) UNIQUE.
@@ -562,6 +652,7 @@ export function createPedidosTxRepository(deps: PedidosTxRepoDeps = {}) {
       source: pedido.source,
       confirmedAt: pedido.confirmed_at ? pedido.confirmed_at.toISOString() : null,
       createdAt: pedido.created_at.toISOString(),
+      commitVersion: Number((pedido as { commit_version?: number }).commit_version ?? 0),
       // biome-ignore lint/suspicious/noExplicitAny: Kysely row typing
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       lineas: lineas.map((l: any) => ({
@@ -962,6 +1053,7 @@ function toPedidoWithLines(p: {
   source: PedidoSource;
   confirmedAt: string | null;
   createdAt: string;
+  commitVersion?: number;
   lineas: Array<{
     id: string;
     sku: string;
@@ -982,6 +1074,7 @@ function toPedidoWithLines(p: {
     source: p.source,
     confirmedAt: p.confirmedAt,
     createdAt: p.createdAt,
+    commitVersion: p.commitVersion ?? 0,
     lineas: p.lineas.map((l) => ({ ...l })),
   };
 }
