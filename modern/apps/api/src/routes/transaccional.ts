@@ -46,6 +46,7 @@ import {
   RepartoItemNotFoundError,
   RepartoInvalidStateError,
 } from '../repositories/reparto.repository.js';
+import { env } from '../env.js';
 
 /**
  * R14 Bloque B — rutas transaccionales.
@@ -523,6 +524,29 @@ transaccionalRoute.post(
   zValidator('json', RepartoMarkDeliveredSchema),
   async (c) => {
     const body = c.req.valid('json');
+
+    // R24 D3: feature gate until explicit sign-off
+    // Legacy reparto es all-or-nothing + allowSobrante. Mientras el flag esté
+    // off, el backend rechaza qtyEntregada intermedia y no confía en la UI:
+    // cualquier header de bypass (X-Internal-Call, etc.) sigue bloqueado.
+    const current = await repartoRepo.getItem(body.repartoItemId);
+    if (!current) {
+      return c.json({ error: 'not_found', code: 'reparto_item_not_found' }, 404);
+    }
+    if (!env.REPARTO_PARCIAL_ENABLED) {
+      const isAllOrNothing =
+        body.qtyEntregada === 0 || body.qtyEntregada === current.qtyAEntregar;
+      if (!isAllOrNothing) {
+        return c.json(
+          {
+            error: 'partial_delivery_disabled',
+            code: 'reparto_partial_disabled',
+          },
+          400,
+        );
+      }
+    }
+
     try {
       const item = await repartoRepo.markDelivered(body.repartoItemId, body.qtyEntregada);
       return c.json(item);
