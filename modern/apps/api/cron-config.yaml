@@ -82,6 +82,28 @@ schedulers:
     retries: 2
     timeout_sec: 90
 
+  - name: sq-cancel-sweep
+    section: "R24 P11.B"
+    schedule: "30 4 * * *"        # 04:30 ART (paridad legacy sqCancelExpiredCF)
+    timezone: "America/Argentina/Buenos_Aires"
+    endpoint: POST /internal/sq-cancel/run
+    body:
+      ttlDays: 15                 # paridad legacy (functions/core/sq-cancel-core.js:27)
+      limit: 200
+      enabled: false              # FLAG OFF en main (R24 P11.B restriccion)
+      # shadowMode: omitido -> auto por SAP_ADAPTER_ENABLED (default OFF)
+    env_required:
+      - SQ_CANCEL_WORKER_ENABLED  # default false; set 'true' para activar
+      - SAP_ADAPTER_ENABLED       # default false; sin esto, siempre shadow
+    retries: 1                    # paridad legacy (retryCount: 1)
+    timeout_sec: 540              # paridad legacy
+    notes: >
+      Worker moderno de cancelacion automatica de cotizaciones SAP.
+      Reemplaza `sqCancelExpiredCF` (functions/index.js:2695-2781).
+      NO se activa con el deploy inicial (`enabled: false`).
+      Requiere flip manual de `SQ_CANCEL_WORKER_ENABLED=true` + flip
+      independiente de `SAP_ADAPTER_ENABLED=true` para salir de shadow.
+
   # BO -> ASIG FIFO NO corre en schedule fijo. Se dispara por trigger
   # cuando entra stock (via hook de ingest o UI admin). Listado aqui
   # como referencia:
