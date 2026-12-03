@@ -103,6 +103,30 @@ function makeSapFetch({ pages = [[]], httpStatus = 200, throwErr = null } = {}) 
           headers: { get: () => null },
         };
       }
+      const quotationMatch = String(url).match(/\/Quotations\((\d+)\)/);
+      if (quotationMatch) {
+        return {
+          ok: true,
+          status: 200,
+          text: async () =>
+            JSON.stringify({
+              DocEntry: Number(quotationMatch[1]),
+              DocumentStatus: 'bost_Close',
+              Cancelled: 'tNO',
+              DocumentLines: [{ LineNum: 0, TargetType: -1 }],
+            }),
+          headers: { get: () => null },
+        };
+      }
+      const orderMatch = String(url).match(/\/Orders\((\d+)\)/);
+      if (orderMatch) {
+        return {
+          ok: true,
+          status: 200,
+          text: async () => JSON.stringify({ DocEntry: Number(orderMatch[1]), DocumentLines: [] }),
+          headers: { get: () => null },
+        };
+      }
       const page = pages[pageIdx] || [];
       pageIdx++;
       const body = { value: page };
