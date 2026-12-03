@@ -90,6 +90,19 @@ export interface StockAsignadoTable {
   released_at: ColumnType<Date | null, string | null | undefined, string | null>;
   // R24 P11.D — causa de la liberacion (ej. 'wl_expired').
   released_reason: ColumnType<string | null, string | null | undefined, string | null>;
+  // R24 P11.H — TTL moderno.
+  // state: 'activo' | 'expired' | 'released'. Backfill en migracion 041.
+  state: ColumnType<'activo' | 'expired' | 'released', 'activo' | 'expired' | 'released' | undefined, 'activo' | 'expired' | 'released'>;
+  expired_at: ColumnType<Date | null, string | null | undefined, string | null>;
+}
+
+// R24 P11.H — Audit log del TTL worker (60d desde assigned_at).
+export interface AsigTtlLogTable {
+  id: Generated<string>;
+  asig_id: string;
+  fired_at: ColumnType<Date, string | undefined, never>;
+  expired_at: ColumnType<Date, string, string>;
+  previous_state: 'activo' | 'expired' | 'released';
 }
 
 export interface BackorderItemTable {
@@ -187,6 +200,7 @@ export interface DatabaseR14
   pedidos: PedidoR14Table;
   pedido_lineas: PedidoLineaR14Table;
   stock_asignado: StockAsignadoTable;
+  asig_ttl_log: AsigTtlLogTable;
   backorder_items: BackorderItemTable;
   waitlists: WaitlistTable;
   waitlist_items: WaitlistItemTable;
