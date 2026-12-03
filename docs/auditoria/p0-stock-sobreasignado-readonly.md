@@ -33,12 +33,12 @@ Para la fuente real, `source` identifica al escritor SAP derivado, no a SAP lite
 | `applyRepartoManualCore` | Crea ASIG | Implementado, suma 11 o 12 atómicamente. |
 | `commitPedidoCore` | Crea confirmed; CPST mueve ASIG a confirmed | Implementado, misma transacción y delta neto. |
 | `updateAsigLineStateCore`, `releaseAsigCore`, `expireAsigLinesTTL` | Libera ASIG | Implementado como delta negativo en el mismo libro. |
-| `scanCancelledTransito` | Libera ASIG de tránsito | No crea reserva; debe incorporarse al rollout antes de habilitar tránsito. |
-| `scanDep12ToDep11Transitions` | Mueve reserva 12 a 11 | Requiere delta -12/+11 con fuente 11 vigente; no habilitar tránsito hasta completar ese puente. |
+| `scanCancelledTransito` | Libera ASIG de tránsito | Integrado en esta PR: delta negativo 12 en la misma transacción que vuelve la línea a BO/cancelled; fila ausente bloquea con `STOCK_RESERVATION_UNVERIFIABLE` cuando el control está activo. |
+| `scanDep12ToDep11Transitions` | Mueve reserva 12 a 11 | Integrado en esta PR: delta -12/+11 junto con el cambio `enTransito`; el delta positivo exige fuente SAP completa y vigente. |
 | `syncSapOrders` / factura parcial | SAP absorbe una reserva | Sólo la conciliación validada puede aumentar `sapDeductedApp`; evita liberar antes de que SAP lo refleje. |
-| migración histórica / edición administrativa | Sólo libera o transforma líneas antiguas | No habilitar el flag hasta incluirlas en la conciliación de arranque. |
+| `revertSobreAsignadas({ apply:true })` / migración histórica | Libera sólo el excedente que vuelve a BO | Integrado en esta PR con relectura idempotente y delta negativo en la misma transacción; el trigger normal permanece dry-run. |
 
-En consecuencia, la protección queda disponible para las dos rutas que crean reservas. La activación se bloquea explícitamente hasta completar los puentes de tránsito y la conciliación SAP; no se declara el incidente cerrado para rutas que todavía no compiten por el libro.
+En consecuencia, todas las rutas de reserva y liberación relevadas compiten por el mismo libro cuando el control está activo. La activación sigue bloqueada hasta completar el bootstrap de saldos y la conciliación SAP; este cambio no habilita el flag ni ejecuta bajas productivas.
 
 ## Inicialización, conciliación y rollback
 
