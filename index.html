@@ -31422,6 +31422,20 @@ setTimeout(() => {
 }, 5000);
 
 fbAuth.onAuthStateChanged(async user => {
+  // P0 carga de clientes: applyRolePermissions() abre listeners de clientes
+  // antes de los gates de password/TOTP. El teardown pertenece al comienzo de
+  // cada transición de auth; hacerlo desde attachFirebaseListeners() cancelaba
+  // esos listeners durante el login normal y dejaba la UI vacía hasta un
+  // visibilitychange.
+  detachFirebaseListeners();
+  approvedAltasList = [];
+  approvedAltasByLoc = {};
+  _approvedAltasListenerVendor = null;
+  try {
+    if (window.clientMasterCache && typeof window.clientMasterCache.clear === 'function') {
+      window.clientMasterCache.clear();
+    }
+  } catch (_e) {}
   currentUser = user;
   _authStateInitialized = true;
   if (user) {
@@ -31563,7 +31577,6 @@ fbAuth.onAuthStateChanged(async user => {
     { const waFab = document.getElementById('wa-fab'); if (waFab) waFab.style.display = 'none'; }
     document.body.classList.remove('role-admin','role-vendedor','role-viewer','role-unassigned');
     userRole = null; assignedVendor = null;
-    detachFirebaseListeners();
   }
 });
 
@@ -38125,7 +38138,6 @@ function detachFirebaseListeners(){
 
 function attachFirebaseListeners(){
   if (!currentUser) return;
-  detachFirebaseListeners();
   // v1408 §46: cache eager de VDEs (role='vendedor') para que la resolucion
   // del vendedor del cliente (`_resolveClientVendorFromMaster`) encuentre el
   // UID antes de la primera creacion/unificacion de orden. Antes dependia
