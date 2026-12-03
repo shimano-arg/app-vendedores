@@ -114,11 +114,9 @@ describe('revertSobreAsignadas — entregable 0 no deja zombie', () => {
         lines: [{ code: 'X', state: 'ASIG', qty: 6, qtyOpen: 6, asigReserva: true, asigAt }],
       }),
     ]);
-    await revertSobreAsignadas(
-      { fbDb, now: () => NOW, log: () => {} },
-      snap({ X: { 11: 2 } }),
-      { apply: true }
-    );
+    await revertSobreAsignadas({ fbDb, now: () => NOW, log: () => {} }, snap({ X: { 11: 2 } }), {
+      apply: true,
+    });
     const lines = fbDb._updates[0].data.lines;
     expect(lines.map((l) => [l.state, l.qty, l.qtyOpen])).toEqual([
       ['ASIG', 2, 2],
@@ -138,11 +136,9 @@ describe('revertSobreAsignadas — entregable 0 no deja zombie', () => {
         ],
       }),
     ]);
-    await revertSobreAsignadas(
-      { fbDb, now: () => NOW, log: () => {} },
-      snap({ X: { 11: 2 } }),
-      { apply: true }
-    );
+    await revertSobreAsignadas({ fbDb, now: () => NOW, log: () => {} }, snap({ X: { 11: 2 } }), {
+      apply: true,
+    });
     const lines = fbDb._updates[0].data.lines;
     expect(lines.map((l) => [l.state, l.qtyOpen])).toEqual([
       ['ASIG', 2],

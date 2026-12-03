@@ -133,7 +133,9 @@ describe('revertSobreAsignadas — concurrencia con reparto', () => {
         p.updatedAt = NOW.toISOString();
       }
     );
-    const r = await revertSobreAsignadas(deps(db), snap({ X: { 11: 2 }, CLC66H2PY: { 11: 2 } }), { apply: true });
+    const r = await revertSobreAsignadas(deps(db), snap({ X: { 11: 2 }, CLC66H2PY: { 11: 2 } }), {
+      apply: true,
+    });
     const lines = db.mem.get('P1').lines;
     // La asignación de Pablo sigue ahí.
     expect(lines[1]).toMatchObject({ state: 'ASIG', asigFromReparto: 'ING_PABLO', qtyOpen: 2 });
@@ -160,7 +162,9 @@ describe('revertSobreAsignadas — concurrencia con reparto', () => {
       }
     );
     await revertSobreAsignadas(deps(db), snap({ X: { 11: 2 }, Y: { 11: 5 } }), { apply: true });
-    const r2 = await revertSobreAsignadas(deps(db), snap({ X: { 11: 2 }, Y: { 11: 5 } }), { apply: true });
+    const r2 = await revertSobreAsignadas(deps(db), snap({ X: { 11: 2 }, Y: { 11: 5 } }), {
+      apply: true,
+    });
     expect(r2.skipped).toEqual([]);
     expect(db.mem.get('P1').lines.map((l) => [l.code, l.state, l.qtyOpen])).toEqual([
       ['X', 'ASIG', 2],

@@ -88,13 +88,13 @@ import {
 } from './interno-scope.js';
 import { findOpenWaitlistsForClient as findOpenWaitlistsPure } from './open-waitlists.js';
 import { getStockBreakdown } from './pedido-snapshot-core.js';
+// v1491 §89 HOTFIX (2026-10-27): resolver UID server-side cuando el cliente
+// (típicamente VDE) no lo pudo resolver client-side por rules de `roles`.
+import { resolveClientVendorServerSide } from './resolve-client-vendor-core.js';
 import {
   applyReservationLedgerDeltas,
   readReservationLedgerInTransaction,
 } from './stock-reservation-ledger-core.js';
-// v1491 §89 HOTFIX (2026-10-27): resolver UID server-side cuando el cliente
-// (típicamente VDE) no lo pudo resolver client-side por rules de `roles`.
-import { resolveClientVendorServerSide } from './resolve-client-vendor-core.js';
 
 // PR F v1578 §Decisión-2A: errorCode para VDE que intenta consumir waitlist
 // de cliente que no es suyo (ownerUid != él ∧ assignedVendorUid != él).
@@ -1902,7 +1902,8 @@ async function commitInTransaction(deps, tx, payload, now, nowIso) {
     const sourceSnapshots = new Map([...asigOrigenSnapshots, ...absorbOrigenSnapshots]);
     for (const [pedidoId, pending] of pendingPedidoWrites) {
       const before = sourceSnapshots.get(pedidoId);
-      const beforeLines = before && before.data && Array.isArray(before.data.lines) ? before.data.lines : [];
+      const beforeLines =
+        before && before.data && Array.isArray(before.data.lines) ? before.data.lines : [];
       const afterLines = pending.newLines || [];
       for (let lineIndex = 0; lineIndex < beforeLines.length; lineIndex++) {
         const oldLine = beforeLines[lineIndex];
