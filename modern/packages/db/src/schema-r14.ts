@@ -86,6 +86,8 @@ export interface StockAsignadoTable {
   assigned_by: string;
   assigned_at: ColumnType<Date, string | undefined, never>;
   released_at: ColumnType<Date | null, string | null | undefined, string | null>;
+  // R24 P11.D — causa de la liberacion (ej. 'wl_expired').
+  released_reason: ColumnType<string | null, string | null | undefined, string | null>;
 }
 
 export interface BackorderItemTable {
@@ -99,6 +101,8 @@ export interface BackorderItemTable {
   resolved_at: ColumnType<Date | null, string | null | undefined, string | null>;
 }
 
+export type WaitlistState = 'open' | 'expired' | 'cancelled' | 'fulfilled';
+
 export interface WaitlistTable {
   id: Generated<string>;
   vendedor_id: string;
@@ -108,6 +112,12 @@ export interface WaitlistTable {
   updated_at: ColumnType<Date, string | undefined, string>;
   materialized_pedido_id: ColumnType<string | null, string | null | undefined, string | null>;
   materialized_at: ColumnType<Date | null, string | null | undefined, string | null>;
+  // R24 P11.D — TTL trazabilidad.
+  state: ColumnType<WaitlistState, WaitlistState | undefined, WaitlistState>;
+  expired_at: ColumnType<Date | null, string | null | undefined, string | null>;
+  source: ColumnType<string | null, string | null | undefined, string | null>;
+  expires_at: ColumnType<Date | null, string | null | undefined, string | null>;
+  source_asig_id: ColumnType<string | null, string | null | undefined, string | null>;
 }
 
 export interface WaitlistItemTable {
