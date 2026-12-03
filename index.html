@@ -21011,6 +21011,7 @@ function ensureRevisionWaitlistListener(){
         arr.push(Object.assign({_id: d.id}, data));
       });
       revisionWaitlist = arr;
+      _scheduleWaitlistDisponibleRefresh('waitlist');
       _updateWaitlistBadge();
       // v493: refrescar listado inline del sidebar-left (si visible).
       try { _renderWaitlistSidebar(); } catch(e){}
@@ -21071,6 +21072,54 @@ async function reserveNextOrderNumber(){
 var _slftWlSearch = '';
 // Filtro de vendedor del panel ('__ALL__' = todos, '__NONE__' = sin vendedor).
 var _slftWlVendor = '__ALL__';
+// P0 waitlist: la card depende de snapshots que pueden llegar en distinto
+// orden después de F5. Conserva sólo la lista ya filtrada para refrescar el
+// indicador, sin reconstruir las filas del panel por cada snapshot.
+var _slftWlDisponibleList = [];
+var _slftWlDisponibleRefreshTimer = null;
+var _slftWlDisponibleSession = 0;
+var _slftWlDisponibleInputs = {
+  waitlist: false,
+  pedidos: false,
+  stock: false,
+  stockApp: false,
+  prices: false,
+  temporalPrices: false,
+};
+function _slftWlDisponibleInputsReady(){
+  const s = _slftWlDisponibleInputs;
+  return s.waitlist && s.pedidos && s.stock && s.stockApp && s.prices && s.temporalPrices;
+}
+function _clearWaitlistDisponibleRefresh(){
+  _slftWlDisponibleSession += 1;
+  if (_slftWlDisponibleRefreshTimer) clearTimeout(_slftWlDisponibleRefreshTimer);
+  _slftWlDisponibleRefreshTimer = null;
+  _slftWlDisponibleList = [];
+  _slftWlDisponibleInputs = {
+    waitlist: false,
+    pedidos: false,
+    stock: false,
+    stockApp: false,
+    prices: false,
+    temporalPrices: false,
+  };
+}
+function _scheduleWaitlistDisponibleRefresh(source){
+  if (source && Object.prototype.hasOwnProperty.call(_slftWlDisponibleInputs, source)) {
+    _slftWlDisponibleInputs[source] = true;
+  }
+  if (_slftWlDisponibleRefreshTimer) return;
+  const session = _slftWlDisponibleSession;
+  const uid = (typeof currentUser !== 'undefined' && currentUser && currentUser.uid) || null;
+  _slftWlDisponibleRefreshTimer = setTimeout(function(){
+    _slftWlDisponibleRefreshTimer = null;
+    const activeUid = (typeof currentUser !== 'undefined' && currentUser && currentUser.uid) || null;
+    if (session !== _slftWlDisponibleSession || uid !== activeUid) return;
+    // Deliberadamente no llama _renderWaitlistSidebar(): stock/precio puede
+    // emitir varios snapshots cercanos y las filas no dependen de esos maps.
+    _renderWaitlistDisponibleCard(_slftWlDisponibleList);
+  }, 50);
+}
 function _renderWaitlistSidebar(){
   const cont = document.getElementById('sidebar-left-waitlist');
   const rows = document.getElementById('slft-wl-rows');
@@ -21201,6 +21250,7 @@ function _renderWaitlistSidebar(){
   // Contador: si hay filtro, mostrar "N/Total"; si no, solo Total.
   cnt.textContent = (q || _vendorActive) ? (filtered.length + '/' + arrForRole.length) : String(arrForRole.length);
   if (clearBtn) clearBtn.style.display = q ? '' : 'none';
+  _slftWlDisponibleList = filtered;
   _renderWaitlistDisponibleCard(filtered);
   while (rows.firstChild) rows.removeChild(rows.firstChild);
   if (!filtered.length) {
@@ -21357,6 +21407,13 @@ function _renderWaitlistDisponibleCard(list){
   if (!card || !valEl || !subEl) return;
   const _p = window.__phase0 && window.__phase0.pure;
   const _sum = _p && _p.waitlistSidebarSummary;
+  if (!_slftWlDisponibleInputsReady()) {
+    card.style.display = '';
+    valEl.textContent = 'Calculando…';
+    subEl.textContent = 'esperando stock, precios y reservas';
+    card.title = 'El total se recalculará cuando terminen de cargar los datos iniciales.';
+    return;
+  }
   if (!_sum || !Array.isArray(list) || !list.length) {
     card.style.display = (_sum && Array.isArray(list)) ? '' : 'none';
     valEl.textContent = '$0';
@@ -34000,6 +34057,7 @@ function _applyStockSnapshotDoc(d, source) {
   try { if (typeof _updateBackorderButtonCounts === 'function') _updateBackorderButtonCounts(); } catch(e) {}
   try { if (typeof _diagBackorderOverlap === 'function') _diagBackorderOverlap('sap-source-update'); } catch(e) {}
   _markStockMapLoaded();
+  _scheduleWaitlistDisponibleRefresh('stock');
   const total = Object.keys(STOCK_MAP).length;
   const ws = Object.values(STOCK_MAP).filter(v => v).length;
   console.log('[stock] desde Firestore (' + source + '): ' + total + ' SKUs (' + ws + ' con stock). updatedAt=' + STOCK_UPDATED_AT);
@@ -34045,6 +34103,7 @@ function ensureStockSnapshotAppListener(){
     } catch (_e) {}
     if (!snap.exists) {
       STOCK_BACKORDER_APP = {}; STOCK_ASIG_APP = {}; STOCK_ASIG_BY_CLIENT_APP = {}; STOCK_BO_BY_CLIENT_APP = {};
+      _scheduleWaitlistDisponibleRefresh('stockApp');
       return;
     }
     const d = snap.data() || {};
@@ -34052,6 +34111,7 @@ function ensureStockSnapshotAppListener(){
     STOCK_ASIG_APP = (d.asigBySkuApp && typeof d.asigBySkuApp === 'object') ? d.asigBySkuApp : {};
     STOCK_ASIG_BY_CLIENT_APP = (d.asigByClientSkuApp && typeof d.asigByClientSkuApp === 'object') ? d.asigByClientSkuApp : {};
     STOCK_BO_BY_CLIENT_APP = (d.backorderByClientSkuApp && typeof d.backorderByClientSkuApp === 'object') ? d.backorderByClientSkuApp : {};
+    _scheduleWaitlistDisponibleRefresh('stockApp');
     // v1117: quitar SKUs descontinuados tambien del backorder APP.
     if (DISCONTINUED_SKUS && DISCONTINUED_SKUS.size > 0) {
       DISCONTINUED_SKUS.forEach((sku) => {
@@ -34506,7 +34566,11 @@ window.publishPreciosSnapshot = async function(){
 function ensurePriceListListener(){
   if (unsubPriceList || !currentUser || !fbDb) return;
   unsubPriceList = fbDb.collection('app_config').doc('price_list').onSnapshot(snap => {
-    if (!snap.exists) return;
+    if (!snap.exists) {
+      PRICE_LIST_MAP = {};
+      _scheduleWaitlistDisponibleRefresh('prices');
+      return;
+    }
     const d = snap.data() || {};
     PRICE_LIST_MAP = _normalizePriceMap(d.prices);
     PRICE_LIST_CURRENCY = d.currency || 'ARS';
@@ -34514,6 +34578,7 @@ function ensurePriceListListener(){
     const total = Object.keys(PRICE_LIST_MAP).length;
     console.log('[precios] SAP: ' + total + ' SKUs en ' + PRICE_LIST_CURRENCY + '. updatedAt=' + PRICE_LIST_UPDATED_AT);
     _savePriceCache();
+    _scheduleWaitlistDisponibleRefresh('prices');
     // Si estamos viendo el modal Master de Productos, repintar para reflejar
     // cambios (ej: cuando administracion carga un precio en SAP y el sync
     // lo trae, el badge TEMPORAL debe desaparecer).
@@ -34542,13 +34607,19 @@ function ensurePriceListListener(){
 function ensureTemporalPriceListListener(){
   if (unsubTemporalPriceList || !currentUser || !fbDb) return;
   unsubTemporalPriceList = fbDb.collection('app_config').doc('price_list_temporal').onSnapshot(snap => {
-    if (!snap.exists) { TEMPORAL_PRICE_LIST_MAP = {}; _savePriceCache(); return; }
+    if (!snap.exists) {
+      TEMPORAL_PRICE_LIST_MAP = {};
+      _savePriceCache();
+      _scheduleWaitlistDisponibleRefresh('temporalPrices');
+      return;
+    }
     const d = snap.data() || {};
     TEMPORAL_PRICE_LIST_MAP = _normalizePriceMap(d.prices);
     TEMPORAL_PRICE_LIST_UPDATED_AT = (d.updatedAt && d.updatedAt.toDate) ? d.updatedAt.toDate().toISOString() : null;
     const total = Object.keys(TEMPORAL_PRICE_LIST_MAP).length;
     console.log('[precios] temporales: ' + total + ' SKUs. updatedAt=' + TEMPORAL_PRICE_LIST_UPDATED_AT);
     _savePriceCache();
+    _scheduleWaitlistDisponibleRefresh('temporalPrices');
     try {
       const mm = document.getElementById('product-master-modal');
       if (mm && mm.classList.contains('open') && typeof renderProductMaster === 'function') renderProductMaster();
@@ -38032,6 +38103,7 @@ function detachResilientListener(name) {
 window.detachResilientListener = detachResilientListener;
 
 function detachFirebaseListeners(){
+  _clearWaitlistDisponibleRefresh();
   // E1 (e2b-perf 2026-07-27): audit reveló que solo 8/31 listeners onSnapshot
   // se limpiaban acá. Los otros 23 quedaban vivos al logout → acumulaban en
   // memoria si el user logout/login repetidamente. Ahora se cubren los 31.
@@ -38432,6 +38504,7 @@ function attachFirebaseListeners(){
         formaEntrega: d.formaEntrega || null,
       });
     });
+    _scheduleWaitlistDisponibleRefresh('pedidos');
     if (typeof renderSapPedidos === 'function' && document.getElementById('sap-modal').classList.contains('open')) {
       if (sapCurrentTab === 'pendientes' || sapCurrentTab === 'transferidos') renderSapPedidos();
     }

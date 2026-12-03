@@ -126,6 +126,18 @@ describe('computeDisponibleConStockTotal', () => {
     expect(r.total).toBe(300);
   });
 
+  it('con datos cargados conserva $0 cuando el resultado real es cero', () => {
+    const r = computeDisponibleConStockTotal(
+      [W({ clientCardCode: 'C1', items: [{ code: 'A', qty: 2 }] })],
+      {
+        getSkuStock: () => ({ hasData: true, fisico: 0, sobrante: 0 }),
+        firmesIndex: new Map(),
+        getPrice: () => 100,
+      }
+    );
+    expect(r.total).toBe(0);
+  });
+
   it('sin snapshot de stock la linea cuenta entera (igual que el detalle)', () => {
     const r = computeDisponibleConStockTotal(
       [W({ clientCardCode: 'C1', items: [{ code: 'Z', qty: 2 }] })],
@@ -189,5 +201,23 @@ describe('contrato index.html', () => {
 
   it('la card se calcula sobre la lista ya filtrada', () => {
     expect(html).toContain('_renderWaitlistDisponibleCard(filtered);');
+  });
+
+  it('tras F5 espera los snapshots y refresca solo el indicador con el filtro vigente', () => {
+    expect(html).toContain('_slftWlDisponibleList = filtered;');
+    expect(html).toContain('_renderWaitlistDisponibleCard(_slftWlDisponibleList);');
+    expect(html).toContain("_scheduleWaitlistDisponibleRefresh('stock');");
+    expect(html).toContain("_scheduleWaitlistDisponibleRefresh('prices');");
+    expect(html).toContain("_scheduleWaitlistDisponibleRefresh('temporalPrices');");
+    expect(html).toContain("_scheduleWaitlistDisponibleRefresh('pedidos');");
+    expect(html).toContain("_scheduleWaitlistDisponibleRefresh('waitlist');");
+    expect(html).toContain("valEl.textContent = 'Calculando…';");
+    expect(html).toContain('_clearWaitlistDisponibleRefresh();');
+    const schedule = html.slice(
+      html.indexOf('function _scheduleWaitlistDisponibleRefresh'),
+      html.indexOf('function _renderWaitlistSidebar')
+    );
+    expect(schedule).toContain('_renderWaitlistDisponibleCard(_slftWlDisponibleList);');
+    expect(schedule).not.toContain('_renderWaitlistSidebar();');
   });
 });
