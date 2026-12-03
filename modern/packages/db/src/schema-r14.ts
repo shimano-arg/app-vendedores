@@ -35,6 +35,8 @@ export interface PedidoR14Table {
   sync_batch_id: ColumnType<string | null, string | null | undefined, string | null>;
   confirmed_at: ColumnType<Date | null, string | null | undefined, string | null>;
   source: ColumnType<PedidoSource, PedidoSource | undefined, PedidoSource>;
+  // ---- R24 P11.G — Optimistic lock version ----
+  commit_version: ColumnType<number, number | undefined, number>;
   // ----------------------
   created_at: ColumnType<Date, string | undefined, never>;
   updated_at: ColumnType<Date, string | undefined, string>;
