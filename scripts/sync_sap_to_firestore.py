@@ -794,6 +794,12 @@ def write_stock_snapshot(db: firestore.Client, stock_map: dict, qty_map: dict, w
         # Durante rollout paralelo (2 días hábiles) ambas rutas escriben
         # alternadamente al mismo doc; `source` deja ver quién llegó último.
         'source': os.environ.get('SYNC_SOURCE', 'gha-cron'),
+        # P0 reservations: extraction integrity is validated before this
+        # function is reached. These markers let the atomic ledger reject a
+        # stale/partial snapshot without confusing an explicit SAP zero with
+        # a missing value. Keep parity with syncSapCatalogStockCF.
+        'stockSnapshotComplete': True,
+        'warehouseBreakdownComplete': True,
         # Legacy field preservado por compat; algún listener puede leerlo.
         'legacySource': 'service_layer_auto',
         'updatedAt': firestore.SERVER_TIMESTAMP,

@@ -423,6 +423,12 @@ export async function syncSapCatalogStockCore(deps) {
       updatedAt: new Date(),
       updatedBy: 'cloud-function/syncSapCatalogStockCF',
       source,
+      // P0 reservations: reaching this write means all SAP Item pages and
+      // their warehouse rows were read successfully. The ledger refuses a
+      // later reservation if either proof is absent or another writer leaves
+      // an incomplete snapshot.
+      stockSnapshotComplete: true,
+      warehouseBreakdownComplete: true,
       syncBatchId,
       _syncRun: {
         startedAt,

@@ -1406,10 +1406,10 @@ export const onDep11IncreaseCreateReparto = onDocumentWritten(
     // otras reservas). Ejemplo CUDC201HG: fisico 7 estable, 10 clientes en BO
     // pero nunca se creó reparto porque dep11 nunca subió.
     const r2 = await reconcileRepartosFaltantes(deps, after);
-    // v1403 §40.11: reconciliación automática — revierte el excedente de las
-    // sobre-asignadas a BO con closedReason='asig_sin_stock_revertida_a_bo'.
-    // Idempotente (una línea ya revertida no se re-revierte).
-    const r3 = await revertSobreAsignadas(deps, after);
+    // P0 stock: el reconciliador queda en observación. Un snapshot incompleto
+    // jamás autoriza una baja; aplicar un lote exige una aprobación separada y
+    // una revalidación transaccional del pedido/saldo justo antes de escribir.
+    const r3 = await revertSobreAsignadas(deps, after, { dryRun: true });
     // E2 reparto-dep12: 2 scanners nuevos detrás del feature flag
     // `dep12_reparto_enabled`. Si el flag está OFF (default), skip — garantiza
     // que el deploy de E2 no cambie behavior hasta activación consciente.

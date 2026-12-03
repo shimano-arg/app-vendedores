@@ -34,6 +34,8 @@
 const TTL_DAYS = 60;
 const ASIG_TTL_LOG_COLLECTION = 'asig_ttl_log';
 
+import { releaseReservationLedgerInTransaction } from './stock-reservation-ledger-core.js';
+
 /**
  * @typedef {Object} TtlDeps
  * @property {any} fbDb
@@ -130,6 +132,10 @@ export async function expireAsigLinesTTL(deps) {
         if (freshData.closedAt) return; // cerrado mientras esperabamos
         const freshLines = Array.isArray(freshData.lines) ? [...freshData.lines] : [];
         let mutated = false;
+        /** @type {Array<{sku:string, warehouse:number, delta:number}>} */
+        const ledgerDeltas = [];
+        /** @type {ExpiredLine[]} */
+        const pendingExpired = [];
         for (const idx of linesToExpire) {
           const line = freshLines[idx];
           if (!line || line.state !== 'ASIG') continue; // ya cambio (recycle/cancel)
@@ -144,7 +150,12 @@ export async function expireAsigLinesTTL(deps) {
             expiredAt: nowIso,
           });
           mutated = true;
-          expiredLines.push({
+          ledgerDeltas.push({
+            sku: String(line.code || '').toUpperCase(),
+            warehouse: line.enTransito === true ? 12 : 11,
+            delta: -qtyOpen,
+          });
+          pendingExpired.push({
             pedidoId: doc.id,
             lineIndex: idx,
             sku: String(line.code || ''),
@@ -162,7 +173,15 @@ export async function expireAsigLinesTTL(deps) {
           update.closedReason = 'ttl_expired';
           pedidosClosed += 1;
         }
+        await releaseReservationLedgerInTransaction({
+          tx,
+          fbDb: deps.fbDb,
+          deltas: ledgerDeltas,
+          nowIso,
+          mutation: 'expireAsigLinesTTL',
+        });
         tx.update(ref, update);
+        expiredLines.push(...pendingExpired);
       });
     } catch (e) {
       errors.push(`pedido=${doc.id}: ${String(e)}`);

@@ -101,6 +101,50 @@ function makeConflictAwareDb(initialState) {
 const nowRef = new Date('2026-10-23T12:00:00Z');
 
 describe('E12 — race tests (mock conflict detection)', () => {
+  it('P0: Confirmar Pedido escribe el mismo ledger que Reparto usa como mutex', async () => {
+    const initial = {
+      app_config: {
+        stock_snapshot: {
+          source: 'SAP',
+          stockSnapshotComplete: true,
+          warehouseBreakdownComplete: true,
+          updatedAt: { toMillis: () => nowRef.getTime() - 60_000 },
+          warehouseBreakdown: { 'SKU-LEDGER-COMMIT': { 11: 4, 12: 0 } },
+        },
+        stock_reservation_ledger_control: { enabled: true },
+      },
+      stock_reservation_ledger: {
+        '11--SKU-LEDGER-COMMIT': {
+          active: true,
+          complete: true,
+          sku: 'SKU-LEDGER-COMMIT',
+          warehouse: 11,
+          reservedApp: 3,
+          sapDeductedApp: 0,
+        },
+      },
+      pedidos: {},
+      stock_snapshot: {},
+      ingresos_reparto: {},
+      revision_waitlist: {},
+    };
+    const { fbDb, _state } = makeConflictAwareDb(initial);
+    const result = await commitPedidoCore(
+      { fbDb, now: () => nowRef },
+      {
+        draftId: 'ledger_commit',
+        cardCode: 'C001',
+        origen: 'manual',
+        lines: [{ sku: 'SKU-LEDGER-COMMIT', cantidad: 3, precio: 100 }],
+        clientVersion: 'p0',
+        autoAcceptStockChange: true,
+      }
+    );
+    expect(result.ok).toBe(true);
+    expect(result.lines[0]).toMatchObject({ qtyConfirmed: 1, qtyBO: 2 });
+    expect(_state.stock_reservation_ledger['11--SKU-LEDGER-COMMIT'].reservedApp).toBe(4);
+  });
+
   it('2 VDEs confirman mismo SKU libre=1 → uno gana, otro queda en BO (con autoAccept)', async () => {
     const initial = {
       app_config: {

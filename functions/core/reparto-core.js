@@ -42,6 +42,11 @@ import { findZombieAsigLines } from './asig-invariant.js';
 import { detectStockIncreases } from './detect-stock-increases.js';
 import { isDep12RepartoEnabled } from './feature-flags.js';
 import { getStockBreakdown } from './pedido-snapshot-core.js';
+import {
+  applyReservationLedgerDeltas,
+  isSapDerivedSnapshotSource,
+  readReservationLedgerInTransaction,
+} from './stock-reservation-ledger-core.js';
 
 const INGRESOS_REPARTO_COLLECTION = 'ingresos_reparto';
 const REPARTO_LOG_COLLECTION = 'reparto_log';
@@ -930,32 +935,58 @@ export async function applyRepartoManualCore(deps, opts) {
   if (!validation.valid) {
     return { ok: false, errors: validation.errors, applied: [] };
   }
+  // The ledger control is read again inside the transaction.  This pre-read
+  // only avoids the legacy full scan when the atomic guard is active; it never
+  // grants permission to reserve stock by itself.
+  let ledgerEnabledPreflight = false;
+  try {
+    const ledgerControl = await deps.fbDb
+      .collection('app_config')
+      .doc('stock_reservation_ledger_control')
+      .get();
+    ledgerEnabledPreflight = !!(
+      ledgerControl.exists &&
+      ledgerControl.data() &&
+      ledgerControl.data().enabled === true
+    );
+  } catch (controlErr) {
+    return {
+      ok: false,
+      errors: [
+        'no se pudo verificar el control de reservas: ' +
+          (controlErr && controlErr.message ? controlErr.message : String(controlErr)),
+      ],
+      applied: [],
+    };
+  }
   // v1309 (2026-10-15): cap contra STOCK FISICO ACTUAL dep 11, no qtyIngresada
   // (delta del ingreso). Pedido Mariano: UI muestra stock real (ej. 64u) en vez
   // del delta (ej. 13u), por lo que el cap tambien debe reflejar stock fisico.
   let stockFisicoDep11 = 0;
   // v1576 (2026-11-25): lee también dep 12 para el cap tránsito.
   let stockTransitoDep12 = 0;
-  try {
-    const stockSnap = await deps.fbDb.collection('app_config').doc('stock_snapshot').get();
-    const stockData = stockSnap.exists ? stockSnap.data() : null;
-    const wbs = _parseWarehouseBreakdown(stockData);
-    const skuKey = String(ingresoDoc.sku || '')
-      .toUpperCase()
-      .trim();
-    const whs = (wbs && wbs[skuKey]) || null;
-    stockFisicoDep11 = whs ? Number(whs['11'] || 0) : 0;
-    stockTransitoDep12 = whs ? Number(whs['12'] || 0) : 0;
-  } catch (stockErr) {
-    log('stock_snapshot read fail', { err: stockErr && stockErr.message });
-    return {
-      ok: false,
-      errors: [
-        'no se pudo leer stock_snapshot para validar cap: ' +
-          (stockErr && stockErr.message ? stockErr.message : String(stockErr)),
-      ],
-      applied: [],
-    };
+  if (!ledgerEnabledPreflight) {
+    try {
+      const stockSnap = await deps.fbDb.collection('app_config').doc('stock_snapshot').get();
+      const stockData = stockSnap.exists ? stockSnap.data() : null;
+      const wbs = _parseWarehouseBreakdown(stockData);
+      const skuKey = String(ingresoDoc.sku || '')
+        .toUpperCase()
+        .trim();
+      const whs = (wbs && wbs[skuKey]) || null;
+      stockFisicoDep11 = whs ? Number(whs['11'] || 0) : 0;
+      stockTransitoDep12 = whs ? Number(whs['12'] || 0) : 0;
+    } catch (stockErr) {
+      log('stock_snapshot read fail', { err: stockErr && stockErr.message });
+      return {
+        ok: false,
+        errors: [
+          'no se pudo leer stock_snapshot para validar cap: ' +
+            (stockErr && stockErr.message ? stockErr.message : String(stockErr)),
+        ],
+        applied: [],
+      };
+    }
   }
   // v1312: cap global de ASIG (eliminations NO cuentan — no reservan stock).
   // v1576 (2026-11-25): si el ingreso es de tránsito (warehouse=12 o source='dep12'),
@@ -965,7 +996,7 @@ export async function applyRepartoManualCore(deps, opts) {
   const _isTransitoIngresoCap =
     Number(/** @type {any} */ (ingresoDoc).warehouse) === 12 ||
     /** @type {any} */ (ingresoDoc).source === 'dep12';
-  if (!_isTransitoIngresoCap && sumAsigValid > stockFisicoDep11) {
+  if (!ledgerEnabledPreflight && !_isTransitoIngresoCap && sumAsigValid > stockFisicoDep11) {
     return {
       ok: false,
       errors: [
@@ -998,70 +1029,72 @@ export async function applyRepartoManualCore(deps, opts) {
   //   - Si ingreso es dep 11: sum(new assignments) <= breakdown.libre.
   //   - Si breakdown.libre === 0 (en el bucket que corresponda), no se puede
   //     asignar nada sobre ese SKU hasta que llegue mas stock.
-  try {
-    const pedidosOpenSnap = await deps.fbDb
-      .collection('pedidos')
-      .where('closedAt', '==', null)
-      .get();
-    /** @type {any[]} */
-    const pedidosOpen = [];
-    pedidosOpenSnap.forEach((/** @type {any} */ d) => {
-      pedidosOpen.push(Object.assign({ _id: d.id }, d.data() || {}));
-    });
-    // v1576: resolver tipo de ingreso (dep 11 vs dep 12 tránsito).
-    const _isTransitoIngreso =
-      Number(/** @type {any} */ (ingresoDoc).warehouse) === 12 ||
-      /** @type {any} */ (ingresoDoc).source === 'dep12';
-    const breakdown = getStockBreakdown(ingresoDoc.sku, {
-      getStockFisico: () => stockFisicoDep11,
-      getStockTransito: () => stockTransitoDep12, // v1576: dep 12 para cap tránsito
-      pedidos: pedidosOpen,
-    });
-    // v1576: elegir bucket segun tipo del ingreso.
-    const libreParaReparto = _isTransitoIngreso
-      ? Number(breakdown && breakdown.libreTransito) || 0
-      : Number(breakdown && breakdown.libre) || 0;
-    const bucketLabel = _isTransitoIngreso ? 'tránsito dep 12' : 'físico dep 11';
-    if (sumAsigValid > libreParaReparto) {
-      // v1576: mostrar los valores del bucket correcto en el mensaje.
-      const bucketTotal = _isTransitoIngreso
-        ? Number(breakdown && breakdown.transitoDep12) || 0
-        : stockFisicoDep11;
-      const bucketReservado = _isTransitoIngreso
-        ? Math.max(0, bucketTotal - libreParaReparto)
-        : Number(breakdown && breakdown.reservadasTotal) || 0;
+  if (!ledgerEnabledPreflight) {
+    try {
+      const pedidosOpenSnap = await deps.fbDb
+        .collection('pedidos')
+        .where('closedAt', '==', null)
+        .get();
+      /** @type {any[]} */
+      const pedidosOpen = [];
+      pedidosOpenSnap.forEach((/** @type {any} */ d) => {
+        pedidosOpen.push(Object.assign({ _id: d.id }, d.data() || {}));
+      });
+      // v1576: resolver tipo de ingreso (dep 11 vs dep 12 tránsito).
+      const _isTransitoIngreso =
+        Number(/** @type {any} */ (ingresoDoc).warehouse) === 12 ||
+        /** @type {any} */ (ingresoDoc).source === 'dep12';
+      const breakdown = getStockBreakdown(ingresoDoc.sku, {
+        getStockFisico: () => stockFisicoDep11,
+        getStockTransito: () => stockTransitoDep12, // v1576: dep 12 para cap tránsito
+        pedidos: pedidosOpen,
+      });
+      // v1576: elegir bucket segun tipo del ingreso.
+      const libreParaReparto = _isTransitoIngreso
+        ? Number(breakdown && breakdown.libreTransito) || 0
+        : Number(breakdown && breakdown.libre) || 0;
+      const bucketLabel = _isTransitoIngreso ? 'tránsito dep 12' : 'físico dep 11';
+      if (sumAsigValid > libreParaReparto) {
+        // v1576: mostrar los valores del bucket correcto en el mensaje.
+        const bucketTotal = _isTransitoIngreso
+          ? Number(breakdown && breakdown.transitoDep12) || 0
+          : stockFisicoDep11;
+        const bucketReservado = _isTransitoIngreso
+          ? Math.max(0, bucketTotal - libreParaReparto)
+          : Number(breakdown && breakdown.reservadasTotal) || 0;
+        return {
+          ok: false,
+          errors: [
+            'sum assignments=' +
+              sumAsigValid +
+              ' > stock ' +
+              bucketLabel +
+              ' LIBRE=' +
+              libreParaReparto +
+              ' (' +
+              bucketLabel +
+              '=' +
+              bucketTotal +
+              ', ya reservado=' +
+              bucketReservado +
+              '). Reduci las unidades o espera a que llegue mas stock.',
+          ],
+          applied: [],
+        };
+      }
+    } catch (bdErr) {
+      log('v1575 breakdown fail', { err: bdErr && bdErr.message });
+      // Fail-close: si no pude calcular el breakdown, prefiero rechazar que
+      // permitir reparto ciego. El cap v1312 arriba ya aplico como minimo.
       return {
         ok: false,
         errors: [
-          'sum assignments=' +
-            sumAsigValid +
-            ' > stock ' +
-            bucketLabel +
-            ' LIBRE=' +
-            libreParaReparto +
-            ' (' +
-            bucketLabel +
-            '=' +
-            bucketTotal +
-            ', ya reservado=' +
-            bucketReservado +
-            '). Reduci las unidades o espera a que llegue mas stock.',
+          'no se pudo calcular stock libre para validar cap (fail-close): ' +
+            (bdErr && bdErr.message ? bdErr.message : String(bdErr)),
         ],
         applied: [],
       };
     }
-  } catch (bdErr) {
-    log('v1575 breakdown fail', { err: bdErr && bdErr.message });
-    // Fail-close: si no pude calcular el breakdown, prefiero rechazar que
-    // permitir reparto ciego. El cap v1312 arriba ya aplico como minimo.
-    return {
-      ok: false,
-      errors: [
-        'no se pudo calcular stock libre para validar cap (fail-close): ' +
-          (bdErr && bdErr.message ? bdErr.message : String(bdErr)),
-      ],
-      applied: [],
-    };
   }
 
   // v1312: combinar assignments + eliminations por (pedidoId, lineIndex).
@@ -1136,7 +1169,7 @@ export async function applyRepartoManualCore(deps, opts) {
       const wbsInTx = _parseWarehouseBreakdown(stockDataInTx);
       const whsInTx = (wbsInTx && wbsInTx[skuUp]) || null;
       const fisicoInTx = whsInTx ? Number(whsInTx['11'] || 0) : 0;
-      if (fisicoInTx < stockFisicoDep11) {
+      if (!ledgerEnabledPreflight && fisicoInTx < stockFisicoDep11) {
         throw Object.assign(
           new Error(
             'E5 stock físico bajó durante aplicación (' +
@@ -1172,6 +1205,35 @@ export async function applyRepartoManualCore(deps, opts) {
         }
         currentAsig = 0;
       }
+      const _isTransitoIngresoLedger =
+        Number(/** @type {any} */ (ingresoDoc).warehouse) === 12 ||
+        /** @type {any} */ (ingresoDoc).source === 'dep12';
+      const ledgerWarehouse = _isTransitoIngresoLedger ? 12 : 11;
+      const sourceByKey = new Map();
+      const hasWarehouseValue = !!(
+        whsInTx && Object.keys(whsInTx).includes(String(ledgerWarehouse))
+      );
+      sourceByKey.set(`${skuUp}|${ledgerWarehouse}`, {
+        sapNetAvailable: hasWarehouseValue ? whsInTx[String(ledgerWarehouse)] : NaN,
+        snapshotUpdatedAt: stockDataInTx && stockDataInTx.updatedAt,
+        source: stockDataInTx && stockDataInTx.source,
+        complete:
+          hasWarehouseValue &&
+          stockDataInTx &&
+          stockDataInTx.stockSnapshotComplete === true &&
+          stockDataInTx.warehouseBreakdownComplete === true,
+      });
+      // The aggregate in stock_snapshot_app is intentionally not consulted:
+      // it is written asynchronously after pedidos and cannot serialize two
+      // concurrent reservations.  This read locks the ledger document instead.
+      const ledgerContext = await readReservationLedgerInTransaction({
+        tx,
+        fbDb: deps.fbDb,
+        deltas: [{ sku: skuUp, warehouse: ledgerWarehouse, delta: sumAsigValid }],
+        sourceByKey,
+        nowMs: now.getTime(),
+      });
+
       /** @type {Map<string, {ref: any, exists: boolean, data: any}>} */
       const pedidos = new Map();
       for (const action of actionsByLine.values()) {
@@ -1244,7 +1306,12 @@ export async function applyRepartoManualCore(deps, opts) {
         const _isTransitoE5 =
           Number(/** @type {any} */ (ingresoDoc).warehouse) === 12 ||
           /** @type {any} */ (ingresoDoc).source === 'dep12';
-        if (!_isTransitoE5 && currentAsig !== null && currentAsig + asig > fisicoInTx) {
+        if (
+          !ledgerContext.enabled &&
+          !_isTransitoE5 &&
+          currentAsig !== null &&
+          currentAsig + asig > fisicoInTx
+        ) {
           errors.push(
             'E5 reparto excedería físico actual: asigActual=' +
               currentAsig +
@@ -1372,6 +1439,22 @@ export async function applyRepartoManualCore(deps, opts) {
       }
 
       // === FASE WRITE ===
+      // `applied` contains only lines that were still BO in this transaction,
+      // so retries/skips do not consume ledger capacity twice.
+      applyReservationLedgerDeltas({
+        tx,
+        context: ledgerContext,
+        deltas: [
+          {
+            sku: skuUp,
+            warehouse: ledgerWarehouse,
+            delta: applied.reduce((sum, item) => sum + (Number(item.qtyAsignada) || 0), 0),
+          },
+        ],
+        sourceByKey,
+        nowIso,
+        mutation: 'applyRepartoManualCore',
+      });
       for (const [pedidoId, lines] of workLines) {
         tx.update(/** @type {any} */ (pedidos.get(pedidoId)).ref, { lines, updatedAt: nowIso });
       }
@@ -1545,11 +1628,16 @@ function _buildAsigLine(origLine, qty, nowIso, ingresoId, splitFromIdx, opts) {
  *
  * @param {RepartoDeps} deps
  * @param {any} snapshot - stock_snapshot.warehouseBreakdown
- * @param {{dryRun?: boolean}} [opts] - dryRun=true no escribe en Firestore.
- * @returns {Promise<{revertidas: Array<{sku:string, pedidoId:string, lineIndex:number, cardCode:string, clientName:string, qtyEntregable:number, qtyRevertida:number}>, errors: string[], skipped?: Array<{pedidoId:string, motivo:string}>}>}
+ * @param {{dryRun?: boolean, apply?: boolean}} [opts] - Solo `apply:true`
+ * habilita escrituras. El modo por defecto y el uso productivo actual son
+ * estrictamente de solo lectura.
+ * @returns {Promise<{revertidas: Array<{sku:string, pedidoId:string, lineIndex:number, cardCode:string, clientName:string, qtyEntregable:number, qtyRevertida:number}>, errors: string[], skipped?: Array<{pedidoId:string, motivo:string}>, readOnly?: boolean}>}
  */
 export async function revertSobreAsignadas(deps, snapshot, opts) {
-  const dryRun = !!(opts && opts.dryRun);
+  // P0: una conciliación sin evidencia no es una autorización de baja.  El
+  // apply es deliberadamente opt-in para impedir que un trigger convierta un
+  // snapshot ausente en físico=0 y libere reservas válidas.
+  const dryRun = !(opts && opts.apply === true && opts.dryRun !== true);
   const log = deps.log || (() => {});
   const now = (deps.now || (() => new Date()))();
   const nowMs = now.getTime();
@@ -1559,6 +1647,31 @@ export async function revertSobreAsignadas(deps, snapshot, opts) {
   const revertidas = [];
   /** @type {string[]} */
   const errors = [];
+
+  const source = String(
+    (snapshot && (snapshot.source || snapshot.stockSource || snapshot.sourceSystem)) || ''
+  ).toUpperCase();
+  const snapshotAt = snapshot && (snapshot.updatedAt || snapshot.sourceUpdatedAt);
+  const snapshotAtMs = toMillisSafeReparto(snapshotAt);
+  const sourceComplete = !!(
+    snapshot &&
+    snapshot.stockSnapshotComplete === true &&
+    snapshot.warehouseBreakdownComplete === true
+  );
+  const validSource = isSapDerivedSnapshotSource(source);
+  const freshEnough = snapshotAtMs !== null && nowMs - snapshotAtMs <= 30 * 60 * 1000;
+  if (
+    !validSource ||
+    !sourceComplete ||
+    !freshEnough ||
+    !whsBreakdown ||
+    !Object.keys(whsBreakdown).length
+  ) {
+    errors.push(
+      'revertSobreAsignadas bloqueado: snapshot sin evidencia verificable (requiere fuente SAP derivada, stockSnapshotComplete=true, warehouseBreakdownComplete=true y updatedAt <= 30 min).'
+    );
+    return { revertidas, errors, skipped: [], readOnly: true };
+  }
 
   let openPedidos;
   try {
@@ -1583,12 +1696,44 @@ export async function revertSobreAsignadas(deps, snapshot, opts) {
     }
   }
 
+  // A zero explicitly supplied by SAP is evidence.  An absent/non-numeric
+  // field is not.  Do not turn the latter into a proposed reversal.  Tránsito
+  // is also a different bucket: this reconciler only has proof for depósito
+  // 11 and must never net it against physical 11.
+  for (const sku of skuSet) {
+    const whs = whsBreakdown[sku];
+    if (!whs || !Object.keys(whs).includes('11')) {
+      errors.push(`revertSobreAsignadas bloqueado: falta depósito 11 verificable para SKU=${sku}.`);
+      return { revertidas, errors, skipped: [], readOnly: true };
+    }
+    const physical = Number(whs['11']);
+    if (!Number.isFinite(physical) || physical < 0) {
+      errors.push(`revertSobreAsignadas bloqueado: depósito 11 inválido para SKU=${sku}.`);
+      return { revertidas, errors, skipped: [], readOnly: true };
+    }
+  }
+
   // Agrupar updates por pedidoId para hacer 1 update por doc.
   /** @type {Map<string, any[]>} */
   const modifiedLines = new Map();
 
   for (const sku of skuSet) {
     try {
+      const hasTransitAsig = pedidosData.some((p) =>
+        (Array.isArray(p.lines) ? p.lines : []).some(
+          (/** @type {any} */ l) =>
+            l &&
+            l.state === 'ASIG' &&
+            l.enTransito === true &&
+            String(l.code || '').toUpperCase() === sku
+        )
+      );
+      if (hasTransitAsig) {
+        errors.push(
+          `revertSobreAsignadas omitido: SKU=${sku} tiene reservas en tránsito (depósito 12) sin evidencia separada.`
+        );
+        continue;
+      }
       const fisico = Number((whsBreakdown[sku] && whsBreakdown[sku]['11']) || 0);
       const breakdown = getStockBreakdown(
         sku,

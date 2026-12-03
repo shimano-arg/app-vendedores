@@ -91,6 +91,10 @@ import { getStockBreakdown } from './pedido-snapshot-core.js';
 // v1491 §89 HOTFIX (2026-10-27): resolver UID server-side cuando el cliente
 // (típicamente VDE) no lo pudo resolver client-side por rules de `roles`.
 import { resolveClientVendorServerSide } from './resolve-client-vendor-core.js';
+import {
+  applyReservationLedgerDeltas,
+  readReservationLedgerInTransaction,
+} from './stock-reservation-ledger-core.js';
 
 // PR F v1578 §Decisión-2A: errorCode para VDE que intenta consumir waitlist
 // de cliente que no es suyo (ownerUid != él ∧ assignedVendorUid != él).
@@ -970,6 +974,77 @@ async function commitInTransaction(deps, tx, payload, now, nowIso) {
     }
   }
 
+  // P0: the app aggregate is a delayed projection and cannot decide a new
+  // reservation.  Load the per-SKU/deposit ledger now, before any writes.  A
+  // missing or stale ledger is fail-closed only when its explicit control is
+  // enabled; the rollout procedure creates all rows before flipping it on.
+  /** @type {Array<{sku:string, warehouse:number, delta:number}>} */
+  const ledgerCandidates = [];
+  for (const sku of skuSet) {
+    ledgerCandidates.push({ sku, warehouse: 11, delta: 1 });
+    // CPST can consume an ASIG created from tránsito.  Read both buckets in
+    // that flow so the later transfer is atomic rather than silently mixing
+    // depósito 12 with físico 11.
+    if (payload.origen === 'cpst') ledgerCandidates.push({ sku, warehouse: 12, delta: 0 });
+  }
+  if (payload.origen === 'manual_backorder') {
+    for (const line of Array.isArray(payload.linesPrebuilt) ? payload.linesPrebuilt : []) {
+      if (!line || !line.code || String(line.state || '').toUpperCase() !== 'ASIG') continue;
+      if (line.enTransito === true) {
+        ledgerCandidates.push({ sku: String(line.code).toUpperCase(), warehouse: 12, delta: 1 });
+      }
+    }
+  }
+  const ledgerSourceByKey = new Map();
+  for (const candidate of ledgerCandidates) {
+    const sku = String(candidate.sku).toUpperCase();
+    const warehouse = Number(candidate.warehouse);
+    const stockForSku = warehouseBreakdown[sku];
+    const hasWarehouse = !!(stockForSku && Object.keys(stockForSku).includes(String(warehouse)));
+    ledgerSourceByKey.set(`${sku}|${warehouse}`, {
+      sapNetAvailable: hasWarehouse ? stockForSku[String(warehouse)] : NaN,
+      snapshotUpdatedAt: stockConfig.updatedAt,
+      source: stockConfig.source,
+      complete:
+        hasWarehouse &&
+        stockConfig.stockSnapshotComplete === true &&
+        stockConfig.warehouseBreakdownComplete === true,
+    });
+  }
+  const reservationLedger = await readReservationLedgerInTransaction({
+    tx,
+    fbDb: deps.fbDb,
+    deltas: ledgerCandidates,
+    sourceByKey: ledgerSourceByKey,
+    nowMs: now,
+  });
+  /** @type {Map<string, number>} */
+  const ledgerFreeByKey = new Map();
+  if (reservationLedger.enabled) {
+    for (const [key, row] of reservationLedger.rows) {
+      const source = ledgerSourceByKey.get(key);
+      ledgerFreeByKey.set(
+        key,
+        Math.max(
+          0,
+          (Number(source && source.sapNetAvailable) || 0) -
+            Math.max(0, Number(row.data.reservedApp) - Number(row.data.sapDeductedApp || 0))
+        )
+      );
+    }
+  }
+  /** @param {string} sku @param {number} warehouse @param {number} wanted @param {number} [credit] */
+  const takeLedgerCapacity = (sku, warehouse, wanted, credit = 0) => {
+    if (!reservationLedger.enabled) return Math.max(0, Number(wanted) || 0);
+    const key = `${String(sku).toUpperCase()}|${Number(warehouse)}`;
+    const free = Number(ledgerFreeByKey.get(key) || 0);
+    const requested = Math.max(0, Number(wanted) || 0);
+    const usableCredit = Math.max(0, Number(credit) || 0);
+    const granted = Math.min(requested, free + usableCredit);
+    ledgerFreeByKey.set(key, Math.max(0, free - Math.max(0, granted - usableCredit)));
+    return granted;
+  };
+
   // 5.3 Snapshot age check.
   // El origen del timestamp es SIEMPRE server-side (app_config/stock_snapshot.updatedAt
   // escrito por el workflow Sync SAP Catalog + Stock). El cliente NO envia
@@ -1276,6 +1351,17 @@ async function commitInTransaction(deps, tx, payload, now, nowIso) {
       if (q <= 0) continue;
       const state = String(l.state || '').toUpperCase();
       if (state !== 'ASIG' && state !== 'BO') continue; // defensa
+      if (state === 'ASIG' && reservationLedger.enabled) {
+        const warehouse = l.enTransito === true ? 12 : 11;
+        const granted = takeLedgerCapacity(String(l.code).toUpperCase(), warehouse, q);
+        if (granted !== q) {
+          throwError(
+            'STOCK_RESERVATION_EXCEEDED',
+            `No hay saldo verificado suficiente para ${String(l.code).toUpperCase()} en depósito ${warehouse}.`,
+            { sku: String(l.code).toUpperCase(), warehouse, requested: q, available: granted }
+          );
+        }
+      }
       docLines.push({ ...l, qty: q, qtyOpen: Number(l.qtyOpen) || q, state });
       lineasResultado.push({
         sku: String(l.code).toUpperCase(),
@@ -1324,9 +1410,23 @@ async function commitInTransaction(deps, tx, payload, now, nowIso) {
         payloadLine.origenLinea === 'stock-asignado' &&
         Array.isArray(payloadLine.asigRefs) &&
         payloadLine.asigRefs.length > 0;
-      const utilizable = esStockAsignado
+      const utilizableLegacy = esStockAsignado
         ? breakdown.utilizablePara(payload.cardCode)
         : breakdown.libre;
+      // CPST replaces an ASIG already counted in the same ledger.  Its refs
+      // are validated later in this transaction; here they are only a
+      // provisional credit so ASIG -> confirmed does not consume capacity
+      // twice.  Any bad/stale ref aborts before the write phase.
+      const asigCredit = esStockAsignado
+        ? (payloadLine.asigRefs || []).reduce(
+            (/** @type {number} */ sum, /** @type {any} */ ref) =>
+              sum + Math.max(0, Number(ref && ref.qtyAsignada) || 0),
+            0
+          )
+        : 0;
+      const utilizable = reservationLedger.enabled
+        ? takeLedgerCapacity(sku, 11, cantidad, asigCredit)
+        : utilizableLegacy;
       const qtyConfirmed = Math.min(cantidad, utilizable);
       const qtyBO = cantidad - qtyConfirmed;
 
@@ -1779,6 +1879,56 @@ async function commitInTransaction(deps, tx, payload, now, nowIso) {
       pedidoRef.id,
       nowIso
     );
+  }
+
+  // The only shared balance mutation happens in this same transaction as the
+  // new pedido and its CPST source changes.  ASIG -> confirmed therefore has
+  // a zero net delta (release source, reserve target) instead of being counted
+  // twice.  BO absorptions do not enter this calculation because BO never
+  // reserves stock.
+  if (reservationLedger.enabled) {
+    /** @type {Array<{sku:string, warehouse:number, delta:number}>} */
+    const ledgerDeltas = [];
+    for (const line of docLines) {
+      if (!line || (line.state !== 'ASIG' && line.state !== 'confirmed')) continue;
+      const qty = Number(line.qtyOpen != null ? line.qtyOpen : line.qty) || 0;
+      if (qty <= 0) continue;
+      ledgerDeltas.push({
+        sku: String(line.code || '').toUpperCase(),
+        warehouse: line.enTransito === true ? 12 : 11,
+        delta: qty,
+      });
+    }
+    const sourceSnapshots = new Map([...asigOrigenSnapshots, ...absorbOrigenSnapshots]);
+    for (const [pedidoId, pending] of pendingPedidoWrites) {
+      const before = sourceSnapshots.get(pedidoId);
+      const beforeLines =
+        before && before.data && Array.isArray(before.data.lines) ? before.data.lines : [];
+      const afterLines = pending.newLines || [];
+      for (let lineIndex = 0; lineIndex < beforeLines.length; lineIndex++) {
+        const oldLine = beforeLines[lineIndex];
+        if (!oldLine || oldLine.state !== 'ASIG') continue;
+        const oldQty = Number(oldLine.qtyOpen) || 0;
+        if (oldQty <= 0) continue;
+        const newLine = afterLines[lineIndex];
+        const newQty = newLine && newLine.state === 'ASIG' ? Number(newLine.qtyOpen) || 0 : 0;
+        const released = Math.max(0, oldQty - newQty);
+        if (released <= 0) continue;
+        ledgerDeltas.push({
+          sku: String(oldLine.code || '').toUpperCase(),
+          warehouse: oldLine.enTransito === true ? 12 : 11,
+          delta: -released,
+        });
+      }
+    }
+    applyReservationLedgerDeltas({
+      tx,
+      context: reservationLedger,
+      deltas: ledgerDeltas,
+      sourceByKey: ledgerSourceByKey,
+      nowIso,
+      mutation: 'commitPedidoCore',
+    });
   }
 
   // 5.9c Flush: un solo tx.update por pedido origen con lines + _backfill

@@ -36,9 +36,31 @@ function makeFakeFbDb({ pedidos = [] } = {}) {
   };
 }
 const deps = (fbDb) => ({ fbDb, now: () => NOW, log: () => {} });
-const snap = (whs) => ({ warehouseBreakdown: JSON.stringify(whs) });
+const snap = (whs) => ({
+  source: 'SAP',
+  complete: true,
+  stockSnapshotComplete: true,
+  warehouseBreakdownComplete: true,
+  updatedAt: NOW.toISOString(),
+  warehouseBreakdown: JSON.stringify(whs),
+});
 
 describe('scanSobreAsignadas v1395 §40.3', () => {
+  it('snapshot ausente no se interpreta como cero ni propone una baja', async () => {
+    const fbDb = makeFakeFbDb({
+      pedidos: [
+        pedidoDoc('p1', {
+          closedAt: null,
+          clientCardCode: 'CA',
+          lines: [{ code: 'X', state: 'ASIG', qtyOpen: 6, asigAt: asigIsoOld }],
+        }),
+      ],
+    });
+    const r = await scanSobreAsignadas(deps(fbDb), { warehouseBreakdown: '{}' });
+    expect(r.sobreAsignadas).toEqual([]);
+    expect(r.errors.join(' ')).toMatch(/sin evidencia verificable/i);
+  });
+
   it('ASIG 6 / fisico 2 → 1 sobre-asignada registrada', async () => {
     const fbDb = makeFakeFbDb({
       pedidos: [
