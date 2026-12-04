@@ -3981,6 +3981,13 @@ body.can-revision .pm-back-to-waitlist{display:inline-flex}
             <input id="rv-retiro-patente" oninput="try{revalidateReviewSilently()}catch(e){}" type="text" placeholder="Ej: AB123CD" style="width:100%;padding:8px 10px;border:1.5px solid var(--border-default);border-radius:6px;font-size:13px;color:var(--text-primary);outline:none;background:var(--bg-elevated);text-transform:uppercase"/>
           </div>
         </div>
+        <!-- v1595: comentario informativo del pedido. Se persiste en la app,
+             pero no forma parte de ningun payload enviado a SAP. -->
+        <div style="margin-top:12px;padding:10px 12px;background:var(--bg-elevated);border:1.5px solid var(--border-default);border-radius:6px">
+          <label for="rv-observaciones" style="font-size:11px;font-weight:800;text-transform:uppercase;letter-spacing:.4px;color:var(--text-secondary);display:block;margin-bottom:6px">Observaciones / comentarios <span style="font-size:10px;font-weight:600;text-transform:none;letter-spacing:0;color:var(--text-muted)">(opcional)</span></label>
+          <textarea id="rv-observaciones" maxlength="1000" rows="3" placeholder="Ej.: cliente espera el próximo ingreso; no facturar todavía" style="width:100%;box-sizing:border-box;resize:vertical;min-height:62px;padding:8px 10px;border:1.5px solid var(--border-default);border-radius:6px;font-size:13px;line-height:1.4;color:var(--text-primary);outline:none;background:var(--bg-elevated)"></textarea>
+          <div style="font-size:10px;color:var(--text-muted);margin-top:4px">Solo informativo para el equipo; no se envía a SAP.</div>
+        </div>
         <div id="rv-discount"></div>
         <!-- 2 cuadrantes con el subtotal partido por disponibilidad de stock.
              Solo se muestra si hay al menos 1 item sin stock - sino oculto. -->
@@ -6389,7 +6396,7 @@ _logT('script start');
 // Se loguea apenas arranca el script asi en F12 -> Console se ve clarito
 // que version esta corriendo. Tambien chequeamos contra la version del SW
 // para detectar desync (HTML nuevo + SW viejo o viceversa).
-const APP_VERSION = 'v1594';
+const APP_VERSION = 'v1595';
 window.APP_VERSION = APP_VERSION;
 
 // v1581 (2026-11-25): helper debounce global para buscadores pesados.
@@ -8813,6 +8820,7 @@ function _rebuildPendingConfirmedFromGlobal(){
       discountPct: p.discountPct != null ? p.discountPct : 0,
       condicionPago: p.condicionPago || '',
       formaEntrega: p.formaEntrega || null,
+      observaciones: p.observaciones || '',
       transferidoSAP: p.transferidoSAP || null,
       sapDocTotal: (typeof p.sapDocTotal === 'number') ? p.sapDocTotal : null,
       sapDocTotalSource: p.sapDocTotalSource || null,
@@ -27838,6 +27846,7 @@ window.reviewDejarEnEspera = async function(){
     orderNumber: ordenNum,
     deliveryMethod: deliveryMethod,
     deliveryDetails: deliveryDetails,
+    observaciones: _v('rv-observaciones').slice(0, 1000),
     items: items.map(l => ({
       code: l.code, desc: l.desc, qty: parseFloat(l.qty) || 0,
       firstStockTotal: null, firstBackorder: null, firstDisponible: null,
@@ -28188,6 +28197,7 @@ window.waitlistGenerarBackorder = async function(){
     _setV('rv-retiro-apellido', _dd.retiroApellido || '');
     _setV('rv-retiro-dni', _dd.retiroDni || '');
     _setV('rv-retiro-patente', _dd.retiroPatente || '');
+    _setV('rv-observaciones', w.observaciones || '');
   } catch(e) { console.warn('waitlistGenerarBackorder autofill', e); }
   // Marcar que la confirmacion la hicimos arriba con nuestro propio texto,
   // para que doConfirmPedido no muestre su propio confirm() encima.
@@ -28395,6 +28405,7 @@ window._waitlistPasarAPendientesContinuar = function(w){
         setV('rv-retiro-dni', d.retiroDni);
         setV('rv-retiro-patente', d.retiroPatente);
       }
+      setV('rv-observaciones', w.observaciones || '');
     }
   } catch(e) { console.warn('prefill deliveryMethod', e); }
 };
@@ -29853,6 +29864,12 @@ window.viewPedido = function(stage, key, idx){
     } else {
       infoHtml += '<div style="margin-top:8px;padding:8px 10px;background:var(--color-warning-bg);border:1px solid #fcd34d;border-radius:5px;font-size:11px;color:var(--color-warning)">';
       infoHtml += '<b>Aun no transferido a SAP.</b> Esperando carga manual o auto-envio.';
+      infoHtml += '</div>';
+    }
+    const _observaciones = String(c.observaciones || '').trim();
+    if (_observaciones) {
+      infoHtml += '<div style="margin-top:8px;padding:8px 10px;background:#fffbeb;border:1px solid #fcd34d;border-radius:5px;font-size:11px;line-height:1.45;color:#713f12">';
+      infoHtml += '<b>Observaciones</b><br><span style="white-space:pre-wrap">' + escapeHtml(_observaciones) + '</span>';
       infoHtml += '</div>';
     }
     infoHtml += '</div>';
@@ -38366,6 +38383,8 @@ function attachFirebaseListeners(){
         condicionPago: d.condicionPago || '',
         // Forma de entrega (v269+): tipo + campos condicionales.
         formaEntrega: d.formaEntrega || null,
+        // v1595: comentario informativo persistido en la app; no se manda a SAP.
+        observaciones: d.observaciones || '',
         // v340+ (2026-07-28): faltaba en el listener de pedidos propios. Sin este
         // campo el modal detalle pedido (viewPedido L9812) siempre mostraba
         // "Aun no transferido a SAP" aunque estuviera transferido (con docNum
@@ -38502,6 +38521,8 @@ function attachFirebaseListeners(){
         condicionPago: d.condicionPago || '',
         // Forma de entrega (v269+): tipo + campos condicionales.
         formaEntrega: d.formaEntrega || null,
+        // v1595: comentario informativo persistido en la app; no se manda a SAP.
+        observaciones: d.observaciones || '',
       });
     });
     _scheduleWaitlistDisponibleRefresh('pedidos');
@@ -38657,6 +38678,9 @@ window._doConfirmPedidoImpl = async function(){
   const retiroApellido = (document.getElementById('rv-retiro-apellido') || {}).value || '';
   const retiroDni = (document.getElementById('rv-retiro-dni') || {}).value || '';
   const retiroPatente = (document.getElementById('rv-retiro-patente') || {}).value || '';
+  // v1595: comentario interno de la app. Se limita y persiste, pero no se
+  // incluye en el payload que construye la integración de SAP.
+  const observaciones = String((document.getElementById('rv-observaciones') || {}).value || '').trim().slice(0, 1000);
   if (formaEntregaVal === 'TRANSPORTISTA') {
     if (!transpNombre.trim() || !transpDireccion.trim() || !clienteDireccion.trim()) {
       alert('Como elegiste "Entregar a transportista", tenes que completar NOMBRE + DIRECCION del transportista + DIRECCION DE ENTREGA AL CLIENTE.');
@@ -38834,6 +38858,7 @@ window._doConfirmPedidoImpl = async function(){
       retiroDni: (formaEntregaVal === 'RETIRO_DEPOSITO') ? retiroDni.trim() : '',
       retiroPatente: (formaEntregaVal === 'RETIRO_DEPOSITO') ? retiroPatente.trim().toUpperCase() : '',
     },
+    observaciones,
     // E1 (v541) + E4A (v543): campos nuevos por linea BO/ASIG desde app.
     // v543: state inicial segun DISP dep 11 al momento de crear.
     // v600 E2 (2026-08-24): SPLIT DE LINEA. Cuando 0 < disp < qty, la linea
@@ -39026,7 +39051,7 @@ window._doConfirmPedidoImpl = async function(){
       // pending[].push + rerender.
       try {
         if (!pending[currentOrderKey]) pending[currentOrderKey] = [];
-        pending[currentOrderKey].push({ _fsId: _commitCfResult.pedidoId, month: monthLabel, monthIdx: mesIdx, year: parseInt(anio), confirmedAt: docData.confirmedAt, lines: docData.lines });
+        pending[currentOrderKey].push({ _fsId: _commitCfResult.pedidoId, month: monthLabel, monthIdx: mesIdx, year: parseInt(anio), confirmedAt: docData.confirmedAt, lines: docData.lines, observaciones: docData.observaciones || '' });
         savePending();
         delete orders[currentOrderKey];
         saveOrders();
@@ -39090,7 +39115,7 @@ window._doConfirmPedidoImpl = async function(){
             const _retry = await window._tryCommitPedidoCF(docData);
             if (_retry && _retry.ok) {
               if (!pending[currentOrderKey]) pending[currentOrderKey] = [];
-              pending[currentOrderKey].push({ _fsId: _retry.pedidoId, month: monthLabel, monthIdx: mesIdx, year: parseInt(anio), confirmedAt: docData.confirmedAt, lines: docData.lines });
+              pending[currentOrderKey].push({ _fsId: _retry.pedidoId, month: monthLabel, monthIdx: mesIdx, year: parseInt(anio), confirmedAt: docData.confirmedAt, lines: docData.lines, observaciones: docData.observaciones || '' });
               savePending();
               delete orders[currentOrderKey];
               saveOrders();
@@ -39258,7 +39283,7 @@ window._doConfirmPedidoImpl = async function(){
       // NO metemos nada en pending[] porque el listener del snapshot rerenderiza
       // sobre el estado local y hace que el pedido "aparezca y desaparezca".
       if (!pending[currentOrderKey]) pending[currentOrderKey] = [];
-      pending[currentOrderKey].push({ _fsId: ref.id, month: monthLabel, monthIdx: mesIdx, year: parseInt(anio), confirmedAt: docData.confirmedAt, lines: docData.lines });
+      pending[currentOrderKey].push({ _fsId: ref.id, month: monthLabel, monthIdx: mesIdx, year: parseInt(anio), confirmedAt: docData.confirmedAt, lines: docData.lines, observaciones: docData.observaciones || '' });
       savePending();
       delete orders[currentOrderKey];
       saveOrders();
@@ -39626,7 +39651,7 @@ window._doConfirmPedidoImpl = async function(){
       // reintentar desde el pedido pendiente.
       alert('Error guardando en la nube (se guardo local, podes reintentar):\n\n' + msg);
       if (!pending[currentOrderKey]) pending[currentOrderKey] = [];
-      pending[currentOrderKey].push({ month: monthLabel, monthIdx: mesIdx, year: parseInt(anio), confirmedAt: docData.confirmedAt, lines: docData.lines });
+      pending[currentOrderKey].push({ month: monthLabel, monthIdx: mesIdx, year: parseInt(anio), confirmedAt: docData.confirmedAt, lines: docData.lines, observaciones: docData.observaciones || '' });
       savePending();
       delete orders[currentOrderKey];
       saveOrders();

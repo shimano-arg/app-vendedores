@@ -241,6 +241,7 @@ window.openReviewDialog = function (mode) {
   const feSel = document.getElementById('rv-forma-entrega');
   if (feSel) feSel.value = '';
   [
+    'rv-observaciones',
     'rv-transp-nombre',
     'rv-transp-direccion',
     'rv-cliente-direccion',
