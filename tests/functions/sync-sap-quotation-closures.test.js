@@ -1,8 +1,10 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
+  fetchClosedQuotationStatuses,
   fetchClosedQuotations,
   fetchQuotationsWithDerivedOrder,
   listCandidatePedidos,
+  selectCandidatesForClosedSet,
   syncSapQuotationClosures,
 } from '../../functions/core/sync-sap-quotation-closures-core.js';
 
@@ -192,6 +194,18 @@ describe('listCandidatePedidos', () => {
   });
 });
 
+describe('selección contra el lote cerrado de SAP', () => {
+  it('prioriza una SQ cerrada que estaba detrás de 100 candidatas abiertas', () => {
+    const candidates = Array.from({ length: 101 }, (_, i) => ({
+      id: `p${i}`,
+      sqDocEntry: 1000 + i,
+    }));
+    const selected = selectCandidatesForClosedSet(candidates, new Set([1100]), 100);
+    expect(selected[0]).toMatchObject({ id: 'p100', sqDocEntry: 1100 });
+    expect(selected).toHaveLength(100);
+  });
+});
+
 describe('fetchClosedQuotations', () => {
   it('devuelve Set con DocEntry de SQs bost_Close', async () => {
     const deps = makeDeps(
@@ -223,6 +237,40 @@ describe('fetchClosedQuotations', () => {
     const res = await fetchClosedQuotations({ cookie: 'x' }, deps, 100);
     expect(res.closedSet.has(100)).toBe(true);
     expect(res.closedSet.has(200)).toBe(false);
+  });
+
+  it('rechaza una paginación que repite la misma página', async () => {
+    const page = Array.from({ length: 20 }, (_, i) => ({
+      DocEntry: 9000 + i,
+      DocumentStatus: 'bost_Close',
+      Cancelled: 'tNO',
+    }));
+    const deps = makeDeps({}, { closedQuotations: [...page, ...page] });
+    const res = await fetchClosedQuotations({ cookie: 'x' }, deps, 40);
+    expect(res.ok).toBe(false);
+    expect(res.error).toContain('repeated page');
+  });
+
+  it('marca truncated y el mínimo del lote al alcanzar el lookahead', async () => {
+    const rows = Array.from({ length: 40 }, (_, i) => ({
+      DocEntry: 2000 - i,
+      DocumentStatus: 'bost_Close',
+      Cancelled: 'tNO',
+    }));
+    const deps = makeDeps({}, { closedQuotations: rows });
+    const res = await fetchClosedQuotations({ cookie: 'x' }, deps, 40);
+    expect(res.ok).toBe(true);
+    expect(res.truncated).toBe(true);
+    expect(res.minDocEntry).toBe(1961);
+  });
+});
+
+describe('fetchClosedQuotationStatuses', () => {
+  it('consulta DocEntry concretos para SQs fuera del lookahead', async () => {
+    const deps = makeDeps({});
+    const res = await fetchClosedQuotationStatuses({ cookie: 'x' }, deps, [840]);
+    expect(res.errors).toEqual([]);
+    expect(res.closedSet.has(840)).toBe(true);
   });
 });
 
@@ -323,6 +371,71 @@ describe('syncSapQuotationClosures — SOLEDAD race regression', () => {
     expect(result.closedInApp).toBe(0);
     expect(result.errors).toBe(1);
     expect(deps.fbDb._store.get('p').closedReason).toBeUndefined();
+  });
+
+  it('con TargetType ausente, verifica la orden por BaseType/BaseEntry/BaseLine', async () => {
+    const deps = makeDeps(
+      { p840: { closedAt: null, transferidoSAP: { docEntry: 2000690 } } },
+      {
+        closedQuotations: [{ DocEntry: 2000690, DocumentStatus: 'bost_Close', Cancelled: 'tNO' }],
+        numAtCardMapping: {
+          p840: {
+            DocEntry: 21296,
+            DocumentLines: [{ LineNum: 0, BaseType: 23, BaseEntry: 2000690, BaseLine: 0 }],
+          },
+        },
+        quotationDetails: {
+          2000690: {
+            DocEntry: 2000690,
+            // Forma observada en respuestas SL: la línea no trae TargetType.
+            DocumentLines: [{ LineNum: 0, ItemCode: 'SKU-840' }],
+          },
+        },
+      }
+    );
+    const result = await syncSapQuotationClosures(deps);
+    expect(result.errors).toBe(0);
+    expect(deps.fbDb._store.get('p840').transferidoSAP.orderDocEntry).toBe(21296);
+  });
+
+  it('no convierte TargetType ausente sin orden verificable en cierre manual', async () => {
+    const deps = makeDeps(
+      { p840: { closedAt: null, transferidoSAP: { docEntry: 2000690 } } },
+      {
+        closedQuotations: [{ DocEntry: 2000690, DocumentStatus: 'bost_Close', Cancelled: 'tNO' }],
+        quotationDetails: {
+          2000690: {
+            DocEntry: 2000690,
+            DocumentLines: [{ LineNum: 0, ItemCode: 'SKU-840' }],
+          },
+        },
+      }
+    );
+    const result = await syncSapQuotationClosures(deps);
+    expect(result.closedInApp).toBe(0);
+    expect(result.errors).toBe(1);
+    expect(deps.fbDb._store.get('p840').closedReason).toBeUndefined();
+  });
+
+  it('consulta una SQ histórica debajo del límite configurado sin resetear otro cursor', async () => {
+    const recentClosed = Array.from({ length: 100 }, (_, i) => ({
+      DocEntry: 10000 + i,
+      DocumentStatus: 'bost_Close',
+      Cancelled: 'tNO',
+    }));
+    const deps = makeDeps(
+      { old: { closedAt: null, transferidoSAP: { docEntry: 840 } } },
+      {
+        closedQuotations: recentClosed,
+        quotationDetails: {
+          840: { DocEntry: 840, DocumentLines: [{ LineNum: 0, TargetType: -1 }] },
+        },
+      },
+      { closedLookahead: 100 }
+    );
+    const result = await syncSapQuotationClosures(deps);
+    expect(result.closedInApp).toBe(1);
+    expect(deps.fbDb._store.get('old').closedReason).toBe('sap_manual_close');
   });
 
   it('destino de línea no soportado o incompleto queda pendiente, nunca manual', async () => {

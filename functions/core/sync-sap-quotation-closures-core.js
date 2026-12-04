@@ -83,7 +83,7 @@ const DEFAULT_CLOSED_LOOKAHEAD = 2000;
  * @param {number} limit
  * @returns {Promise<Array<{id: string, sqDocEntry: number}>>}
  */
-export async function listCandidatePedidos(deps, limit) {
+export async function listCandidatePedidos(deps, limit = Number.POSITIVE_INFINITY) {
   // v1102: dos queries — pedidos abiertos (comportamiento original) + pedidos
   // marcados closedManuallyInSap:true (one-shot recheck de race victims v1095).
   // Con el guard v1102 por NumAtCard, si un pedido fue marcado erróneamente
@@ -134,6 +134,28 @@ export async function listCandidatePedidos(deps, limit) {
       a.sqDocEntry - b.sqDocEntry
   );
   return candidates.slice(0, limit);
+}
+
+/**
+ * Prioriza los pedidos cuya SQ ya apareció en el lote cerrado de SAP. La
+ * consulta de Firestore devuelve todos los candidatos antes de aplicar el
+ * límite; así un pedido histórico no queda fuera solo porque hay 100 SQ más
+ * antiguas que todavía están abiertas en SAP. Los no encontrados en el lote
+ * se conservan como relleno para no cambiar el ritmo del sync.
+ *
+ * @param {Array<{id: string, sqDocEntry: number, alreadyClosed?: boolean}>} candidates
+ * @param {Set<number>} closedSqEntries
+ * @param {number} limit
+ * @returns {Array<{id: string, sqDocEntry: number, alreadyClosed?: boolean}>}
+ */
+export function selectCandidatesForClosedSet(candidates, closedSqEntries, limit) {
+  const closed = [];
+  const pending = [];
+  for (const candidate of candidates) {
+    if (closedSqEntries.has(candidate.sqDocEntry)) closed.push(candidate);
+    else pending.push(candidate);
+  }
+  return [...closed, ...pending].slice(0, limit);
 }
 
 /**
@@ -286,25 +308,26 @@ export async function classifyClosedQuotation(session, deps, candidate) {
   const quoteResult = await fetchQuotationDetail(session, deps, candidate.sqDocEntry);
   if (!quoteResult.ok) return { status: 'retry', error: quoteResult.error };
   const quotation = quoteResult.quotation;
-  if (String(quotation.DocumentStatus) !== 'bost_Close' || String(quotation.Cancelled) === 'tYES') {
+  if (String(quotation.DocumentStatus) !== 'bost_Close' || String(quotation.Cancelled) !== 'tNO') {
     return { status: 'retry', error: 'Quotation detail cambió de estado durante la lectura' };
   }
   const quotationLines = quotation.DocumentLines;
   if (quotationLines.length === 0) {
     return { status: 'retry', error: 'Quotation detail sin líneas' };
   }
-  // Para declarar "sin documentos posteriores" SAP debe haber devuelto el
-  // estado de destino de cada línea. Si falta TargetType en alguna línea, la
-  // respuesta es parcial y se reintenta en vez de inventar un cierre manual.
-  if (
-    quotationLines.some(
-      (/** @type {any} */ line) => !line || !Object.keys(line).includes('TargetType')
-    )
-  ) {
-    return { status: 'retry', error: 'Quotation detail sin TargetType completo' };
-  }
   const targetEntries = [];
+  let targetEvidenceIncomplete = false;
   for (const line of quotationLines) {
+    // El Service Layer de esta company no siempre devuelve TargetType en una
+    // SQ cerrada. Su ausencia no prueba que no exista una SO: primero
+    // buscamos órdenes candidatas y verificamos sus líneas con
+    // BaseType/BaseEntry/BaseLine. Solo si no aparece una relación queda en
+    // retry; nunca se transforma esa respuesta parcial en cierre manual.
+    const hasTargetType = line && Object.keys(line).includes('TargetType');
+    if (!hasTargetType || line.TargetType === null || line.TargetType === '') {
+      targetEvidenceIncomplete = true;
+      continue;
+    }
     const targetType = Number(line && line.TargetType);
     if (!Number.isFinite(targetType)) {
       return { status: 'retry', error: 'Quotation detail con TargetType inválido' };
@@ -353,6 +376,12 @@ export async function classifyClosedQuotation(session, deps, candidate) {
     return { status: 'retry', error: `multiple linked orders for SQ ${candidate.sqDocEntry}` };
   }
   if (linked.length === 1) return { status: 'linked', order: linked[0], quotation };
+  if (targetEvidenceIncomplete) {
+    return {
+      status: 'retry',
+      error: 'Quotation detail sin TargetType; vínculo de orden no verificado',
+    };
+  }
   if (targetEntries.length > 0 || candidatesResult.rows.length > 0) {
     return { status: 'retry', error: `unverified order candidates for SQ ${candidate.sqDocEntry}` };
   }
@@ -559,13 +588,16 @@ async function persistManualClosure(
  * @param {import('./sap-sl-client.js').SapSession} session
  * @param {SyncQuotationClosuresDeps} deps
  * @param {number} closedLookahead
- * @returns {Promise<{ok: true, closedSet: Set<number>, scanned: number} | {ok: false, error: string}>}
+ * @returns {Promise<{ok: true, closedSet: Set<number>, scanned: number, minDocEntry: number|null, truncated: boolean} | {ok: false, error: string}>}
  */
 export async function fetchClosedQuotations(session, deps, closedLookahead) {
   const PAGE_SIZE = 20;
   /** @type {Set<number>} */
   const closedSet = new Set();
   let scanned = 0;
+  let minDocEntry = null;
+  let truncated = false;
+  const pageSignatures = new Set();
   const filter = "DocumentStatus eq 'bost_Close' and Cancelled eq 'tNO'";
   for (let skip = 0; skip < closedLookahead; skip += PAGE_SIZE) {
     const endpoint =
@@ -588,6 +620,14 @@ export async function fetchClosedQuotations(session, deps, closedLookahead) {
     }
     const rows = resp.body && Array.isArray(resp.body.value) ? resp.body.value : [];
     if (rows.length === 0) break; // sin más
+    const signature = rows.map((/** @type {any} */ row) => String(row && row.DocEntry)).join(',');
+    // Algunas respuestas/proxies de Service Layer ignoran $skip y repiten la
+    // primera página. Continuar en ese caso agotaría el lookahead sin avanzar
+    // y dejaría una imagen falsa del lote cerrado.
+    if (pageSignatures.has(signature)) {
+      return { ok: false, error: `SL Quotations pagination repeated page at skip=${skip}` };
+    }
+    pageSignatures.add(signature);
     scanned += rows.length;
     for (const q of rows) {
       const de = Number(q.DocEntry);
@@ -596,13 +636,60 @@ export async function fetchClosedQuotations(session, deps, closedLookahead) {
       if (
         Number.isFinite(de) &&
         String(q.DocumentStatus) === 'bost_Close' &&
-        String(q.Cancelled) !== 'tYES'
+        String(q.Cancelled) === 'tNO'
       ) {
         closedSet.add(de);
+        if (minDocEntry === null || de < minDocEntry) minDocEntry = de;
       }
     }
+    if (scanned >= closedLookahead && rows.length >= PAGE_SIZE) truncated = true;
   }
-  return { ok: true, closedSet, scanned };
+  return { ok: true, closedSet, scanned, minDocEntry, truncated };
+}
+
+/**
+ * Consulta estados de SQ concretas que quedaron por debajo del lookahead
+ * descendente. Es un fallback dirigido por los DocEntry de pedidos-app; no
+ * reinicia el cursor de facturas ni hace un barrido global de SAP.
+ *
+ * @param {import('./sap-sl-client.js').SapSession} session
+ * @param {SyncQuotationClosuresDeps} deps
+ * @param {number[]} sqDocEntries
+ * @returns {Promise<{closedSet: Set<number>, errors: string[]}>}
+ */
+export async function fetchClosedQuotationStatuses(session, deps, sqDocEntries) {
+  const closedSet = new Set();
+  const errors = [];
+  for (const sqDocEntry of [...new Set(sqDocEntries.map(Number))]) {
+    if (!Number.isFinite(sqDocEntry) || sqDocEntry <= 0) continue;
+    let resp;
+    try {
+      resp = await sapGet(
+        session,
+        `/b1s/v1/Quotations(${sqDocEntry})?$select=${encodeURIComponent('DocEntry,DocumentStatus,Cancelled')}`,
+        deps
+      );
+    } catch (e) {
+      errors.push(
+        `SQ ${sqDocEntry}: ${e && /** @type {any} */ (e).message ? /** @type {any} */ (e).message : String(e)}`
+      );
+      continue;
+    }
+    if (resp.status !== 200) {
+      errors.push(`SQ ${sqDocEntry}: status=${resp.status}`);
+      continue;
+    }
+    const body = resp.body || null;
+    const returnedDocEntry = Number(body && body.DocEntry);
+    if (returnedDocEntry !== sqDocEntry) {
+      errors.push(`SQ ${sqDocEntry}: respuesta sin DocEntry completo`);
+      continue;
+    }
+    if (String(body.DocumentStatus) === 'bost_Close' && String(body.Cancelled) === 'tNO') {
+      closedSet.add(sqDocEntry);
+    }
+  }
+  return { closedSet, errors };
 }
 
 /**
@@ -673,10 +760,17 @@ export async function syncSapQuotationClosures(deps) {
   const closedLookahead = deps.closedLookahead ?? DEFAULT_CLOSED_LOOKAHEAD;
   const nowFn = deps.now || (() => new Date());
 
-  const candidates = await listCandidatePedidos(deps, batchSize);
-  log('[sync-quot-closures] start', { candidates: candidates.length });
+  // No aplicar el límite antes de cruzar con SAP: los primeros 100 por
+  // DocEntry pueden seguir abiertos y dejar fuera un cierre histórico que sí
+  // está en el lote de SAP. Firestore ya se consultaba completo; aquí solo se
+  // conserva el pool en memoria para poder priorizar coincidencias cerradas.
+  const candidatePool = await listCandidatePedidos(deps);
+  log('[sync-quot-closures] start', {
+    candidatePool: candidatePool.length,
+    batchSize,
+  });
 
-  if (candidates.length === 0) {
+  if (candidatePool.length === 0) {
     return { checked: 0, closedInApp: 0, sapClosedScanned: 0, errors: 0 };
   }
 
@@ -684,22 +778,49 @@ export async function syncSapQuotationClosures(deps) {
   let closedInApp = 0;
   let sapClosedScanned = 0;
   let errors = 0;
+  let checkedCandidates = 0;
   try {
     const result = await fetchClosedQuotations(session, deps, closedLookahead);
     if (!result.ok) {
       log('[sync-quot-closures] SAP fetch failed', { error: result.error });
       return {
-        checked: candidates.length,
+        checked: 0,
         closedInApp: 0,
         sapClosedScanned: 0,
-        errors: candidates.length,
+        errors: 1,
       };
     }
     sapClosedScanned = result.scanned;
     const closedSet = result.closedSet;
+
+    // Si el lote descendente llegó al límite de 2.000, verificar de forma
+    // dirigida los DocEntry de pedidos-app más antiguos. Así el lookahead no
+    // convierte en "abierta" una SQ histórica, sin hacer un barrido masivo de
+    // SAP ni tocar el cursor de facturas.
+    const minDocEntry = result.minDocEntry;
+    if (result.truncated && minDocEntry !== null) {
+      const outsideWindow = candidatePool
+        .filter((c) => c.sqDocEntry < minDocEntry)
+        .map((c) => c.sqDocEntry);
+      if (outsideWindow.length) {
+        const targeted = await fetchClosedQuotationStatuses(session, deps, outsideWindow);
+        for (const sqDocEntry of targeted.closedSet) closedSet.add(sqDocEntry);
+        if (targeted.errors.length) {
+          log('[sync-quot-closures] targeted historical lookup incomplete', {
+            count: targeted.errors.length,
+            reasons: targeted.errors.slice(0, 5),
+          });
+        }
+      }
+    }
+    const candidates = selectCandidatesForClosedSet(candidatePool, closedSet, batchSize);
+    checkedCandidates = candidates.length;
     log('[sync-quot-closures] SAP scan done', {
       sapClosedScanned,
+      sapClosedMatched: candidatePool.filter((c) => closedSet.has(c.sqDocEntry)).length,
+      candidatePool: candidatePool.length,
       candidatesToCheck: candidates.length,
+      closedLookaheadTruncated: result.truncated,
     });
 
     // Para cada SQ cerrada se resuelve la cadena por DocEntry y línea. La
@@ -759,10 +880,10 @@ export async function syncSapQuotationClosures(deps) {
   }
 
   log('[sync-quot-closures] done', {
-    checked: candidates.length,
+    checked: checkedCandidates,
     closedInApp,
     sapClosedScanned,
     errors,
   });
-  return { checked: candidates.length, closedInApp, sapClosedScanned, errors };
+  return { checked: checkedCandidates, closedInApp, sapClosedScanned, errors };
 }
