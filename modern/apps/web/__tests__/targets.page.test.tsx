@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { render, screen, within } from '@testing-library/react';
 import TargetsPage from '../app/targets/page';
 
 vi.mock('next/link', () => ({
@@ -56,5 +56,38 @@ describe('TargetsPage', () => {
     expect(screen.getByText('Targets')).toBeInTheDocument();
     expect(screen.getByText('vendedor-1')).toBeInTheDocument();
     expect(screen.getByText('Nov')).toBeInTheDocument();
+  });
+
+  it('muestra visitas aunque el target monetario sea cero', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () =>
+        okResponse({
+          data: [
+            {
+              vendedorId: 'vendedor-3',
+              year: 2026,
+              month: 11,
+              targetArs: 0,
+              targetByFamily: { REEL: null, CANAS: null, LINEAS: null },
+              targetVisitas: 20,
+              updatedBy: 'u',
+              updatedByEmail: null,
+              legacyDocId: 'VENDEDOR_3_2026_11',
+            },
+          ],
+          total: 1,
+          limit: 100,
+          offset: 0,
+        }),
+      ),
+    );
+
+    const ui = await TargetsPage();
+    render(ui);
+    expect(screen.getByText('vendedor-3')).toBeInTheDocument();
+    const row = screen.getByTestId('target-row-vendedor-3-2026-11');
+    expect(within(row).getByText('$ 0')).toBeInTheDocument();
+    expect(within(row).getByText('20')).toBeInTheDocument();
   });
 });

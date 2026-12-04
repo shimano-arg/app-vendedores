@@ -93,6 +93,21 @@ describe('TargetUpsertSchema', () => {
     });
     expect(upsert.targetArs).toBe(100);
   });
+
+  it('conserva visitas cuando el objetivo monetario es cero', () => {
+    const upsert = TargetUpsertSchema.parse({
+      year: 2026,
+      month: 11,
+      targetByFamily: { REEL: null, CANAS: null, LINEAS: null },
+      targetVisitas: 20,
+      updatedBy: 'u',
+      updatedByEmail: null,
+    });
+
+    expect(upsert.targetArs).toBe(0);
+    expect(upsert.targetVisitas).toBe(20);
+    expect(isTargetEmpty(upsert)).toBe(false);
+  });
 });
 
 describe('isTargetEmpty', () => {
