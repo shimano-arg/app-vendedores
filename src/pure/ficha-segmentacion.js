@@ -9,6 +9,11 @@
 
 /** @typedef {{key: string, label: string, options: ReadonlyArray<{value: string, label: string}>}} SegmentacionField */
 
+/**
+ * @param {string} value
+ * @param {string} label
+ * @returns {{value: string, label: string}}
+ */
 const option = (value, label) => Object.freeze({ value, label });
 
 /** @type {Readonly<Record<string, SegmentacionField>>} */
