@@ -1,0 +1,61 @@
+{
+  "pedidoId": "840-fixture",
+  "pedido": {
+    "closedAt": "2026-12-03T00:00:00.000Z",
+    "closedReason": "sap_manual_close",
+    "closedBy": "cf-auto/syncSapQuotationClosures",
+    "transferidoSAP": {
+      "docEntry": 2000690,
+      "closedManuallyInSap": true
+    },
+    "lines": [
+      {
+        "id": "line-0",
+        "code": "SKU-840",
+        "qty": 16,
+        "qtyInvoiced": 0,
+        "qtyOpen": 16,
+        "state": "confirmed"
+      }
+    ]
+  },
+  "quotation": {
+    "DocEntry": 2000690,
+    "DocNum": 2000690,
+    "DocumentStatus": "bost_Close",
+    "Cancelled": "tNO",
+    "DocumentLines": [
+      { "LineNum": 0, "ItemCode": "SKU-840" }
+    ]
+  },
+  "order": {
+    "DocEntry": 21296,
+    "DocNum": 21296,
+    "DocumentLines": [
+      {
+        "LineNum": 0,
+        "ItemCode": "SKU-840",
+        "BaseType": 23,
+        "BaseEntry": 2000690,
+        "BaseLine": 0
+      }
+    ]
+  },
+  "invoices": [
+    {
+      "DocEntry": 20430,
+      "DocNum": "00003-00043908",
+      "Cancelled": "tNO",
+      "DocumentLines": [
+        {
+          "LineNum": 0,
+          "ItemCode": "SKU-840",
+          "Quantity": 16,
+          "BaseType": 17,
+          "BaseEntry": 21296,
+          "BaseLine": 0
+        }
+      ]
+    }
+  ]
+}
