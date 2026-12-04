@@ -6686,12 +6686,13 @@ window.getStockBreakdown = function(sku, opts){
   if (!_fn) {
     // Fallback mínimo bundle no cargado.
     const fis = (typeof getStockDisponibleVenta === 'function') ? (getStockDisponibleVenta(sku) || 0) : 0;
+    const tran = (typeof getStockTransito === 'function') ? (getStockTransito(sku) || 0) : 0;
     return {
-      sku: String(sku || '').toUpperCase(), fisicoDep11: fis, transitoDep12: 0,
+      sku: String(sku || '').toUpperCase(), fisicoDep11: fis, transitoDep12: tran,
       demandaSapSinCubrir: null,
       backorderApp: {total: 0, porCliente: []}, confirmadasSinFacturar: {total: 0, porCliente: []},
       asignadas: {total: 0, porCliente: []}, waitlistCpst: {total: 0, porCliente: []},
-      reservadasTotal: 0, libre: fis, utilizablePara: () => fis,
+      reservadasTotal: 0, libre: fis, libreTransito: tran, utilizablePara: () => fis,
       pendienteReparto: {qty: 0, repartoId: null}, _version: 1,
     };
   }
@@ -6707,6 +6708,9 @@ window.getStockBreakdown = function(sku, opts){
   const _confMapForDeps = window._stockAgregadosConfirmadasBySku || {};
   return _fn(sku, {
     getStockFisico: (typeof getStockDisponibleVenta === 'function') ? getStockDisponibleVenta : () => 0,
+    // Reparto dep12 necesita el mismo desglose de tránsito que el servidor.
+    // Sin este getter el pure cae a 0 para `libreTransito`.
+    getStockTransito: (typeof getStockTransito === 'function') ? getStockTransito : () => 0,
     pedidos: (typeof globalPedidos !== 'undefined' && Array.isArray(globalPedidos)) ? globalPedidos : [],
     waitlistEntries: _getWaitlistCpstEntries(),
     snapshotAgregados: _agregadosActive,
@@ -21612,12 +21616,15 @@ function _repartoRender(){
   // v1294 (2026-10-14): filtro por SKU o nombre de cliente del input search.
   const searchEl = document.getElementById('reparto-search');
   const q = (searchEl && searchEl.value || '').trim().toLowerCase();
-  // v1325 (2026-10-15): mostrar TODOS los ingresos pending con clientes del
-  // SNAPSHOT original. v1336 (2026-10-15): filtrar los que tienen snapshot
-  // VACIO ("este ingreso no tiene clientes cargados" era ruido). Mariano.
-  const _withSnap = (_repartoIngresos || []).filter((i) =>
-    Array.isArray(i.clientesBO) && i.clientesBO.length > 0
-  );
+  // v1603: no filtrar por el snapshot histórico cuando ya tenemos el
+  // snapshot actual de pedidos. Así también aparecen ingresos cuyo snapshot
+  // original estaba vacío pero hoy tienen clientes BO vigentes; y los que ya
+  // no tienen demanda quedan visibles para poder marcarlos como procesados.
+  const _withDemand = (_repartoIngresos || []).filter((i) => {
+    const _source = _repartoClientesActuales(i);
+    return _source.clientes.length > 0
+      || (Array.isArray(i.clientesBO) && i.clientesBO.length > 0);
+  });
   // v1353 (2026-10-19): esconder ingresos cuyo stock fisico actual (dep 11)
   // es 0. Son ruido porque no hay nada que repartir hasta que llegue stock
   // nuevo. Toggle "Ocultar SKU sin stock fisico" en el header permite
@@ -21625,14 +21632,14 @@ function _repartoRender(){
   const _hideEl = document.getElementById('reparto-hide-nostock');
   const _hideNoStock = !_hideEl || _hideEl.checked;
   const _withStock = _hideNoStock
-    ? _withSnap.filter((i) => _repartoStockFisico(i) > 0)
-    : _withSnap.slice();
+    ? _withDemand.filter((i) => _repartoStockFisico(i) > 0)
+    : _withDemand.slice();
   const _matchesRaw = q
     ? _withStock.filter((i) => {
         const skuHit = String(i.sku || '').toLowerCase().includes(q);
         if (skuHit) return true;
-        const snap = Array.isArray(i.clientesBO) ? i.clientesBO : [];
-        return snap.some((c) => String(c.clientName || '').toLowerCase().includes(q));
+        const _clientes = _repartoClientesActuales(i).clientes;
+        return _clientes.some((c) => String(c.clientName || '').toLowerCase().includes(q));
       })
     : _withStock.slice();
   // v1341 (2026-10-15): sort ascending por qtyIngresada (SKU con menos unidades
@@ -21647,15 +21654,21 @@ function _repartoRender(){
   });
   const totalIng = matches.length;
   let totalUnits = 0, totalCli = 0;
+  let _demandaEsSnapshot = false;
   matches.forEach((i) => {
     totalUnits += Number(i.qtyIngresada) || 0;
-    totalCli += Array.isArray(i.clientesBO) ? i.clientesBO.length : 0;
+    const _source = _repartoClientesActuales(i);
+    _demandaEsSnapshot = _demandaEsSnapshot || _source.fuente === 'snapshot';
+    totalCli += _source.clientes.length;
   });
   if (sum) {
     const prefix = q
       ? (totalIng + ' resultados para "' + q + '" · ')
       : (totalIng + ' ingresos pendientes · ');
-    sum.textContent = prefix + totalUnits + ' unidades · ' + totalCli + ' clientes (snapshot)';
+    const _sourceLabel = _demandaEsSnapshot
+      ? ' clientes (cargando demanda actual)'
+      : ' clientes activos';
+    sum.textContent = prefix + totalUnits + ' unidades · ' + totalCli + _sourceLabel;
   }
   while (list.firstChild) list.removeChild(list.firstChild);
   if (totalIng === 0) {
@@ -21726,12 +21739,23 @@ function _repartoRender(){
   });
 }
 
+// v1604: un ingreso puede representar stock físico de dep 11 o mercadería en
+// tránsito de dep 12. El backend distingue ambos buckets por `warehouse` o
+// `source`; la UI debe usar la misma señal para no mostrar/capar el reparto
+// contra el depósito equivocado.
+function _repartoEsTransito(ing){
+  return !!(ing && (Number(ing.warehouse) === 12 || String(ing.source || '') === 'dep12'));
+}
+
 // v1309 (2026-10-15): Mariano pidio mostrar el STOCK FISICO actual (dep 11)
 // en vez del DELTA del ultimo ingreso detectado. getStockDisponibleVenta(sku)
 // retorna qty actual dep 11. Backend applyRepartoManualCore tambien usa stock
 // fisico actual como cap (ver functions/core/reparto-core.js).
 function _repartoStockFisico(ing){
   if (!ing || !ing.sku) return 0;
+  if (_repartoEsTransito(ing) && typeof getStockTransito === 'function') {
+    return Number(getStockTransito(ing.sku)) || 0;
+  }
   if (typeof getStockDisponibleVenta !== 'function') return Number(ing.qtyIngresada) || 0;
   return Number(getStockDisponibleVenta(ing.sku)) || 0;
 }
@@ -21749,7 +21773,6 @@ function _repartoLiveClientesBO(sku){
   for (const p of globalPedidos) {
     if (!p || !p._fsId) continue;
     if (p.closedAt) continue;
-    if (p.transferidoSAP && p.transferidoSAP.docNum) continue;
     const lines = Array.isArray(p.lines) ? p.lines : [];
     for (let i = 0; i < lines.length; i++) {
       const l = lines[i];
@@ -21761,9 +21784,11 @@ function _repartoLiveClientesBO(sku){
       out.push({
         pedidoId: p._fsId,
         lineIndex: i,
+        clientCardCode: p.clientCardCode || '',
         clientName: p.clientName || '',
         clientLocality: p.locName || '',
         clientProvince: p.province || '',
+        vendorKey: p.ownerVendor || p.vendedor || p.vendorAssigned || '',
         qtyBackorder: qo,
         pedidoCreatedAt: p.createdAt || null,
       });
@@ -21778,6 +21803,26 @@ function _repartoLiveClientesBO(sku){
     return ta - tb;
   });
   return out;
+}
+
+// v1603: fuente única para la demanda que muestra Reparto. El documento
+// `ingresos_reparto.clientesBO` es una fotografía tomada cuando se detectó el
+// ingreso; no debe ser el número principal después de que cambien los pedidos.
+// Cuando el snapshot de `pedidos_all` ya terminó, usar la demanda actual. Antes
+// de ese momento conservar el snapshot como fallback explícito, sin inventar
+// cero ni ocultar el ingreso por una carga todavía incompleta.
+function _repartoClientesActuales(ing){
+  const _snap = ing && Array.isArray(ing.clientesBO) ? ing.clientesBO : [];
+  const _pedidosListos = window._pedidosSnapshotLoaded === true
+    && typeof globalPedidos !== 'undefined'
+    && Array.isArray(globalPedidos);
+  if (_pedidosListos) {
+    return { clientes: _repartoLiveClientesBO(ing && ing.sku), fuente: 'actual' };
+  }
+  return {
+    clientes: _repartoFiltrarClientesVivos(_snap),
+    fuente: 'snapshot',
+  };
 }
 
 // v1340 (2026-10-15): Opcion LIGHT — Mariano autoriza reparto sobre pedidos
@@ -21830,6 +21875,7 @@ function _repartoBuildCard(ing, options){
   // v1301 (2026-10-14): rediseno Apple-style. Minimalista, neutro, chips
   // tinted (pastel/transparencia), tipografia SF Pro-like, radios 14px,
   // bordes 0.5px, feedback pointerdown (CSS .reparto-apple-btn:active scale).
+  const _esTransito = _repartoEsTransito(ing);
   const stockFisico = _repartoStockFisico(ing);
   const card = document.createElement('details');
   card.className = 'reparto-apple-card reparto-apple';
@@ -21851,19 +21897,24 @@ function _repartoBuildCard(ing, options){
   const chipIng = document.createElement('span');
   chipIng.className = 'reparto-apple-chip';
   chipIng.style.cssText = 'background:rgba(52,199,89,.14);color:#248a3d';
-  chipIng.textContent = 'Stock: ' + _repartoFmtQty(stockFisico) + ' u';
-  // v1328 (2026-10-15): chip Demanda simple con snapshot original. Mariano
-  // no quiere ver "vigentes" porque resuelve todos uno por uno.
-  const _snapClis = Array.isArray(ing.clientesBO) ? ing.clientesBO : [];
-  const _snapDemanda = _snapClis.reduce((s, c) => s + (Number(c.qtyBackorder) || 0), 0);
+  chipIng.textContent = (_esTransito ? 'Tránsito dep 12: ' : 'Stock dep 11: ')
+    + _repartoFmtQty(stockFisico) + ' u';
+  // v1603: la demanda visible se calcula desde pedidos actuales cuando ya
+  // cargaron. El snapshot queda solo como fallback durante la carga inicial.
+  const _demandSource = _repartoClientesActuales(ing);
+  const _demandClis = _demandSource.clientes;
+  const _demandTotal = _demandClis.reduce((s, c) => s + (Number(c.qtyBackorder) || 0), 0);
   const chipBO = document.createElement('span');
   chipBO.className = 'reparto-apple-chip';
-  if (_snapClis.length > 0) {
+  if (_demandClis.length > 0) {
     chipBO.style.cssText = 'background:rgba(255,149,0,.14);color:#b25000';
-    chipBO.textContent = 'Demanda: ' + _repartoFmtQty(_snapDemanda) + ' u · ' + _snapClis.length + ' cliente' + (_snapClis.length === 1 ? '' : 's');
+    const _demandLabel = _demandSource.fuente === 'actual' ? 'Demanda activa: ' : 'Demanda (snapshot): ';
+    chipBO.textContent = _demandLabel + _repartoFmtQty(_demandTotal) + ' u · ' + _demandClis.length + ' cliente' + (_demandClis.length === 1 ? '' : 's');
   } else {
     chipBO.style.cssText = 'background:rgba(120,120,128,.14);color:#6e6e73';
-    chipBO.textContent = 'Sin clientes esperando';
+    chipBO.textContent = _demandSource.fuente === 'actual'
+      ? 'Sin clientes activos'
+      : 'Demanda: calculando…';
   }
   const chipStatus = document.createElement('span');
   chipStatus.className = 'reparto-apple-chip';
@@ -21898,17 +21949,16 @@ function _repartoBuildCard(ing, options){
     + '<th style="text-align:center">Código</th>'
     + '<th style="text-align:center">Cliente</th>'
     + '<th style="text-align:center">Backorder</th>'
-    + '<th style="text-align:center">Stock disponible</th>'
+    + '<th style="text-align:center">' + (_esTransito ? 'Tránsito disponible' : 'Stock disponible') + '</th>'
     + '<th style="text-align:center" title="Unidades a reservar al cliente (pasan a Stock Asignado)">Asignado</th>'
     + '<th style="text-align:center" title="Unidades que quedan esperando en Backorder hasta próximo ingreso">Vuelve a backorder</th>'
     + '<th style="text-align:center" title="Unidades que se cancelan del Backorder (el cliente ya no las quiere)">Eliminar</th>'
     + '</tr>';
   table.appendChild(thead);
   const tbody = document.createElement('tbody');
-  // v1325 (2026-10-15): mostrar TODOS los clientes del SNAPSHOT original.
-  // Para cada uno, marcar visualmente si todavia esta vigente o si ya resolvio
-  // (pedido en SAP, cerrado, linea no mas BO). Pedido Mariano: "quiero verlo
-  // igual y decidir uno por uno todos los casos".
+  // v1603: mostrar la demanda activa actual cuando ya cargaron los pedidos.
+  // Durante la carga inicial se conserva el snapshot para no inventar un cero.
+  // En ambos casos, el servidor vuelve a validar el estado al aplicar.
   //
   // v1498 §97 (2026-10-27): consolidar entries por cliente+SKU (bug URQUIOLA
   // + CUDC201XG aparecía 2 filas con 15 + 2; ahora 1 fila con 17). Pure fn
@@ -21918,7 +21968,7 @@ function _repartoBuildCard(ing, options){
   // pedidos. Antes se mostraban clientes que ya habian recibido sus unidades
   // (intento anterior a medias) y el servidor rechazaba "linea no esta en BO".
   const _snapRaw = Array.isArray(ing.clientesBO) ? ing.clientesBO : [];
-  const _rawClientes = _repartoFiltrarClientesVivos(_snapRaw);
+  const _rawClientes = _demandClis;
   const _consolidateFn = (window.__phase0 && window.__phase0.pure
     && window.__phase0.pure.repartoConsolidate
     && window.__phase0.pure.repartoConsolidate.consolidateClientesBO);
@@ -21931,8 +21981,10 @@ function _repartoBuildCard(ing, options){
     const td = document.createElement('td');
     td.setAttribute('colspan', '7');
     td.style.cssText = 'padding:20px;text-align:center;color:#86868b;font-weight:500;background:rgba(120,120,128,.04)';
-    td.textContent = _snapRaw.length > 0
-      ? 'Los clientes de este ingreso ya recibieron sus unidades o ya no esperan este producto. Tocá "Cerrar reparto".'
+    td.textContent = _demandSource.fuente === 'actual'
+      ? (_snapRaw.length > 0
+        ? 'Los clientes de este ingreso ya recibieron sus unidades o ya no esperan este producto. Tocá "Cerrar reparto".'
+        : 'No hay clientes activos esperando este producto en los pedidos actuales.')
       : 'Este ingreso no tiene clientes cargados en el snapshot.';
     tr.appendChild(td);
     tbody.appendChild(tr);
@@ -22016,6 +22068,7 @@ function _repartoBuildCard(ing, options){
         };
         const _buildDeps = () => ({
           getStockFisico: (typeof getStockDisponibleVenta === 'function') ? getStockDisponibleVenta : () => 0,
+          getStockTransito: (typeof getStockTransito === 'function') ? getStockTransito : () => 0,
           pedidos: (typeof globalPedidos !== 'undefined' && Array.isArray(globalPedidos)) ? globalPedidos : [],
           waitlistEntries: (typeof _getWaitlistCpstEntries === 'function') ? _getWaitlistCpstEntries() : [],
           snapshotAgregados: window._stockAgregadosActive === true,
@@ -22027,7 +22080,9 @@ function _repartoBuildCard(ing, options){
     } catch (_e) {}
     return (typeof window.getStockBreakdown === 'function') ? window.getStockBreakdown(ing.sku) : null;
   })();
-  const libreAhora = _bkNow ? _bkNow.libre : stockFisico;
+  const libreAhora = _bkNow
+    ? (_esTransito ? Number(_bkNow.libreTransito) || 0 : Number(_bkNow.libre) || 0)
+    : stockFisico;
   const totals = document.createElement('div');
   totals.style.cssText = 'font-size:12.5px;color:#6e6e73;letter-spacing:-0.1px';
   totals.appendChild(document.createTextNode('Asignado: '));
@@ -22039,7 +22094,8 @@ function _repartoBuildCard(ing, options){
   totals.appendChild(document.createTextNode(' / ' + _repartoFmtQty(stockFisico) + ' · '));
   const spanLibre = document.createElement('span');
   spanLibre.style.cssText = 'color:#2563eb;font-weight:600';
-  spanLibre.textContent = 'Libre ahora: ' + _repartoFmtQty(libreAhora);
+  spanLibre.textContent = (_esTransito ? 'Libre en tránsito ahora: ' : 'Libre ahora: ')
+    + _repartoFmtQty(libreAhora);
   totals.appendChild(spanLibre);
   foot.appendChild(totals);
   // v1328: siempre mostrar "Aplicar reparto" (Mariano decide uno por uno).
@@ -38590,6 +38646,12 @@ function attachFirebaseListeners(){
       // los modales. Ahora la UI se actualiza instantaneamente post-delete.
       const bm = document.getElementById('backorders-modal');
       if (bm && bm.classList.contains('open') && typeof renderBackordersTab === 'function') renderBackordersTab();
+      // v1603: cuando Reparto estaba abierto mientras llegaba el snapshot de
+      // pedidos, sus clientes quedaban congelados en el snapshot del ingreso.
+      // Re-renderizar acá cambia a la demanda actual sin polling ni listener
+      // adicional; el guard de _repartoRender preserva lo que Pablo edita.
+      const rm = document.getElementById('reparto-modal');
+      if (rm && rm.classList.contains('open') && typeof _repartoRender === 'function') _repartoRender();
     } catch(e) { console.warn('refresh waitlist post pedidos snapshot', e); }
     // Firestore Opt 1 (v1590 2026-11-30): para los roles donde ya no corre
     // el listener `pedidos_own`, derivar `pending`/`confirmed` desde
