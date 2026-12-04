@@ -28,7 +28,7 @@ describe('reparto: demanda actual vs snapshot de ingreso', () => {
     const renderStart = html.indexOf('function _repartoRender(){');
     const renderEnd = html.indexOf('// v1309', renderStart);
     const render = html.slice(renderStart, renderEnd);
-    const cardStart = html.indexOf('function _repartoBuildCard(ing){');
+    const cardStart = html.indexOf('function _repartoBuildCard(ing');
     const card = html.slice(cardStart, cardStart + 12_000);
 
     expect(render).toContain('_repartoClientesActuales(i)');
@@ -56,5 +56,22 @@ describe('reparto: demanda actual vs snapshot de ingreso', () => {
     expect(section).toContain("rm.classList.contains('open')");
     expect(section).toContain("typeof _repartoRender === 'function'");
     expect(section).toContain('_repartoRender();');
+  });
+
+  it('usa el bucket correcto para ingresos de dep 11 y tránsito dep 12', () => {
+    const helperStart = html.indexOf('function _repartoEsTransito(ing){');
+    const helper = html.slice(helperStart, helperStart + 1_200);
+    const cardStart = html.indexOf('function _repartoBuildCard(ing');
+    const card = html.slice(cardStart, cardStart + 16_000);
+    const breakdownStart = html.indexOf('window.getStockBreakdown = function(sku, opts){');
+    const breakdown = html.slice(breakdownStart, breakdownStart + 5_500);
+
+    expect(helper).toContain('Number(ing.warehouse) === 12');
+    expect(helper).toContain("String(ing.source || '') === 'dep12'");
+    expect(helper).toContain('getStockTransito(ing.sku)');
+    expect(card).toContain("'Tránsito dep 12: '");
+    expect(card).toContain("'Tránsito disponible'");
+    expect(card).toContain('_bkNow.libreTransito');
+    expect(breakdown).toContain('getStockTransito:');
   });
 });

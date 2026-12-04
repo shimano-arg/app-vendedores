@@ -6674,12 +6674,13 @@ window.getStockBreakdown = function(sku, opts){
   if (!_fn) {
     // Fallback mínimo bundle no cargado.
     const fis = (typeof getStockDisponibleVenta === 'function') ? (getStockDisponibleVenta(sku) || 0) : 0;
+    const tran = (typeof getStockTransito === 'function') ? (getStockTransito(sku) || 0) : 0;
     return {
-      sku: String(sku || '').toUpperCase(), fisicoDep11: fis, transitoDep12: 0,
+      sku: String(sku || '').toUpperCase(), fisicoDep11: fis, transitoDep12: tran,
       demandaSapSinCubrir: null,
       backorderApp: {total: 0, porCliente: []}, confirmadasSinFacturar: {total: 0, porCliente: []},
       asignadas: {total: 0, porCliente: []}, waitlistCpst: {total: 0, porCliente: []},
-      reservadasTotal: 0, libre: fis, utilizablePara: () => fis,
+      reservadasTotal: 0, libre: fis, libreTransito: tran, utilizablePara: () => fis,
       pendienteReparto: {qty: 0, repartoId: null}, _version: 1,
     };
   }
@@ -6695,6 +6696,9 @@ window.getStockBreakdown = function(sku, opts){
   const _confMapForDeps = window._stockAgregadosConfirmadasBySku || {};
   return _fn(sku, {
     getStockFisico: (typeof getStockDisponibleVenta === 'function') ? getStockDisponibleVenta : () => 0,
+    // Reparto dep12 necesita el mismo desglose de tránsito que el servidor.
+    // Sin este getter el pure cae a 0 para `libreTransito`.
+    getStockTransito: (typeof getStockTransito === 'function') ? getStockTransito : () => 0,
     pedidos: (typeof globalPedidos !== 'undefined' && Array.isArray(globalPedidos)) ? globalPedidos : [],
     waitlistEntries: _getWaitlistCpstEntries(),
     snapshotAgregados: _agregadosActive,
@@ -21718,12 +21722,23 @@ function _repartoRender(){
   });
 }
 
+// v1604: un ingreso puede representar stock físico de dep 11 o mercadería en
+// tránsito de dep 12. El backend distingue ambos buckets por `warehouse` o
+// `source`; la UI debe usar la misma señal para no mostrar/capar el reparto
+// contra el depósito equivocado.
+function _repartoEsTransito(ing){
+  return !!(ing && (Number(ing.warehouse) === 12 || String(ing.source || '') === 'dep12'));
+}
+
 // v1309 (2026-10-15): Mariano pidio mostrar el STOCK FISICO actual (dep 11)
 // en vez del DELTA del ultimo ingreso detectado. getStockDisponibleVenta(sku)
 // retorna qty actual dep 11. Backend applyRepartoManualCore tambien usa stock
 // fisico actual como cap (ver functions/core/reparto-core.js).
 function _repartoStockFisico(ing){
   if (!ing || !ing.sku) return 0;
+  if (_repartoEsTransito(ing) && typeof getStockTransito === 'function') {
+    return Number(getStockTransito(ing.sku)) || 0;
+  }
   if (typeof getStockDisponibleVenta !== 'function') return Number(ing.qtyIngresada) || 0;
   return Number(getStockDisponibleVenta(ing.sku)) || 0;
 }
@@ -21843,6 +21858,7 @@ function _repartoBuildCard(ing){
   // v1301 (2026-10-14): rediseno Apple-style. Minimalista, neutro, chips
   // tinted (pastel/transparencia), tipografia SF Pro-like, radios 14px,
   // bordes 0.5px, feedback pointerdown (CSS .reparto-apple-btn:active scale).
+  const _esTransito = _repartoEsTransito(ing);
   const stockFisico = _repartoStockFisico(ing);
   const card = document.createElement('div');
   card.className = 'reparto-apple-card reparto-apple';
@@ -21857,7 +21873,8 @@ function _repartoBuildCard(ing){
   const chipIng = document.createElement('span');
   chipIng.className = 'reparto-apple-chip';
   chipIng.style.cssText = 'background:rgba(52,199,89,.14);color:#248a3d';
-  chipIng.textContent = 'Stock: ' + _repartoFmtQty(stockFisico) + ' u';
+  chipIng.textContent = (_esTransito ? 'Tránsito dep 12: ' : 'Stock dep 11: ')
+    + _repartoFmtQty(stockFisico) + ' u';
   // v1603: la demanda visible se calcula desde pedidos actuales cuando ya
   // cargaron. El snapshot queda solo como fallback durante la carga inicial.
   const _demandSource = _repartoClientesActuales(ing);
@@ -21908,7 +21925,7 @@ function _repartoBuildCard(ing){
     + '<th style="text-align:center">Código</th>'
     + '<th style="text-align:center">Cliente</th>'
     + '<th style="text-align:center">Backorder</th>'
-    + '<th style="text-align:center">Stock disponible</th>'
+    + '<th style="text-align:center">' + (_esTransito ? 'Tránsito disponible' : 'Stock disponible') + '</th>'
     + '<th style="text-align:center" title="Unidades a reservar al cliente (pasan a Stock Asignado)">Asignado</th>'
     + '<th style="text-align:center" title="Unidades que quedan esperando en Backorder hasta próximo ingreso">Vuelve a backorder</th>'
     + '<th style="text-align:center" title="Unidades que se cancelan del Backorder (el cliente ya no las quiere)">Eliminar</th>'
@@ -22027,6 +22044,7 @@ function _repartoBuildCard(ing){
         };
         const _buildDeps = () => ({
           getStockFisico: (typeof getStockDisponibleVenta === 'function') ? getStockDisponibleVenta : () => 0,
+          getStockTransito: (typeof getStockTransito === 'function') ? getStockTransito : () => 0,
           pedidos: (typeof globalPedidos !== 'undefined' && Array.isArray(globalPedidos)) ? globalPedidos : [],
           waitlistEntries: (typeof _getWaitlistCpstEntries === 'function') ? _getWaitlistCpstEntries() : [],
           snapshotAgregados: window._stockAgregadosActive === true,
@@ -22038,7 +22056,9 @@ function _repartoBuildCard(ing){
     } catch (_e) {}
     return (typeof window.getStockBreakdown === 'function') ? window.getStockBreakdown(ing.sku) : null;
   })();
-  const libreAhora = _bkNow ? _bkNow.libre : stockFisico;
+  const libreAhora = _bkNow
+    ? (_esTransito ? Number(_bkNow.libreTransito) || 0 : Number(_bkNow.libre) || 0)
+    : stockFisico;
   const totals = document.createElement('div');
   totals.style.cssText = 'font-size:12.5px;color:#6e6e73;letter-spacing:-0.1px';
   totals.appendChild(document.createTextNode('Asignado: '));
@@ -22050,7 +22070,8 @@ function _repartoBuildCard(ing){
   totals.appendChild(document.createTextNode(' / ' + _repartoFmtQty(stockFisico) + ' · '));
   const spanLibre = document.createElement('span');
   spanLibre.style.cssText = 'color:#2563eb;font-weight:600';
-  spanLibre.textContent = 'Libre ahora: ' + _repartoFmtQty(libreAhora);
+  spanLibre.textContent = (_esTransito ? 'Libre en tránsito ahora: ' : 'Libre ahora: ')
+    + _repartoFmtQty(libreAhora);
   totals.appendChild(spanLibre);
   foot.appendChild(totals);
   // v1328: siempre mostrar "Aplicar reparto" (Mariano decide uno por uno).
