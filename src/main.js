@@ -370,6 +370,7 @@ import {
   filterWaitlistsForVendor,
   isWaitlistVisibleForVendor,
 } from './pure/waitlist-visibility.js';
+import { normalizeWarehouseBreakdown } from './pure/warehouse-breakdown-normalize.js';
 import { computeWaitlistCardClasses, isWaitlistCpst } from './pure/wl-sidebar-classes.js';
 import { createSapClient } from './sap-client.js';
 import { applySentryUserContext } from './sentry.js';
@@ -829,6 +830,7 @@ const phase0 = {
     getStockBreakdown,
     invalidateStockBreakdownCache,
     STOCK_LABELS,
+    normalizeWarehouseBreakdown,
     // Stack S-6 T2 (2026-11-25) — cache + prewarm wrappers del breakdown.
     // Grupo `stockCache` (PR #1441): getStockBreakdownCached envuelve
     // getStockBreakdown con cache por contenido (clave = SKU + estado
