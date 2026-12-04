@@ -5180,6 +5180,105 @@ body.can-revision .pm-back-to-waitlist{display:inline-flex}
       <div id="fc-buyer-content"></div>
       <div class="modal-body">
         <div style="font-size:12px;color:var(--text-secondary);margin-bottom:14px;line-height:1.4">Perfil comercial para segmentar campa&ntilde;as y acciones. Los campos son opcionales y se guardan autom&aacute;ticamente al cambiar.</div>
+        <section id="fc-segmentacion-comercial" aria-labelledby="fc-segmentacion-title" style="margin-bottom:16px;padding:14px;border:1px solid #dbeafe;border-radius:10px;background:#f8fbff">
+          <h3 id="fc-segmentacion-title" style="margin:0 0 5px;font-size:12px;color:#1e3a8a;letter-spacing:.4px">SEGMENTACI&Oacute;N COMERCIAL</h3>
+          <div style="font-size:11px;color:#475569;line-height:1.4;margin-bottom:12px">Las dimensiones son independientes. Esta clasificaci&oacute;n es informativa y no aplica descuentos ni reglas autom&aacute;ticas.</div>
+          <div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px">
+            <div>
+              <label for="fc-seg-categoria" style="font-size:11px;font-weight:700;color:var(--text-secondary);display:block;margin-bottom:4px">Categor&iacute;a de cliente <span style="font-weight:400;color:var(--text-muted)">(D &rarr; P)</span></label>
+              <select id="fc-seg-categoria" onchange="saveClientCategoriaFromModal('segmentacionComercial.categoriaCliente', this, 'fc-status')" style="width:100%;padding:9px 10px;border:1.5px solid #93c5fd;border-radius:6px;font-size:13px;outline:none;background:#fff">
+                <option value="">(sin clasificar)</option>
+                <option value="D">D &mdash; Bajo valor</option>
+                <option value="C">C &mdash; Cliente b&aacute;sico</option>
+                <option value="B">B &mdash; Cliente consolidado</option>
+                <option value="A">A &mdash; Cliente estrat&eacute;gico</option>
+                <option value="P">P &mdash; Cliente Premium</option>
+              </select>
+            </div>
+            <div>
+              <label for="fc-seg-tipo" style="font-size:11px;font-weight:700;color:var(--text-secondary);display:block;margin-bottom:4px">Tipo de cliente</label>
+              <select id="fc-seg-tipo" onchange="saveClientCategoriaFromModal('segmentacionComercial.tipoCliente', this, 'fc-status')" style="width:100%;padding:9px 10px;border:1.5px solid var(--border-default);border-radius:6px;font-size:13px;outline:none;background:#fff">
+                <option value="">(sin clasificar)</option>
+                <option value="CHICO">Chico</option>
+                <option value="MEDIANO">Mediano</option>
+                <option value="GRANDE">Grande</option>
+              </select>
+            </div>
+            <div>
+              <label for="fc-seg-especialidad" style="font-size:11px;font-weight:700;color:var(--text-secondary);display:block;margin-bottom:4px">Especialidad principal</label>
+              <select id="fc-seg-especialidad" onchange="saveClientCategoriaFromModal('segmentacionComercial.especialidad', this, 'fc-status')" style="width:100%;padding:9px 10px;border:1.5px solid var(--border-default);border-radius:6px;font-size:13px;outline:none;background:#fff">
+                <option value="">(sin clasificar)</option>
+                <option value="MULTIRUBRO">Multirubro</option>
+                <option value="MAYORISTA">Mayorista</option>
+                <option value="LODGE">Lodge</option>
+                <option value="GUIA">Gu&iacute;a</option>
+                <option value="VENTAS_ESPECIALES">Ventas especiales</option>
+              </select>
+            </div>
+            <div>
+              <label for="fc-seg-especialidad-sec" style="font-size:11px;font-weight:700;color:var(--text-secondary);display:block;margin-bottom:4px">Especialidad secundaria</label>
+              <select id="fc-seg-especialidad-sec" onchange="saveClientCategoriaFromModal('segmentacionComercial.especialidadSecundaria', this, 'fc-status')" style="width:100%;padding:9px 10px;border:1.5px solid var(--border-default);border-radius:6px;font-size:13px;outline:none;background:#fff">
+                <option value="">(sin clasificar)</option>
+                <option value="MULTIRUBRO">Multirubro</option>
+                <option value="MAYORISTA">Mayorista</option>
+                <option value="LODGE">Lodge</option>
+                <option value="GUIA">Gu&iacute;a</option>
+                <option value="VENTAS_ESPECIALES">Ventas especiales</option>
+              </select>
+            </div>
+            <div>
+              <label for="fc-seg-pesca" style="font-size:11px;font-weight:700;color:var(--text-secondary);display:block;margin-bottom:4px">Especialidad por tipo de pesca</label>
+              <select id="fc-seg-pesca" onchange="saveClientCategoriaFromModal('segmentacionComercial.tipoPesca', this, 'fc-status')" style="width:100%;padding:9px 10px;border:1.5px solid var(--border-default);border-radius:6px;font-size:13px;outline:none;background:#fff">
+                <option value="">(sin clasificar)</option>
+                <option value="AGUA_DULCE">Agua dulce</option>
+                <option value="AGUA_SALADA">Agua salada</option>
+                <option value="MIX">Mix</option>
+              </select>
+            </div>
+            <div>
+              <label for="fc-seg-calidad" style="font-size:11px;font-weight:700;color:var(--text-secondary);display:block;margin-bottom:4px">Calidad de compra</label>
+              <select id="fc-seg-calidad" onchange="saveClientCategoriaFromModal('segmentacionComercial.calidadCompra', this, 'fc-status')" style="width:100%;padding:9px 10px;border:1.5px solid var(--border-default);border-radius:6px;font-size:13px;outline:none;background:#fff">
+                <option value="">(sin clasificar)</option>
+                <option value="BAJA_GENERAL">Baja general</option>
+                <option value="MEDIA">Media</option>
+                <option value="PREMIUM">Premium</option>
+              </select>
+              <div style="font-size:10px;color:var(--text-muted);margin-top:3px">&ldquo;Alta&rdquo; queda pendiente de definici&oacute;n comercial.</div>
+            </div>
+            <div>
+              <label for="fc-seg-ciclo" style="font-size:11px;font-weight:700;color:var(--text-secondary);display:block;margin-bottom:4px">Ciclo de vida</label>
+              <select id="fc-seg-ciclo" onchange="saveClientCategoriaFromModal('segmentacionComercial.cicloVida', this, 'fc-status')" style="width:100%;padding:9px 10px;border:1.5px solid var(--border-default);border-radius:6px;font-size:13px;outline:none;background:#fff">
+                <option value="">(sin clasificar)</option>
+                <option value="NUEVO">Nuevo</option>
+                <option value="EN_CRECIMIENTO">En crecimiento</option>
+                <option value="MADURO">Maduro</option>
+                <option value="CON_POTENCIAL">Con potencial</option>
+                <option value="EN_RIESGO">En riesgo</option>
+              </select>
+            </div>
+            <div>
+              <label for="fc-seg-lealtad" style="font-size:11px;font-weight:700;color:var(--text-secondary);display:block;margin-bottom:4px">Nivel de lealtad</label>
+              <select id="fc-seg-lealtad" onchange="saveClientCategoriaFromModal('segmentacionComercial.nivelLealtad', this, 'fc-status')" style="width:100%;padding:9px 10px;border:1.5px solid var(--border-default);border-radius:6px;font-size:13px;outline:none;background:#fff">
+                <option value="">(sin clasificar)</option>
+                <option value="ALTO">Alto</option>
+                <option value="MEDIO">Medio</option>
+                <option value="BAJO">Bajo</option>
+              </select>
+            </div>
+            <div>
+              <label for="fc-seg-frecuencia" style="font-size:11px;font-weight:700;color:var(--text-secondary);display:block;margin-bottom:4px">Frecuencia de compra</label>
+              <select id="fc-seg-frecuencia" onchange="saveClientCategoriaFromModal('segmentacionComercial.frecuenciaCompra', this, 'fc-status')" style="width:100%;padding:9px 10px;border:1.5px solid var(--border-default);border-radius:6px;font-size:13px;outline:none;background:#fff">
+                <option value="">(sin clasificar)</option>
+                <option value="ALTA">Alta</option>
+                <option value="MEDIA">Media</option>
+                <option value="BAJA">Baja</option>
+              </select>
+            </div>
+          </div>
+        </section>
+        <details style="margin-bottom:12px;border:1px solid var(--border-subtle);border-radius:8px;padding:10px 12px">
+          <summary style="cursor:pointer;font-size:11px;font-weight:700;color:var(--text-secondary)">Configuraci&oacute;n hist&oacute;rica de descuentos y perfil</summary>
+          <div style="font-size:10.5px;color:var(--text-muted);line-height:1.35;margin:8px 0 12px">Estos campos se conservan por compatibilidad con pedidos y descuentos existentes. No forman parte de la nueva segmentaci&oacute;n y no se migran autom&aacute;ticamente.</div>
         <!-- v1265 (2026-10-14): "Tipo de cliente" (cliTipo) movido aca desde
              #client-modal. Determina el descuento fijo + el bonus de pago
              anticipado. ID cm-cli-tipo preservado para no romper el bundle. -->
@@ -5242,6 +5341,7 @@ body.can-revision .pm-back-to-waitlist{display:inline-flex}
             <option value="ECOMMERCE">E-commerce</option>
           </select>
         </div>
+        </details>
         <!-- v1260 (2026-10-14): "Credito cheque (ARS)" dentro de la Ficha
              Cliente (antes vivia en #client-modal). Gate admin/gerente
              aplicado en openFichaClienteFromClientModal via display:none.
@@ -11972,9 +12072,26 @@ function openFichaClienteFromClientModal(){
     }
     fcMeta.textContent = parts.join(' - ');
   }
-  // Populate 6 selects desde client_master cache.
+  // Populate la segmentación nueva y los campos legacy desde client_master.
   // v1265 (2026-10-14): agregado 'cm-cli-tipo' (cliTipo) que vino del
   // #client-modal al mover el bloque "Categorizacion comercial" aca.
+  var seg = (cmData.segmentacionComercial && typeof cmData.segmentacionComercial === 'object')
+    ? cmData.segmentacionComercial : {};
+  var segmentacionMap = {
+    'fc-seg-categoria': seg.categoriaCliente || '',
+    'fc-seg-tipo': seg.tipoCliente || '',
+    'fc-seg-especialidad': seg.especialidad || '',
+    'fc-seg-especialidad-sec': seg.especialidadSecundaria || '',
+    'fc-seg-pesca': seg.tipoPesca || '',
+    'fc-seg-calidad': seg.calidadCompra || '',
+    'fc-seg-ciclo': seg.cicloVida || '',
+    'fc-seg-lealtad': seg.nivelLealtad || '',
+    'fc-seg-frecuencia': seg.frecuenciaCompra || '',
+  };
+  Object.keys(segmentacionMap).forEach(function(id){
+    var segEl = document.getElementById(id);
+    if (segEl) segEl.value = segmentacionMap[id];
+  });
   var map = {
     'cm-cli-tipo': cmData.cliTipo || '',
     'fc-fidelidad': cmData.fidelidad || '',
