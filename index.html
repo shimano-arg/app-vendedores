@@ -4299,30 +4299,6 @@ body.can-revision .pm-back-to-waitlist{display:inline-flex}
     #cartera-modal .cartera-kpi.active::after,
     #cartera-modal .cartera-kpi:hover::after{transform:scaleX(1)}
 
-    /* Chips tabs: segmented control iOS */
-    #cartera-modal #cartera-chips{
-      padding:12px 22px !important;background:#fff;gap:0 !important;
-      display:flex !important;flex-wrap:nowrap;overflow-x:auto;
-      border-bottom:1px solid #f2f2f7;scrollbar-width:none;
-    }
-    #cartera-modal #cartera-chips::-webkit-scrollbar{display:none}
-    #cartera-modal .cartera-chip-wrap{
-      display:inline-flex;gap:2px;background:#f2f2f7;border-radius:10px;padding:3px;
-    }
-    #cartera-modal .cartera-chip{
-      padding:7px 14px;border:none;border-radius:7px;background:transparent;
-      color:rgba(60,60,67,.6);font-size:12px;font-weight:600;
-      font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI",system-ui,sans-serif;
-      cursor:pointer;letter-spacing:-.01em;white-space:nowrap;
-      transition:background 200ms ease-out,color 200ms ease-out,transform 100ms ease-out;
-      -webkit-tap-highlight-color:transparent;
-    }
-    #cartera-modal .cartera-chip:hover:not(.active){color:#1c1c1e}
-    #cartera-modal .cartera-chip:active{transform:scale(.96)}
-    #cartera-modal .cartera-chip.active{
-      background:#fff;color:#1c1c1e;box-shadow:0 2px 4px rgba(0,0,0,.04),0 1px 2px rgba(0,0,0,.06);
-    }
-
     /* Search + Export row */
     #cartera-modal .cartera-search-row{
       padding:12px 22px;background:#fff;display:flex;gap:10px;align-items:center;
@@ -4401,8 +4377,6 @@ body.can-revision .pm-back-to-waitlist{display:inline-flex}
       </div>
 
       <div id="cartera-kpis" style="display:none"></div>
-
-      <div id="cartera-chips" style="display:none"></div>
 
       <div class="cartera-search-row">
         <div class="cartera-search-wrap">
