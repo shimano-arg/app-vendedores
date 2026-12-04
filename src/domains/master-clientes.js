@@ -2912,12 +2912,14 @@ window.onMcAddrInput = function (input, docId, originalSaved) {
 window.saveClientCategoriaFromModal = async function (fieldName, sel, statusElId) {
   const fieldPath = String(fieldName || '');
   const isSegmentacionField = fieldPath.startsWith('segmentacionComercial.');
-  const segmentacionField = isSegmentacionField ? fieldPath.slice('segmentacionComercial.'.length) : '';
+  const segmentacionField = isSegmentacionField
+    ? fieldPath.slice('segmentacionComercial.'.length)
+    : '';
   const isKnownSegmentacionField = SEGMENTACION_FIELD_KEYS.includes(segmentacionField);
   const _fichaEditorOptIn = typeof window !== 'undefined' && window.currentUserFichaEditor === true;
   const _canEditFichaCliente = () => {
     if (isSegmentacionField) {
-      return (userRole === 'admin' || userRole === 'gerente') || _fichaEditorOptIn;
+      return userRole === 'admin' || userRole === 'gerente' || _fichaEditorOptIn;
     }
     if (typeof canWrite === 'function' && canWrite()) return true;
     if (_fichaEditorOptIn) return true;
@@ -2933,9 +2935,11 @@ window.saveClientCategoriaFromModal = async function (fieldName, sel, statusElId
     return;
   }
   if (!_canEditFichaCliente()) {
-    alert(isSegmentacionField
-      ? 'Tu rol no permite editar la segmentación comercial.'
-      : 'Tu rol no permite cambiar la categorizacion del cliente.');
+    alert(
+      isSegmentacionField
+        ? 'Tu rol no permite editar la segmentación comercial.'
+        : 'Tu rol no permite cambiar la categorizacion del cliente.'
+    );
     const modalEl = document.getElementById('client-modal');
     const cmData = clientMasterCache.get(modalEl.dataset.docId) || {};
     const previous = isSegmentacionField
