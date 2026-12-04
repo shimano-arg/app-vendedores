@@ -33,21 +33,21 @@ let sortBy = 'diasSinCompra';
 let sortDir = 'desc';
 
 const CHIPS = [
-  { id: 'todos', label: 'Todos' },
-  { id: 'baseActiva90d', label: 'Base activa 90d' },
-  { id: 'dormidosVisita30d', label: 'Dormidos visita 30d' },
-  { id: 'dormidosCompra90d', label: 'Dormidos compra 90d' },
-  { id: 'nuncaVisitados', label: 'Nunca visitados' },
-  { id: 'nuncaCompraron', label: 'Nunca compraron' },
+  { id: 'todos', label: 'TOTAL CARTERA' },
+  { id: 'baseActiva90d', label: 'BASE ACTIVA' },
+  { id: 'dormidosVisita30d', label: 'SIN COMPRA HACE 30 DIAS' },
+  { id: 'dormidosCompra90d', label: 'SIN COMPRA HACE 90 DIAS' },
+  { id: 'nuncaVisitados', label: 'NUNCA VISITO/CONTACTO' },
+  { id: 'nuncaCompraron', label: 'NUNCA COMPRO' },
 ];
 
 const KPI_CARDS = [
-  { chip: 'todos', label: 'Total cartera', color: '#64748b' },
-  { chip: 'baseActiva90d', label: 'Base activa 90d', color: '#16a34a' },
-  { chip: 'dormidosVisita30d', label: 'Dormidos vis 30d', color: '#ea580c' },
-  { chip: 'dormidosCompra90d', label: 'Dormidos com 90d', color: '#dc2626' },
-  { chip: 'nuncaVisitados', label: 'Nunca visitados', color: '#7c3aed' },
-  { chip: 'nuncaCompraron', label: 'Nunca compraron', color: '#be185d' },
+  { chip: 'todos', label: 'TOTAL CARTERA', color: '#64748b' },
+  { chip: 'baseActiva90d', label: 'BASE ACTIVA', color: '#16a34a' },
+  { chip: 'dormidosVisita30d', label: 'SIN COMPRA HACE 30 DIAS', color: '#ea580c' },
+  { chip: 'dormidosCompra90d', label: 'SIN COMPRA HACE 90 DIAS', color: '#dc2626' },
+  { chip: 'nuncaVisitados', label: 'NUNCA VISITO/CONTACTO', color: '#7c3aed' },
+  { chip: 'nuncaCompraron', label: 'NUNCA COMPRO', color: '#be185d' },
 ];
 
 // v1384 (2026-10-21): whitelist de los 6 VDE reales operativos (pedido Mariano).
