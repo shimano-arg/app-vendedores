@@ -2593,10 +2593,12 @@ async function exportPedidosMesForMonth(anio, monthIdx) {
       if (!l) return;
       const qty = Number(l.qty) || 0;
       const precio = Number(l.priceAtCreation || l.precio || 0);
-      // v1565 (2026-11-18): 8 columnas exactas por pedido Mariano.
+      // v1565 (2026-11-18) + export request: columnas operativas por pedido
+      // Mariano, incluyendo el nombre de fantasia del local.
       rows.push({
         FECHA_DE_PEDIDO: fecha,
         CLIENTE: p.clientName || '',
+        NOMBRE_DE_FANTASIA: nombreLocalFantasia,
         ID_PEDIDO: p._fsId || '',
         SKU: l.code || '',
         NOMBRE_DEL_PRODUCTO: l.desc || l.name || '',
@@ -2604,8 +2606,6 @@ async function exportPedidosMesForMonth(anio, monthIdx) {
         SUBTOTAL: Math.round(qty * precio),
         LOCALIDAD: p.locName || '',
       });
-      // v1565: nombreLocalFantasia + idx siguen computados (no exportados).
-      void nombreLocalFantasia;
       void idx;
       void scope;
     });
