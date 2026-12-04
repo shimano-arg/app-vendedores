@@ -2108,6 +2108,11 @@ body.can-revision .pm-back-to-waitlist{display:inline-flex}
 #reparto-search:focus{border-color:rgba(0,122,255,.5) !important;box-shadow:0 0 0 4px rgba(0,122,255,.1)}
 .reparto-apple-card{background:#fff;border:0.5px solid rgba(0,0,0,.08);border-radius:14px;overflow:hidden;transition:box-shadow .2s ease}
 .reparto-apple-card:hover{box-shadow:0 2px 10px rgba(0,0,0,.06)}
+.reparto-apple-card>summary{list-style:none;cursor:pointer;user-select:none;-webkit-user-select:none}
+.reparto-apple-card>summary::-webkit-details-marker{display:none}
+.reparto-apple-chevron{display:inline-flex;align-items:center;justify-content:center;width:22px;height:22px;flex:0 0 22px;border-radius:50%;background:rgba(120,120,128,.12);color:#6e6e73;font-size:20px;line-height:18px;font-weight:400;transition:transform .18s ease,background .15s ease}
+.reparto-apple-card>summary:hover .reparto-apple-chevron{background:rgba(0,122,255,.12);color:#007aff}
+.reparto-apple-card[open] .reparto-apple-chevron{transform:rotate(90deg);background:rgba(0,122,255,.1);color:#007aff}
 .reparto-apple-chip{display:inline-flex;align-items:center;gap:4px;padding:3px 10px;border-radius:980px;font-size:11px;font-weight:600;letter-spacing:-0.1px;white-space:nowrap}
 .reparto-apple-btn{border:none;border-radius:980px;cursor:pointer;font-family:inherit;font-weight:600;letter-spacing:-0.1px;transition:transform .1s ease-out,background .15s ease,opacity .15s ease;user-select:none;-webkit-user-select:none;touch-action:manipulation}
 .reparto-apple-btn:active{transform:scale(.97)}
@@ -21644,6 +21649,15 @@ function _repartoRender(){
       : (totalIng + ' ingresos pendientes · ');
     sum.textContent = prefix + totalUnits + ' unidades · ' + totalCli + ' clientes (snapshot)';
   }
+  // Mantener la expansión elegida por el usuario cuando llega otro snapshot o
+  // cambia el filtro. Si todavía no hay tarjetas, abrir la primera como punto
+  // de entrada; después no pisar el estado open/closed al reconstruir la lista.
+  const _previousCards = list.querySelectorAll('details.reparto-apple-card[data-ingreso-id]');
+  const _previousOpenIds = new Set();
+  _previousCards.forEach((_card) => {
+    if (_card.open) _previousOpenIds.add(_card.getAttribute('data-ingreso-id'));
+  });
+  const _hasPreviousCards = _previousCards.length > 0;
   while (list.firstChild) list.removeChild(list.firstChild);
   if (totalIng === 0) {
     const empty = document.createElement('div');
@@ -21700,9 +21714,14 @@ function _repartoRender(){
     } catch (_e) { /* best-effort */ }
   })();
   // Un card por ingreso.
-  matches.forEach((ing) => {
+  matches.forEach((ing, idx) => {
     try {
-      list.appendChild(_repartoBuildCard(ing));
+      // La primera tarjeta queda abierta al entrar. Luego preservamos la
+      // expansión elegida por el usuario ante snapshots/filtros sucesivos.
+      const _open = _hasPreviousCards
+        ? (_previousOpenIds.has(ing._id) || (_previousOpenIds.size === 0 && idx === 0))
+        : idx === 0;
+      list.appendChild(_repartoBuildCard(ing, { open: _open }));
     } catch (buildErr) {
       console.error('[reparto] build card failed', ing && ing._id, buildErr);
     }
@@ -21809,18 +21828,25 @@ function _repartoFiltrarClientesVivos(snapClientes){
   return out;
 }
 
-function _repartoBuildCard(ing){
+function _repartoBuildCard(ing, options){
   // v1301 (2026-10-14): rediseno Apple-style. Minimalista, neutro, chips
   // tinted (pastel/transparencia), tipografia SF Pro-like, radios 14px,
   // bordes 0.5px, feedback pointerdown (CSS .reparto-apple-btn:active scale).
   const stockFisico = _repartoStockFisico(ing);
-  const card = document.createElement('div');
+  const card = document.createElement('details');
   card.className = 'reparto-apple-card reparto-apple';
   card.setAttribute('data-ingreso-id', ing._id);
+  card.open = !options || options.open !== false;
   card.style.cssText = 'flex-shrink:0;box-sizing:border-box';
   // Header del card.
-  const head = document.createElement('div');
+  const head = document.createElement('summary');
+  head.className = 'reparto-apple-summary';
   head.style.cssText = 'padding:14px 18px;background:#f5f5f7;border-bottom:0.5px solid rgba(0,0,0,.06);display:flex;align-items:center;gap:10px;flex-wrap:wrap';
+  const chevron = document.createElement('span');
+  chevron.className = 'reparto-apple-chevron';
+  chevron.textContent = '›';
+  chevron.setAttribute('aria-hidden', 'true');
+  head.appendChild(chevron);
   const skuEl = document.createElement('div');
   skuEl.style.cssText = 'font-weight:700;font-size:15px;color:#1d1d1f;letter-spacing:-0.4px;font-family:-apple-system,BlinkMacSystemFont,"SF Pro Display",sans-serif';
   skuEl.textContent = ing.sku || '(sin sku)';
