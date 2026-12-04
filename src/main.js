@@ -69,6 +69,13 @@ import {
   labelForFichaField,
 } from './pure/ficha-cliente-labels.js';
 import { buildFichaClienteMaster } from './pure/ficha-cliente-master.js';
+import {
+  isValidSegmentacionValue,
+  normalizeSegmentacion,
+  SEGMENTACION_FIELD_KEYS,
+  SEGMENTACION_FIELDS,
+  segmentacionLabel,
+} from './pure/ficha-segmentacion.js';
 import { passesTypeFilter } from './pure/filters.js';
 // R12 §3 (2026-11-30): guard anti-cross-environment para firebaseConfig.
 // Previene el bug R11 §6 (bundle con projectId prod servido desde staging host).
@@ -698,6 +705,13 @@ const phase0 = {
       // cardCode. Fix para MAXERA donde el slug `clientLocId(prov, loc, name)`
       // no matcheaba el doc real con los campos Ficha.
       findCmDataByCardCode,
+    },
+    fichaSegmentacion: {
+      SEGMENTACION_FIELDS,
+      SEGMENTACION_FIELD_KEYS,
+      isValidSegmentacionValue,
+      normalizeSegmentacion,
+      segmentacionLabel,
     },
     // PR4 (v1477 2026-10-26 §75) — resolve-line-desc.
     // PR2 (v1504 2026-10-28) — + resolveLineDescLive (catalog gana) + builder.
