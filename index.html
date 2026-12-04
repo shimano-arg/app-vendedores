@@ -33892,6 +33892,27 @@ var _snapshotParseCache = {
   confirmadasBySku: null,
 };
 
+// Legacy fallback: app.bundle.js puede quedar un deploy detrás del HTML.
+// Normaliza las claves una sola vez por snapshot para que Reparto no interprete
+// un SKU real como sin stock cuando SAP/Firestore cambian el casing.
+function _normalizeWarehouseBreakdownFallback(input) {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) return {};
+  var out = {};
+  Object.keys(input).forEach(function(skuRaw) {
+    var sku = String(skuRaw || '').trim().toUpperCase();
+    if (!sku || Object.prototype.hasOwnProperty.call(out, sku)) return;
+    var warehousesRaw = input[skuRaw];
+    if (!warehousesRaw || typeof warehousesRaw !== 'object' || Array.isArray(warehousesRaw)) return;
+    var warehouses = {};
+    Object.keys(warehousesRaw).forEach(function(warehouse) {
+      var qty = Number(warehousesRaw[warehouse]);
+      if (Number.isFinite(qty)) warehouses[String(warehouse)] = qty;
+    });
+    out[sku] = warehouses;
+  });
+  return out;
+}
+
 function _parseSnapshotMemoized(d) {
   // Key: timestamp del write server-side. Cualquiera de los 3 campos
   // cambia cuando el sync escribe un snapshot nuevo (§65 + §39 v9).
@@ -33922,7 +33943,14 @@ function _parseSnapshotMemoized(d) {
   // pre-v1565: catch inline por campo).
   var warehouseBreakdown = null;
   if (typeof d.warehouseBreakdown === 'string' && d.warehouseBreakdown) {
-    try { warehouseBreakdown = JSON.parse(d.warehouseBreakdown) || {}; }
+    try {
+      var _rawWarehouseBreakdown = JSON.parse(d.warehouseBreakdown) || {};
+      var _normalizeWarehouseBreakdown = window.__phase0 && window.__phase0.pure && window.__phase0.pure.normalizeWarehouseBreakdown;
+      if (typeof _normalizeWarehouseBreakdown !== 'function') _normalizeWarehouseBreakdown = _normalizeWarehouseBreakdownFallback;
+      warehouseBreakdown = typeof _normalizeWarehouseBreakdown === 'function'
+        ? _normalizeWarehouseBreakdown(_rawWarehouseBreakdown)
+        : _rawWarehouseBreakdown;
+    }
     catch (e) { console.warn('[stock] no pude parsear warehouseBreakdown:', e); warehouseBreakdown = null; }
   }
   var backorderBySku = null;
@@ -33990,7 +34018,11 @@ function _applyStockSnapshotDoc(d, source) {
   if (typeof d.warehouseBreakdown === 'string') {
     STOCK_WAREHOUSE_BREAKDOWN = _parsed.warehouseBreakdown || {};
   } else {
-    STOCK_WAREHOUSE_BREAKDOWN = {};
+    var _normalizeWarehouseBreakdownObject = window.__phase0 && window.__phase0.pure && window.__phase0.pure.normalizeWarehouseBreakdown;
+    if (typeof _normalizeWarehouseBreakdownObject !== 'function') _normalizeWarehouseBreakdownObject = _normalizeWarehouseBreakdownFallback;
+    STOCK_WAREHOUSE_BREAKDOWN = typeof _normalizeWarehouseBreakdownObject === 'function'
+      ? _normalizeWarehouseBreakdownObject(d.warehouseBreakdown || {})
+      : {};
   }
   if (typeof d.warehouseCommittedBreakdown === 'string') {
     try { STOCK_WAREHOUSE_COMMITTED = JSON.parse(d.warehouseCommittedBreakdown) || {}; }
