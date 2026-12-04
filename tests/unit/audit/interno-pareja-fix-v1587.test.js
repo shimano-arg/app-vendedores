@@ -143,7 +143,7 @@ function makeMockDb({ roles = ROLES_FIXTURE, approvedAltas = ALTAS, queryThrows 
     async add() {
       return { id: 'auto_' + Math.random().toString(36).slice(2, 10) };
     },
-    where(field, op, val) {
+    where(field, _op, val) {
       const chainable = {
         limit() {
           return chainable;
@@ -217,11 +217,16 @@ function makePayload(overrides) {
   );
 }
 
-function makeDeps({ callerRole = 'interno', queryThrows = false } = {}) {
+function makeDeps({
+  callerRole = 'interno',
+  callerUid = INTERNO_IOANNIS_UID,
+  queryThrows = false,
+} = {}) {
   const fbDb = makeMockDb({ queryThrows });
   return {
     fbDb,
     callerRole,
+    callerUid,
     log: vi.fn(),
     now: () => NOW,
   };
@@ -289,7 +294,7 @@ describe('§Decisión-1 P0-B — gate interno shape canónico VDE→interno', ()
   // === Santiago (interno) → Pachi + Mauricio (sus VDEs) ===
 
   it('T5 Santiago + cliente de Pachi → gate pasa', async () => {
-    const deps = makeDeps({ callerRole: 'interno' });
+    const deps = makeDeps({ callerRole: 'interno', callerUid: INTERNO_SANTIAGO_UID });
     const payload = makePayload({
       ownerUid: INTERNO_SANTIAGO_UID,
       ownerEmail: 'santiago@shimano.com.ar',
@@ -302,7 +307,7 @@ describe('§Decisión-1 P0-B — gate interno shape canónico VDE→interno', ()
   });
 
   it('T6 Santiago + cliente de Mauricio → gate pasa', async () => {
-    const deps = makeDeps({ callerRole: 'interno' });
+    const deps = makeDeps({ callerRole: 'interno', callerUid: INTERNO_SANTIAGO_UID });
     const payload = makePayload({
       ownerUid: INTERNO_SANTIAGO_UID,
       ownerEmail: 'santiago@shimano.com.ar',
@@ -317,7 +322,7 @@ describe('§Decisión-1 P0-B — gate interno shape canónico VDE→interno', ()
   // === Santiago + clientes de la OTRA pareja (Ioannis) → REBOTA ===
 
   it('T7 Santiago + cliente de Gonzalo (otra pareja) → REBOTA', async () => {
-    const deps = makeDeps({ callerRole: 'interno' });
+    const deps = makeDeps({ callerRole: 'interno', callerUid: INTERNO_SANTIAGO_UID });
     const payload = makePayload({
       ownerUid: INTERNO_SANTIAGO_UID,
       ownerEmail: 'santiago@shimano.com.ar',
@@ -332,7 +337,7 @@ describe('§Decisión-1 P0-B — gate interno shape canónico VDE→interno', ()
   });
 
   it('T8 Santiago + cliente de Federico (otra pareja) → REBOTA', async () => {
-    const deps = makeDeps({ callerRole: 'interno' });
+    const deps = makeDeps({ callerRole: 'interno', callerUid: INTERNO_SANTIAGO_UID });
     const payload = makePayload({
       ownerUid: INTERNO_SANTIAGO_UID,
       ownerEmail: 'santiago@shimano.com.ar',
@@ -362,7 +367,13 @@ describe('§Decisión-1 P0-B — gate interno shape canónico VDE→interno', ()
       },
     };
     const fbDb = makeMockDb({ roles: rolesSinVde });
-    const deps = { fbDb, callerRole: 'interno', log: vi.fn(), now: () => NOW };
+    const deps = {
+      fbDb,
+      callerRole: 'interno',
+      callerUid: 'uid-interno-huerfano',
+      log: vi.fn(),
+      now: () => NOW,
+    };
     const payload = makePayload({
       ownerUid: 'uid-interno-huerfano',
       cardCode: 'C-MAURICIO',
