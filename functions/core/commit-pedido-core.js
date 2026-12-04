@@ -54,6 +54,8 @@
  * @property {string} [callerRole] Rol del llamador leído en el servidor (lo
  *   inyecta el wrapper, nunca el payload). 'interno' activa el chequeo de
  *   alcance sobre la orden en espera de origen y los pedidos de asigRefs.
+ * @property {string} [callerUid] UID autenticado del llamador (lo inyecta el
+ *   wrapper, nunca el payload). Es la identidad autoritativa para el gate VDI.
  * @property {(uid: string) => Promise<any>} [getRoleDoc] Lector de roles/{uid}
  *   para el alcance del interno (ver interno-scope.js).
  */
@@ -147,6 +149,7 @@ export async function commitPedidoCore(deps, payload) {
   const log = deps.log || (() => {});
   const now = (deps.now ? deps.now() : new Date()).getTime();
   const nowIso = new Date(now).toISOString();
+  const callerUid = String(deps.callerUid || '').trim();
   // Stack S-2 T4: phase timers (fire-and-forget, 20% sampling, never throws).
   const _timers = createPhaseTimers();
 
@@ -392,7 +395,9 @@ export async function commitPedidoCore(deps, payload) {
         fbDb: deps.fbDb,
         cardCode: payload.cardCode,
         clientName: payload.clientName,
-        vendorKeyHint: payload.vendorAssigned,
+        // A VDI must be authorized only from the server-resolved master. The
+        // vendor name sent by the browser is not an authority for this gate.
+        vendorKeyHint: deps.callerRole === 'interno' ? undefined : payload.vendorAssigned,
       });
       _serverResolvedVendor = resolved || null;
       if (resolved && resolved.vendorUid) {
@@ -433,22 +438,20 @@ export async function commitPedidoCore(deps, payload) {
     }
   }
 
-  // PR E v1577 §Decisión-1 (2026-11-25): interno solo crea pedidos para
-  // clientes de SU pareja. Decisión B pregunta 1 (permisivo cliente sin
-  // vendor master): si el cliente no resuelve a NINGÚN vendedor, permitir
-  // (es un alta huérfana, no viola la regla de pareja). Decisión B pregunta 2
-  // (mensaje con nombre): mencionar el vendor propietario en el error.
-  //
-  // Punto 3 adversarial (v1577): "cliente sin master" se discrimina por el
-  // `reason` del helper, NO por `vendorUid===''`. Razones que permiten:
-  //   - `cliente_no_en_master`: no está en POINTS ni approvedAltas.
-  //   - `input_vacio`: el payload no tiene cardCode ni clientName.
-  // Razones que BLOQUEAN para interno (cliente SÍ está asignado pero el UID
-  // no se pudo resolver — podría ser otra pareja):
-  //   - `zona_sin_vendedor`: POINT existe pero vendor vacío.
-  //   - `vendor_sin_uid`: vendorKey OK pero user no en roles.
-  //   - cualquier otro.
+  // VDI P0: un interno solo confirma cuando el servidor verificó la
+  // asignación autoritativa al propio VDI o a un VDE de su pareja canónica.
+  // Una asignación ausente/incompleta no es una autorización implícita.
   if (deps.callerRole === 'interno') {
+    if (!callerUid) {
+      await logCommitRejection(deps, 'INTERNO_CLIENTE_FUERA_DE_PAREJA', payload, {
+        reason: 'auth_identity_missing',
+      });
+      return rejectWithTimer(
+        'INTERNO_CLIENTE_FUERA_DE_PAREJA',
+        'No pudimos verificar tu identidad para confirmar este cliente. Volvé a iniciar sesión.',
+        { reason: 'auth_identity_missing' }
+      );
+    }
     // F1 adversarial: fail-close si el recompute lanzó excepción. Para interno
     // la caída de Firestore NO puede dejar pasar al gate — podría ser cliente
     // de otra pareja.
@@ -470,18 +473,21 @@ export async function commitPedidoCore(deps, payload) {
         _serverResolvedVendor.vendorUid &&
         String(_serverResolvedVendor.vendorUid).trim()) ||
       '';
-    // Cliente SIN master real: permitimos (decisión B pregunta 1).
-    const _clienteSinMaster =
-      _resolvedReason === 'cliente_no_en_master' ||
-      _resolvedReason === 'cliente_sin_zona' ||
-      _resolvedReason === 'input_vacio';
-    // Si el cliente no tiene vendor master resuelto por "cliente_no_en_master"
-    // o "input_vacio" → permitir. Si tiene reason como `vendor_sin_uid` o
-    // `zona_sin_vendedor` SÍ aplica el gate (posible cliente ajeno con UID
-    // irresolvible — no es fail-open para interno).
-    if (_clienteSinMaster && !_resolvedVendorUid) {
-      // Rama permisiva: cliente sin vendor master, interno puede crear.
-    } else if (_resolvedVendorUid) {
+    if (!_resolvedVendorUid) {
+      await logCommitRejection(deps, 'INTERNO_CLIENTE_FUERA_DE_PAREJA', payload, {
+        reason: 'asignacion_no_verificada',
+        resolveReason: _resolvedReason,
+        vendorKey: (_serverResolvedVendor && _serverResolvedVendor.vendorKey) || '',
+        cardCode: payload.cardCode,
+      });
+      return rejectWithTimer(
+        'INTERNO_CLIENTE_FUERA_DE_PAREJA',
+        'No pudimos verificar la asignación de este cliente. Revisá Master Clientes y volvé a intentar.',
+        { reason: 'asignacion_no_verificada', resolveReason: _resolvedReason }
+      );
+    } else if (_resolvedVendorUid === callerUid) {
+      // Cartera propia del VDI: no requiere una pareja configurada.
+    } else {
       // Cliente CON vendor master. Validar que sea pareja del interno.
       //
       // §Decisión-1 v<N> P0-B FIX (2026-11-25): shape canónico VDE→interno.
@@ -494,13 +500,13 @@ export async function commitPedidoCore(deps, payload) {
       /** @type {Set<string>} */
       let pairedSet;
       try {
-        pairedSet = await getVendorsPairedWithInterno(deps.fbDb, payload.ownerUid);
+        pairedSet = await getVendorsPairedWithInterno(deps.fbDb, callerUid);
       } catch (_eQuery) {
         // Fail-closed: si la query falla (red, permission, etc.), rechazar.
         await logCommitRejection(deps, 'INTERNO_CLIENTE_FUERA_DE_PAREJA', payload, {
           reason: 'pareja_query_failed',
           errMessage: _eQuery && /** @type {any} */ (_eQuery).message,
-          callerUid: payload.ownerUid,
+          callerUid,
         });
         return rejectWithTimer(
           'INTERNO_CLIENTE_FUERA_DE_PAREJA',
@@ -515,7 +521,7 @@ export async function commitPedidoCore(deps, payload) {
         // de v1577 (el errorCode es el gate; el reason distingue causa).
         await logCommitRejection(deps, 'INTERNO_CLIENTE_FUERA_DE_PAREJA', payload, {
           reason: 'interno_sin_pareja',
-          callerUid: payload.ownerUid,
+          callerUid,
         });
         return rejectWithTimer(
           'INTERNO_CLIENTE_FUERA_DE_PAREJA',
@@ -529,7 +535,7 @@ export async function commitPedidoCore(deps, payload) {
           (_serverResolvedVendor && _serverResolvedVendor.vendorKey) || 'otro vendedor';
         await logCommitRejection(deps, 'INTERNO_CLIENTE_FUERA_DE_PAREJA', payload, {
           reason: 'cliente_de_otra_pareja',
-          internoUid: payload.ownerUid,
+          internoUid: callerUid,
           vendorUid: _resolvedVendorUid,
           clientVendorKey: _vendorName,
           pairedVendorsCount: pairedSet.size,
@@ -547,23 +553,6 @@ export async function commitPedidoCore(deps, payload) {
         );
       }
       // _resolvedVendorUid ∈ pairedSet → es una pareja del interno, OK.
-    } else {
-      // Caso restante: cliente SÍ está en master pero el UID no se pudo
-      // resolver (ej. `vendor_sin_uid` cuando vendorKey existe pero el user
-      // no está en roles, o `zona_sin_vendedor` cuando POINT existe sin
-      // vendor). Para interno esto es fail-close: podría ser cliente de
-      // otra pareja cuyo user no está cargado. Point 3 adversarial v1577.
-      await logCommitRejection(deps, 'INTERNO_CLIENTE_FUERA_DE_PAREJA', payload, {
-        reason: 'master_incompleto',
-        resolveReason: _resolvedReason,
-        vendorKey: (_serverResolvedVendor && _serverResolvedVendor.vendorKey) || '',
-        cardCode: payload.cardCode,
-      });
-      return rejectWithTimer(
-        'INTERNO_CLIENTE_FUERA_DE_PAREJA',
-        'No pudimos verificar al cliente contra el master. Esperá un minuto y volvé a intentar; si sigue pasando, avisale a Mariano.',
-        { reason: 'master_incompleto', resolveReason: _resolvedReason }
-      );
     }
   }
 
@@ -826,6 +815,7 @@ export async function commitPedidoCore(deps, payload) {
  * @param {string} nowIso
  */
 async function commitInTransaction(deps, tx, payload, now, nowIso) {
+  const callerUid = String(deps.callerUid || '').trim();
   // §64.3 (2026-10-25) — IDEMPOTENT LOCK dentro de la tx para prevenir
   // duplicados por doble-click concurrente. SATO (2026-10-23 22:08:41 +
   // 22:08:43, 2s de diferencia) muestra que `findExistingByDraftId` pre-tx
@@ -1643,7 +1633,7 @@ async function commitInTransaction(deps, tx, payload, now, nowIso) {
     const fueraDeAlcance = [];
     if (waitlistOrigenSnap && waitlistOrigenSnap.exists) {
       const sc = await evaluateWaitlistScopeInterno({
-        callerUid: payload.ownerUid,
+        callerUid,
         waitlist: waitlistOrigenSnap.data || {},
         getRoleDoc,
       });
@@ -1658,7 +1648,7 @@ async function commitInTransaction(deps, tx, payload, now, nowIso) {
     for (const [pid, snap] of asigOrigenSnapshots) {
       if (!snap || !snap.exists) continue; // ASIG_REF_INVALID lo maneja abajo
       const sc = await evaluatePedidoScopeInterno({
-        callerUid: payload.ownerUid,
+        callerUid,
         pedido: snap.data || {},
         getRoleDoc,
       });
@@ -1768,7 +1758,7 @@ async function commitInTransaction(deps, tx, payload, now, nowIso) {
       const snap = absorbOrigenSnapshots.get(pid);
       if (!snap || !snap.exists) continue; // accumulateAbsorbBoMutations lo saltea
       const sc = await evaluatePedidoScopeInterno({
-        callerUid: payload.ownerUid,
+        callerUid,
         pedido: snap.data || {},
         getRoleDoc: absorbGetRoleDoc,
       });

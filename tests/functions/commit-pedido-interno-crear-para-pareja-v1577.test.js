@@ -3,9 +3,7 @@
  * PR E v1577 §Decisión-1 (2026-11-25) — Interno solo crea pedidos para
  * clientes de su VDE pareja.
  *
- * Decisión B pregunta 1 (permisivo cliente sin vendor master): si el
- * cliente no resuelve a NINGÚN vendedor, permitir.
- * Decisión B pregunta 2: mensaje con nombre del vendor propietario.
+ * Un cliente sin asignación autoritativa no se considera autorizado para VDI.
  * Decisión A pregunta 3: recompute SIEMPRE (todos los roles, servidor es
  * autoridad única).
  *
@@ -13,7 +11,7 @@
  * - T1 admin crea → OK (gate interno NO aplica).
  * - T2 VDE crea para cliente propio → OK.
  * - T3 interno crea para cliente de su pareja → OK.
- * - T4 interno crea para cliente SIN vendor master → OK (decisión B).
+ * - T4 interno sin asignación verificable → REBOTA (fail-closed).
  * - T5 interno crea para cliente de OTRA pareja → REBOTA
  *   con INTERNO_CLIENTE_FUERA_DE_PAREJA + mensaje con nombre vendor.
  * - T6 interno sin internalPartnerUid → REBOTA (fail-closed).
@@ -24,7 +22,12 @@ import { commitPedidoCore } from '../../functions/core/commit-pedido-core.js';
 
 const NOW = new Date('2026-11-25T14:00:00Z');
 
-function makeMockDb({ roles = {}, approvedAltas = [] } = {}) {
+function makeMockDb({
+  roles = {},
+  approvedAltas = [],
+  clientMaster = [],
+  writeCalls = null,
+} = {}) {
   const state = {
     roles,
     client_applications: approvedAltas.map((a, i) => ({
@@ -42,6 +45,9 @@ function makeMockDb({ roles = {}, approvedAltas = [] } = {}) {
     revision_waitlist: {},
     operations_log: {},
     pedido_draft_locks: {},
+    client_master: Object.fromEntries(
+      clientMaster.map((d, i) => [d.id || d.sapCardCode || 'client_' + i, d])
+    ),
   };
   const makeColRef = (name) => ({
     doc(id) {
@@ -55,10 +61,12 @@ function makeMockDb({ roles = {}, approvedAltas = [] } = {}) {
             ref: this,
           };
         },
-        async set() {
+        async set(data) {
+          if (writeCalls) writeCalls.push({ op: 'set', collection: name, id, data });
           return;
         },
-        async update() {
+        async update(data) {
+          if (writeCalls) writeCalls.push({ op: 'update', collection: name, id, data });
           return;
         },
       };
@@ -66,7 +74,7 @@ function makeMockDb({ roles = {}, approvedAltas = [] } = {}) {
     async add() {
       return { id: 'auto_' + Math.random().toString(36).slice(2, 10) };
     },
-    where(field, op, val) {
+    where(field, _op, val) {
       const chainable = {
         limit() {
           return chainable;
@@ -75,6 +83,10 @@ function makeMockDb({ roles = {}, approvedAltas = [] } = {}) {
           let docs = [];
           if (name === 'client_applications') {
             docs = state.client_applications.filter((d) => d.data()[field] === val);
+          } else if (name === 'client_master') {
+            docs = Object.entries(state.client_master)
+              .filter(([_, d]) => d && d[field] === val)
+              .map(([id, d]) => ({ id, data: () => d }));
           } else if (name === 'roles') {
             // Simular where('role','==',X).
             docs = Object.entries(state.roles)
@@ -101,12 +113,17 @@ function makeMockDb({ roles = {}, approvedAltas = [] } = {}) {
       return makeColRef(col).doc(id);
     },
     async runTransaction(fn) {
+      if (writeCalls) writeCalls.push({ op: 'runTransaction' });
       const tx = {
         async get(ref) {
           return ref.get();
         },
-        set() {},
-        update() {},
+        set(ref, data) {
+          if (writeCalls) writeCalls.push({ op: 'tx.set', ref, data });
+        },
+        update(ref, data) {
+          if (writeCalls) writeCalls.push({ op: 'tx.update', ref, data });
+        },
       };
       return fn(tx);
     },
@@ -164,11 +181,19 @@ const ROLES_FIXTURE = {
   },
 };
 
-function makeDeps({ callerRole, callerUid = INTERNO_UID, approvedAltas = [] } = {}) {
-  const fbDb = makeMockDb({ roles: ROLES_FIXTURE, approvedAltas });
+function makeDeps({
+  callerRole,
+  callerUid = INTERNO_UID,
+  approvedAltas = [],
+  roles = ROLES_FIXTURE,
+  clientMaster = [],
+  writeCalls = null,
+} = {}) {
+  const fbDb = makeMockDb({ roles, approvedAltas, clientMaster, writeCalls });
   return {
     fbDb,
     callerRole,
+    callerUid,
     log: vi.fn(),
     now: () => NOW,
   };
@@ -193,6 +218,141 @@ const ALTA_MAURICIO = {
 };
 
 describe('PR E v1577 §Decisión-1 — Interno crea pedidos solo para clientes pareja', () => {
+  it('P0 reproducción: la cartera propia del VDI se rechaza como fuera de pareja', async () => {
+    const ownUid = 'int-own-uid';
+    const pairedVdeUid = 'vde-paired-uid';
+    const deps = makeDeps({
+      callerRole: 'interno',
+      callerUid: ownUid,
+      roles: {
+        [ownUid]: {
+          role: 'interno',
+          email: 'own@shimano.com.ar',
+          vendor: 'SANTIAGO ESTEBAN',
+        },
+        [pairedVdeUid]: {
+          role: 'vendedor',
+          email: 'paired@shimano.com.ar',
+          vendor: 'PACHI',
+          internalPartnerUid: 'another-interno-uid',
+        },
+      },
+      approvedAltas: [
+        {
+          cardCodeSap: 'C-OWN',
+          comercio: 'CLIENTE PROPIO VDI',
+          fantasia: 'CLIENTE PROPIO VDI',
+          assignedVendor: 'SANTIAGO ESTEBAN',
+          status: 'approved',
+        },
+      ],
+    });
+    const payload = makePayload({
+      // Reproduces the real callable contract: the payload is not the
+      // authorization identity.  The wrapper supplies the authenticated UID
+      // in deps.callerUid and only copies it to ownerUid for persistence.
+      ownerUid: 'forged-payload-uid',
+      cardCode: 'C-OWN',
+      clientName: 'CLIENTE PROPIO VDI',
+      vendorAssigned: 'PACHI',
+    });
+    const r = await commitPedidoCore(deps, payload);
+    expect(r.errorCode === 'INTERNO_CLIENTE_FUERA_DE_PAREJA').toBe(false);
+  });
+
+  it('cartera propia reasignada en Master Clientes pasa aunque la alta histórica sea vieja', async () => {
+    const ownUid = 'int-own-master-uid';
+    const deps = makeDeps({
+      callerRole: 'interno',
+      callerUid: ownUid,
+      roles: {
+        [ownUid]: {
+          role: 'interno',
+          email: 'own-master@shimano.com.ar',
+          vendor: 'SANTIAGO ESTEBAN',
+        },
+        [VDE_MAURICIO_UID]: {
+          role: 'vendedor',
+          email: 'mauricio@shimano.com.ar',
+          vendor: 'MAURICIO GIL',
+        },
+      },
+      approvedAltas: [
+        {
+          cardCodeSap: 'C-MASTER-REASSIGNED',
+          comercio: 'CLIENTE REASIGNADO',
+          assignedVendor: 'MAURICIO GIL',
+          status: 'approved',
+        },
+      ],
+      clientMaster: [
+        {
+          sapCardCode: 'C-MASTER-REASSIGNED',
+          clientName: 'CLIENTE REASIGNADO',
+          vendor: 'SANTIAGO ESTEBAN',
+        },
+      ],
+    });
+    // Master Clientes is the current authoritative assignment; the approved
+    // alta deliberately remains stale to reproduce a reassignment.
+    const payload = makePayload({
+      ownerUid: 'forged-payload-uid',
+      cardCode: 'C-MASTER-REASSIGNED',
+      clientName: 'CLIENTE REASIGNADO',
+      vendorAssigned: 'MAURICIO GIL',
+    });
+    const r = await commitPedidoCore(deps, payload);
+    expect(r.errorCode === 'INTERNO_CLIENTE_FUERA_DE_PAREJA').toBe(false);
+  });
+
+  it('reasignación autoritativa rechaza al VDI anterior sin abrir una transacción', async () => {
+    const writes = [];
+    const oldVdiUid = 'int-old-owner-uid';
+    const deps = makeDeps({
+      callerRole: 'interno',
+      callerUid: oldVdiUid,
+      roles: {
+        [oldVdiUid]: {
+          role: 'interno',
+          email: 'old-owner@shimano.com.ar',
+          vendor: 'SANTIAGO ESTEBAN',
+        },
+        [VDE_MAURICIO_UID]: {
+          role: 'vendedor',
+          email: 'mauricio@shimano.com.ar',
+          vendor: 'MAURICIO GIL',
+        },
+      },
+      approvedAltas: [
+        {
+          cardCodeSap: 'C-REASSIGNED-AWAY',
+          comercio: 'CLIENTE CAMBIO DE CARTERA',
+          assignedVendor: 'SANTIAGO ESTEBAN',
+          status: 'approved',
+        },
+      ],
+      clientMaster: [
+        {
+          sapCardCode: 'C-REASSIGNED-AWAY',
+          clientName: 'CLIENTE CAMBIO DE CARTERA',
+          vendor: 'MAURICIO GIL',
+        },
+      ],
+      writeCalls: writes,
+    });
+    const payload = makePayload({
+      ownerUid: oldVdiUid,
+      cardCode: 'C-REASSIGNED-AWAY',
+      clientName: 'CLIENTE CAMBIO DE CARTERA',
+      vendorAssigned: 'SANTIAGO ESTEBAN',
+    });
+    const r = await commitPedidoCore(deps, payload);
+    expect(r.ok).toBe(false);
+    expect(r.errorCode).toBe('INTERNO_CLIENTE_FUERA_DE_PAREJA');
+    expect(r.data && r.data.reason).toBe('interno_sin_pareja');
+    expect(writes).toEqual([]);
+  });
+
   it('T1 admin crea pedido para cualquier cliente → gate interno NO aplica', async () => {
     const deps = makeDeps({
       callerRole: 'admin',
@@ -239,7 +399,7 @@ describe('PR E v1577 §Decisión-1 — Interno crea pedidos solo para clientes p
     expect(r.errorCode === 'INTERNO_CLIENTE_FUERA_DE_PAREJA').toBe(false);
   });
 
-  it('T4 interno crea pedido para cliente SIN vendor master → gate pasa (decisión B)', async () => {
+  it('T4 interno sin asignación verificable → REBOTA fail-closed', async () => {
     const deps = makeDeps({
       callerRole: 'interno',
       approvedAltas: [], // ningún alta aprobada para C001
@@ -248,11 +408,13 @@ describe('PR E v1577 §Decisión-1 — Interno crea pedidos solo para clientes p
       ownerUid: INTERNO_UID,
       cardCode: 'C999-NUEVO',
       clientName: 'CLIENTE PROSPECTO SIN ZONA',
-      vendorAssigned: '', // cliente no está en master
+      // Aunque el navegador diga que es cartera propia, el servidor no tiene
+      // asignación verificable y debe rechazar.
+      vendorAssigned: 'SANTIAGO ESTEBAN',
     });
     const r = await commitPedidoCore(deps, payload);
-    // Decisión B: cliente sin vendor master → permitir al interno.
-    expect(r.errorCode === 'INTERNO_CLIENTE_FUERA_DE_PAREJA').toBe(false);
+    expect(r.errorCode).toBe('INTERNO_CLIENTE_FUERA_DE_PAREJA');
+    expect(r.data && r.data.reason).toBe('asignacion_no_verificada');
   });
 
   it('T5 interno crea pedido para cliente de OTRA pareja → REBOTA con nombre', async () => {
@@ -290,6 +452,7 @@ describe('PR E v1577 §Decisión-1 — Interno crea pedidos solo para clientes p
     const deps = {
       fbDb,
       callerRole: 'interno',
+      callerUid: INTERNO_UID,
       log: vi.fn(),
       now: () => NOW,
     };
@@ -350,7 +513,13 @@ describe('PR E v1577 §Decisión-1 — Interno crea pedidos solo para clientes p
       // Nota: sin VDE_MAURICIO_UID — alta apunta a 'MAURICIO GIL' sin user.
     };
     const fbDb = makeMockDb({ roles: rolesSinMauricio, approvedAltas: [ALTA_MAURICIO] });
-    const deps = { fbDb, callerRole: 'interno', log: vi.fn(), now: () => NOW };
+    const deps = {
+      fbDb,
+      callerRole: 'interno',
+      callerUid: INTERNO_UID,
+      log: vi.fn(),
+      now: () => NOW,
+    };
     const payload = makePayload({
       ownerUid: INTERNO_UID,
       cardCode: 'C002',
@@ -360,8 +529,7 @@ describe('PR E v1577 §Decisión-1 — Interno crea pedidos solo para clientes p
     const r = await commitPedidoCore(deps, payload);
     expect(r.ok).toBe(false);
     expect(r.errorCode).toBe('INTERNO_CLIENTE_FUERA_DE_PAREJA');
-    // reason debe ser master_incompleto (vendor_sin_uid o zona_sin_vendedor).
-    expect(r.data && r.data.reason).toBe('master_incompleto');
+    expect(r.data && r.data.reason).toBe('asignacion_no_verificada');
   });
 
   it('T7 recompute siempre (decisión A): payload mentiroso del cliente es sobreescrito', async () => {

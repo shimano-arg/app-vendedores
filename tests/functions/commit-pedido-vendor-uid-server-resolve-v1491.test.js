@@ -226,7 +226,11 @@ describe('v1491 §89 — commit-pedido-core gate llama resolver server-side', ()
     expect(idxResolve).toBeLessThan(idxReject);
     // Tags válidos: v1491 §89 (original) o v1577 §Dec (recompute siempre).
     expect(src).toMatch(/v1491 §89|v1577 §Dec/);
-    expect(src).toMatch(/vendorKeyHint:\s*payload\.vendorAssigned/);
+    // VDE/admin may use the client hint as a lookup aid; VDI must not use a
+    // browser-supplied vendor name as authorization evidence.
+    expect(src).toMatch(
+      /vendorKeyHint:\s*deps\.callerRole === 'interno' \? undefined : payload\.vendorAssigned/
+    );
     // Debe pisar _hasVendorUid tras resolver.
     expect(src).toMatch(/_hasVendorUid = true/);
   });

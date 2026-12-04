@@ -4591,6 +4591,7 @@ export const commitPedidoCF = onCall(
           FieldValue,
           fetchStockLive: fetchStockLiveFn,
           callerRole: String(callerRole || '').toLowerCase(),
+          callerUid: auth.uid,
           getRoleDoc: makeGetRoleDoc(db),
         },
         payload
