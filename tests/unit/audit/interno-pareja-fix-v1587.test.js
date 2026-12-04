@@ -217,7 +217,11 @@ function makePayload(overrides) {
   );
 }
 
-function makeDeps({ callerRole = 'interno', callerUid = INTERNO_IOANNIS_UID, queryThrows = false } = {}) {
+function makeDeps({
+  callerRole = 'interno',
+  callerUid = INTERNO_IOANNIS_UID,
+  queryThrows = false,
+} = {}) {
   const fbDb = makeMockDb({ queryThrows });
   return {
     fbDb,

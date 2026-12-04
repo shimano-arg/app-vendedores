@@ -22,12 +22,7 @@ import { commitPedidoCore } from '../../functions/core/commit-pedido-core.js';
 
 const NOW = new Date('2026-11-25T14:00:00Z');
 
-function makeMockDb({
-  roles = {},
-  approvedAltas = [],
-  clientMaster = [],
-  writeCalls = null,
-} = {}) {
+function makeMockDb({ roles = {}, approvedAltas = [], clientMaster = [], writeCalls = null } = {}) {
   const state = {
     roles,
     client_applications: approvedAltas.map((a, i) => ({
