@@ -56,6 +56,7 @@ interface SeedCounts {
   users: number;
   clientes: number;
   productos: number;
+  targets: number;
   stock: number;
   pedidos: number;
   lineas: number;
@@ -71,6 +72,7 @@ async function seed(pool: Pool): Promise<SeedCounts> {
     users: 0,
     clientes: 0,
     productos: 0,
+    targets: 0,
     stock: 0,
     pedidos: 0,
     lineas: 0,
@@ -176,7 +178,38 @@ async function seed(pool: Pool): Promise<SeedCounts> {
     }
 
     // ------------------------------------------------------------------
-    // 3) Clientes — 20 con prefix C-SYNTH-. CUIT sintetico 30-9000xxxx-x
+    // 3) Targets — fixtures mínimos para probar la lectura PG de Targets
+    //    en staging local. Son sintéticos, no se publican ni reemplazan
+    //    ningún dato de SAP/Firestore.
+    // ------------------------------------------------------------------
+    const targetRows = [
+      ['synth-vde-01', 10, 1_200_000, 600_000, 400_000, 200_000, 18],
+      ['synth-vde-01', 11, 1_500_000, 750_000, 500_000, 250_000, 20],
+      ['synth-vdi-01', 10, 900_000, 450_000, 300_000, 150_000, 15],
+      ['synth-vdi-01', 11, 1_100_000, 550_000, 350_000, 200_000, 16],
+    ] as const;
+    for (const [vendedor, month, ars, reel, canas, lineas, visitas] of targetRows) {
+      await client.query(
+        `INSERT INTO targets
+           (vendedor_id, year, month, target_ars, target_reel, target_canas,
+            target_lineas, target_visitas, updated_by, updated_by_email, legacy_doc_id)
+         VALUES ($1, 2026, $2, $3, $4, $5, $6, $7,
+                 'local-uid-admin', 'synthetic+admin@test.local', NULL)
+         ON CONFLICT (vendedor_id, year, month) DO UPDATE SET
+           target_ars = EXCLUDED.target_ars,
+           target_reel = EXCLUDED.target_reel,
+           target_canas = EXCLUDED.target_canas,
+           target_lineas = EXCLUDED.target_lineas,
+           target_visitas = EXCLUDED.target_visitas,
+           updated_by = EXCLUDED.updated_by,
+           updated_by_email = EXCLUDED.updated_by_email;`,
+        [vendedor, month, ars, reel, canas, lineas, visitas],
+      );
+      counts.targets += 1;
+    }
+
+    // ------------------------------------------------------------------
+    // 4) Clientes — 20 con prefix C-SYNTH-. CUIT sintetico 30-9000xxxx-x
     //    pasa el check regex ^[0-9]{11}$. Asigna vendedor rotando entre
     //    synth-vdi-01 y synth-vde-01.
     // ------------------------------------------------------------------
@@ -212,7 +245,7 @@ async function seed(pool: Pool): Promise<SeedCounts> {
     }
 
     // ------------------------------------------------------------------
-    // 4) Productos — 10 SKUs ficticios, 2 marcas (SHIMANO/BIKE), 3
+    // 5) Productos — 10 SKUs ficticios, 2 marcas (SHIMANO/BIKE), 3
     //    familias, 5 subfamilias. Precio lista ARS random reproducible.
     // ------------------------------------------------------------------
     const marcas = ['SHIMANO', 'BIKE'] as const;
@@ -235,7 +268,7 @@ async function seed(pool: Pool): Promise<SeedCounts> {
     }
 
     // ------------------------------------------------------------------
-    // 5) Stock snapshots — dep 11 (fisico) + dep 12 (transito).
+    // 6) Stock snapshots — dep 11 (fisico) + dep 12 (transito).
     //    Algunos SKUs con stock libre, otros solo transito, otros 0
     //    para forzar BO en los pedidos del paso 6.
     // ------------------------------------------------------------------
@@ -262,7 +295,7 @@ async function seed(pool: Pool): Promise<SeedCounts> {
     }
 
     // ------------------------------------------------------------------
-    // 6) Pedidos — 30 cubriendo todos los estados declarados en
+    // 7) Pedidos — 30 cubriendo todos los estados declarados en
     //    pedidos.state CHECK: draft|pending|confirmed|backorder|invoiced|
     //    cancelled. 5 pedidos por estado.
     //    doc_num sintetico empieza en 900000 (lejos del rango real SAP).
@@ -300,7 +333,7 @@ async function seed(pool: Pool): Promise<SeedCounts> {
     }
 
     // ------------------------------------------------------------------
-    // 7) Lineas — 50 lineas. Distribucion:
+    // 8) Lineas — 50 lineas. Distribucion:
     //      - 20 con origen='app' estado=pending/confirmed
     //      - 15 con origen='asig' estado=asig (reserva manual)
     //      - 10 con origen='app' estado=backorder (para generar BO items)
@@ -396,7 +429,7 @@ async function seed(pool: Pool): Promise<SeedCounts> {
     }
 
     // ------------------------------------------------------------------
-    // 8) stock_asignado — para las lineas con estado='asig'.
+    // 9) stock_asignado — para las lineas con estado='asig'.
     //    Un row por linea asignada (invariante I9).
     // ------------------------------------------------------------------
     const lineasAsig = lineas
@@ -415,7 +448,7 @@ async function seed(pool: Pool): Promise<SeedCounts> {
     }
 
     // ------------------------------------------------------------------
-    // 9) backorder_items — para las lineas con estado='backorder'.
+    // 10) backorder_items — para las lineas con estado='backorder'.
     // ------------------------------------------------------------------
     const lineasBO = lineas
       .map((l, idx) => ({ l, idx }))
@@ -433,7 +466,7 @@ async function seed(pool: Pool): Promise<SeedCounts> {
     }
 
     // ------------------------------------------------------------------
-    // 10) waitlists — 3 listas de espera (revisionWaitlist equivalente).
+    // 11) waitlists — 3 listas de espera (revisionWaitlist equivalente).
     //     Cada una con 2 items. NO reserva stock (invariante I3).
     // ------------------------------------------------------------------
     for (let i = 0; i < 3; i += 1) {
