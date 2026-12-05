@@ -673,6 +673,22 @@ export const FIXTURE_TARGETS: readonly Target[] = [
     updatedByEmail: null,
     legacyDocId: 'VENDEDOR_2_2026_11',
   },
+  {
+    // Regression DFO-02: visitas pueden existir sin objetivo monetario.
+    vendedorId: 'vendedor-3',
+    year: 2026,
+    month: 11,
+    targetArs: 0,
+    targetByFamily: {
+      REEL: null,
+      CANAS: null,
+      LINEAS: null,
+    },
+    targetVisitas: 20,
+    updatedBy: 'fixture-user',
+    updatedByEmail: 'fixture@example.test',
+    legacyDocId: 'VENDEDOR_3_2026_11',
+  },
 ];
 
 export const FIXTURE_TARGET_ALTAS: readonly TargetAltas[] = [

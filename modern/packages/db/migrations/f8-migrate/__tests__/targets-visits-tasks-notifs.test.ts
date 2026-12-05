@@ -13,6 +13,41 @@ const VENDS = new Set(['VEND-SIM-01', 'VEND-SIM-02']);
 const CLIS = new Set(['CLI-01', 'CLI-02']);
 
 describe('targets transformer', () => {
+  it('preserva target de visitas con monto monetario cero', () => {
+    const q = new QuarantineBucket();
+    const r = transformTargets(
+      [
+        {
+          legacyDocId: 'd-visitas',
+          vendorKey: 'VEND-SIM-01',
+          year: 2026,
+          month: 11,
+          targetArs: 0,
+          targetReel: null,
+          targetCanas: null,
+          targetLineas: null,
+          targetVisitas: 20,
+          updatedAt: '2026-12-01T00:00:00Z',
+        },
+      ],
+      { vendedoresById: VENDS },
+      q,
+      'run-visitas-zero',
+      'fixtures',
+    );
+
+    expect(r.rows).toEqual([
+      expect.objectContaining({
+        vendedor_id: 'VEND-SIM-01',
+        target_ars: 0,
+        target_reel: null,
+        target_canas: null,
+        target_lineas: null,
+        target_visitas: 20,
+      }),
+    ]);
+  });
+
   it('F.2 orphan vendedor va a quarantine', () => {
     const q = new QuarantineBucket();
     const r = transformTargets(
