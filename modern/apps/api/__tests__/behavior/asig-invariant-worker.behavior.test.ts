@@ -217,8 +217,8 @@ describePg('asig-invariant-worker (PG mode)', () => {
     let pgHost = process.env.POSTGRES_HOST ?? 'localhost';
     let pgPort = Number(process.env.POSTGRES_PORT ?? 5432);
     let pgDb = process.env.POSTGRES_DB ?? 'shimano_vendedores';
-    let pgUser = process.env.POSTGRES_USER ?? 'postgres';
-    let pgPass = process.env.POSTGRES_PASSWORD ?? 'change_me_local_only';
+    const pgUser = process.env.POSTGRES_USER ?? 'postgres';
+    const pgPass = process.env.POSTGRES_PASSWORD ?? 'change_me_local_only';
 
     if (!hasExternal) {
       const { mkdtempSync } = await import('node:fs');

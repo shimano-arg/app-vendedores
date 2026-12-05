@@ -185,6 +185,12 @@ colateral: 28 passed total.
 
 El typecheck de `@shimano/api` queda limpio (`tsc --noEmit` sin errores).
 
+### Seguimiento CI de la PR original
+
+El primer CI de #1658 falló por dos variables `let` (`pgUser`, `pgPass`) que no se reasignaban en el test PG; no era un fallo del worker ni de la migración. Vercel también quedó bloqueado por un rate limit externo. En la rama aislada de REC-02 se corrigieron únicamente esas declaraciones a `const`; el warning preexistente de `reparto.repository.ts` no bloquea el lint.
+
+Validación REC-02 en la rama nueva desde `origin/main` actualizado: `pnpm -r lint` sin errores (solo warnings preexistentes), typecheck/build de shared, db y api OK, test focalizado fixture `11 passed / 2 skipped`, test focalizado con `REQUIRE_PG=1` `13 passed`, y suite completa de API `78 archivos pasaron, 927 tests pasaron, 18 skips` después de construir los paquetes workspace.
+
 ---
 
 ## 6. Qué no hace este worker (explícito)
