@@ -29,7 +29,7 @@
   "devDependencies": {
     "@types/node": "^20.11.0",
     "typescript": "^5.6.3",
-    "vitest": "3.2.7"
+    "vitest": "4.1.11"
   },
   "pnpm": {
     "overrides": {
@@ -39,7 +39,7 @@
       "@grpc/grpc-js": "^1.13.6",
       "uuid@<12.0.1": "^12.0.1",
       "websocket-driver": "^0.8.3",
-      "vitest": "3.2.7",
+      "vitest": "4.1.11",
       "@vitest/mocker": "3.2.7"
     }
   }
