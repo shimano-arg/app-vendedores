@@ -11,6 +11,7 @@ import { createStockRepository } from '../repositories/stock.repository.js';
 import { createSapOutboxRepository } from '../repositories/sap-outbox.repository.js';
 import { createAutoConfirmWorker } from '../workers/auto-confirm-worker.js';
 import { createWaitlistTtlWorker } from '../workers/waitlist-ttl-worker.js';
+import { createAsigTtlWorker } from '../workers/asig-ttl-worker.js';
 import { createBoAsigFifoWorker } from '../workers/bo-asig-fifo-worker.js';
 import {
   createNotificationsWorker,
@@ -29,6 +30,7 @@ import { getDb, getDbR14 } from '../db.js';
  * Endpoints:
  *   POST /internal/auto-confirm/run          §10.1
  *   POST /internal/waitlist-ttl/run          §10.2
+ *   POST /internal/asig-ttl/run              R24 P11.H
  *   POST /internal/bo-asig-fifo/run          §10.3
  *   POST /internal/notifications/drain       §10.7
  *   POST /internal/sap-outbox/drain          §9
@@ -78,6 +80,33 @@ internalRoute.post(
     const waitlistRepo = createWaitlistRepository();
     const notificationsRepo = createNotificationsRepository({ db: getDb() });
     const worker = createWaitlistTtlWorker(waitlistRepo, notificationsRepo);
+    const result = await worker.tick(opts);
+    return c.json(result);
+  },
+);
+
+// ------------------------------------------------------------
+// R24 P11.H — ASIG TTL 60d
+// ------------------------------------------------------------
+const asigTtlSchema = z.object({
+  ttlDays: z.number().int().positive().max(365).optional(),
+  limit: z.number().int().positive().max(1000).optional(),
+  dryRun: z.boolean().optional(),
+});
+
+internalRoute.post(
+  '/internal/asig-ttl/run',
+  zValidator('json', asigTtlSchema),
+  async (c) => {
+    const opts = c.req.valid('json');
+    const db = getDbR14();
+    // No fallback a fixtures: un TTL escribe estado y libera stock, por lo
+    // que sin PG verificable debe fallar cerrado y reintentarse.
+    if (!db) {
+      return c.json({ error: 'asig_ttl_requires_pg', retryable: true }, 503);
+    }
+    const stockRepo = createStockRepository({ db });
+    const worker = createAsigTtlWorker({ db, stockRepo });
     const result = await worker.tick(opts);
     return c.json(result);
   },

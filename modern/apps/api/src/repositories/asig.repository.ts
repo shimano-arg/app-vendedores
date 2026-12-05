@@ -1,4 +1,4 @@
-import type { Kysely } from 'kysely';
+import { sql, type Kysely } from 'kysely';
 import type { DatabaseR14 } from '@shimano/db';
 import {
   createStockRepository,
@@ -180,15 +180,20 @@ export function createAsigRepository(deps: AsigRepoDeps = {}) {
         .forUpdate()
         .executeTakeFirst();
       if (!rec) throw new AsigNotFoundError(asigId);
-      if (rec.released_at) return;
+      if (rec.released_at || rec.state !== 'activo') return;
       const pendiente = rec.qty_asignada - rec.qty_entregada;
       if (pendiente > 0) {
         await stockRepo.release(rec.sku, rec.deposito, pendiente, trx);
       }
       await trx
         .updateTable('stock_asignado')
-        .set({ released_at: new Date().toISOString() })
+        .set({
+          released_at: new Date().toISOString(),
+          released_reason: 'manual',
+          state: 'released',
+        })
         .where('id', '=', asigId)
+        .where('state', '=', 'activo')
         .execute();
     });
   }
@@ -287,7 +292,8 @@ export function createAsigRepository(deps: AsigRepoDeps = {}) {
       .selectFrom('stock_asignado')
       .selectAll()
       .where('state', '=', 'activo')
-      .where('assigned_at', '>=', cutoff.toISOString());
+      .where('released_at', 'is', null)
+      .where('assigned_at', '>=', sql<Date>`${cutoff.toISOString()}::timestamptz`);
     if (opts.sku) q = q.where('sku', '=', opts.sku);
     if (opts.deposito) q = q.where('deposito', '=', opts.deposito);
     const rows = await q.orderBy('assigned_at', 'asc').execute();

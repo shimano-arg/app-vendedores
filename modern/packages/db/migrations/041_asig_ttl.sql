@@ -8,7 +8,7 @@
 --      stock libre. No muta la fila; filtra al re-computar.
 --   2. TTL_DAYS=60 desde asig_at (hard expire):
 --      worker scheduled daily (03:00 ART) marca state='expired',
---      expired_at=NOW(), qty_asignada=0.
+--      expired_at=NOW() y conserva las cantidades historicas.
 --
 -- Mapeo con tabla existente (011_stock_asignado.sql):
 --   - asig_at   = assigned_at (ya existe TIMESTAMPTZ NOT NULL DEFAULT NOW()).
@@ -33,10 +33,10 @@
 --   - expired_at      TIMESTAMPTZ (igual a stock_asignado.expired_at).
 --   - previous_state  TEXT (snapshot del state anterior, debe ser 'activo').
 --
--- Invariante conservacion:
---   qty_asignada legacy -> moderno: la unica mutacion al expirar es
---   state='expired' + expired_at=NOW() + qty_asignada=0. El equivalente
---   a qtyExpired legacy se materializa via snapshot aparte (no en esta tabla).
+-- Invariante de conservacion:
+--   la expiracion no borra qty_asignada ni qty_entregada. La reserva que
+--   vuelve a libre es max(0, qty_asignada - qty_entregada), y state='expired'
+--   es la fuente de verdad para que la fila deje de reservar.
 -- ============================================================
 
 -- 1) Agregar columnas si no existen.

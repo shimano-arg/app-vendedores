@@ -28,12 +28,12 @@ schedulers:
     timeout_sec: 60
 
   - name: asig-ttl-sweep
-    section: "R24 P11.A (D1) - alinear legacy expireAsigLinesTTLCF"
+    section: "R24 P11.H - TTL ASIG 60d (P11.A schedule)"
     schedule: "0 3 * * *"         # diario 03:00 ART (paridad legacy v1274)
     timeZone: "America/Argentina/Buenos_Aires"
     endpoint: POST /internal/asig-ttl/run
     body:
-      olderDays: 60               # TTL legacy v1274 (2026-10-14)
+      ttlDays: 60                 # TTL legacy v1274 (2026-10-14)
       limit: 200
       dryRun: false
     retries: 1
@@ -50,20 +50,6 @@ schedulers:
       dryRun: false               # notificaciones; no destructivo
     retries: 2
     timeout_sec: 120
-
-  - name: asig-ttl-sweep
-    section: "R24 P11.H"
-    # 03:00 ART = 06:00 UTC. Coordinado con P11.A (ventana de baja carga).
-    # Cloud Scheduler: timeZone="America/Argentina/Buenos_Aires".
-    schedule: "0 3 * * *"
-    timeZone: "America/Argentina/Buenos_Aires"
-    endpoint: POST /internal/asig-ttl/run
-    body:
-      ttlDays: 60                 # hard TTL. Soft 7d vive en la regla pura.
-      limit: 200
-      dryRun: false
-    retries: 2
-    timeout_sec: 300
 
   - name: notifications-drain
     section: "R18 §10.7"

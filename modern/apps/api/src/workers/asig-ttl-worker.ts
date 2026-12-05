@@ -1,4 +1,4 @@
-import type { Kysely } from 'kysely';
+import { sql, type Kysely } from 'kysely';
 import type { DatabaseR14 } from '@shimano/db';
 import {
   RESERVA_TTL_DAYS,
@@ -20,8 +20,9 @@ import type { StockRepository } from '../repositories/stock.repository.js';
  *       1. SELECT ... FOR UPDATE (pin la fila).
  *       2. Re-check (`shouldExpire`) dentro de la tx -> idempotencia
  *          vs. race con admin manual (release) o segundo tick.
- *       3. UPDATE stock_asignado SET state='expired', expired_at=NOW(),
- *          qty_asignada=0 WHERE id=$1 AND state='activo'.
+ *       3. UPDATE stock_asignado SET state='expired', expired_at=NOW()
+ *          WHERE id=$1 AND state='activo'. `qty_asignada` is preserved as
+ *          history; the released amount is `qty_asignada - qty_entregada`.
  *       4. Release al snapshot: la qty que salio del reservado vuelve al
  *          libre (semantica legacy "stock queda logicamente liberado").
  *       5. INSERT asig_ttl_log (asig_id, fired_at=NOW(), expired_at=NOW(),
@@ -33,8 +34,9 @@ import type { StockRepository } from '../repositories/stock.repository.js';
  *   - Audit: UNIQUE (asig_id, expired_at) impide doble-log por el mismo tick.
  *   - Re-check dentro de tx: cutoff puede cambiar entre fetch y update.
  *
- * NO deploy productivo (R18/R24 regla): el handler NO esta registrado en
- * las rutas internas hasta el cutover de activacion.
+ * NO deploy productivo (R18/R24 regla): la ruta interna queda disponible
+ * solo para ejecucion controlada con PostgreSQL; el scheduler/cron no se
+ * activa en produccion hasta el cutover aprobado.
  */
 
 export interface AsigTtlTickOptions {
@@ -95,10 +97,12 @@ export function createAsigTtlWorker(deps: AsigTtlWorkerDeps) {
         'qty_asignada',
         'qty_entregada',
         'assigned_at',
+        'released_at',
         'state',
       ])
       .where('state', '=', 'activo')
-      .where('assigned_at', '<=', cutoff.toISOString())
+      .where('released_at', 'is', null)
+      .where('assigned_at', '<=', sql<Date>`${cutoff.toISOString()}::timestamptz`)
       .orderBy('assigned_at', 'asc')
       .limit(limit)
       .execute();
@@ -122,7 +126,7 @@ export function createAsigTtlWorker(deps: AsigTtlWorkerDeps) {
           pedidoLineaId: row.pedido_linea_id,
           sku: row.sku,
           deposito: row.deposito,
-          qty: row.qty_asignada,
+          qty: Math.max(0, row.qty_asignada - row.qty_entregada),
           asigAt: asigAtDate.toISOString(),
           expiredAt: now.toISOString(),
         });
@@ -143,6 +147,7 @@ export function createAsigTtlWorker(deps: AsigTtlWorkerDeps) {
               'qty_asignada',
               'qty_entregada',
               'assigned_at',
+              'released_at',
               'state',
             ])
             .where('id', '=', row.id)
@@ -150,7 +155,7 @@ export function createAsigTtlWorker(deps: AsigTtlWorkerDeps) {
             .executeTakeFirst();
 
           if (!fresh) return { expired: false, alreadyLogged: false };
-          if (fresh.state !== 'activo') {
+          if (fresh.state !== 'activo' || fresh.released_at) {
             // Otro tick o admin release gano la carrera.
             return { expired: false, alreadyLogged: false };
           }
@@ -165,14 +170,14 @@ export function createAsigTtlWorker(deps: AsigTtlWorkerDeps) {
 
           const qtyPendiente = Math.max(0, fresh.qty_asignada - fresh.qty_entregada);
 
-          // UPDATE stock_asignado: state='expired', expired_at=NOW(),
-          // qty_asignada=0. Preservamos qty_entregada (historial reparto).
+          // UPDATE stock_asignado: state='expired', expired_at=NOW().
+          // Preservamos qty_asignada y qty_entregada (historial reparto);
+          // state es la fuente de verdad para dejar de reservar.
           await trx
             .updateTable('stock_asignado')
             .set({
               state: 'expired',
               expired_at: now.toISOString(),
-              qty_asignada: 0,
             })
             .where('id', '=', row.id)
             .where('state', '=', 'activo')
@@ -185,38 +190,34 @@ export function createAsigTtlWorker(deps: AsigTtlWorkerDeps) {
             try {
               await stockRepo.release(fresh.sku, fresh.deposito, qtyPendiente, trx);
             } catch (e) {
-              // Safety: si el snapshot no tiene reservado suficiente (desync
-              // con snapshot stock_snapshots), loggeamos y seguimos. El state
-              // de stock_asignado ya quedo consistente.
-              log('asig-ttl release_warning', {
+              // La liberacion y el cambio de estado deben ser atomicos. Si el
+              // snapshot no puede liberar, dejamos que la tx haga rollback y
+              // el siguiente tick reintente; nunca dejamos un estado expirado
+              // con stock reservado sin reconciliar.
+              log('asig-ttl release_error', {
                 asigId: row.id,
                 sku: fresh.sku,
                 deposito: fresh.deposito,
                 qtyPendiente,
                 error: e instanceof Error ? e.message : String(e),
               });
+              throw e;
             }
           }
 
-          // Audit log: unique (asig_id, expired_at) evita duplicados.
-          try {
-            await trx
-              .insertInto('asig_ttl_log')
-              .values({
-                asig_id: row.id,
-                expired_at: now.toISOString(),
-                previous_state: 'activo',
-              })
-              .execute();
-            return { expired: true, alreadyLogged: false };
-          } catch (e) {
-            // Unique violation = ya habia row con mismo (asig_id, expired_at).
-            const msg = e instanceof Error ? e.message : String(e);
-            if (/unique|duplicate/i.test(msg)) {
-              return { expired: true, alreadyLogged: true };
-            }
-            throw e;
-          }
+          // Audit log: ON CONFLICT evita abortar la transaccion si un retry
+          // encuentra el mismo par (asig_id, expired_at).
+          const inserted = await trx
+            .insertInto('asig_ttl_log')
+            .values({
+              asig_id: row.id,
+              expired_at: now.toISOString(),
+              previous_state: 'activo',
+            })
+            .onConflict((oc) => oc.columns(['asig_id', 'expired_at']).doNothing())
+            .executeTakeFirst();
+          const alreadyLogged = Number(inserted?.numInsertedOrUpdatedRows ?? 0) === 0;
+          return { expired: true, alreadyLogged };
         });
 
         if (result.expired) {
@@ -229,7 +230,7 @@ export function createAsigTtlWorker(deps: AsigTtlWorkerDeps) {
               pedidoLineaId: row.pedido_linea_id,
               sku: row.sku,
               deposito: row.deposito,
-              qty: row.qty_asignada,
+              qty: Math.max(0, row.qty_asignada - row.qty_entregada),
               asigAt: asigAtDate.toISOString(),
               expiredAt: now.toISOString(),
             });

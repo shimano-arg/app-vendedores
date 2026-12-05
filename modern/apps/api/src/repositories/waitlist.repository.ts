@@ -392,8 +392,8 @@ export function createWaitlistRepository(deps: WaitlistRepoDeps = {}) {
 
   /**
    * R24 P11.D — marca una waitlist como expired (NO borra).
-   * Si tiene `source_asig_id`, libera la ASIG (released_at=now,
-   * released_reason='wl_expired'). Idempotente: si la WL ya no esta
+   * Si tiene `source_asig_id`, libera la ASIG (state='released',
+   * released_at=now, released_reason='wl_expired'). Idempotente: si la WL ya no esta
    * en state='open', devuelve `{expired:false}`.
    *
    * @param id waitlist id
@@ -430,7 +430,7 @@ export function createWaitlistRepository(deps: WaitlistRepoDeps = {}) {
       if (rec.source_asig_id) {
         const upd = await trx
           .updateTable('stock_asignado')
-          .set({ released_at: now, released_reason: 'wl_expired' })
+          .set({ state: 'released', released_at: now, released_reason: 'wl_expired' })
           .where('id', '=', rec.source_asig_id)
           .where('released_at', 'is', null)
           .executeTakeFirst();
