@@ -1,5 +1,6 @@
 import Link from 'next/link';
 import { fetchApi } from '../../lib/api-client';
+import { getAuthToken } from '../../lib/auth-token';
 import type { TargetListResponse } from '@shimano/shared';
 import {
   Card,
@@ -31,7 +32,10 @@ const MONTH_NAMES = [
  * + tabla detallada con desglose por familia (REEL/CANAS/LINEAS).
  */
 export default async function TargetsPage() {
-  const result = await fetchApi<TargetListResponse>('/targets?limit=200');
+  const token = await getAuthToken();
+  const result = await fetchApi<TargetListResponse>('/targets?limit=200', {
+    token,
+  });
   if (!result.ok) {
     return (
       <section

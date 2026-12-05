@@ -1,6 +1,12 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, within } from '@testing-library/react';
 import TargetsPage from '../app/targets/page';
+import TargetsByVendedorPage from '../app/targets/[vendedorId]/page';
+import { getAuthToken } from '../lib/auth-token';
+
+vi.mock('../lib/auth-token', () => ({
+  getAuthToken: vi.fn(),
+}));
 
 vi.mock('next/link', () => ({
   default: ({ href, children }: { href: string; children: React.ReactNode }) => (
@@ -14,7 +20,10 @@ const failResponse = (status: number, body: unknown): Response =>
   ({ ok: false, status, json: async () => body }) as unknown as Response;
 
 describe('TargetsPage', () => {
-  beforeEach(() => vi.resetAllMocks());
+  beforeEach(() => {
+    vi.resetAllMocks();
+    vi.mocked(getAuthToken).mockResolvedValue(undefined);
+  });
   afterEach(() => vi.restoreAllMocks());
 
   it('alert si API responde 401', async () => {
@@ -56,6 +65,37 @@ describe('TargetsPage', () => {
     expect(screen.getByText('Targets')).toBeInTheDocument();
     expect(screen.getByText('vendedor-1')).toBeInTheDocument();
     expect(screen.getByText('Nov')).toBeInTheDocument();
+  });
+
+  it('propaga el token SSR al listado y al detalle por vendedor', async () => {
+    vi.mocked(getAuthToken).mockResolvedValue('ssr-token');
+    const fetchMock = vi.fn(async () =>
+      okResponse({
+        data: [],
+        total: 0,
+        limit: 200,
+        offset: 0,
+      }),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+
+    await TargetsPage();
+    await TargetsByVendedorPage({ params: Promise.resolve({ vendedorId: 'vde-1' }) });
+
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      1,
+      expect.stringContaining('/targets?limit=200'),
+      expect.objectContaining({
+        headers: expect.objectContaining({ Authorization: 'Bearer ssr-token' }),
+      }),
+    );
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      2,
+      expect.stringContaining('/targets?vendedorId=vde-1&limit=200'),
+      expect.objectContaining({
+        headers: expect.objectContaining({ Authorization: 'Bearer ssr-token' }),
+      }),
+    );
   });
 
   it('muestra visitas aunque el target monetario sea cero', async () => {
