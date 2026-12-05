@@ -101,17 +101,28 @@ jobs:
           fi
 
           # 2. Fetch check-runs del HEAD SHA al momento (sync = justo antes
-          #    del merge). Si alguno quedó non-success, hubo bypass.
+          #    del merge). La lista debe coincidir con los contextos realmente
+          #    required por el ruleset activo "Protect main". No agregar aquí
+          #    checks opcionales o paths-filtered: su ausencia no es bypass.
           CHECKS_JSON=$(gh api --paginate \
             "repos/${GH_REPO}/commits/${HEAD_SHA}/check-runs?per_page=100")
 
-          # Lista de checks required que tomamos como fuente de verdad.
-          # Mantener alineado con R19_RULESET_CHANGES_REQUEST.md.
-          REQUIRED="test security-tests functions-with-emulator e2e-tests pg-assertions modern-ci-aggregator Documentation safety docs-safety"
+          # Contextos required por Protect main (ID 17562241 al momento de
+          # escribir este detector). Bash array intencional: "Documentation
+          # safety" no se puede representar como dos tokens independientes.
+          # Si cambia el ruleset, actualizar esta lista y agregar una prueba
+          # de contrato antes de modificarla.
+          REQUIRED=(
+            "test"
+            "security-tests"
+            "functions-with-emulator"
+            "e2e-tests"
+            "modern-ci-aggregator"
+          )
 
           FAILED_REQUIRED=()
           MISSING_REQUIRED=()
-          for name in $REQUIRED; do
+          for name in "${REQUIRED[@]}"; do
             STATUS=$(echo "$CHECKS_JSON" | jq -r \
               --arg n "$name" \
               '[.check_runs[] | select(.name==$n)] | sort_by(.started_at) | last | (.conclusion // .status // "missing")')
@@ -128,9 +139,9 @@ jobs:
             SEVERITY="HIGH"
             REASON="required checks non-success al merge: ${FAILED_REQUIRED[*]}"
           elif [ "${#MISSING_REQUIRED[@]}" -gt 0 ]; then
-            # Missing significa que ni siquiera corrieron (ej. ruleset no los
-            # tenia required todavia, o el workflow paths-filtered saltó).
-            # Esto por sí solo NO es evidencia de admin bypass. Severity LOW.
+            # Un contexto required ausente necesita revisión, pero no prueba
+            # por sí solo un bypass (puede existir una carrera de lectura de
+            # la API). Mantener LOW y dejar evidencia concreta.
             SEVERITY="LOW"
             REASON="required checks missing (posible paths-filter): ${MISSING_REQUIRED[*]}"
           else
