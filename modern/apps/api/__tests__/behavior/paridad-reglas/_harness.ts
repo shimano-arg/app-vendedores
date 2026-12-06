@@ -25,7 +25,7 @@
  */
 
 import { expect } from 'vitest';
-import { buildApp } from '../../../src/app.js';
+import type { buildApp } from '../../../src/app.js';
 import { _repos as _txRepos } from '../../../src/routes/transaccional.js';
 import { mintToken, bearer } from '../../_helpers/jwt.js';
 
@@ -182,8 +182,9 @@ export const TOKENS = {
     vendorKey: 'p10g-vendedor',
     sub: 'p10g-v1',
   }),
+  // El rol legacy "interno" se mapea a `vde` en el contrato moderno.
   interno: mintToken({
-    role: 'interno',
+    role: 'vde',
     vendorKey: 'p10g-interno',
     sub: 'p10g-i1',
   }),

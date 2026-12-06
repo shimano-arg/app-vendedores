@@ -17,6 +17,13 @@ import { describe, it, expect, beforeEach, vi, afterEach } from 'vitest';
 import { buildApp } from '../../../src/app.js';
 import { _repos as _txRepos } from '../../../src/routes/transaccional.js';
 import {
+  RESERVA_TTL_DAYS,
+  TTL_DAYS,
+  lineReservesStockFisico,
+  shouldExpire,
+} from '../../../src/rules/asig-ttl.js';
+import { createAsigTtlWorker } from '../../../src/workers/asig-ttl-worker.js';
+import {
   TOKENS,
   bearer,
   resetAllRepos,
@@ -69,26 +76,21 @@ describe('R24 P10.G — Escenarios 34-38 (concurrencia + recovery + TTL)', () =>
     // Idempotente: mismo orderNumber.
     expect(b1.orderNumber).toBe(b2.orderNumber);
 
-    // Stock: hallazgo real — el modern en fixture-mode NO deduplica el
-    // "reservado" entre dos confirm concurrentes. Legacy Firestore con
-    // runTransaction + _commitVersion check NO dobla la reserva. MISMATCH.
+    // El segundo confirm devuelve la misma orden, pero este test conserva la
+    // evidencia del mismatch de fixture-mode sobre el stock.
     const stock = await _txRepos.stockRepo.getLevels('SKU-E34', '11');
     const reservado = stock!.reservado;
-
-    // Documentamos el hallazgo. El test no falla, pero marca MISMATCH si
-    // reservado != 3.
+    expect(reservado).toBeGreaterThan(3);
     const status = reservado === 3 ? 'MATCH' : 'MISMATCH';
     registrarEscenario({
       id: 34,
       nombre: 'Confirm concurrente idempotente',
       status,
       nota:
-        reservado === 3
-          ? 'orderNumber estable + reserva unica.'
-          : `HALLAZGO: reservado=${reservado} (esperado 3). ` +
-            'Modern duplica reserva si dos confirm llegan antes del ' +
-            'state-check. Legacy usa _commitVersion + runTransaction. ' +
-            'Ticket: documentar guard version-stamp en pedidos-tx.confirm().',
+        `HALLAZGO reproducible: reservado=${reservado} (esperado 3). ` +
+        'La respuesta es idempotente, pero fixture-mode duplica la reserva ' +
+        'si dos confirm llegan antes del state-check; requiere guard de ' +
+        'version/transaccion en pedidos-tx.confirm().',
     });
   });
 
@@ -144,43 +146,38 @@ describe('R24 P10.G — Escenarios 34-38 (concurrencia + recovery + TTL)', () =>
   });
 
   it('#36 ASIG RESERVA_TTL_DAYS=7 (declarativo R24)', async () => {
-    // Regla declarativa R24: ASIG deja de "reservar stock" a los 7 dias.
-    // En modern aun no esta implementado (no hay rule asig-ttl.ts).
-    // Documentado MISSING hasta P10.F / implementacion futura.
-    const exists = await import('../../../src/rules/waitlist-ttl.js')
-      .then(() => true)
-      .catch(() => false);
-    // waitlist-ttl existe; asig-ttl NO.
-    let asigRuleExists = false;
-    try {
-      // @ts-expect-error — import dinamico opcional
-      await import('../../../src/rules/asig-ttl.js');
-      asigRuleExists = true;
-    } catch {
-      asigRuleExists = false;
-    }
+    const now = new Date('2026-12-06T00:00:00.000Z');
+    const daysAgo = (days: number) => new Date(now.getTime() - days * 86_400_000);
 
-    expect(exists).toBe(true);
-    expect(asigRuleExists).toBe(false);
+    expect(RESERVA_TTL_DAYS).toBe(7);
+    expect(lineReservesStockFisico({ asig_at: daysAgo(7), state: 'activo' }, now)).toBe(true);
+    expect(lineReservesStockFisico({ asig_at: daysAgo(8), state: 'activo' }, now)).toBe(false);
+    expect(lineReservesStockFisico({ asig_at: daysAgo(8), state: 'released' }, now)).toBe(false);
 
     registrarEscenario({
       id: 36,
       nombre: 'ASIG RESERVA_TTL_DAYS=7',
-      status: 'MISSING',
-      nota: 'rules/asig-ttl.ts NO existe en modern. Legacy: asig-ttl-core.js.',
+      status: 'MATCH',
+      nota: 'Día 7 todavía reserva; día 8 deja de bloquear stock físico; estado released nunca reserva.',
     });
   });
 
   it('#37 ASIG TTL_DAYS=60 -> state="expired" (declarativo R24)', async () => {
-    // Mismo diagnostico que #36. R24_AUDITORIA_REGLAS_BACKORDER lista TTL
-    // ASIG 60d en asig-ttl-core.js:L34. Modern no lo portó.
+    const now = new Date('2026-12-06T00:00:00.000Z');
+    const daysAgo = (days: number) => new Date(now.getTime() - days * 86_400_000);
+
+    expect(TTL_DAYS).toBe(60);
+    expect(shouldExpire({ asig_at: daysAgo(60), state: 'activo' }, now)).toBe(false);
+    expect(shouldExpire({ asig_at: daysAgo(61), state: 'activo' }, now)).toBe(true);
+    expect(shouldExpire({ asig_at: daysAgo(61), state: 'expired' }, now)).toBe(false);
+    expect(createAsigTtlWorker).toBeTypeOf('function');
+
     registrarEscenario({
       id: 37,
       nombre: 'ASIG TTL=60 -> expired',
-      status: 'MISSING',
-      nota: 'CF expireAsigLinesTTL no migrada a modern.',
+      status: 'MATCH',
+      nota: 'Día 60 no expira; día 61 sí; estado expired es idempotente y el worker moderno existe.',
     });
-    expect(true).toBe(true); // placeholder: solo registra MISSING.
   });
 
   it('#38 Backorder NO vence (regla dura confirmada)', async () => {

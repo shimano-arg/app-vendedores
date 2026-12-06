@@ -1,6 +1,6 @@
 # R24 P10.G — Tests diferenciales legacy vs modern
 
-38 escenarios comerciales de R24 §9 corriendo contra el app Hono moderno
+38 escenarios comerciales de R24 §9 corriendo contra la app Hono moderna
 (fixture repos) y contrastados contra la auditoria legacy escrita
 (`R24_AUDITORIA_REGLAS_BACKORDER.md` + `R24_MAQUINAS_ESTADO_COMERCIALES.md`).
 
@@ -33,13 +33,17 @@ no documentos operativos en el repo).
 
 Ruta: `Desktop\RESPUESTAS\MODERNIZACION_MASTER\R24\R24_RESULTADOS_TESTS_DIFERENCIALES.md`
 
-## Status (38 escenarios)
+## Status (38 escenarios, main posterior a REC-03)
 
-- 32 MATCH
+- 36 MATCH — incluye #36 (soft TTL 7d) y #37 (hard TTL 60d)
 - 1 MISMATCH — #34 confirm concurrente duplica `reservado` en fixture-mode
-- 2 MISSING — #36 + #37 ASIG TTLs no migrados a modern
 - 1 NOT_VERIFIED — #10 cancelar confirmed, pendiente audit P10.B/C
 - 0 PENDING_LEGACY_SANDBOX (no se usó emulator, comparación vs audit escrita)
+
+La matriz se recalcula con cada ejecución; no se toman como válidos los
+conteos del informe histórico de #1652 si cambió `main`. Los escenarios #36 y
+#37 dejaron de ser MISSING al integrar REC-03. El #34 se conserva como mismatch
+explícito y reproducible; REC-04 no lo corrige ni lo oculta.
 
 ## Restricciones respetadas
 
