@@ -69,4 +69,10 @@ describe('cron-config.yaml — horarios ART alineados con legacy (R24 P11.A D1)'
     expect(wlHour).toBe(4);
     expect(wlHour).toBeGreaterThan(asigHour);
   });
+
+  it('declara un solo sweep ASIG con el payload del worker moderno', () => {
+    expect((yaml.match(/^\s*-\s*name:\s*asig-ttl-sweep\s*$/gm) ?? [])).toHaveLength(1);
+    expect(yaml).toContain('ttlDays: 60');
+    expect(yaml).toContain('endpoint: POST /internal/asig-ttl/run');
+  });
 });

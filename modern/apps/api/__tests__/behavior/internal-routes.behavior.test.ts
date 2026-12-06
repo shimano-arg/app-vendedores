@@ -85,6 +85,22 @@ describe('internal routes — service token auth', () => {
     expect(typeof body.detected).toBe('number');
   });
 
+  it('asig-ttl falla cerrado sin PG verificable', async () => {
+    const app = buildApp();
+    const { status, body } = await reqJson<{ error: string; retryable: boolean }>(
+      app,
+      '/internal/asig-ttl/run',
+      {
+        method: 'POST',
+        headers: serviceHeaders(EXPECTED_TOKEN),
+        body: JSON.stringify({ dryRun: true }),
+      },
+    );
+    expect(status).toBe(503);
+    expect(body.error).toBe('asig_ttl_requires_pg');
+    expect(body.retryable).toBe(true);
+  });
+
   it('bo-asig-fifo rechaza payload sin sku', async () => {
     const app = buildApp();
     const res = await app.request('/internal/bo-asig-fifo/run', {

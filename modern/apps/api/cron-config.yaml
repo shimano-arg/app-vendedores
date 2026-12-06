@@ -28,12 +28,12 @@ schedulers:
     timeout_sec: 60
 
   - name: asig-ttl-sweep
-    section: "R24 P11.A (D1) - alinear legacy expireAsigLinesTTLCF"
+    section: "R24 P11.H - TTL ASIG 60d (P11.A schedule)"
     schedule: "0 3 * * *"         # diario 03:00 ART (paridad legacy v1274)
     timeZone: "America/Argentina/Buenos_Aires"
     endpoint: POST /internal/asig-ttl/run
     body:
-      olderDays: 60               # TTL legacy v1274 (2026-10-14)
+      ttlDays: 60                 # TTL legacy v1274 (2026-10-14)
       limit: 200
       dryRun: false
     retries: 1
