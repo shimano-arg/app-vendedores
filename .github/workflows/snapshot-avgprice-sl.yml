@@ -38,6 +38,10 @@ on:
 
 permissions:
   contents: read
+  # 2026-12-09: issues:write para crear issue de aviso cuando el job falla
+  # (reemplaza el "email al Owner" documentado en el header pero nunca
+  # implementado; detecta fallas tipo TLS que pasaron 3 lunes sin aviso).
+  issues: write
 
 concurrency:
   group: snapshot-avgprice-sl
@@ -63,6 +67,11 @@ jobs:
         env:
           FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
           SAP_SL_PASSWORD: ${{ secrets.SAP_SL_PASSWORD }}
+          # 2026-12-09: bundle TLS compartido con el resto de workflows SL
+          # (sync-sap-to-bigquery.yml, sync-sap-catalog-stock.yml,
+          # diagnose-sku-prices.yml, export-skus-sin-precio.yml). Fail-closed
+          # si el archivo no existe (ver scripts/sl_ca_bundle.py).
+          SL_CA_BUNDLE: functions/certs/godaddy_bundle.pem
         run: |
           ARGS=""
           if [ -n "${{ inputs.fecha }}" ]; then
@@ -73,3 +82,35 @@ jobs:
           fi
           echo "Args: $ARGS"
           python scripts/snapshot_avgprice_sl.py $ARGS
+
+      # 2026-12-09: aviso de fallo. Crea issue con label fijo para que si ya
+      # existe otro abierto con el mismo label, el titulo haga agrupacion
+      # visual (no se spammea la lista pero se puede trackear la duracion).
+      - name: Avisar fallo al Owner (crear issue)
+        if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          TITLE="[snapshot-avgprice-sl] FAILURE en $(date -u +%Y-%m-%d)"
+          BODY=$(cat <<EOF
+          El workflow \`${{ github.workflow }}\` fallo. Esto significa que el
+          cierre mensual de Bike en \`v_rentabilidad_bike\` no va a tener
+          costo para la semana si no se arregla antes del primer lunes
+          posterior al cierre.
+
+          - Run: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          - Trigger: ${{ github.event_name }}
+          - Commit: ${{ github.sha }}
+
+          Revisar: logs del step \`Run snapshot\`.
+          Fallas conocidas: SSLCertVerificationError (ver sl_ca_bundle.py),
+          SL /Login HTTP 401, SL /SQLQueries 404 (ensure_sqlquery_exists).
+          EOF
+          )
+          gh issue create \
+            --title "$TITLE" \
+            --body "$BODY" \
+            --label "snapshot-avgprice-sl,ci-failure" \
+            --repo "${{ github.repository }}" \
+            || echo "[warn] gh issue create fallo (label puede faltar); no bloqueante"

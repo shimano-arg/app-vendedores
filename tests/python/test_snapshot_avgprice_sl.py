@@ -1,0 +1,209 @@
+"""2026-12-09 — tests snapshot_avgprice_sl (fix TLS + guards idempotencia).
+
+Cubre los 4 casos que dejamos abiertos en el postmortem del fallo
+2026-12-07:
+
+  T1  Respuesta SL vacia -> aborta con sys.exit(13), no toca BQ.
+  T2  Respuesta SL parcial (< MIN_FILAS_VALIDAS) -> aborta con sys.exit(13).
+  T3  Respuesta SL completa (>= MIN_FILAS_VALIDAS) + sin snapshot previo ->
+       build_sql envuelve DELETE+INSERT en BEGIN TRANSACTION / COMMIT.
+  T4  Respuesta SL completa + cobertura regression (<90% vs ultimo bueno) ->
+       aborta con sys.exit(15) ANTES de tocar BQ.
+  T5  Reintento sin duplicados: ejecutar build_sql dos veces con la misma
+       semana produce el mismo DELETE (idempotente).
+
+Ejecutar:
+  python -m unittest tests.python.test_snapshot_avgprice_sl -v
+  python tests/python/test_snapshot_avgprice_sl.py            (modo smoke)
+
+No requiere network, Firestore ni BQ reales. Las dependencias de los
+imports top-level del script (firebase_admin, google.cloud.bigquery) se
+siguen cargando porque el script las importa top-level, pero NO se invocan
+clientes reales — las funciones que probamos son puras.
+"""
+
+import os
+import sys
+import unittest
+from datetime import date
+from unittest import mock
+
+# Importar el script como modulo. Esta en scripts/ al nivel del repo.
+HERE = os.path.dirname(os.path.abspath(__file__))
+REPO_ROOT = os.path.dirname(os.path.dirname(HERE))
+sys.path.insert(0, os.path.join(REPO_ROOT, 'scripts'))
+
+import snapshot_avgprice_sl as snap  # noqa: E402
+
+
+# ----------------------------------------------------------------------
+# Helpers
+# ----------------------------------------------------------------------
+
+def _rows(n: int, start: int = 1, price: float = 100.0) -> list[dict]:
+    """Genera n filas fake {ItemCode, AvgPrice, ItmsGrpCod}."""
+    return [
+        {'ItemCode': f'SKU{start + i:05d}', 'AvgPrice': price + i, 'ItmsGrpCod': 1}
+        for i in range(n)
+    ]
+
+
+class _FakeBQRow:
+    """Imita el acceso .items + ['items'] de google.cloud.bigquery.Row."""
+    def __init__(self, items: int):
+        self.items = items
+
+    def __getitem__(self, k):
+        return getattr(self, k)
+
+
+class _FakeBQJob:
+    """Imita bigquery.QueryJob (result() + list rows)."""
+    def __init__(self, rows: list):
+        self._rows = rows
+        self.total_bytes_processed = 0
+
+    def result(self):
+        return self._rows
+
+    def __iter__(self):
+        return iter(self._rows)
+
+
+class _FakeBQClient:
+    """Mock de bigquery.Client. Captura las queries ejecutadas.
+
+    Para la query de check_coverage_regression devuelve lo configurado en
+    `.prev_items`; para cualquier otra devuelve [].
+    """
+    def __init__(self, prev_items: int | None = None):
+        self.prev_items = prev_items
+        self.queries: list[str] = []
+
+    def query(self, sql: str, *args, **kwargs):
+        self.queries.append(sql)
+        if 'COUNT(DISTINCT item_code)' in sql and 'oitm_avg_price_sl' in sql:
+            if self.prev_items is None:
+                return _FakeBQJob([_FakeBQRow(0)])
+            return _FakeBQJob([_FakeBQRow(self.prev_items)])
+        return _FakeBQJob([])
+
+
+# ----------------------------------------------------------------------
+# Tests
+# ----------------------------------------------------------------------
+
+class ValidateTests(unittest.TestCase):
+    """validate() filtra por AvgPrice>0 y aborta si < MIN_FILAS_VALIDAS."""
+
+    def test_T1_respuesta_vacia_aborta(self):
+        # Respuesta SL con 0 filas -> no supera minimo -> exit 13.
+        with self.assertRaises(SystemExit) as ctx:
+            snap.validate([])
+        self.assertEqual(ctx.exception.code, 13)
+
+    def test_T2_respuesta_parcial_aborta(self):
+        # 100 filas < 3000 minimo -> exit 13.
+        with self.assertRaises(SystemExit) as ctx:
+            snap.validate(_rows(100))
+        self.assertEqual(ctx.exception.code, 13)
+
+    def test_T2b_filas_con_price_cero_no_cuentan(self):
+        # 3001 filas pero todas con AvgPrice=0 -> 0 con_precio -> exit 13.
+        bad = [{'ItemCode': f'X{i}', 'AvgPrice': 0, 'ItmsGrpCod': 1}
+               for i in range(3001)]
+        with self.assertRaises(SystemExit) as ctx:
+            snap.validate(bad)
+        self.assertEqual(ctx.exception.code, 13)
+
+    def test_T3_respuesta_completa_ok(self):
+        # 3500 filas con precio > 0 -> OK, devuelve stats.
+        stats = snap.validate(_rows(3500))
+        self.assertEqual(stats['total'], 3500)
+        self.assertEqual(stats['con_precio'], 3500)
+        self.assertEqual(stats['unicos'], 3500)
+
+
+class BuildSqlTransactionTests(unittest.TestCase):
+    """build_sql envuelve DELETE+INSERT en BEGIN TRANSACTION / COMMIT y
+    es idempotente por semana + cost_source."""
+
+    def test_T3_build_sql_envuelve_en_transaccion(self):
+        rows = _rows(3)
+        sql = snap.build_sql(rows, date(2026, 12, 7), 'oitm_avg_price_sl_20261207')
+        # Transaccion BQ.
+        self.assertIn('BEGIN TRANSACTION', sql)
+        self.assertIn('COMMIT TRANSACTION', sql)
+        # El DELETE aparece antes que el INSERT.
+        idx_del = sql.index('DELETE FROM')
+        idx_ins = sql.index('INSERT INTO')
+        self.assertLess(idx_del, idx_ins)
+        # DELETE limitado a oitm_avg_price_sl% (no toca paiva_import).
+        self.assertIn("cost_source LIKE 'oitm_avg_price_sl%'", sql)
+        # Semana correcta en ambos statements.
+        self.assertIn("DATE('2026-12-07')", sql)
+        # El INSERT contiene todas las filas en UNNEST.
+        self.assertEqual(sql.count('STRUCT('), 3)
+
+    def test_T3b_filas_con_price_cero_se_descartan_del_insert(self):
+        rows = _rows(2) + [{'ItemCode': 'ZERO', 'AvgPrice': 0, 'ItmsGrpCod': 1}]
+        sql = snap.build_sql(rows, date(2026, 12, 7), 'oitm_avg_price_sl_20261207')
+        # Solo 2 STRUCT, el que tiene AvgPrice=0 NO entra.
+        self.assertEqual(sql.count('STRUCT('), 2)
+        self.assertNotIn("'ZERO'", sql)
+
+    def test_T5_reintento_mismo_payload_mismo_delete(self):
+        # Correr build_sql dos veces con la misma semana/payload produce
+        # textualmente el mismo DELETE (idempotente por diseno).
+        rows = _rows(5)
+        week = date(2026, 12, 7)
+        source = 'oitm_avg_price_sl_20261207'
+        sql_1 = snap.build_sql(rows, week, source)
+        sql_2 = snap.build_sql(rows, week, source)
+        # Extraer la linea DELETE de cada uno.
+        del_1 = sql_1.split('DELETE FROM')[1].split(';')[0]
+        del_2 = sql_2.split('DELETE FROM')[1].split(';')[0]
+        self.assertEqual(del_1, del_2)
+        # DELETE borra la semana entera para cost_source LIKE
+        # oitm_avg_price_sl% -> un segundo run no duplica: borra y reinserta.
+
+
+class CoverageRegressionTests(unittest.TestCase):
+    """check_coverage_regression compara |nuevos| vs |ultimo snap|."""
+
+    def test_T3c_sin_snapshot_previo_devuelve_ok(self):
+        # prev_items=None -> primer run, no abortar.
+        c = _FakeBQClient(prev_items=None)
+        items_nuevos = {f'SKU{i:05d}' for i in range(5000)}
+        ok, _msg = snap.check_coverage_regression(c, items_nuevos, date(2026, 12, 7))
+        self.assertTrue(ok)
+
+    def test_T3d_cobertura_similar_ok(self):
+        # Ultimo tenia 6000 SKUs, nuevo trae 5700 (95%) -> OK.
+        c = _FakeBQClient(prev_items=6000)
+        items_nuevos = {f'SKU{i:05d}' for i in range(5700)}
+        ok, msg = snap.check_coverage_regression(c, items_nuevos, date(2026, 12, 14))
+        self.assertTrue(ok, msg)
+
+    def test_T4_cobertura_caida_fatal(self):
+        # Ultimo tenia 6000 SKUs, nuevo trae 3000 (50%) -> abortar.
+        c = _FakeBQClient(prev_items=6000)
+        items_nuevos = {f'SKU{i:05d}' for i in range(3000)}
+        ok, msg = snap.check_coverage_regression(c, items_nuevos, date(2026, 12, 14))
+        self.assertFalse(ok)
+        self.assertIn('REGRESSION', msg)
+
+
+class CaBundleIntegrationTests(unittest.TestCase):
+    """El fix TLS: snapshot_avgprice_sl importa configure_session_verify."""
+
+    def test_T6_helper_sl_ca_bundle_disponible(self):
+        # Verifica que el script expone (via import) el helper SSL correcto.
+        self.assertTrue(hasattr(snap, 'configure_session_verify'),
+                        'snapshot_avgprice_sl.py debe importar configure_session_verify')
+        self.assertTrue(hasattr(snap, 'SlCaBundleError'),
+                        'snapshot_avgprice_sl.py debe importar SlCaBundleError')
+
+
+if __name__ == '__main__':
+    unittest.main(verbosity=2)
