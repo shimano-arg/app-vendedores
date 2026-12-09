@@ -35,6 +35,8 @@ Uso:
     python scripts/snapshot_avgprice_sl.py --fecha 2026-10-23 --dry-run
     python scripts/snapshot_avgprice_sl.py --fecha 2026-10-23          # real
 """
+from __future__ import annotations
+
 import argparse
 import json
 import os
@@ -43,9 +45,14 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 import requests
-import firebase_admin
-from firebase_admin import credentials, firestore
-from google.cloud import bigquery
+
+# 2026-12-09: imports de firebase_admin + google.cloud.bigquery son lazy
+# (dentro de init_firebase_admin / init_bq). Mismo patron que
+# scripts/sl_ca_bundle.py vs scripts/sync_sap_to_firestore.py: el job CI
+# `test` corre con solo `requests` instalado y los imports pesados solo se
+# necesitan en ejecucion real. `from __future__ import annotations`
+# permite referir a `bigquery.Client` en type hints sin evaluarlos al
+# importar.
 
 # 2026-12-09: helper SSL compartido con el resto de los scripts SL (fix P0 B2,
 # ver scripts/sl_ca_bundle.py + tests/python/test_sl_ca_bundle.py). Sin esto,
@@ -77,6 +84,10 @@ MIN_COBERTURA_VS_ULTIMO = 0.90
 def init_firebase_admin():
     """Inicializa firebase_admin con FIREBASE_SERVICE_ACCOUNT env var (GH Actions)
     o ADC local (gcloud auth application-default login)."""
+    # Lazy import: firebase_admin solo se necesita en ejecucion real; los
+    # tests unitarios no la tienen instalada en el job `test` del CI.
+    import firebase_admin
+    from firebase_admin import credentials
     if firebase_admin._apps:
         return
     sa_json = os.environ.get('FIREBASE_SERVICE_ACCOUNT', '').strip()
@@ -94,8 +105,14 @@ def init_firebase_admin():
         print('[init] firebase_admin via ADC local')
 
 
-def init_bq() -> bigquery.Client:
-    """BigQuery client. Si hay FIREBASE_SERVICE_ACCOUNT, usarlo; sino ADC."""
+def init_bq():
+    """BigQuery client. Si hay FIREBASE_SERVICE_ACCOUNT, usarlo; sino ADC.
+
+    Return type documental: `google.cloud.bigquery.Client`. Hint omitido
+    para no requerir el import en tiempo de modulo (ver cabecera).
+    """
+    # Lazy import: igual que init_firebase_admin.
+    from google.cloud import bigquery
     sa_json = os.environ.get('FIREBASE_SERVICE_ACCOUNT', '').strip()
     if sa_json:
         from google.oauth2 import service_account

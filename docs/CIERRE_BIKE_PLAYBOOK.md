@@ -126,7 +126,7 @@ evitar).
 En Power BI Desktop:
 
 1. **Transform data → New source → Google BigQuery**.
-2. Navegar a `app-vendedores-shimano` → `shimano_app` →
+2. Navegar a `<PROJECT_ID>` → `shimano_app` →
    `v_cierre_rentabilidad_bike_status`.
 3. Renombrar la tabla a `CierreBikeStatus`.
 4. Columnas (verificar que vengan tipadas):
