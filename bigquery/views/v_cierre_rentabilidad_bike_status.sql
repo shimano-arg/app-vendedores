@@ -7,133 +7,167 @@
 -- No modifica v_rentabilidad_bike. Es aditiva: Power BI puede consumirla
 -- como tabla auxiliar y gatear la medida de margen.
 --
--- Columnas:
---   anio_contable, mes_contable      Agrupacion natural.
---   mes_start                         Primer dia del mes (DATE).
---   snapshot_week_esperado            DATE primer lunes post fin de mes
---                                     (misma formula que v_rentabilidad_bike).
---   snapshot_rows_en_esa_semana       # filas con cost_source matcheable
---                                     (paiva_import% o oitm_avg_price%) en
---                                     esa semana exacta.
---   snapshot_fuente_principal         STRING: cost_source con mas filas en
---                                     esa semana (NULL si 0 filas).
---   lineas_total, lineas_con_costo    Conteos sobre v_rentabilidad_bike.
---   lineas_prod_total,                Conteos excluyendo codigos no-productivos
---   lineas_prod_con_costo             (ING_*, ENV_*) para separar el ruido.
---   venta_neta_total,                 Importes ARS totales (facturas + NC).
---   venta_neta_con_costo
---   venta_prod_total,                 Importes ARS excluyendo ING_*, ENV_*.
---   venta_prod_con_costo
---   estado_calendario                 STRING:
---                                       'SIN_FACTURAS'  — no hay ventas Bike
---                                                          ese mes.
---                                       'MES_ABIERTO'   — snapshot_week_esperado
---                                                          > hoy ART (el cierre
---                                                          todavia no llego).
---                                       'MES_CERRADO_SIN_SNAPSHOT' — hoy ART
---                                                          >= snapshot_week_esperado
---                                                          y no hay filas de
---                                                          cost_source aceptable
---                                                          en esa semana.
---                                       'MES_CERRADO_CON_SNAPSHOT' — hay snapshot
---                                                          en la semana esperada.
+-- Diseno 2026-12-09 (segunda ronda, pedido Mariano):
+--   * FACTURA y NOTA_CREDITO se exponen por separado para que NO se
+--     compensen en la cobertura. Una cobertura de venta "alta" en NCs no
+--     puede tapar la falta de costo en facturas (o viceversa).
+--   * Los codigos ING_* y ENV_* (ingresos y envios) se cuentan en un
+--     bucket "institucional" aparte. NO se asume que deben excluirse:
+--     la vista los muestra, Finanzas / Power BI deciden el umbral.
 --
--- PBI debe decidir el umbral de completitud (p.ej. cobertura_lineas >= 99%)
--- a partir de las columnas numericas. La vista NO decide "completo vs
--- incompleto" por diseno: la definicion de "aceptable" es un parametro
--- editorial (que hoy Mariano maneja con exclusiones de ING_* y ENV_* en
--- tablas PBI propias).
+-- Cuatro buckets por mes:
+--   bucket_fact_prod   doc_kind=FACTURA        AND NOT (ING_*/ENV_*)
+--   bucket_fact_inst   doc_kind=FACTURA        AND     (ING_*/ENV_*)
+--   bucket_nc_prod     doc_kind=NOTA_CREDITO   AND NOT (ING_*/ENV_*)
+--   bucket_nc_inst     doc_kind=NOTA_CREDITO   AND     (ING_*/ENV_*)
+--
+-- Por bucket se exponen:
+--   lineas_*_total        Conteo de lineas.
+--   lineas_*_con_costo    Conteo de lineas con costo_finanzas_ars NOT NULL.
+--   venta_*_total         SUM(venta_neta_ars). NC es negativo por sign=-1.
+--   venta_*_con_costo     SUM(venta_neta_ars WHERE costo NOT NULL).
+--
+-- Mas: snapshot_week_esperado, snapshot_rows_en_esa_semana,
+--      snapshot_fuente_principal, estado_calendario.
+--
+-- Power BI usa estas columnas para construir dos coberturas separadas:
+--   cobertura_lineas_fact_prod = lineas_fact_prod_con_costo / lineas_fact_prod_total
+--   cobertura_venta_fact_prod  = venta_fact_prod_con_costo  / venta_fact_prod_total
+-- y gatea la medida de margen oficial con AND de ambas sobre un umbral que
+-- Finanzas define (editorial). Ver docs/CIERRE_BIKE_PLAYBOOK.md.
 
 WITH ventas AS (
   SELECT
     v.anio_contable,
     v.mes_contable,
     v.item_code,
+    v.doc_kind,
+    (v.item_code LIKE 'ING_%' OR v.item_code LIKE 'ENV_%') AS es_institucional,
     v.costo_finanzas_ars,
     v.venta_neta_ars
   FROM `app-vendedores-shimano.shimano_app.v_rentabilidad_bike` v
   WHERE v.doc_date >= DATE '2026-01-01'
     AND v.doc_date <= CURRENT_DATE('America/Argentina/Buenos_Aires')
 ),
-meses AS (
+agg_por_mes AS (
   SELECT
     anio_contable,
     mes_contable,
     DATE(anio_contable, mes_contable, 1) AS mes_start,
-    COUNT(*) AS lineas_total,
-    COUNTIF(costo_finanzas_ars IS NOT NULL) AS lineas_con_costo,
-    -- Exclusiones productivas (ING_*, ENV_* no tienen costo por diseno).
-    COUNTIF(NOT (item_code LIKE 'ING_%' OR item_code LIKE 'ENV_%')) AS lineas_prod_total,
-    COUNTIF(NOT (item_code LIKE 'ING_%' OR item_code LIKE 'ENV_%')
-            AND costo_finanzas_ars IS NOT NULL) AS lineas_prod_con_costo,
-    ROUND(SUM(venta_neta_ars), 2) AS venta_neta_total,
-    ROUND(SUM(IF(costo_finanzas_ars IS NOT NULL, venta_neta_ars, 0)), 2) AS venta_neta_con_costo,
-    ROUND(SUM(IF(NOT (item_code LIKE 'ING_%' OR item_code LIKE 'ENV_%'),
-                 venta_neta_ars, 0)), 2) AS venta_prod_total,
-    ROUND(SUM(IF(NOT (item_code LIKE 'ING_%' OR item_code LIKE 'ENV_%')
-                 AND costo_finanzas_ars IS NOT NULL,
-                 venta_neta_ars, 0)), 2) AS venta_prod_con_costo
+
+    -- bucket_fact_prod
+    COUNTIF(doc_kind = 'FACTURA'      AND NOT es_institucional)
+      AS lineas_fact_prod_total,
+    COUNTIF(doc_kind = 'FACTURA'      AND NOT es_institucional AND costo_finanzas_ars IS NOT NULL)
+      AS lineas_fact_prod_con_costo,
+    ROUND(SUM(IF(doc_kind = 'FACTURA'      AND NOT es_institucional, venta_neta_ars, 0)), 2)
+      AS venta_fact_prod_total,
+    ROUND(SUM(IF(doc_kind = 'FACTURA'      AND NOT es_institucional AND costo_finanzas_ars IS NOT NULL, venta_neta_ars, 0)), 2)
+      AS venta_fact_prod_con_costo,
+
+    -- bucket_fact_inst (ING_*, ENV_*)
+    COUNTIF(doc_kind = 'FACTURA'      AND es_institucional)
+      AS lineas_fact_inst_total,
+    COUNTIF(doc_kind = 'FACTURA'      AND es_institucional AND costo_finanzas_ars IS NOT NULL)
+      AS lineas_fact_inst_con_costo,
+    ROUND(SUM(IF(doc_kind = 'FACTURA'      AND es_institucional, venta_neta_ars, 0)), 2)
+      AS venta_fact_inst_total,
+    ROUND(SUM(IF(doc_kind = 'FACTURA'      AND es_institucional AND costo_finanzas_ars IS NOT NULL, venta_neta_ars, 0)), 2)
+      AS venta_fact_inst_con_costo,
+
+    -- bucket_nc_prod (notas de credito, producto)
+    COUNTIF(doc_kind = 'NOTA_CREDITO' AND NOT es_institucional)
+      AS lineas_nc_prod_total,
+    COUNTIF(doc_kind = 'NOTA_CREDITO' AND NOT es_institucional AND costo_finanzas_ars IS NOT NULL)
+      AS lineas_nc_prod_con_costo,
+    ROUND(SUM(IF(doc_kind = 'NOTA_CREDITO' AND NOT es_institucional, venta_neta_ars, 0)), 2)
+      AS venta_nc_prod_total,
+    ROUND(SUM(IF(doc_kind = 'NOTA_CREDITO' AND NOT es_institucional AND costo_finanzas_ars IS NOT NULL, venta_neta_ars, 0)), 2)
+      AS venta_nc_prod_con_costo,
+
+    -- bucket_nc_inst (notas de credito, institucional)
+    COUNTIF(doc_kind = 'NOTA_CREDITO' AND es_institucional)
+      AS lineas_nc_inst_total,
+    COUNTIF(doc_kind = 'NOTA_CREDITO' AND es_institucional AND costo_finanzas_ars IS NOT NULL)
+      AS lineas_nc_inst_con_costo,
+    ROUND(SUM(IF(doc_kind = 'NOTA_CREDITO' AND es_institucional, venta_neta_ars, 0)), 2)
+      AS venta_nc_inst_total,
+    ROUND(SUM(IF(doc_kind = 'NOTA_CREDITO' AND es_institucional AND costo_finanzas_ars IS NOT NULL, venta_neta_ars, 0)), 2)
+      AS venta_nc_inst_con_costo,
+
+    -- Totales por doc_kind (conveniencia; no sustituyen a los buckets).
+    COUNTIF(doc_kind = 'FACTURA')      AS lineas_fact_total_all,
+    COUNTIF(doc_kind = 'NOTA_CREDITO') AS lineas_nc_total_all,
+    COUNT(*) AS lineas_total_all
   FROM ventas
   GROUP BY anio_contable, mes_contable
 ),
-snapshot_semana AS (
+mes_sem AS (
   SELECT
-    m.anio_contable,
-    m.mes_contable,
-    m.mes_start,
-    DATE_ADD(
-      LAST_DAY(m.mes_start, MONTH),
+    *,
+    DATE_ADD(LAST_DAY(mes_start, MONTH),
       INTERVAL CASE
-        WHEN EXTRACT(DAYOFWEEK FROM LAST_DAY(m.mes_start, MONTH)) = 2 THEN 7
-        ELSE MOD(9 - EXTRACT(DAYOFWEEK FROM LAST_DAY(m.mes_start, MONTH)), 7)
-      END DAY
-    ) AS snapshot_week_esperado
-  FROM meses m
+        WHEN EXTRACT(DAYOFWEEK FROM LAST_DAY(mes_start, MONTH)) = 2 THEN 7
+        ELSE MOD(9 - EXTRACT(DAYOFWEEK FROM LAST_DAY(mes_start, MONTH)), 7)
+      END DAY) AS snapshot_week_esperado
+  FROM agg_por_mes
 ),
-snapshot_cnt AS (
-  SELECT
-    s.anio_contable,
-    s.mes_contable,
-    s.snapshot_week_esperado,
-    COUNT(c.item_code) AS filas,
-    -- Fuente con mas filas (desempate alfabetico para estabilidad).
-    ANY_VALUE(c.cost_source HAVING MAX c.cnt_src) AS fuente_principal
-  FROM snapshot_semana s
-  LEFT JOIN (
-    SELECT snapshot_week_start, item_code, cost_source,
-           COUNT(*) OVER (PARTITION BY snapshot_week_start, cost_source) AS cnt_src
-    FROM `app-vendedores-shimano.shimano_app.costo_snapshot_semanal`
-    WHERE cost_source LIKE 'paiva_import%' OR cost_source LIKE 'oitm_avg_price%'
-  ) c
-    ON c.snapshot_week_start = s.snapshot_week_esperado
-  GROUP BY s.anio_contable, s.mes_contable, s.snapshot_week_esperado
+snap_por_semana AS (
+  SELECT snapshot_week_start, cost_source, COUNT(*) AS filas
+  FROM `app-vendedores-shimano.shimano_app.costo_snapshot_semanal`
+  WHERE cost_source LIKE 'paiva_import%' OR cost_source LIKE 'oitm_avg_price%'
+  GROUP BY snapshot_week_start, cost_source
+),
+snap_top AS (
+  SELECT snapshot_week_start, cost_source AS fuente_principal, filas,
+    ROW_NUMBER() OVER (PARTITION BY snapshot_week_start ORDER BY filas DESC, cost_source) AS rn
+  FROM snap_por_semana
+),
+snap_agg AS (
+  SELECT snapshot_week_start,
+    SUM(filas) AS filas_total,
+    MAX(IF(rn = 1, fuente_principal, NULL)) AS fuente_principal
+  FROM snap_top
+  GROUP BY snapshot_week_start
 )
 SELECT
   m.anio_contable,
   m.mes_contable,
   m.mes_start,
-  sn.snapshot_week_esperado,
-  sn.filas AS snapshot_rows_en_esa_semana,
-  sn.fuente_principal AS snapshot_fuente_principal,
-  m.lineas_total,
-  m.lineas_con_costo,
-  m.lineas_prod_total,
-  m.lineas_prod_con_costo,
-  m.venta_neta_total,
-  m.venta_neta_con_costo,
-  m.venta_prod_total,
-  m.venta_prod_con_costo,
+  m.snapshot_week_esperado,
+  COALESCE(s.filas_total, 0) AS snapshot_rows_en_esa_semana,
+  s.fuente_principal AS snapshot_fuente_principal,
+
+  -- Buckets (4 x 4 columnas = 16 cols).
+  m.lineas_fact_prod_total, m.lineas_fact_prod_con_costo,
+  m.venta_fact_prod_total,  m.venta_fact_prod_con_costo,
+
+  m.lineas_fact_inst_total, m.lineas_fact_inst_con_costo,
+  m.venta_fact_inst_total,  m.venta_fact_inst_con_costo,
+
+  m.lineas_nc_prod_total,   m.lineas_nc_prod_con_costo,
+  m.venta_nc_prod_total,    m.venta_nc_prod_con_costo,
+
+  m.lineas_nc_inst_total,   m.lineas_nc_inst_con_costo,
+  m.venta_nc_inst_total,    m.venta_nc_inst_con_costo,
+
+  -- Totales de conveniencia (NO usar como criterio de cierre: mezclan
+  -- doc_kind, pueden compensarse).
+  m.lineas_fact_total_all,
+  m.lineas_nc_total_all,
+  m.lineas_total_all,
+
   CASE
-    WHEN m.lineas_total = 0
+    WHEN m.lineas_total_all = 0
       THEN 'SIN_FACTURAS'
-    WHEN sn.snapshot_week_esperado > CURRENT_DATE('America/Argentina/Buenos_Aires')
+    WHEN m.snapshot_week_esperado > CURRENT_DATE('America/Argentina/Buenos_Aires')
       THEN 'MES_ABIERTO'
-    WHEN sn.filas = 0
+    WHEN COALESCE(s.filas_total, 0) = 0
       THEN 'MES_CERRADO_SIN_SNAPSHOT'
     ELSE 'MES_CERRADO_CON_SNAPSHOT'
   END AS estado_calendario
-FROM meses m
-LEFT JOIN snapshot_cnt sn
-  ON sn.anio_contable = m.anio_contable
-  AND sn.mes_contable = m.mes_contable
+
+FROM mes_sem m
+LEFT JOIN snap_agg s
+  ON s.snapshot_week_start = m.snapshot_week_esperado
 ORDER BY m.anio_contable DESC, m.mes_contable DESC
