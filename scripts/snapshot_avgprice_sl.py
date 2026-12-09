@@ -35,6 +35,8 @@ Uso:
     python scripts/snapshot_avgprice_sl.py --fecha 2026-10-23 --dry-run
     python scripts/snapshot_avgprice_sl.py --fecha 2026-10-23          # real
 """
+from __future__ import annotations
+
 import argparse
 import json
 import os
@@ -43,9 +45,21 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 import requests
-import firebase_admin
-from firebase_admin import credentials, firestore
-from google.cloud import bigquery
+
+# 2026-12-09: imports de firebase_admin + google.cloud.bigquery son lazy
+# (dentro de init_firebase_admin / init_bq). Mismo patron que
+# scripts/sl_ca_bundle.py vs scripts/sync_sap_to_firestore.py: el job CI
+# `test` corre con solo `requests` instalado y los imports pesados solo se
+# necesitan en ejecucion real. `from __future__ import annotations`
+# permite referir a `bigquery.Client` en type hints sin evaluarlos al
+# importar.
+
+# 2026-12-09: helper SSL compartido con el resto de los scripts SL (fix P0 B2,
+# ver scripts/sl_ca_bundle.py + tests/python/test_sl_ca_bundle.py). Sin esto,
+# el job fallo 3 lunes seguidos (23/11, 30/11, 07/12) con
+# SSLError: self-signed certificate in certificate chain.
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from sl_ca_bundle import configure_session_verify, SlCaBundleError  # noqa: E402
 
 
 BQ_PROJECT = 'app-vendedores-shimano'
@@ -61,11 +75,19 @@ SQL_PAYLOAD = {
 PREFER_PAGE_SIZE = 1000
 FALLBACK_PAGE_SIZE = 20
 MIN_FILAS_VALIDAS = 3000
+# 2026-12-09: guard de cobertura regression. Si la carga nueva trae <90% de los
+# SKUs de la ultima corrida oitm_avg_price_sl_* exitosa, abortar sin pisar.
+# Previene que una lectura parcial borre un snapshot bueno.
+MIN_COBERTURA_VS_ULTIMO = 0.90
 
 
 def init_firebase_admin():
     """Inicializa firebase_admin con FIREBASE_SERVICE_ACCOUNT env var (GH Actions)
     o ADC local (gcloud auth application-default login)."""
+    # Lazy import: firebase_admin solo se necesita en ejecucion real; los
+    # tests unitarios no la tienen instalada en el job `test` del CI.
+    import firebase_admin
+    from firebase_admin import credentials
     if firebase_admin._apps:
         return
     sa_json = os.environ.get('FIREBASE_SERVICE_ACCOUNT', '').strip()
@@ -83,8 +105,14 @@ def init_firebase_admin():
         print('[init] firebase_admin via ADC local')
 
 
-def init_bq() -> bigquery.Client:
-    """BigQuery client. Si hay FIREBASE_SERVICE_ACCOUNT, usarlo; sino ADC."""
+def init_bq():
+    """BigQuery client. Si hay FIREBASE_SERVICE_ACCOUNT, usarlo; sino ADC.
+
+    Return type documental: `google.cloud.bigquery.Client`. Hint omitido
+    para no requerir el import en tiempo de modulo (ver cabecera).
+    """
+    # Lazy import: igual que init_firebase_admin.
+    from google.cloud import bigquery
     sa_json = os.environ.get('FIREBASE_SERVICE_ACCOUNT', '').strip()
     if sa_json:
         from google.oauth2 import service_account
@@ -235,8 +263,14 @@ def validate(rows: list[dict]) -> dict:
     }
 
 
-def build_sql(rows: list[dict], week_start: date, cost_source: str) -> list[str]:
-    """DELETE idempotente limitado a oitm_avg_price_sl% + INSERT batch."""
+def build_sql(rows: list[dict], week_start: date, cost_source: str) -> str:
+    """DELETE idempotente + INSERT batch envueltos en una transaccion BQ.
+
+    2026-12-09: antes eran dos statements sueltos (concatenados con \\n). Si
+    el INSERT fallaba despues del DELETE, la semana quedaba vacia hasta la
+    siguiente corrida. Envolvemos en BEGIN TRANSACTION / COMMIT para que la
+    operacion sea atomica por tabla.
+    """
     sql_delete = (
         f"DELETE FROM `{TABLE}` "
         f"WHERE snapshot_week_start = DATE('{week_start.isoformat()}') "
@@ -250,8 +284,7 @@ def build_sql(rows: list[dict], week_start: date, cost_source: str) -> list[str]
         code = str(r.get('ItemCode') or '').replace("'", "''")
         structs.append(f"STRUCT('{code}' AS item_code, {price} AS cost_avg_ars)")
     values_sql = ', '.join(structs)
-    sql_insert = f"""
-INSERT INTO `{TABLE}`
+    sql_insert = f"""INSERT INTO `{TABLE}`
   (snapshot_week_start, snapshot_at, item_code, cost_avg_ars, cost_source)
 SELECT
   DATE('{week_start.isoformat()}'),
@@ -259,9 +292,41 @@ SELECT
   t.item_code,
   t.cost_avg_ars,
   '{cost_source}'
-FROM UNNEST([{values_sql}]) AS t;
-""".strip()
-    return [sql_delete, sql_insert]
+FROM UNNEST([{values_sql}]) AS t;"""
+    return (
+        "BEGIN TRANSACTION;\n"
+        f"{sql_delete}\n"
+        f"{sql_insert}\n"
+        "COMMIT TRANSACTION;"
+    )
+
+
+def check_coverage_regression(client: bigquery.Client, nuevos_item_codes: set,
+                              week_start: date) -> tuple[bool, str]:
+    """Compara |nuevos| vs |ultimo oitm_avg_price_sl_* previo|.
+
+    Devuelve (ok, mensaje). ok=False si la cobertura cayo mas del
+    MIN_COBERTURA_VS_ULTIMO configurado. Si no hay snapshot previo, ok=True
+    (primer run; nada contra que comparar).
+    """
+    q = f"""
+    SELECT COUNT(DISTINCT item_code) AS items
+    FROM `{TABLE}`
+    WHERE cost_source LIKE 'oitm_avg_price_sl%'
+      AND snapshot_week_start < DATE('{week_start.isoformat()}')
+    QUALIFY snapshot_week_start = MAX(snapshot_week_start) OVER ()
+    """
+    rows = list(client.query(q).result())
+    if not rows or (rows[0].items or 0) == 0:
+        return True, 'sin snapshot previo oitm_avg_price_sl_* (primer run)'
+    previos = rows[0].items
+    nuevos = len(nuevos_item_codes)
+    ratio = nuevos / previos if previos else 1.0
+    msg = f'cobertura nueva vs ultima: {nuevos}/{previos} = {ratio:.1%}'
+    if ratio < MIN_COBERTURA_VS_ULTIMO:
+        return False, (f'[REGRESSION] {msg} < umbral {MIN_COBERTURA_VS_ULTIMO:.0%}. '
+                       'Abortando sin pisar snapshot anterior.')
+    return True, msg
 
 
 def main():
@@ -306,6 +371,18 @@ def main():
     pwd = resolve_sl_password()
 
     session = requests.Session()
+    # 2026-12-09: configurar session.verify ANTES del primer request (incluye
+    # /Login). SL_CA_BUNDLE=functions/certs/godaddy_bundle.pem apunta al mismo
+    # bundle que usan sync-sap-to-bigquery.yml, sync-sap-catalog-stock.yml,
+    # diagnose-sku-prices.yml y export-skus-sin-precio.yml. Fail-closed si
+    # el bundle no existe (no caer al CA store del runner que no reconoce la
+    # cadena self-signed de Seidor).
+    try:
+        configure_session_verify(session)
+    except SlCaBundleError as e:
+        print(f'[FATAL] CA bundle mal configurado: {e}', file=sys.stderr)
+        sys.exit(8)
+
     try:
         # Login.
         sl_login(session, url_base, company_db, username, pwd)
@@ -321,22 +398,28 @@ def main():
         print(f'[check] con AvgPrice > 0: {stats["con_precio"]}')
         print(f'[check] items unicos:     {stats["unicos"]}')
         # Build SQL.
-        stmts = build_sql(rows, week_start, cost_source)
+        full_sql = build_sql(rows, week_start, cost_source)
         if args.dry_run:
             print()
             print('[DRY_RUN] NO ejecuta BQ. SQL que se ejecutaria:')
             print()
-            print('--- DELETE ---')
-            print(stmts[0])
-            print()
-            print('--- INSERT (primeros 500 chars) ---')
-            print(stmts[1][:500] + ('...[truncado]...' if len(stmts[1]) > 500 else ''))
+            print(full_sql[:800] + ('...[truncado]...' if len(full_sql) > 800 else ''))
             return
         # Carga real.
         print()
         print(f'[exec] target = {TABLE}')
         c = init_bq()
-        full_sql = stmts[0] + '\n' + stmts[1]
+        # 2026-12-09: guard de regression ANTES de tocar BQ. Si la lectura
+        # trajo menos SKUs que el ultimo snapshot bueno (p.ej. error silencioso
+        # en SL que devuelve <5000 filas en vez de 6300+), abortar sin pisar.
+        nuevos_items = {str(r.get('ItemCode') or '') for r in rows
+                        if (r.get('AvgPrice') or 0) > 0}
+        ok, cov_msg = check_coverage_regression(c, nuevos_items, week_start)
+        print(f'[cobertura] {cov_msg}')
+        if not ok:
+            print('[FATAL] guard de cobertura abortado: la carga nueva reduce '
+                  'el padron. No se ejecuta DELETE+INSERT.', file=sys.stderr)
+            sys.exit(15)
         job = c.query(full_sql)
         job.result()
         print(f'[exec] OK bytes_processed={job.total_bytes_processed or 0:,}')
