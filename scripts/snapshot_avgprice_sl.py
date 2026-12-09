@@ -301,28 +301,52 @@ FROM UNNEST([{values_sql}]) AS t;"""
     )
 
 
-def check_coverage_regression(client: bigquery.Client, nuevos_item_codes: set,
+def check_coverage_regression(client, nuevos_item_codes: set,
                               week_start: date) -> tuple[bool, str]:
     """Compara |nuevos| vs |ultimo oitm_avg_price_sl_* previo|.
 
     Devuelve (ok, mensaje). ok=False si la cobertura cayo mas del
     MIN_COBERTURA_VS_ULTIMO configurado. Si no hay snapshot previo, ok=True
     (primer run; nada contra que comparar).
+
+    2026-12-10: dos arreglos post review:
+      (1) Primero seleccionamos la ultima semana valida en una CTE y
+          despues contamos los SKUs DISTINTOS de esa semana. Antes el
+          QUALIFY sobre un COUNT sin GROUP BY era ambiguo: COUNT agregaba
+          toda la tabla y el filtro de "ultima semana" no se aplicaba a
+          la cuenta.
+      (2) Alias `sku_count` y acceso por `row["sku_count"]`. El alias
+          `items` chocaba con `google.cloud.bigquery.Row.items()` (metodo
+          heredado de collections.abc.Mapping). `row.items` devolvia el
+          metodo, no el valor del campo. Lectura por subscript evita el
+          choque.
     """
     q = f"""
-    SELECT COUNT(DISTINCT item_code) AS items
+    WITH latest_week AS (
+      SELECT MAX(snapshot_week_start) AS wk
+      FROM `{TABLE}`
+      WHERE cost_source LIKE 'oitm_avg_price_sl%'
+        AND snapshot_week_start < DATE('{week_start.isoformat()}')
+    )
+    SELECT
+      (SELECT wk FROM latest_week) AS previous_week,
+      COUNT(DISTINCT item_code) AS sku_count
     FROM `{TABLE}`
     WHERE cost_source LIKE 'oitm_avg_price_sl%'
-      AND snapshot_week_start < DATE('{week_start.isoformat()}')
-    QUALIFY snapshot_week_start = MAX(snapshot_week_start) OVER ()
+      AND snapshot_week_start = (SELECT wk FROM latest_week)
     """
     rows = list(client.query(q).result())
-    if not rows or (rows[0].items or 0) == 0:
+    if not rows:
         return True, 'sin snapshot previo oitm_avg_price_sl_* (primer run)'
-    previos = rows[0].items
+    row = rows[0]
+    previos = row["sku_count"] or 0
+    previous_week = row["previous_week"]
+    if previos == 0:
+        return True, 'sin snapshot previo oitm_avg_price_sl_* (primer run)'
     nuevos = len(nuevos_item_codes)
     ratio = nuevos / previos if previos else 1.0
-    msg = f'cobertura nueva vs ultima: {nuevos}/{previos} = {ratio:.1%}'
+    msg = (f'cobertura nueva vs semana {previous_week}: '
+           f'{nuevos}/{previos} = {ratio:.1%}')
     if ratio < MIN_COBERTURA_VS_ULTIMO:
         return False, (f'[REGRESSION] {msg} < umbral {MIN_COBERTURA_VS_ULTIMO:.0%}. '
                        'Abortando sin pisar snapshot anterior.')

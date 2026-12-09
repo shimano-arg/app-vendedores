@@ -49,12 +49,19 @@ def _rows(n: int, start: int = 1, price: float = 100.0) -> list[dict]:
 
 
 class _FakeBQRow:
-    """Imita el acceso .items + ['items'] de google.cloud.bigquery.Row."""
-    def __init__(self, items: int):
-        self.items = items
+    """Imita google.cloud.bigquery.Row (Mapping): solo acceso por subscript.
+
+    No expone los campos como attrs. Esto es intencional — si el script
+    los leyera como `row.sku_count`, el test seguiría pasando con
+    getattr-fallback; pero contra la clase real `row.items` apuntaria al
+    metodo `Mapping.items()` y no al campo. Forzamos la ruta
+    `row["campo"]` para que test y produccion se comporten igual.
+    """
+    def __init__(self, data: dict):
+        self._data = dict(data)
 
     def __getitem__(self, k):
-        return getattr(self, k)
+        return self._data[k]
 
 
 class _FakeBQJob:
@@ -73,19 +80,25 @@ class _FakeBQJob:
 class _FakeBQClient:
     """Mock de bigquery.Client. Captura las queries ejecutadas.
 
-    Para la query de check_coverage_regression devuelve lo configurado en
-    `.prev_items`; para cualquier otra devuelve [].
+    Para la query de check_coverage_regression devuelve un row fake con
+    los campos que el script espera (`sku_count`, `previous_week`).
     """
-    def __init__(self, prev_items: int | None = None):
+    def __init__(self, prev_items: int | None = None,
+                 prev_week: date | None = None):
         self.prev_items = prev_items
+        self.prev_week = prev_week
         self.queries: list[str] = []
 
     def query(self, sql: str, *args, **kwargs):
         self.queries.append(sql)
-        if 'COUNT(DISTINCT item_code)' in sql and 'oitm_avg_price_sl' in sql:
+        if 'sku_count' in sql and 'oitm_avg_price_sl' in sql:
             if self.prev_items is None:
-                return _FakeBQJob([_FakeBQRow(0)])
-            return _FakeBQJob([_FakeBQRow(self.prev_items)])
+                # Sin snapshot previo: previous_week NULL, sku_count = 0.
+                return _FakeBQJob([_FakeBQRow({'previous_week': None, 'sku_count': 0})])
+            return _FakeBQJob([_FakeBQRow({
+                'previous_week': self.prev_week or date(2026, 11, 16),
+                'sku_count': self.prev_items,
+            })])
         return _FakeBQJob([])
 
 
@@ -192,6 +205,32 @@ class CoverageRegressionTests(unittest.TestCase):
         ok, msg = snap.check_coverage_regression(c, items_nuevos, date(2026, 12, 14))
         self.assertFalse(ok)
         self.assertIn('REGRESSION', msg)
+
+    def test_T4b_query_usa_cte_latest_week_y_alias_sku_count(self):
+        """Regresion guard: la consulta NO debe volver al patron
+        `COUNT(DISTINCT item_code) AS items` + QUALIFY, que (a) agregaba
+        toda la tabla y (b) chocaba con Row.items() (metodo Mapping)."""
+        c = _FakeBQClient(prev_items=5000)
+        snap.check_coverage_regression(c, {'X'}, date(2026, 12, 14))
+        self.assertEqual(len(c.queries), 1, 'debe correr 1 query')
+        q = c.queries[0]
+        # CTE explicita de la ultima semana.
+        self.assertIn('WITH latest_week AS', q)
+        self.assertIn('MAX(snapshot_week_start)', q)
+        # Alias defensivo: sku_count (no items).
+        self.assertIn('AS sku_count', q)
+        self.assertIn('AS previous_week', q)
+        # No debe usar el patron viejo.
+        self.assertNotIn('AS items', q)
+        self.assertNotIn('QUALIFY', q)
+
+    def test_T4c_previous_week_aparece_en_mensaje(self):
+        """El mensaje de cobertura debe incluir la semana comparada."""
+        c = _FakeBQClient(prev_items=5000, prev_week=date(2026, 11, 16))
+        items_nuevos = {f'SKU{i:05d}' for i in range(4900)}
+        ok, msg = snap.check_coverage_regression(c, items_nuevos, date(2026, 12, 14))
+        self.assertTrue(ok)
+        self.assertIn('2026-11-16', msg)
 
 
 class CaBundleIntegrationTests(unittest.TestCase):
