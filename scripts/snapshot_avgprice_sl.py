@@ -82,27 +82,34 @@ MIN_COBERTURA_VS_ULTIMO = 0.90
 
 
 def init_firebase_admin():
-    """Inicializa firebase_admin con FIREBASE_SERVICE_ACCOUNT env var (GH Actions)
-    o ADC local (gcloud auth application-default login)."""
+    """Inicializa firebase_admin y devuelve un firestore.Client listo.
+
+    2026-12-10: antes la funcion solo inicializaba y el caller hacia
+    `firestore.client()`. Al mover `from firebase_admin import firestore`
+    al scope local (lazy import, fix del CI `test`), el nombre `firestore`
+    dejaba de existir en `main()` y el workflow fallaba con
+    NameError. La funcion ahora devuelve el client y encapsula el
+    import.
+    """
     # Lazy import: firebase_admin solo se necesita en ejecucion real; los
     # tests unitarios no la tienen instalada en el job `test` del CI.
     import firebase_admin
-    from firebase_admin import credentials
-    if firebase_admin._apps:
-        return
-    sa_json = os.environ.get('FIREBASE_SERVICE_ACCOUNT', '').strip()
-    if sa_json:
-        if not sa_json.startswith('{'):
-            import base64
-            sa_json = base64.b64decode(sa_json).decode('utf-8')
-        sa_data = json.loads(sa_json)
-        firebase_admin.initialize_app(credentials.Certificate(sa_data),
-                                      {'projectId': BQ_PROJECT})
-        print('[init] firebase_admin via FIREBASE_SERVICE_ACCOUNT env var')
-    else:
-        firebase_admin.initialize_app(credentials.ApplicationDefault(),
-                                      {'projectId': BQ_PROJECT})
-        print('[init] firebase_admin via ADC local')
+    from firebase_admin import credentials, firestore
+    if not firebase_admin._apps:
+        sa_json = os.environ.get('FIREBASE_SERVICE_ACCOUNT', '').strip()
+        if sa_json:
+            if not sa_json.startswith('{'):
+                import base64
+                sa_json = base64.b64decode(sa_json).decode('utf-8')
+            sa_data = json.loads(sa_json)
+            firebase_admin.initialize_app(credentials.Certificate(sa_data),
+                                          {'projectId': BQ_PROJECT})
+            print('[init] firebase_admin via FIREBASE_SERVICE_ACCOUNT env var')
+        else:
+            firebase_admin.initialize_app(credentials.ApplicationDefault(),
+                                          {'projectId': BQ_PROJECT})
+            print('[init] firebase_admin via ADC local')
+    return firestore.client()
 
 
 def init_bq():
@@ -382,8 +389,7 @@ def main():
     print()
 
     # Firestore -> SL config.
-    init_firebase_admin()
-    fs = firestore.client()
+    fs = init_firebase_admin()
     sl = (fs.collection('app_config').document('sap_integration').get()
           .to_dict() or {}).get('serviceLayer', {})
     url_base = sl.get('url', '').rstrip('/')
