@@ -1,0 +1,74 @@
+name: Reconstruir cierre Bike nov-2026 (unico-uso)
+
+# 2026-12-10: workflow dedicado para reconstruir el snapshot semanal
+# del cierre de nov-2026 que quedo vacio por el fallo TLS del job
+# normal (23/11, 30/11, 07/12). Admin confirmo que los costos de SAP
+# no cambiaron desde el cierre; esto habilita usar el AvgPrice
+# vigente como aproximacion.
+#
+# ESTE WORKFLOW NO reemplaza a snapshot-avgprice-sl.yml:
+#   - Usa un cost_source diferente (oitm_avg_price_reconstruido_nov2026_*)
+#     que la vista reconoce pero NO interfiere con los snapshots
+#     automaticos semanales.
+#   - Solo se dispara manualmente (workflow_dispatch).
+#   - Default dry-run: no escribe en BQ, publica reporte como artifact.
+#
+# Autorizacion: Mariano explicito 2026-12-10, basado en confirmacion
+# de Admin que los costos Bike no cambiaron desde noviembre.
+# Ver docs/ADR_RECONSTRUCCION_CIERRE_NOV2026.md.
+
+on:
+  workflow_dispatch:
+    inputs:
+      execute:
+        description: 'true = carga real a BQ. false (default) = dry-run + reporte.'
+        type: boolean
+        required: false
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: reconstruir-cierre-nov2026
+  cancel-in-progress: false
+
+jobs:
+  reconstruir:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install deps
+        run: pip install firebase-admin requests google-cloud-bigquery google-cloud-firestore
+
+      - name: Reconstruccion
+        env:
+          FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+          SAP_SL_PASSWORD: ${{ secrets.SAP_SL_PASSWORD }}
+          SL_CA_BUNDLE: functions/certs/godaddy_bundle.pem
+          RECONSTRUCCION_OUTPUT_DIR: ${{ github.workspace }}/reporte-reconstruccion
+        run: |
+          if [ "${{ inputs.execute }}" = "true" ]; then
+            echo "::warning::EJECUTANDO CARGA REAL A BQ"
+            python scripts/reconstruir_cierre_nov2026.py --execute
+          else
+            echo "Modo DRY-RUN: no toca BQ, solo reporte."
+            python scripts/reconstruir_cierre_nov2026.py --dry-run
+          fi
+
+      - name: Upload reporte simulacion
+        if: inputs.execute != true
+        uses: actions/upload-artifact@v4
+        with:
+          name: reconstruir-cierre-nov2026-simulacion
+          path: ${{ github.workspace }}/reporte-reconstruccion/
+          if-no-files-found: error
+          retention-days: 30
