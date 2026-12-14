@@ -29,6 +29,7 @@ import {
 } from '../pure/ficha-segmentacion.js';
 import { jsArgAttr } from '../pure/html-safe.js';
 import { buildMasterClientesScope } from '../pure/master-clientes-scope.js';
+import { separarEmpleados } from '../pure/master-empleados.js';
 import {
   mensajeSyncClientesSap,
   SYNC_CLIENTES_SAP_TEXTOS,
@@ -2346,6 +2347,14 @@ window.renderMasterClientesTable = function () {
       (e) => !getCurrent(entryDocId(e), e.provincia, e.localidad, e.nombre, e.tipo)
     );
 
+  // v1654: empleados (compras internas) ocultos por defecto.
+  const _chkEmpl = document.getElementById('mc-ocultar-empleados');
+  const _ocultarEmpl = !!(_chkEmpl && _chkEmpl.checked);
+  const _sep = separarEmpleados(entries, _ocultarEmpl);
+  entries = _sep.visibles;
+  const _emplCount = document.getElementById('mc-empl-count');
+  if (_emplCount) _emplCount.textContent = _sep.empleados ? '(' + _sep.empleados + ')' : '';
+
   entries.sort(
     (a, b) =>
       a.provincia.localeCompare(b.provincia) ||
@@ -2375,7 +2384,15 @@ window.renderMasterClientesTable = function () {
   document.getElementById('mc-stats').innerHTML = statsHtml;
 
   if (!entries.length) {
-    cont.innerHTML = '<div class="mc-empty">No hay tiendas con esos filtros.</div>';
+    cont.innerHTML =
+      '<div class="mc-empty">No hay tiendas con esos filtros.' +
+      (_ocultarEmpl && _sep.empleados
+        ? ' Hay ' +
+          _sep.empleados +
+          (_sep.empleados === 1 ? ' empleado oculto' : ' empleados ocultos') +
+          ': destild&aacute; &laquo;No mostrar empleados&raquo; para verlos.'
+        : '') +
+      '</div>';
     return;
   }
 
