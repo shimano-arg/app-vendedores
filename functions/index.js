@@ -1587,7 +1587,6 @@ export const applyRepartoManualCF = onCall(
       throw new HttpsError('internal', 'no se pudo validar rol');
     }
     const data = req.data || {};
-    const ingresoId = String(data.ingresoId || '').trim();
     const assignments = Array.isArray(data.assignments) ? data.assignments : [];
     // v1312: eliminations[] opcional ({pedidoId, lineIndex, qtyEliminar}).
     const eliminations = Array.isArray(data.eliminations) ? data.eliminations : [];
@@ -1596,10 +1595,94 @@ export const applyRepartoManualCF = onCall(
     // sin consultar allowSobrante y el core tampoco lo recibia → Pablo veia
     // "assignments y eliminations vacios" al apretar "Cerrar reparto".
     const allowSobrante = data.allowSobrante === true;
-    if (!ingresoId) throw new HttpsError('invalid-argument', 'ingresoId requerido');
-    if (assignments.length === 0 && eliminations.length === 0 && !allowSobrante) {
-      throw new HttpsError('invalid-argument', 'assignments y eliminations vacios');
+
+    // v1649 (2026-12-13): branch virtual — cliente mandó `{virtual:true, sku,
+    // clientesBO, assignments, eliminations}` desde una card virtual (SKU con
+    // BO vigente sin ingreso físico registrado). Crear doc on-demand +
+    // delegar al core con el ingresoId recién creado.
+    let ingresoId = String(data.ingresoId || '').trim();
+    /** @type {string|null} */
+    let createdVirtualDocId = null;
+    if (data.virtual === true) {
+      const vSku = String(data.sku || '').toUpperCase().trim();
+      const vClientesBO = Array.isArray(data.clientesBO) ? data.clientesBO : [];
+      if (!vSku) throw new HttpsError('invalid-argument', 'sku requerido para virtual');
+      if (vClientesBO.length === 0) {
+        throw new HttpsError('invalid-argument', 'clientesBO requerido para virtual');
+      }
+      if (assignments.length === 0 && eliminations.length === 0) {
+        throw new HttpsError('invalid-argument', 'assignments y eliminations vacios');
+      }
+      // Anti-race: si otro flow (pipeline onDep11IncreaseCreateReparto o
+      // reconcileRepartosFaltantes) creó un doc activo en el medio, abortar
+      // y pedir al usuario refrescar. Prefiero rechazar antes que generar
+      // 2 docs del mismo SKU (bug "FXS70MHC2 x2 cards" precedente 2026-10-28).
+      try {
+        const existingQ = await db
+          .collection('ingresos_reparto')
+          .where('sku', '==', vSku)
+          .where('status', 'in', ['pending', 'in_progress'])
+          .limit(1)
+          .get();
+        if (!existingQ.empty) {
+          throw new HttpsError(
+            'aborted',
+            'ya existe un ingreso activo para el SKU ' + vSku +
+              '. Refrescá el modal Reparto y aplicá sobre el card real.'
+          );
+        }
+      } catch (raceErr) {
+        if (raceErr instanceof HttpsError) throw raceErr;
+        console.error('[applyRepartoManualCF:virtual:race]', raceErr);
+        throw new HttpsError('internal', 'no se pudo validar unicidad del SKU');
+      }
+      const nowIso = new Date().toISOString();
+      const sumQty = assignments.reduce(
+        (/** @type {number} */ s, /** @type {any} */ a) => s + (Number(a && a.qtyAsignada) || 0),
+        0
+      );
+      const qtyBackorderTotal = vClientesBO.reduce(
+        (/** @type {number} */ s, /** @type {any} */ c) => s + (Number(c && c.qtyBackorder) || 0),
+        0
+      );
+      try {
+        const ref = await db.collection('ingresos_reparto').add({
+          sku: vSku,
+          qtyIngresada: sumQty,
+          detectedAt: nowIso,
+          status: 'in_progress',
+          clientesBO: vClientesBO,
+          qtyBackorderTotal,
+          clientesCount: vClientesBO.length,
+          appliedAt: null,
+          appliedBy: null,
+          assignments: null,
+          // Audit trail — distingue de ingresos reales del pipeline.
+          source: 'manual-sin-fisico',
+          createdBy: email,
+          createdAt: nowIso,
+          // dedupeKey único — el pipeline usa {sku}|{afterDep11}; este usa iso.
+          dedupeKey: vSku + '|manual-sin-fisico|' + nowIso,
+        });
+        ingresoId = ref.id;
+        createdVirtualDocId = ref.id;
+        console.log('[applyRepartoManualCF:virtual] doc creado', {
+          sku: vSku,
+          id: ref.id,
+          qtyIngresada: sumQty,
+          clientesCount: vClientesBO.length,
+        });
+      } catch (createErr) {
+        console.error('[applyRepartoManualCF:virtual:create]', createErr);
+        throw new HttpsError('internal', 'no se pudo crear el ingreso virtual');
+      }
+    } else {
+      if (!ingresoId) throw new HttpsError('invalid-argument', 'ingresoId requerido');
+      if (assignments.length === 0 && eliminations.length === 0 && !allowSobrante) {
+        throw new HttpsError('invalid-argument', 'assignments y eliminations vacios');
+      }
     }
+
     try {
       const r = await applyRepartoManualCore(
         { fbDb: db, log: (msg, extra) => console.log(msg, extra || {}) },
@@ -1619,8 +1702,28 @@ export const applyRepartoManualCF = onCall(
           allowSobrante,
         }
       );
+      // v1649: si creamos el doc virtual pero el core reportó ok=false (sin
+      // throw), rollback best-effort. Si ok=true el core marca status='done'
+      // y el doc queda limpio con audit trail normal.
+      if (createdVirtualDocId && r && r.ok === false) {
+        try {
+          await db.collection('ingresos_reparto').doc(createdVirtualDocId).delete();
+          console.log('[applyRepartoManualCF:virtual:rollback]', { id: createdVirtualDocId });
+        } catch (rbErr) {
+          console.error('[applyRepartoManualCF:virtual:rollback-fail]', rbErr);
+        }
+      }
       return r;
     } catch (e) {
+      // v1649: rollback del doc virtual si el core tiró excepción.
+      if (createdVirtualDocId) {
+        try {
+          await db.collection('ingresos_reparto').doc(createdVirtualDocId).delete();
+          console.log('[applyRepartoManualCF:virtual:rollback-throw]', { id: createdVirtualDocId });
+        } catch (rbErr) {
+          console.error('[applyRepartoManualCF:virtual:rollback-throw-fail]', rbErr);
+        }
+      }
       // SEC-M5 (HARDENING5 B2, 2026-11-19): el core `reparto-core.js` tira
       // business errors + Firestore tx errors nativos. El `.message` crudo
       // filtra docIds/paths. Log full al servidor; mensaje generico ES al

@@ -222,6 +222,12 @@ import { renderSkeletonRowsPure } from './pure/render-skeleton.js';
 // Fuente única para evitar filas duplicadas (ej. URQUIOLA + CUDC201XG con
 // 2 pedidos distintos aparecía 2 veces; ahora 1 fila con la suma).
 import {
+  buildVirtualRepartoCards,
+  isVirtualIngreso,
+  VIRTUAL_INGRESO_ID_PREFIX,
+  VIRTUAL_INGRESO_SOURCE,
+} from './pure/reparto-virtual.js';
+import {
   consolidateClientesBO,
   distributeQtyFifo,
   groupKeyForClienteBO,
@@ -774,6 +780,14 @@ const phase0 = {
       consolidateClientesBO,
       distributeQtyFifo,
       groupKeyForClienteBO,
+    },
+    // v1649 (2026-12-13): cards virtuales del modal Reparto para SKUs con BO
+    // vigente sin ingreso físico. Permite reparto manual pre-ingreso.
+    repartoVirtual: {
+      buildVirtualRepartoCards,
+      isVirtualIngreso,
+      VIRTUAL_INGRESO_ID_PREFIX,
+      VIRTUAL_INGRESO_SOURCE,
     },
     // v1505 (2026-10-28): template editable Reparto + import validator.
     // 9 columnas (7 editables + 2 técnicas grises) + fórmula Excel.

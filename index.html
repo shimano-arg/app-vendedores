@@ -21722,9 +21722,38 @@ function _repartoRender(){
   // destildar y verlos para marcarlos como procesado si quedaron huerfanos.
   const _hideEl = document.getElementById('reparto-hide-nostock');
   const _hideNoStock = !_hideEl || _hideEl.checked;
-  const _withStock = _hideNoStock
+  const _realesVisibles = _hideNoStock
     ? _withDemand.filter((i) => _repartoStockFisico(i) > 0)
     : _withDemand.slice();
+  // v1649 (2026-12-13): fusionar cards virtuales para SKUs con BO vigente sin
+  // ingreso real activo. Siempre visibles (saltean el toggle `_hideNoStock`
+  // porque, por definicion, un virtual tiene fisico=0; el toggle solo aplica
+  // a ingresos reales). Permite a Pablo/admin repartir manualmente cuando
+  // llega mercaderia off-system o pre-asignar. applyRepartoManualCF crea el
+  // doc on-demand al aplicar sobre un card virtual.
+  let _withStock = _realesVisibles;
+  // Cachear virtuales por _id para que _repartoRecalc/_repartoApply puedan
+  // recuperarlos (no viven en _repartoIngresos).
+  window._repartoVirtualCache = Object.create(null);
+  const _virtualFn = window.__phase0 && window.__phase0.pure
+    && window.__phase0.pure.repartoVirtual
+    && window.__phase0.pure.repartoVirtual.buildVirtualRepartoCards;
+  if (_virtualFn && typeof globalPedidos !== 'undefined' && Array.isArray(globalPedidos)) {
+    try {
+      const _skusActivos = new Set(
+        (_repartoIngresos || [])
+          .map((i) => String(i.sku || '').toUpperCase().trim())
+          .filter(Boolean)
+      );
+      const _virtuales = _virtualFn(globalPedidos, _skusActivos);
+      if (Array.isArray(_virtuales) && _virtuales.length > 0) {
+        for (const _v of _virtuales) window._repartoVirtualCache[_v._id] = _v;
+        _withStock = _withStock.concat(_virtuales);
+      }
+    } catch (_eVirt) {
+      console.error('[reparto] buildVirtualRepartoCards err', _eVirt);
+    }
+  }
   const _matchesRaw = q
     ? _withStock.filter((i) => {
         const skuHit = String(i.sku || '').toLowerCase().includes(q);
@@ -21744,22 +21773,37 @@ function _repartoRender(){
     return String(a.sku || '').localeCompare(String(b.sku || ''));
   });
   const totalIng = matches.length;
-  let totalUnits = 0, totalCli = 0;
+  // v1649 (2026-12-13): contar virtuales aparte para el summary. Reales usan
+  // el helper upstream `_repartoClientesActuales` (fuente: snapshot|live).
+  let totalUnits = 0, totalCli = 0, totalVirtuales = 0, totalReales = 0;
   let _demandaEsSnapshot = false;
   matches.forEach((i) => {
     totalUnits += Number(i.qtyIngresada) || 0;
-    const _source = _repartoClientesActuales(i);
-    _demandaEsSnapshot = _demandaEsSnapshot || _source.fuente === 'snapshot';
-    totalCli += _source.clientes.length;
+    if (i && i._virtual === true) {
+      totalVirtuales++;
+      // virtuales ya son "live" por construcción (buildVirtualRepartoCards los
+      // arma desde globalPedidos actual); no afectan el label _demandaEsSnapshot.
+      totalCli += Array.isArray(i.clientesBO) ? i.clientesBO.length : 0;
+    } else {
+      totalReales++;
+      const _source = _repartoClientesActuales(i);
+      _demandaEsSnapshot = _demandaEsSnapshot || _source.fuente === 'snapshot';
+      totalCli += _source.clientes.length;
+    }
   });
   if (sum) {
-    const prefix = q
-      ? (totalIng + ' resultados para "' + q + '" · ')
-      : (totalIng + ' ingresos pendientes · ');
     const _sourceLabel = _demandaEsSnapshot
       ? ' clientes (cargando demanda actual)'
       : ' clientes activos';
-    sum.textContent = prefix + totalUnits + ' unidades · ' + totalCli + _sourceLabel;
+    if (q) {
+      sum.textContent = totalIng + ' resultados para "' + q + '" · '
+        + totalUnits + ' unidades · ' + totalCli + _sourceLabel
+        + (totalVirtuales > 0 ? ' · ' + totalVirtuales + ' sin ingreso fisico' : '');
+    } else {
+      sum.textContent = totalReales + ' ingresos pendientes'
+        + (totalVirtuales > 0 ? ' + ' + totalVirtuales + ' SKU con BO sin ingreso' : '')
+        + ' · ' + totalUnits + ' unidades · ' + totalCli + _sourceLabel;
+    }
   }
   while (list.firstChild) list.removeChild(list.firstChild);
   if (totalIng === 0) {
@@ -21966,17 +22010,21 @@ function _repartoBuildCard(ing, options){
   // v1301 (2026-10-14): rediseno Apple-style. Minimalista, neutro, chips
   // tinted (pastel/transparencia), tipografia SF Pro-like, radios 14px,
   // bordes 0.5px, feedback pointerdown (CSS .reparto-apple-btn:active scale).
+  // v1649 (2026-12-13): soporte cards virtuales (ing._virtual === true) —
+  // SKUs con BO vigente sin ingreso físico detectado. Shape igual que ingresos
+  // reales pero con qtyIngresada=0, status='virtual', _id='virtual-{SKU}'.
+  const _esVirtual = ing && ing._virtual === true;
   const _esTransito = _repartoEsTransito(ing);
   const stockFisico = _repartoStockFisico(ing);
   const card = document.createElement('details');
-  card.className = 'reparto-apple-card reparto-apple';
+  card.className = 'reparto-apple-card reparto-apple' + (_esVirtual ? ' reparto-apple-card-virtual' : '');
   card.setAttribute('data-ingreso-id', ing._id);
   card.open = !options || options.open !== false;
   card.style.cssText = 'flex-shrink:0;box-sizing:border-box';
   // Header del card.
   const head = document.createElement('summary');
   head.className = 'reparto-apple-summary';
-  head.style.cssText = 'padding:14px 18px;background:#f5f5f7;border-bottom:0.5px solid rgba(0,0,0,.06);display:flex;align-items:center;gap:10px;flex-wrap:wrap';
+  head.style.cssText = 'padding:14px 18px;background:' + (_esVirtual ? 'rgba(255,204,0,.06)' : '#f5f5f7') + ';border-bottom:0.5px solid rgba(0,0,0,.06);display:flex;align-items:center;gap:10px;flex-wrap:wrap';
   const chevron = document.createElement('span');
   chevron.className = 'reparto-apple-chevron';
   chevron.textContent = '›';
@@ -21987,12 +22035,22 @@ function _repartoBuildCard(ing, options){
   skuEl.textContent = ing.sku || '(sin sku)';
   const chipIng = document.createElement('span');
   chipIng.className = 'reparto-apple-chip';
-  chipIng.style.cssText = 'background:rgba(52,199,89,.14);color:#248a3d';
-  chipIng.textContent = (_esTransito ? 'Tránsito dep 12: ' : 'Stock dep 11: ')
-    + _repartoFmtQty(stockFisico) + ' u';
+  if (_esVirtual) {
+    chipIng.style.cssText = 'background:rgba(255,149,0,.18);color:#b25000;font-weight:600';
+    chipIng.textContent = 'SIN INGRESO FÍSICO';
+    chipIng.title = 'No llegó mercadería al depósito (dep 11) para este SKU. Al aplicar reparto se crea el ingreso con source=manual-sin-fisico.';
+  } else {
+    chipIng.style.cssText = 'background:rgba(52,199,89,.14);color:#248a3d';
+    chipIng.textContent = (_esTransito ? 'Tránsito dep 12: ' : 'Stock dep 11: ')
+      + _repartoFmtQty(stockFisico) + ' u';
+  }
   // v1603: la demanda visible se calcula desde pedidos actuales cuando ya
   // cargaron. El snapshot queda solo como fallback durante la carga inicial.
-  const _demandSource = _repartoClientesActuales(ing);
+  // v1649: para virtuales, los clientesBO ya son "actuales" (buildVirtualRepartoCards
+  // los arma desde globalPedidos live), así que forzamos fuente='actual'.
+  const _demandSource = _esVirtual
+    ? { clientes: Array.isArray(ing.clientesBO) ? ing.clientesBO : [], fuente: 'actual' }
+    : _repartoClientesActuales(ing);
   const _demandClis = _demandSource.clientes;
   const _demandTotal = _demandClis.reduce((s, c) => s + (Number(c.qtyBackorder) || 0), 0);
   const chipBO = document.createElement('span');
@@ -22007,17 +22065,22 @@ function _repartoBuildCard(ing, options){
       ? 'Sin clientes activos'
       : 'Demanda: calculando…';
   }
-  const chipStatus = document.createElement('span');
-  chipStatus.className = 'reparto-apple-chip';
-  const _statusColor = ing.status === 'in_progress'
-    ? 'background:rgba(255,59,48,.14);color:#c7372f'
-    : 'background:rgba(120,120,128,.14);color:#6e6e73';
-  chipStatus.style.cssText = _statusColor;
-  chipStatus.textContent = (ing.status || 'pending');
   head.appendChild(skuEl);
   head.appendChild(chipIng);
   head.appendChild(chipBO);
-  head.appendChild(chipStatus);
+  // v1649: para cards virtuales (ing._virtual) no mostrar chip de status
+  // (sería redundante con "SIN INGRESO FÍSICO" + confunde porque status='virtual'
+  // no es un status Firestore real).
+  if (!_esVirtual) {
+    const chipStatus = document.createElement('span');
+    chipStatus.className = 'reparto-apple-chip';
+    const _statusColor = ing.status === 'in_progress'
+      ? 'background:rgba(255,59,48,.14);color:#c7372f'
+      : 'background:rgba(120,120,128,.14);color:#6e6e73';
+    chipStatus.style.cssText = _statusColor;
+    chipStatus.textContent = (ing.status || 'pending');
+    head.appendChild(chipStatus);
+  }
   if (ing.source === 'migration-v1278') {
     const chipMig = document.createElement('span');
     chipMig.className = 'reparto-apple-chip';
@@ -22105,7 +22168,7 @@ function _repartoBuildCard(ing, options){
       + '<td style="text-align:center"><div style="font-weight:600;color:#1d1d1f;letter-spacing:-0.1px">' + _escHtml(c.clientName || '') + '</div>'
       + '<div style="font-size:11px;color:#86868b;margin-top:1px;letter-spacing:-0.05px">' + _escHtml(c.clientLocality || '') + (c.clientProvince ? ', ' + _escHtml(c.clientProvince) : '') + '</div></td>'
       + '<td style="text-align:center;font-weight:700;color:#b25000">' + _repartoFmtQty(_maxBo) + '</td>'
-      + '<td style="text-align:center;color:#248a3d;font-weight:600">' + _repartoFmtQty(stockFisico) + '</td>'
+      + '<td style="text-align:center;color:' + (_esVirtual ? '#b25000' : '#248a3d') + ';font-weight:600">' + (_esVirtual ? '—' : _repartoFmtQty(stockFisico)) + '</td>'
       // Asignado (input)
       + '<td style="text-align:center">'
       + '<input type="number" min="0" max="' + Math.max(_maxBo, stockFisico) + '" step="1" value="0" '
@@ -22182,16 +22245,27 @@ function _repartoBuildCard(ing, options){
   bTot.setAttribute('data-reparto-total', ing._id);
   bTot.textContent = '0';
   totals.appendChild(bTot);
-  totals.appendChild(document.createTextNode(' / ' + _repartoFmtQty(stockFisico) + ' · '));
+  // v1649: virtual no tiene físico detectado → mostrar aclaratorio en lugar
+  // del numerador "/ N".
+  if (_esVirtual) {
+    totals.appendChild(document.createTextNode(' u · '));
+  } else {
+    totals.appendChild(document.createTextNode(' / ' + _repartoFmtQty(stockFisico) + ' · '));
+  }
   const spanLibre = document.createElement('span');
-  spanLibre.style.cssText = 'color:#2563eb;font-weight:600';
-  spanLibre.textContent = (_esTransito ? 'Libre en tránsito ahora: ' : 'Libre ahora: ')
-    + _repartoFmtQty(libreAhora);
+  spanLibre.style.cssText = _esVirtual ? 'color:#b25000;font-weight:600' : 'color:#2563eb;font-weight:600';
+  spanLibre.textContent = _esVirtual
+    ? 'Reparto manual (sin ingreso físico registrado)'
+    : ((_esTransito ? 'Libre en tránsito ahora: ' : 'Libre ahora: ')
+       + _repartoFmtQty(libreAhora));
   totals.appendChild(spanLibre);
   foot.appendChild(totals);
   // v1328: siempre mostrar "Aplicar reparto" (Mariano decide uno por uno).
   // Si no hay clientes en el snapshot (edge case), mantener "Marcar procesado".
-  if (_clientes.length === 0) {
+  // v1649: virtual nunca llega a "Marcar procesado" porque sin clientes NO se
+  // genera card virtual (buildVirtualRepartoCards requiere qtyOpen > 0). Y
+  // "Cerrar reparto" no aplica (no hay doc Firestore que cerrar).
+  if (_clientes.length === 0 && !_esVirtual) {
     const btnDone = document.createElement('button');
     btnDone.type = 'button';
     btnDone.className = 'reparto-apple-btn reparto-apple-btn-gray';
@@ -22207,15 +22281,19 @@ function _repartoBuildCard(ing, options){
     btn.setAttribute('data-reparto-apply', ing._id);
     btn.onclick = () => _repartoApply(ing._id);
     foot.appendChild(btn);
-    // v1392 §40: botón "Cerrar reparto" con sobrante. Habilitado siempre;
-    // confirm muestra cuántas unidades quedan libres si se cierra sin asignar.
-    const btnCerrar = document.createElement('button');
-    btnCerrar.type = 'button';
-    btnCerrar.className = 'reparto-apple-btn reparto-apple-btn-gray';
-    btnCerrar.textContent = 'Cerrar reparto';
-    btnCerrar.title = 'Cierra el reparto con lo asignado hasta ahora. Las unidades no asignadas quedan libres para la venta.';
-    btnCerrar.onclick = () => _repartoCerrarConSobrante(ing._id);
-    foot.appendChild(btnCerrar);
+    if (!_esVirtual) {
+      // v1392 §40: botón "Cerrar reparto" con sobrante. Habilitado siempre;
+      // confirm muestra cuántas unidades quedan libres si se cierra sin asignar.
+      // v1649: no aplica a virtuales (no hay doc que cerrar; sin aplicar
+      // simplemente no se crea el doc y el card desaparece al próximo render).
+      const btnCerrar = document.createElement('button');
+      btnCerrar.type = 'button';
+      btnCerrar.className = 'reparto-apple-btn reparto-apple-btn-gray';
+      btnCerrar.textContent = 'Cerrar reparto';
+      btnCerrar.title = 'Cierra el reparto con lo asignado hasta ahora. Las unidades no asignadas quedan libres para la venta.';
+      btnCerrar.onclick = () => _repartoCerrarConSobrante(ing._id);
+      foot.appendChild(btnCerrar);
+    }
   }
   card.appendChild(foot);
   return card;
@@ -22230,6 +22308,10 @@ function _repartoBuildCard(ing, options){
 function _repartoQuitarIngresoLocal(ingresoId){
   if (!ingresoId) return;
   _repartoIngresos = (_repartoIngresos || []).filter((x) => x._id !== ingresoId);
+  // v1649: también limpiar cache de virtuales (si el id es virtual-{SKU}).
+  if (window._repartoVirtualCache && window._repartoVirtualCache[ingresoId]) {
+    delete window._repartoVirtualCache[ingresoId];
+  }
   try {
     const list = document.getElementById('reparto-list');
     const card = list && list.querySelector('.reparto-apple-card[data-ingreso-id="' + CSS.escape(ingresoId) + '"]');
@@ -22365,14 +22447,20 @@ window._repartoRecalc = function(input){
   const pedidoId = input.getAttribute('data-pedido-id');
   const lineIdx = Number(input.getAttribute('data-line-index')) || 0;
   const maxBO = Number(input.getAttribute('data-max-bo')) || 0;
-  const ing = _repartoIngresos.find((i) => i._id === ingresoId);
-  const stockFisico = _repartoStockFisico(ing);
+  // v1649: soporte cards virtuales (ing no está en _repartoIngresos).
+  const _isVirtual = String(ingresoId || '').indexOf('virtual-') === 0;
+  const _virtualCache = (window._repartoVirtualCache || {})[ingresoId] || null;
+  const ing = _isVirtual ? _virtualCache : _repartoIngresos.find((i) => i._id === ingresoId);
+  const stockFisico = _isVirtual ? 0 : _repartoStockFisico(ing);
+  // v1649: para virtuales no hay cap físico. El cap efectivo es `maxBO` del
+  // input (ya aplicado por HTML `max`). Permitir cualquier qty >= 0.
+  const _cap = _isVirtual ? Infinity : stockFisico;
 
   // v1338 (2026-10-15): quitado el cap maxBO (sobre-asignacion permitida).
   // Pedido Mariano: "tengo 2 en backorder y stock 6, dejame asignar 2 aunque
   // tenga 1 en eliminar". Max input = stockFisico (sum global sigue capado
   // en stockFisico desde v1309). Backend v1336 ya aceptaba qty > qo.
-  const val = Math.max(0, Math.min(stockFisico, Math.round(Number(input.value) || 0)));
+  const val = Math.max(0, Math.min(_cap, Math.round(Number(input.value) || 0)));
   if (Number(input.value) !== val) input.value = val;
 
   // 2. Leer sibling input del MISMO cliente (asig vs elim) para calcular BO display.
@@ -22414,18 +22502,21 @@ window._repartoRecalc = function(input){
   const sumAsigEl = document.querySelector('b[data-reparto-total="' + ingresoId + '"]');
   const sumAsigLibre = document.querySelector('b[data-reparto-libre="' + ingresoId + '"]');
   if (sumAsigEl) sumAsigEl.textContent = sumAsig.toLocaleString('es-AR');
-  if (sumAsigLibre) sumAsigLibre.textContent = Math.max(0, stockFisico - sumAsig).toLocaleString('es-AR');
-  if (sumAsigEl) sumAsigEl.style.color = sumAsig > stockFisico ? '#dc2626' : '#1d1d1f';
+  // v1649: para virtuales no hay físico → "Libre ahora" no tiene sentido
+  // (su span se renderea como texto fijo "Reparto manual..."). El color rojo
+  // de overshoot tampoco aplica (no hay cap físico).
+  if (sumAsigLibre && !_isVirtual) sumAsigLibre.textContent = Math.max(0, stockFisico - sumAsig).toLocaleString('es-AR');
+  if (sumAsigEl) sumAsigEl.style.color = (!_isVirtual && sumAsig > stockFisico) ? '#dc2626' : '#1d1d1f';
 
   // 6. Habilitar Aplicar reparto si: hay al menos una accion (asig>0 o elim>0)
-  //    AND sum asig <= stock fisico.
+  //    AND sum asig <= stock fisico. Para virtual: solo exigir action (no hay cap físico).
   const applyBtn = document.querySelector('button[data-reparto-apply="' + ingresoId + '"]');
   if (applyBtn) {
     const anyElim = Array.from(
       document.querySelectorAll('input[data-reparto-ing="' + ingresoId + '"][data-reparto-field="elim"]')
     ).some((inp) => (Number(inp.value) || 0) > 0);
     const hasAction = sumAsig > 0 || anyElim;
-    const overshoot = sumAsig > stockFisico;
+    const overshoot = !_isVirtual && sumAsig > stockFisico;
     if (!hasAction || overshoot) {
       applyBtn.disabled = true;
       applyBtn.style.opacity = '0.4';
@@ -22439,7 +22530,12 @@ window._repartoRecalc = function(input){
 };
 
 window._repartoApply = async function(ingresoId){
-  const ing = _repartoIngresos.find((i) => i._id === ingresoId);
+  // v1649: soporte cards virtuales. _id tipo "virtual-{SKU}" vive en cache
+  // global en vez de _repartoIngresos (que son docs Firestore reales).
+  const _isVirtual = String(ingresoId || '').indexOf('virtual-') === 0;
+  const ing = _isVirtual
+    ? ((window._repartoVirtualCache || {})[ingresoId] || null)
+    : _repartoIngresos.find((i) => i._id === ingresoId);
   if (!ing) return;
   // v1312: colectar assignments (asig>0) + eliminations (elim>0). Si suma
   // asig+elim < qtyBackorder del cliente, la diferencia se agrega a elim
@@ -22518,6 +22614,8 @@ window._repartoApply = async function(ingresoId){
     // doc.clientesBO; si el snapshot original era stale (clientes del momento
     // del ingreso ya fueron a SAP), el apply fallaba. Al re-escribir con los
     // clientes live que acabamos de computar, el backend acepta.
+    // v1649: para virtuales el doc Firestore no existe aún — se crea on-demand
+    // en applyRepartoManualCF con los clientesBO que mandamos en el payload.
     const liveClis = _repartoLiveClientesBO(ing.sku).map((c) => ({
       pedidoId: c.pedidoId,
       lineIndex: c.lineIndex,
@@ -22526,15 +22624,21 @@ window._repartoApply = async function(ingresoId){
       clientProvince: c.clientProvince,
       qtyBackorder: c.qtyBackorder,
       pedidoCreatedAt: c.pedidoCreatedAt || null,
+      clientCardCode: c.clientCardCode || c.cardCode || '',
     }));
-    await fbDb.collection('ingresos_reparto').doc(ingresoId).update({
-      clientesBO: liveClis,
-      clientesCount: liveClis.length,
-      qtyBackorderTotal: liveClis.reduce((s, c) => s + (Number(c.qtyBackorder) || 0), 0),
-      clientesBOLiveUpdatedAt: new Date().toISOString(),
-    });
+    if (!_isVirtual) {
+      await fbDb.collection('ingresos_reparto').doc(ingresoId).update({
+        clientesBO: liveClis,
+        clientesCount: liveClis.length,
+        qtyBackorderTotal: liveClis.reduce((s, c) => s + (Number(c.qtyBackorder) || 0), 0),
+        clientesBOLiveUpdatedAt: new Date().toISOString(),
+      });
+    }
     const callable = firebase.app().functions('southamerica-east1').httpsCallable('applyRepartoManualCF');
-    const result = await callable({ ingresoId, assignments, eliminations });
+    const _payload = _isVirtual
+      ? { virtual: true, sku: ing.sku, clientesBO: liveClis, assignments, eliminations }
+      : { ingresoId, assignments, eliminations };
+    const result = await callable(_payload);
     const r = result.data || {};
     if (r.ok) {
       let msg = 'Reparto aplicado: ' + ing.sku;
