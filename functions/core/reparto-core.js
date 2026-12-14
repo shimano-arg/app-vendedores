@@ -220,6 +220,16 @@ export function extractClientesBOForSku(openPedidos, sku) {
 }
 
 /**
+ * Ingreso de mercadería en tránsito (dep 12). Tránsito y depósito son stocks
+ * distintos: un ingreso de uno no reemplaza ni tapa al del otro.
+ * @param {any} ing
+ * @returns {boolean}
+ */
+export function esIngresoTransito(ing) {
+  return !!ing && (Number(ing.warehouse) === 12 || ing.source === 'dep12');
+}
+
+/**
  * Orchestrador: dispara on-write a `app_config/stock_snapshot`. Para cada
  * SKU con delta positivo en dep 11, crea un doc en `ingresos_reparto/`.
  * Lineas sin clientes BO se skippean (no tiene sentido crear un reparto sin
@@ -285,9 +295,10 @@ export async function createIngresosRepartoFromDelta(deps, beforeSnap, afterSnap
           .collection(INGRESOS_REPARTO_COLLECTION)
           .where('sku', '==', sku)
           .where('status', 'in', ['pending', 'in_progress'])
-          .limit(1)
           .get();
-        if (!existingQ.empty) existingSameSku = existingQ.docs[0];
+        // Lo que entra a dep 11 no se suma a un ingreso de tránsito.
+        existingSameSku =
+          existingQ.docs.find((/** @type {any} */ d) => !esIngresoTransito(d.data())) || null;
       } catch (_e) {
         log('reparto consolidate query failed', { sku, err: String(_e) });
       }
@@ -513,6 +524,9 @@ export async function reconcileRepartosFaltantes(deps, snapshot) {
   // en `_autoClose.previousValues`.
   /** @type {Map<string, {id:string, qtyIng:number, assignmentsSum:number, status:string, data:any}>} */
   const repartosActivos = new Map();
+  // Los de tránsito van aparte: no cuentan como reparto del depósito.
+  /** @type {Map<string, Array<{id:string, status:string, data:any}>>} */
+  const transitoPorSku = new Map();
   try {
     const activosSnap = await deps.fbDb
       .collection(INGRESOS_REPARTO_COLLECTION)
@@ -522,6 +536,12 @@ export async function reconcileRepartosFaltantes(deps, snapshot) {
       const data = d.data() || {};
       if (!data.sku) return;
       const sku = String(data.sku).toUpperCase();
+      if (esIngresoTransito(data)) {
+        const arr = transitoPorSku.get(sku) || [];
+        arr.push({ id: d.id, status: String(data.status || 'pending'), data });
+        transitoPorSku.set(sku, arr);
+        return;
+      }
       const assignments = /** @type {any[]} */ (
         Array.isArray(data.assignments) ? data.assignments : []
       );
@@ -560,8 +580,40 @@ export async function reconcileRepartosFaltantes(deps, snapshot) {
   const pedidosData = openPedidos.map((d) => Object.assign({ _fsId: d.id }, d.data() || {}));
   // v1519: colección de auto-close para flushear en batch(es) después del loop
   // (patrón acumulativo, hasta 500 writes por batch — límite Firestore).
-  /** @type {Array<{id:string, sku:string, previousStatus:string, previousClientesBO:any[]}>} */
+  /** @type {Array<{id:string, sku:string, previousStatus:string, previousClientesBO:any[], reason:string}>} */
   const autoCloseOps = [];
+  /** @type {Set<string>} */
+  const porCerrar = new Set();
+  /** @param {string} sku @param {{id:string, status:string, data:any}} ing @param {string} reason */
+  const cerrarAuto = (sku, ing, reason) => {
+    if (porCerrar.has(ing.id)) return;
+    porCerrar.add(ing.id);
+    autoCloseOps.push({
+      id: ing.id,
+      sku,
+      previousStatus: ing.status,
+      previousClientesBO: Array.isArray(ing.data && ing.data.clientesBO) ? ing.data.clientesBO : [],
+      reason,
+    });
+  };
+  // Tránsito: cerrar los agotados (la mercadería ya llegó o se canceló) y los
+  // repetidos. Sin dato de dep 12 en el snapshot no se cierra ninguno.
+  const hayDatoTransito = Object.values(whsBreakdown).some((w) => Number(w && w['12']) > 0);
+  for (const [sku, lista] of transitoPorSku) {
+    const whs = whsBreakdown[sku] || {};
+    if (!hayDatoTransito && !('12' in whs)) continue;
+    if (!(Number(whs['12']) > 0)) {
+      for (const ing of lista) cerrarAuto(sku, ing, 'transito_agotado_auto');
+      continue;
+    }
+    lista
+      .slice()
+      .sort((a, b) =>
+        String(b.data.detectedAt || '').localeCompare(String(a.data.detectedAt || ''))
+      )
+      .slice(1)
+      .forEach((ing) => cerrarAuto(sku, ing, 'transito_repetido_auto'));
+  }
   for (const [skuRaw, whs] of Object.entries(whsBreakdown)) {
     const sku = String(skuRaw).toUpperCase();
     try {
@@ -575,6 +627,9 @@ export async function reconcileRepartosFaltantes(deps, snapshot) {
       );
       const boVig = breakdown.backorderApp.total;
       if (boVig <= 0) {
+        for (const ing of transitoPorSku.get(sku) || []) {
+          cerrarAuto(sku, ing, 'bo_vigente_cero_auto');
+        }
         if (skusConReparto.has(sku)) {
           // v1519 §64.3: hay reparto abierto PERO sin BO vigente → auto-close.
           // Antes (<=v1518) solo skipeaba con reason='reparto_activo_sin_bo_vigente'
@@ -588,14 +643,7 @@ export async function reconcileRepartosFaltantes(deps, snapshot) {
             if (activo.status === 'done') {
               skipped.push({ sku, reason: 'ya_cerrado' });
             } else {
-              autoCloseOps.push({
-                id: activo.id,
-                sku,
-                previousStatus: activo.status,
-                previousClientesBO: Array.isArray(activo.data && activo.data.clientesBO)
-                  ? activo.data.clientesBO
-                  : [],
-              });
+              cerrarAuto(sku, activo, 'bo_vigente_cero_auto');
             }
           } else {
             // Edge case: skusConReparto decía true pero el map no tiene entry
@@ -761,10 +809,13 @@ export async function reconcileRepartosFaltantes(deps, snapshot) {
             status: 'done',
             appliedAt: nowIso,
             appliedBy: 'system:reconcileRepartosFaltantes',
-            closureReason: 'bo_vigente_cero_auto',
+            closureReason: op.reason,
             _autoClose: {
               at: nowIso,
-              reason: 'bo_vigente_cero_detected_in_reconcile',
+              reason:
+                op.reason === 'bo_vigente_cero_auto'
+                  ? 'bo_vigente_cero_detected_in_reconcile'
+                  : op.reason,
               previousValues: {
                 status: op.previousStatus,
                 clientesBO: op.previousClientesBO,
@@ -779,7 +830,7 @@ export async function reconcileRepartosFaltantes(deps, snapshot) {
             sku: op.sku,
             id: op.id,
             previousStatus: op.previousStatus,
-            reason: 'bo_vigente_cero_auto',
+            reason: op.reason,
           });
         }
       } catch (e) {

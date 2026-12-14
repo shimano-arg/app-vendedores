@@ -256,6 +256,7 @@ import { redistributeAsigLine } from './pure/reparto-stock-asig.js';
 import {
   buildVirtualRepartoCards,
   isVirtualIngreso,
+  separarIngresosVigentes,
   VIRTUAL_INGRESO_ID_PREFIX,
   VIRTUAL_INGRESO_SOURCE,
 } from './pure/reparto-virtual.js';
@@ -790,6 +791,7 @@ const phase0 = {
     repartoVirtual: {
       buildVirtualRepartoCards,
       isVirtualIngreso,
+      separarIngresosVigentes,
       VIRTUAL_INGRESO_ID_PREFIX,
       VIRTUAL_INGRESO_SOURCE,
     },

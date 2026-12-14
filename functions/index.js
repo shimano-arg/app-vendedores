@@ -125,6 +125,7 @@ import {
   applyRepartoManualCore,
   createIngresosRepartoFromDelta,
   debeBorrarIngresoVirtual,
+  esIngresoTransito,
   reconcileRepartosFaltantes,
   revertSobreAsignadas,
 } from './core/reparto-core.js';
@@ -1451,10 +1452,20 @@ export const onDep11IncreaseCreateReparto = onDocumentWritten(
   }
 );
 
-// E2 reparto-dep12 — alias deprecated-compat para ver claro el scope (dep11+dep12).
-// Mariano aprobó mantener el export histórico en el deploy actual (menor riesgo).
-// El nuevo nombre queda como re-export del mismo handler.
-export const onStockSnapshotWrittenReparto = onDep11IncreaseCreateReparto;
+// Nombre viejo: antes re-exportaba el handler de arriba. Firebase despliega una
+// función por cada export, así que cada cambio de stock corría DOS veces en
+// paralelo y creaba ingresos repetidos. Queda sin efecto; se puede borrar en
+// Firebase y quitar de acá cuando ya no exista en producción.
+export const onStockSnapshotWrittenReparto = onDocumentWritten(
+  {
+    region: REGION,
+    document: 'app_config/stock_snapshot',
+    retry: false,
+    memory: '256MiB',
+    timeoutSeconds: 10,
+  },
+  async () => {}
+);
 
 /**
  * E3 reparto-dep12 §3: safety-net scheduled.
@@ -1625,9 +1636,9 @@ export const applyRepartoManualCF = onCall(
           .collection('ingresos_reparto')
           .where('sku', '==', vSku)
           .where('status', 'in', ['pending', 'in_progress'])
-          .limit(1)
           .get();
-        if (!existingQ.empty) {
+        // Un ingreso de tránsito (dep 12) no impide repartir el depósito.
+        if (existingQ.docs.some((/** @type {any} */ d) => !esIngresoTransito(d.data()))) {
           throw new HttpsError(
             'aborted',
             'ya existe un ingreso activo para el SKU ' +

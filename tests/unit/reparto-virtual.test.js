@@ -6,6 +6,7 @@ import { describe, expect, it } from 'vitest';
 import {
   buildVirtualRepartoCards,
   isVirtualIngreso,
+  separarIngresosVigentes,
   VIRTUAL_INGRESO_ID_PREFIX,
   VIRTUAL_INGRESO_SOURCE,
 } from '../../src/pure/reparto-virtual.js';
@@ -191,5 +192,33 @@ describe('isVirtualIngreso', () => {
     expect(isVirtualIngreso({})).toBe(false);
     expect(isVirtualIngreso(null)).toBe(false);
     expect(isVirtualIngreso(undefined)).toBe(false);
+  });
+});
+
+describe('separarIngresosVigentes (v1656)', () => {
+  const t = (id, detectedAt) => ({ _id: id, sku: 'abc', source: 'dep12', detectedAt });
+  const d = (id, detectedAt) => ({ _id: id, sku: 'ABC', detectedAt });
+  const ids = (r) => [r.vigentes.map((i) => i._id), r.ocultos.map((i) => i._id)];
+
+  it('tránsito en 0: no muestra ninguno, aunque estén repetidos', () => {
+    expect(ids(separarIngresosVigentes([t('a', '1'), t('b', '2')], () => 0))).toEqual([
+      [],
+      ['a', 'b'],
+    ]);
+  });
+
+  it('repetidos: queda el más nuevo de cada depósito', () => {
+    const r = separarIngresosVigentes(
+      [t('a', '1'), t('b', '2'), d('c', '3'), d('e', '1')],
+      () => 4
+    );
+    expect(ids(r)).toEqual([
+      ['b', 'c'],
+      ['a', 'e'],
+    ]);
+  });
+
+  it('con el stock sin cargar no oculta tránsito', () => {
+    expect(ids(separarIngresosVigentes([t('a', '1')], () => null))).toEqual([['a'], []]);
   });
 });
