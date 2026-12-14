@@ -1,0 +1,377 @@
+/* apple-global.css — estilo Apple para TODA la app (v1653).
+   Se carga DESPUÉS de apple-design.css, que sigue mandando en las ventanas ya
+   rediseñadas (usa #id). Acá va lo común: paleta, botones, campos, tarjetas,
+   tablas, pestañas, navegación del celular y encabezados que quedaban oscuros.
+   Para volver atrás: quitar el <link> de index.html.
+   Reglas: sólido = una acción principal; tinte = acciones secundarias;
+   gris = neutro. Los !important pisan estilos escritos a mano en el HTML. */
+
+/* ===== 1. Paleta (la usan ~1.000 estilos inline via var()) ===== */
+:root {
+  --bg-secondary: #f5f5f7;
+  --bg-muted: #f2f2f4;
+  --text-primary: #1d1d1f;
+  --text-secondary: #48484d;
+  --text-muted: #6e6e73;
+  --text-disabled: #86868b;
+  --border-default: #d2d2d7;
+  --border-subtle: #e5e5ea;
+  --border-strong: #b8b8bf;
+  --color-success: #1a6e2e;
+  --color-success-bg: #e6f7ea;
+  --color-warning: #955600;
+  --color-warning-bg: #fff4e0;
+  --color-danger: #d92e26;
+  --color-danger-bg: #ffecea;
+  --color-danger-strong: #b3221b;
+  --color-accent-violet: #8a3fb5;
+  --focus-ring: #49a2da;
+  --shadow-md: 0 4px 12px rgba(0, 0, 0, 0.08);
+
+  --ap-accent: #49a2da;
+  --ap-fill: #2d7cae;
+  --ap-fill-hover: #24678f;
+  --ap-accent-text: #24607f;
+  --ap-accent-tint: rgba(73, 162, 218, 0.14);
+  --ap-green-fill: #1f8239;
+  --ap-green-hover: #196b2f;
+  --ap-green-tint: rgba(52, 199, 89, 0.14);
+  --ap-indigo-text: #3a2ea3;
+  --ap-indigo-tint: rgba(88, 86, 214, 0.12);
+  --ap-orange-tint: rgba(255, 149, 0, 0.14);
+  --ap-red-tint: rgba(255, 59, 48, 0.1);
+  --ap-gray-tint: rgba(120, 120, 128, 0.12);
+  --ap-font: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', system-ui, sans-serif;
+  --ap-ease: cubic-bezier(0.32, 0.72, 0, 1);
+}
+body { font-family: var(--ap-font); background: #f5f5f7; -webkit-font-smoothing: antialiased; }
+button, input, select, textarea { font-family: inherit; }
+
+/* ===== 2. Botones ===== */
+button {
+  text-transform: none !important;
+  letter-spacing: -0.01em !important;
+}
+button:focus-visible, a:focus-visible, [role='button']:focus-visible {
+  outline: 3px solid rgba(73, 162, 218, 0.55);
+  outline-offset: 2px;
+}
+/* 20px = píldora en botones de una línea y esquina suave si el texto baja. */
+:is(.qmodal-btn, .sap-btn, .app-btn-pill, .stock-action-btn, .sku-action-btn, .client-action-btn,
+  .zonas-action-btn, .mc-sap-btn, .btn-confirm, .btn-cancel, .btn-camp, .bo-btn, .btn-zonas,
+  .btn-dashboard, .btn-export, .btn-analisis, .btn-visita, .btn-mis-camps, .btn-clientes,
+  .btn-alta-cli-top, .btn-rendiciones-top, .btn-seguimiento, .ruta-tienda-btn, .ruta-wa-btn,
+  .auth-btn, .notif-item-actions button, .rd-todas-filter, .pm-stock-btn),
+:is(.modal-overlay, .qmodal-overlay, .password-gate-overlay, .auth-overlay, .tab-pane)
+  button[style*='border-radius']:not(:has(div)):not(.modal-close):not(.rm) {
+  border-radius: 20px !important;
+}
+:is(.qmodal-btn, .sap-btn, .app-btn-pill, .stock-action-btn, .sku-action-btn, .client-action-btn,
+  .zonas-action-btn, .mc-sap-btn, .btn-confirm, .btn-cancel, .btn-camp, .bo-btn, .btn-zonas,
+  .btn-dashboard, .btn-export, .btn-analisis, .btn-visita, .btn-mis-camps, .ruta-tienda-btn,
+  .ruta-wa-btn, .notif-item-actions button, .rd-todas-filter),
+:is(.modal-overlay, .password-gate-overlay, .tab-pane) button[style*='font-weight:800']:not(:has(div)) {
+  font-weight: 600 !important;
+  box-shadow: none !important;
+  transition: background 150ms ease-out, transform 100ms ease-out;
+}
+:is(.qmodal-btn, .sap-btn, .app-btn-pill, .stock-action-btn, .sku-action-btn, .client-action-btn,
+  .btn-confirm, .btn-cancel, .btn-camp, .bo-btn, .btn-zonas, .btn-dashboard, .btn-export,
+  .ruta-tienda-btn, .ruta-wa-btn, .notif-item-actions button, .rd-todas-filter):active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+/* 2a. Principal (celeste): azules, petróleo, rosa, violeta y marrón viejos. */
+:is(.qmodal-btn.primary, .sap-btn.primary, .stock-action-btn.publish, .sku-action-btn, .btn-zonas,
+  .app-btn-pill.app-btn-cyan, .app-btn-pill.app-btn-blue, .app-btn-pill.app-btn-violet,
+  .ruta-tienda-btn.primary, .mc-sap-btn, .notif-item-actions .btn-read),
+button:is([style*='background:#1e40af'], [style*='background:#1d4ed8'], [style*='background:#2563eb'],
+  [style*='background:#0284c7'], [style*='background:#0369a1'], [style*='background:#0891b2'],
+  [style*='background:#0c4a6e'], [style*='background:#0f4c81'], [style*='background:#00A9E0'],
+  [style*='background:#007aff'], [style*='background:#007AFF'], [style*='background:#0071E3'],
+  [style*='background:#0f766e'], [style*='background:#0d9488'], [style*='background:#be185d'],
+  [style*='background:#7c3aed'], [style*='background:#9333ea'], [style*='background:#7c2d12'],
+  [style*='background:var(--color-accent-violet)']):not(:has(div)) {
+  background: var(--ap-fill) !important;
+  color: #fff !important;
+  border-color: transparent !important;
+}
+:is(.qmodal-btn.primary, .sap-btn.primary, .stock-action-btn.publish, .btn-zonas, .app-btn-pill.app-btn-cyan,
+  .app-btn-pill.app-btn-blue, .app-btn-pill.app-btn-violet, .ruta-tienda-btn.primary, .mc-sap-btn,
+  .notif-item-actions .btn-read):hover:not(:disabled) {
+  background: var(--ap-fill-hover) !important;
+}
+/* 2b. Confirmar (verde) */
+:is(.btn-confirm, .sap-btn.success, .app-btn-pill.app-btn-green, .app-btn-pill.app-btn-wa, .ruta-wa-btn),
+button:is([style*='background:var(--color-success)'], [style*='background:#16a34a'],
+  [style*='background:#10b981'], [style*='background:#059669'], [style*='background:#065f46'],
+  [style*='background:#248a3d']):not([style*='color-success-bg']):not(:has(div)) {
+  background: var(--ap-green-fill) !important;
+  color: #fff !important;
+  border-color: transparent !important;
+}
+/* 2c. Destructivo (rojo) */
+:is(.qmodal-btn.danger, .app-btn-pill.app-btn-red),
+button:is([style*='background:var(--color-danger);'], [style*='background:#d92e26'],
+  [style*='background:#dc2626']):not(:has(div)) {
+  background: var(--color-danger) !important;
+  color: #fff !important;
+  border-color: transparent !important;
+}
+/* 2d. Atención (naranja): tinte, no sólido. */
+:is(.qmodal-btn.warn),
+button:is([style*='background:#b45309'], [style*='background:#c2410c'],
+  [style*='background:var(--color-warning);']):not(:has(div)) {
+  background: var(--ap-orange-tint) !important;
+  color: #8a4f00 !important;
+  border-color: transparent !important;
+}
+/* 2e. Neutro */
+:is(.btn-cancel, .qmodal-btn.secondary, .qmodal-btn.cancel, .sap-btn.secondary, .stock-action-btn.cancel,
+  .bo-btn-cancel, .bo-btn-close),
+button:is([style*='background:#0f172a'], [style*='background:#1e293b'], [style*='background:#334155'],
+  [style*='background:#64748b']):not(:has(div)) {
+  background: var(--ap-gray-tint) !important;
+  color: var(--text-primary) !important;
+  border-color: transparent !important;
+}
+:is(.btn-confirm, .qmodal-btn, .sap-btn, .stock-action-btn, .bo-btn, .app-btn-pill):disabled,
+.modal-overlay button[style*='background']:disabled {
+  background: #e5e5ea !important;
+  color: #6e6e73 !important;
+  opacity: 1 !important;
+  cursor: not-allowed;
+}
+
+/* ===== 3. Campos ===== */
+:is(.modal-overlay, .qmodal-overlay, .password-gate-overlay, .auth-overlay, .tab-pane)
+  :is(select, textarea, input:is(:not([type]), [type='text'], [type='search'], [type='number'],
+    [type='date'], [type='month'], [type='email'], [type='tel'], [type='password'])):not([class*='qty']):not([class*='step']):not([style*='border:none']) {
+  border-color: var(--border-default) !important;
+  border-radius: 10px !important;
+  transition: border-color 150ms ease-out, box-shadow 150ms ease-out;
+}
+:is(.modal-overlay, .qmodal-overlay, .password-gate-overlay, .auth-overlay, .tab-pane)
+  :is(select, textarea, input:not([type='checkbox']):not([type='radio']):not([type='file'])):focus {
+  border-color: var(--ap-accent) !important;
+  box-shadow: 0 0 0 3px rgba(73, 162, 218, 0.22) !important;
+  outline: none;
+}
+input:is([type='checkbox'], [type='radio']) { accent-color: var(--ap-fill) !important; }
+.ac-row label { font-size: 12px !important; font-weight: 600; text-transform: none !important; letter-spacing: -0.005em !important; color: var(--text-secondary) !important; }
+.ac-row .vf-hint { font-size: 11px; }
+::placeholder { color: #86868b; opacity: 1; }
+
+/* ===== 4. Pestañas: control segmentado ===== */
+:is(#pane-rendiciones .rd-subtabs, #pane-altacli .ac-subtabs) {
+  background: var(--ap-gray-tint) !important;
+  border: 0 !important;
+  border-radius: 12px !important;
+  padding: 3px !important;
+  gap: 2px !important;
+}
+:is(#pane-rendiciones .rd-subtab-btn, #pane-altacli .ac-subtab-btn) {
+  background: transparent !important;
+  color: var(--text-secondary) !important;
+  border: 0 !important;
+  border-radius: 9px !important;
+  margin: 0 !important;
+  font-size: 12px !important;
+  font-weight: 600 !important;
+  box-shadow: none !important;
+}
+:is(#pane-rendiciones .rd-subtab-btn, #pane-altacli .ac-subtab-btn).active {
+  background: #fff !important;
+  color: var(--text-primary) !important;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.14) !important;
+}
+:is(.rd-sub-count, .ac-sub-count) { background: var(--color-danger) !important; border-radius: 999px !important; font-size: 10px !important; }
+.rd-todas-filter { background: #fff !important; color: var(--text-secondary) !important; border: 1px solid var(--border-default) !important; font-size: 11px !important; }
+.rd-todas-filter.active { background: var(--ap-fill) !important; color: #fff !important; border-color: transparent !important; }
+
+/* ===== 5. Tarjetas y etiquetas ===== */
+:is(.rd-mias-card, .ac-app-card, .notif-item, .ruta-card, .ruta-tienda, .qmodal-opt, .sap-int-col, .sap-int-summary-card) {
+  background: #fff !important;
+  border: 1px solid var(--border-subtle) !important;
+  border-radius: 14px !important;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04);
+}
+:is(.rd-mias-card, .ac-app-card, .ruta-card, .notif-item):hover { box-shadow: 0 4px 12px rgba(0, 0, 0, 0.08); }
+/* El estado se lee en la etiqueta y en un filo de color, no en todo el fondo. */
+:is(.rd-mias-card, .ac-app-card).pending, :is(.ruta-card.progress, .ruta-card.reagendados, .ruta-tienda.reagendada, .ruta-tienda.derivada, .notif-item) { box-shadow: inset 3px 0 0 #ff9500, 0 1px 2px rgba(0, 0, 0, 0.04); }
+:is(.rd-mias-card, .ac-app-card).approved, :is(.ruta-card.completa, .ruta-tienda.visited) { box-shadow: inset 3px 0 0 #34c759, 0 1px 2px rgba(0, 0, 0, 0.04); }
+:is(.rd-mias-card, .ac-app-card).rejected { box-shadow: inset 3px 0 0 #ff3b30, 0 1px 2px rgba(0, 0, 0, 0.04); }
+.notif-item.read { box-shadow: none; opacity: 0.7; }
+:is(.rd-mias-card h5, .ac-app-card h5, .notif-item h4, .ruta-title, .ruta-tienda-name, .qmodal-opt h4) { font-weight: 600 !important; letter-spacing: -0.015em; font-size: 14px !important; }
+:is(.rd-mias-card .rd-meta, .ac-app-card .ac-app-meta, .notif-item .nf, .ruta-meta, .ruta-tienda-loc, .ruta-progress-label) { font-size: 11.5px !important; font-weight: 400; }
+:is(.rd-mias-card .rd-status, .ac-app-card .ac-app-status, .rd-tipo-tag, .task-status-tag, .ruta-tienda-tag, .ruta-fecha-badge, .ruta-status) {
+  border-radius: 999px !important;
+  text-transform: none !important;
+  letter-spacing: 0 !important;
+  font-weight: 600 !important;
+  font-size: 11px !important;
+  padding: 2px 9px !important;
+}
+.rd-tipo-tag { background: var(--ap-gray-tint) !important; color: var(--text-secondary) !important; }
+.ruta-num { color: var(--ap-accent-text) !important; text-transform: none !important; letter-spacing: 0 !important; font-size: 11.5px !important; }
+.ruta-progress-fill { background: var(--ap-accent) !important; }
+.ruta-card.completa .ruta-progress-fill { background: #34c759 !important; }
+.ruta-summary, .ruta-detalle-head { background: var(--ap-accent-tint) !important; color: var(--ap-accent-text) !important; border: 0 !important; border-radius: 14px !important; }
+.ruta-summary b { color: inherit !important; }
+.ruta-back-btn { color: var(--ap-accent-text) !important; font-weight: 600 !important; }
+.ruta-tienda-btn.outline { background: var(--ap-green-tint) !important; color: var(--color-success) !important; border-color: transparent !important; }
+.photo-cell { border-radius: 14px !important; }
+.photo-cell.add { background: var(--ap-accent-tint) !important; border: 1px solid transparent !important; color: var(--ap-accent-text) !important; display: flex !important; align-items: center; justify-content: center; text-align: center; font-weight: 600 !important; font-size: 11px !important; letter-spacing: 0 !important; line-height: 1.25; }
+
+/* ===== 6. Avisos: tinte suave, sin borde fuerte ===== */
+:is(.modal-overlay, .tab-pane) div:is([style*='background:#fef2f2'], [style*='background:var(--color-danger-bg)'],
+  [style*='background:#fff7ed'], [style*='background:var(--color-warning-bg)'], [style*='background:#fef3c7'],
+  [style*='background:#fffbeb'], [style*='background:#eff6ff'], [style*='background:#f0f9ff'],
+  [style*='background:#dbeafe'])[style*='border:'] {
+  border-color: transparent !important;
+  border-radius: 12px !important;
+}
+#rd-pane-gasto > div[style*='background:#fef2f2'],
+#rd-pane-todas > div[style*='background:#fff7ed'] { background: var(--ap-gray-tint) !important; color: var(--text-secondary) !important; }
+
+/* ===== 7. Tablas: encabezado gris claro en vez de azul/negro ===== */
+:is(.modal-overlay, .modal-box, .tab-pane) :is(thead, thead tr, th):is([style*='background:#0f172a'], [style*='background:#1e293b'],
+  [style*='background:#0f4c81'], [style*='background:#0c4a6e'], [style*='background:linear-gradient']) {
+  background: #f5f5f7 !important;
+  color: var(--text-muted) !important;
+}
+:is(.modal-overlay, .modal-box, .tab-pane) :is(thead, tr):is([style*='background:#0f172a'], [style*='background:#1e293b'],
+  [style*='background:#0f4c81'], [style*='background:#0c4a6e'], [style*='background:linear-gradient']) th {
+  color: var(--text-muted) !important;
+  background: #f5f5f7 !important;
+}
+#audit-modal th { background: #f5f5f7 !important; color: var(--text-muted) !important; text-transform: none !important; letter-spacing: 0 !important; font-weight: 600 !important; }
+
+/* ===== 8. Cajas chicas y acceso ===== */
+.qmodal-overlay { background: rgba(0, 0, 0, 0.35) !important; backdrop-filter: blur(20px) saturate(180%); -webkit-backdrop-filter: blur(20px) saturate(180%); }
+.qmodal-box { border-radius: 16px !important; box-shadow: 0 24px 48px rgba(0, 0, 0, 0.18) !important; }
+.qmodal-head h3 { font-size: 18px !important; font-weight: 700 !important; letter-spacing: -0.02em; }
+.qmodal-foot { background: #fff !important; }
+.qmodal-opt:hover { background: var(--ap-accent-tint) !important; border-color: transparent !important; }
+.qmodal-date-picker .dpd-day { border-radius: 10px !important; }
+.qmodal-date-picker .dpd-day.selected { background: var(--ap-fill) !important; border-color: transparent !important; }
+:is(.password-gate-box, .auth-box) { border: 0 !important; border-radius: 20px !important; box-shadow: 0 24px 60px rgba(0, 0, 0, 0.28) !important; }
+.password-gate-head { background: #fff !important; color: var(--text-primary) !important; padding-bottom: 8px !important; }
+.password-gate-head :is(h2, p, b) { color: var(--text-primary) !important; opacity: 1 !important; }
+.password-gate-head h2 { font-size: 22px !important; font-weight: 700 !important; letter-spacing: -0.022em; }
+.password-gate-head p { color: var(--text-muted) !important; font-size: 13px !important; }
+.password-gate-logo, .auth-logo { box-shadow: none !important; }
+.password-gate-hint { font-size: 12px !important; }
+.auth-box h2 { font-weight: 700 !important; letter-spacing: -0.022em; }
+
+/* ===== 9. Encabezados que seguían oscuros ===== */
+#master-cli-modal .modal-head, #client-modal .modal-head {
+  background: #fff !important;
+  color: var(--text-primary) !important;
+  border-bottom: 1px solid var(--border-subtle) !important;
+}
+#master-cli-modal .modal-head h2, #client-modal .modal-head h2 { color: var(--text-primary) !important; font-size: 22px !important; font-weight: 700 !important; letter-spacing: -0.022em !important; text-transform: none !important; }
+#master-cli-modal .modal-head .subt, #client-modal .modal-head .subt { color: var(--text-muted) !important; }
+#master-cli-modal .modal-close, #client-modal .modal-close { color: var(--text-muted) !important; }
+#master-cli-modal .modal-close:hover, #client-modal .modal-close:hover { color: var(--text-primary) !important; }
+#panel-control-modal > .modal, #planner-board-modal > .modal-content, #meli-modal > .modal-content { border-radius: 16px !important; overflow: hidden; }
+#panel-control-modal.modal-overlay > .modal > div:first-child[style], #planner-board-modal.modal-overlay > .modal-content > div:first-child[style] {
+  background: #fff !important;
+  color: var(--text-primary) !important;
+  border-bottom: 1px solid var(--border-subtle) !important;
+  border-radius: 0 !important;
+}
+#panel-control-modal.modal-overlay > .modal > div:first-child[style] h2, #planner-board-modal.modal-overlay > .modal-content > div:first-child[style] h2 { color: var(--text-primary) !important; font-size: 20px !important; font-weight: 700 !important; letter-spacing: -0.02em; }
+#planner-board-modal.modal-overlay > .modal-content > div:first-child[style] label { color: var(--text-muted) !important; text-transform: none !important; letter-spacing: 0 !important; }
+#panel-control-modal.modal-overlay > .modal > div:first-child[style] button[style],
+#planner-board-modal.modal-overlay > .modal-content > div:first-child[style] :is(button, select, input, #planner-sync-countdown)[style],
+#planner-board-modal.modal-overlay > .modal-content > div:first-child[style] button[data-planner-sub] {
+  background: var(--ap-gray-tint) !important;
+  color: var(--text-primary) !important;
+  border-radius: 20px !important;
+}
+#planner-board-modal.modal-overlay > .modal-content > div:first-child[style] button[data-planner-sub].active { background: var(--ap-fill) !important; color: #fff !important; }
+#panel-control-modal.modal-overlay > .modal > div:first-child[style] button[style]:last-child { background: transparent !important; color: var(--text-muted) !important; }
+
+/* ===== 10. Barra superior y celular ===== */
+:is(.btn-dashboard, .btn-seguimiento, .btn-clientes, .btn-analisis) { background: var(--ap-green-tint) !important; color: var(--color-success) !important; }
+:is(.btn-export, .btn-alta-cli-top, .btn-visita) { background: var(--ap-accent-tint) !important; color: var(--ap-accent-text) !important; }
+:is(.btn-rendiciones-top, .btn-mis-camps) { background: var(--ap-indigo-tint) !important; color: var(--ap-indigo-text) !important; border-color: transparent !important; }
+.controls > #btn-mobile-refresh { background: var(--ap-gray-tint) !important; color: var(--text-primary) !important; border-radius: 12px !important; font-weight: 600 !important; font-size: 13px !important; box-shadow: none !important; }
+@media (max-width: 900px) {
+  .controls-right-group > button { border: 0 !important; border-radius: 14px !important; box-shadow: none !important; }
+  #pedidos-btn { background: var(--ap-fill) !important; color: #fff !important; }
+  #deposito-home-btn { background: var(--ap-accent-tint) !important; color: var(--ap-accent-text) !important; }
+  .stat-box { border-radius: 12px !important; background: #fff !important; }
+  .stat-box .lbl { font-size: 9px !important; hyphens: none !important; word-break: normal !important; overflow-wrap: normal !important; letter-spacing: -0.02em !important; text-transform: none !important; }
+  .modal-footer :is(.btn-confirm, .btn-cancel) { font-size: 14px !important; min-height: 44px; }
+}
+#mobile-header-hamburger { border-radius: 12px !important; background: var(--ap-fill) !important; }
+#mobile-bottom-nav { background: rgba(255, 255, 255, 0.86) !important; backdrop-filter: blur(20px) saturate(180%); -webkit-backdrop-filter: blur(20px) saturate(180%); border-radius: 0 !important; box-shadow: 0 -0.5px 0 rgba(0, 0, 0, 0.2) !important; }
+.mnav-btn { color: #48484d !important; }
+.mnav-btn:active { background: rgba(0, 0, 0, 0.06) !important; }
+.mnav-fab { background: var(--ap-fill) !important; color: #fff !important; box-shadow: 0 4px 12px rgba(45, 124, 174, 0.35) !important; }
+.mnav-fab.active { border-color: #fff !important; }
+:is(#mobile-drawer, #cargar-sheet) { background: rgba(0, 0, 0, 0.35) !important; }
+#mobile-drawer .mdr-head { background: #fff !important; color: var(--text-primary) !important; text-transform: none !important; letter-spacing: -0.02em !important; font-weight: 700 !important; border-bottom: 1px solid var(--border-subtle); }
+#mobile-drawer .mdr-close { color: var(--text-muted) !important; }
+#cargar-sheet .cs-cta { border-radius: 14px !important; }
+#cargar-sheet .cs-cta-label { text-transform: none !important; letter-spacing: -0.01em !important; font-weight: 600 !important; font-size: 16px !important; }
+#cargar-sheet .cs-cta-visita { background: var(--ap-fill) !important; }
+#cargar-sheet .cs-cta-contacto { background: var(--ap-indigo-tint) !important; color: var(--ap-indigo-text) !important; }
+#pedido-cliente-picker .pcp-head { background: #fff !important; color: var(--text-primary) !important; border-bottom: 1px solid var(--border-subtle); }
+#pedido-cliente-picker .pcp-head * { color: inherit !important; }
+:is(.mc-camp-head, .mc-summary) { background: var(--ap-orange-tint) !important; color: #7a4600 !important; }
+
+/* ===== 10b. Restos puntuales del estilo anterior ===== */
+:is(#revision-modal, #waitlist-card-modal) :is(thead, thead th) { background: #f5f5f7 !important; color: var(--text-secondary) !important; }
+.review-totals { background: var(--ap-gray-tint) !important; color: var(--text-primary) !important; border-radius: 12px !important; }
+.review-totals .rt-money { color: var(--color-success) !important; }
+:is(.review-summary, .suggest-box, .review-discount) { background: var(--ap-accent-tint) !important; border-color: transparent !important; border-radius: 12px !important; color: var(--text-primary) !important; }
+.bo-btn:not([style*='background']) { background: var(--ap-gray-tint) !important; color: var(--text-primary) !important; }
+#waitlist-card-modal .stock-action-btn.publish[style*='#0f172a'] { background: var(--ap-gray-tint) !important; color: var(--text-primary) !important; }
+#zonas-modal #zonas-scope-sap { background: var(--ap-fill) !important; color: #fff !important; }
+/* El acceso usa azul noche en el HTML, pero es la acción principal. */
+:is(#email-link-modal, #email-pwd-modal) button[style*='background:#0f172a'] { background: var(--ap-fill) !important; color: #fff !important; }
+:is(#precios-modal, #mc-sap-modal, #stock-modal, #vincular-sap-modal) .stock-action-btn { align-self: center; }
+#visita-choice-modal button[style*='border'] { background: #fff !important; border: 1px solid var(--border-default) !important; border-radius: 16px !important; }
+#visita-choice-modal button[style*='border']:hover { background: var(--ap-accent-tint) !important; }
+.header :is(#dashboard-ventas-btn), #dashboard-ventas-btn.btn-dashboard { background: var(--ap-green-tint) !important; color: var(--color-success) !important; }
+#pedidos-btn.btn-zonas { box-shadow: none !important; }
+#panel-control-btn.btn-zonas { background: var(--ap-gray-tint) !important; color: var(--text-primary) !important; }
+
+/* ===== 11. Transparencia y movimiento reducidos ===== */
+@media (prefers-reduced-transparency: reduce) {
+  #mobile-bottom-nav { background: #fff !important; backdrop-filter: none; -webkit-backdrop-filter: none; }
+  .qmodal-overlay { backdrop-filter: none; -webkit-backdrop-filter: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  button:active { transform: none !important; }
+}
+
+/* ===== 12. Últimos textos con poco contraste ===== */
+#app-version-badge { color: var(--text-muted) !important; }
+#cartera-modal button[style*='background:#34c759'] { background: var(--ap-green-fill) !important; }
+#campaigns-modal button:is([style*='background:#49A2DA'], .app-btn-pill) { background: var(--ap-fill) !important; }
+:is(#revision-modal, #waitlist-card-modal) :is(thead tr, table) { background: #fff !important; }
+:is(#revision-modal, #waitlist-card-modal) thead tr { background: #f5f5f7 !important; }
+#planner-board-modal input::placeholder { color: var(--text-muted) !important; }
+/* Botón claro sobre encabezado que ahora es blanco (era blanco sobre blanco). */
+.modal-head button[style*='background:rgba(255,255,255'] { background: var(--ap-accent-tint) !important; color: var(--ap-accent-text) !important; border-color: transparent !important; border-radius: 20px !important; }
+#pane-rutas button[onclick*='openNuevaRuta'] { background: var(--ap-fill) !important; }
+/* Títulos y enlaces de color dentro de los detalles */
+:is(h3, h4)[style*='color:#be185d'] { color: var(--text-muted) !important; border-bottom-color: var(--border-subtle) !important; text-transform: none !important; letter-spacing: 0 !important; font-weight: 600 !important; }
+:is(div, span, a, b)[style*='color:#0891b2']:not([style*='background:#0891b2']) { color: var(--ap-fill) !important; }
+:is(.ruta-status, .ruta-tienda-tag.pending) { color: #8a4f00 !important; }
+.req, .client-data-block .req { color: #c9251d !important; }
+:is(#mis-camps-modal, #campaigns-modal) :is(.camp-count, span[style*='background:#94a3b8'], span[style*='background:#a3a3a3']) { background: #6e6e73 !important; }
+/* Tablas creadas por código, estén donde estén */
+:is(thead, tr):is([style*='background:#0f172a'], [style*='background:#0c4a6e']) { background: #f5f5f7 !important; color: var(--text-secondary) !important; }
+:is(thead, tr):is([style*='background:#0f172a'], [style*='background:#0c4a6e']) th { background: #f5f5f7 !important; color: var(--text-secondary) !important; text-transform: none !important; letter-spacing: 0 !important; }
+.dash-card[style*='gradient'] { background: var(--ap-fill) !important; }
+#meli-modal-header > div { background: #fff !important; color: var(--text-primary) !important; border-bottom: 1px solid var(--border-subtle); }
+#meli-modal-header > div :is(h2, h3, div, span, button):not([style*='background']) { color: inherit !important; }
+#waitlist-card-modal div[style*='background:#0f172a']:has(> #wcard-header-table) { background: #f5f5f7 !important; }
+#wcard-header-table { background: #f5f5f7 !important; color: var(--text-secondary) !important; }
+#planner-board-modal#planner-board-modal.modal-overlay > .modal-content > div:first-child button[data-planner-sub].active { background: var(--ap-fill) !important; color: #fff !important; }
+#pane-rutas#pane-rutas button[onclick*='openNuevaRuta'] { background: var(--ap-fill) !important; }

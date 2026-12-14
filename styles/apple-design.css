@@ -72,14 +72,14 @@
   margin-bottom: 4px !important;
 }
 #campaigns-modal .modal-head .subt {
-  color: #86868b !important;
+  color: var(--text-muted, #86868b) !important;
   font-size: 13px !important;
   font-weight: 400 !important;
   opacity: 1 !important;
   letter-spacing: -0.01em;
 }
 #campaigns-modal .modal-close {
-  color: #86868b !important;
+  color: var(--text-muted, #86868b) !important;
   font-size: 26px !important;
   transition: color 150ms ease-out;
 }
@@ -102,7 +102,7 @@
   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.03);
 }
 #campaigns-modal .camp-form h4 {
-  color: #86868b !important;
+  color: var(--text-muted, #86868b) !important;
   font-size: 11px !important;
   font-weight: 600 !important;
   letter-spacing: 0.06em !important;
@@ -112,7 +112,7 @@
 #campaigns-modal .cf-grid { gap: 14px !important; }
 #campaigns-modal .cf-grid > div { gap: 6px !important; }
 #campaigns-modal .cf-grid label {
-  color: #86868b !important;
+  color: var(--text-muted, #86868b) !important;
   font-size: 10px !important;
   font-weight: 600 !important;
   letter-spacing: 0.05em !important;
@@ -157,7 +157,7 @@
 }
 #campaigns-modal .tt-btn:hover { background: rgba(0, 0, 0, 0.04) !important; }
 #campaigns-modal .tt-btn.active {
-  background: #49A2DA !important;
+  background: var(--ap-fill, #49A2DA) !important;
   color: #ffffff !important;
   box-shadow: 0 1px 3px rgba(73, 162, 218, 0.35);
 }
@@ -177,14 +177,14 @@
 }
 #campaigns-modal .scope-btn:hover { background: #f5f5f7 !important; }
 #campaigns-modal .scope-btn.active {
-  background: #49A2DA !important;
+  background: var(--ap-fill, #49A2DA) !important;
   border-color: #49A2DA !important;
   color: #ffffff !important;
 }
 
 /* Botón primary "Crear campaña" - pill Apple blue */
 #campaigns-modal .btn-camp {
-  background: #49A2DA !important;
+  background: var(--ap-fill, #49A2DA) !important;
   color: #ffffff !important;
   border: none !important;
   border-radius: 980px !important;
@@ -197,7 +197,7 @@
   transition: background 150ms ease-out, transform 100ms ease-out;
   box-shadow: 0 1px 2px rgba(73, 162, 218, 0.25);
 }
-#campaigns-modal .btn-camp:hover { background: #3A8CC0 !important; }
+#campaigns-modal .btn-camp:hover { background: var(--ap-fill-hover, #3A8CC0) !important; }
 #campaigns-modal .btn-camp:active { transform: scale(0.97); }
 
 /* SKU list: bordes suaves */
@@ -230,7 +230,7 @@
   margin-bottom: 6px !important;
 }
 #campaigns-modal .camp-card .cm-period {
-  color: #86868b !important;
+  color: var(--text-muted, #86868b) !important;
   font-size: 12px !important;
   font-weight: 400 !important;
 }
@@ -240,11 +240,11 @@
   height: 6px !important;
 }
 #campaigns-modal .camp-bar-fill {
-  background: #49A2DA !important;
+  background: var(--ap-fill, #49A2DA) !important;
   border-radius: 999px !important;
 }
-#campaigns-modal .camp-bar-fill.done { background: #34c759 !important; }
-#campaigns-modal .camp-meta { color: #86868b !important; font-weight: 500 !important; }
+#campaigns-modal .camp-bar-fill.done { background: var(--ap-green-fill, #34c759) !important; }
+#campaigns-modal .camp-meta { color: var(--text-muted, #86868b) !important; font-weight: 500 !important; }
 
 /* v655 (2026-08-26) apple-design REDISEÑO VISUAL MODAL #targets-modal.
    Mismo tratamiento que #campaigns-modal: paleta blanco/gris + celeste
@@ -280,14 +280,14 @@
   letter-spacing: -0.022em !important;
 }
 #targets-modal .modal-head .subt {
-  color: #86868b !important;
+  color: var(--text-muted, #86868b) !important;
   font-size: 13px !important;
   font-weight: 400 !important;
   opacity: 1 !important;
   letter-spacing: -0.01em;
 }
 #targets-modal .modal-close {
-  color: #86868b !important;
+  color: var(--text-muted, #86868b) !important;
   font-size: 26px !important;
   transition: color 150ms ease-out;
 }
@@ -332,7 +332,7 @@
 /* Tabla */
 #targets-modal .targets-table th {
   background: #f5f5f7 !important;
-  color: #86868b !important;
+  color: var(--text-muted, #86868b) !important;
   font-size: 10px !important;
   font-weight: 600 !important;
   letter-spacing: 0.06em !important;
@@ -409,12 +409,12 @@
 }
 #targets-modal .qmodal-btn:active { transform: scale(0.97); }
 #targets-modal .qmodal-btn.primary {
-  background: #49A2DA !important;
+  background: var(--ap-fill, #49A2DA) !important;
   color: #ffffff !important;
   border: none !important;
   box-shadow: 0 1px 2px rgba(73, 162, 218, 0.25);
 }
-#targets-modal .qmodal-btn.primary:hover { background: #3A8CC0 !important; }
+#targets-modal .qmodal-btn.primary:hover { background: var(--ap-fill-hover, #3A8CC0) !important; }
 #targets-modal .qmodal-btn.cancel,
 #targets-modal .qmodal-btn.secondary {
   background: #ffffff !important;
@@ -461,14 +461,14 @@
   letter-spacing: -0.022em !important;
 }
 #master-cli-modal .modal-head .subt {
-  color: #86868b !important;
+  color: var(--text-muted, #86868b) !important;
   font-size: 13px !important;
   font-weight: 400 !important;
   opacity: 1 !important;
   letter-spacing: -0.01em;
 }
 #master-cli-modal .modal-close {
-  color: #86868b !important;
+  color: var(--text-muted, #86868b) !important;
   font-size: 26px !important;
   transition: color 150ms ease-out;
 }
@@ -518,13 +518,13 @@
 #master-cli-modal .mc-prov-btn:active { transform: scale(0.97); }
 #master-cli-modal .mc-prov-btn.active,
 #master-cli-modal #mc-prov-toggle-btn.active {
-  background: #49A2DA !important;
+  background: var(--ap-fill, #49A2DA) !important;
   color: #ffffff !important;
   border-color: #49A2DA !important;
 }
 /* SAP button - green Apple */
 #master-cli-modal #mc-sap-only-btn:not(.active) { border-color: #34c759 !important; color: #248a3d !important; }
-#master-cli-modal #mc-sap-only-btn.active { background: #34c759 !important; color: #ffffff !important; border-color: #34c759 !important; }
+#master-cli-modal #mc-sap-only-btn.active { background: var(--ap-green-fill, #34c759) !important; color: #ffffff !important; border-color: #34c759 !important; }
 /* Reasignar Zonas - purple accent (no active state) */
 #master-cli-modal #mc-reasignar-zonas-btn { border-color: #af52de !important; color: #7c2fb3 !important; background: #ffffff !important; }
 #master-cli-modal #mc-reasignar-zonas-btn:hover { background: #f5f0f9 !important; }
@@ -601,7 +601,7 @@
 }
 #master-cli-modal .mc-table th {
   background: #f5f5f7 !important;
-  color: #86868b !important;
+  color: var(--text-muted, #86868b) !important;
   font-size: 10px !important;
   font-weight: 600 !important;
   letter-spacing: 0.06em !important;
@@ -623,7 +623,7 @@
   letter-spacing: -0.015em !important;
 }
 #master-cli-modal .mc-meta {
-  color: #86868b !important;
+  color: var(--text-muted, #86868b) !important;
   font-size: 11px !important;
   font-weight: 400 !important;
   margin-top: 2px !important;
@@ -758,7 +758,7 @@
 /* Boton GUARDAR: blanco con borde default, celeste cuando cambio, verde cuando saved */
 #master-cli-modal .mc-save-btn {
   background: #ffffff !important;
-  color: #86868b !important;
+  color: var(--text-muted, #86868b) !important;
   border: 1px solid #d2d2d7 !important;
   border-radius: 999px !important;
   padding: 6px 14px !important;
@@ -770,13 +770,13 @@
 }
 #master-cli-modal .mc-save-btn:hover { background: #f5f5f7 !important; color: #1d1d1f !important; }
 #master-cli-modal .mc-save-btn.changed {
-  background: #49A2DA !important;
+  background: var(--ap-fill, #49A2DA) !important;
   color: #ffffff !important;
   border-color: #49A2DA !important;
   animation: none !important;
   box-shadow: 0 1px 3px rgba(73, 162, 218, 0.25);
 }
-#master-cli-modal .mc-save-btn.changed:hover { background: #3A8CC0 !important; }
+#master-cli-modal .mc-save-btn.changed:hover { background: var(--ap-fill-hover, #3A8CC0) !important; }
 
 /* Delete button: v656 gris subtle → v1552 acción destructiva Apple (texto
    rojo sobre tinte rojo suave, pill, sin mayúsculas). Visible sin hover para
@@ -857,14 +857,14 @@
   letter-spacing: -0.022em !important;
 }
 #admin-modal .modal-head .subt {
-  color: #86868b !important;
+  color: var(--text-muted, #86868b) !important;
   font-size: 13px !important;
   font-weight: 400 !important;
   opacity: 1 !important;
   letter-spacing: -0.01em;
 }
 #admin-modal .modal-close {
-  color: #86868b !important;
+  color: var(--text-muted, #86868b) !important;
   font-size: 26px !important;
   transition: color 150ms ease-out;
 }
@@ -913,7 +913,7 @@
 
 /* Section descriptions (todos usan color #64748b inline) */
 #admin-modal .users-wrap [style*="color:#64748b"] {
-  color: #86868b !important;
+  color: var(--text-muted, #86868b) !important;
   font-size: 12px !important;
   letter-spacing: -0.01em !important;
   line-height: 1.5 !important;
@@ -921,7 +921,7 @@
 
 /* Empty states dentro de secciones (color #94a3b8) */
 #admin-modal .users-wrap [style*="color:#94a3b8"] {
-  color: #86868b !important;
+  color: var(--text-muted, #86868b) !important;
   font-style: normal !important;
 }
 
@@ -942,7 +942,7 @@
 }
 #admin-modal #allowed-emails-section button[onclick^="removeAllowedEmail"] {
   background: transparent !important;
-  color: #86868b !important;
+  color: var(--text-muted, #86868b) !important;
   border: none !important;
   width: 20px !important;
   height: 20px !important;
@@ -1001,16 +1001,16 @@
 }
 #admin-modal .app-btn-pill:active { transform: scale(0.97) !important; }
 /* Add allowed email: celeste Shimano (era azul oscuro) */
-#admin-modal .app-btn-pill.app-btn-blue { background: #49A2DA !important; }
-#admin-modal .app-btn-pill.app-btn-blue:hover { background: #3A8CC0 !important; }
+#admin-modal .app-btn-pill.app-btn-blue { background: var(--ap-fill, #49A2DA) !important; }
+#admin-modal .app-btn-pill.app-btn-blue:hover { background: var(--ap-fill-hover, #3A8CC0) !important; }
 /* Gmaps save/change: verde Apple (era teal saturado) */
-#admin-modal .app-btn-pill.app-btn-cyan { background: #34c759 !important; }
-#admin-modal .app-btn-pill.app-btn-cyan:hover { background: #2ba64a !important; }
+#admin-modal .app-btn-pill.app-btn-cyan { background: var(--ap-green-fill, #34c759) !important; }
+#admin-modal .app-btn-pill.app-btn-cyan:hover { background: var(--ap-green-hover, #2ba64a) !important; }
 /* Gmaps delete: rojo Apple */
-#admin-modal .app-btn-pill.app-btn-red { background: #ff3b30 !important; }
+#admin-modal .app-btn-pill.app-btn-red { background: var(--color-danger, #ff3b30) !important; }
 #admin-modal .app-btn-pill.app-btn-red:hover { background: #d92e26 !important; }
 /* Bulk approver + password + 2FA: violeta Apple (era violeta oscuro saturado) */
-#admin-modal .app-btn-pill.app-btn-violet { background: #af52de !important; }
+#admin-modal .app-btn-pill.app-btn-violet { background: var(--color-accent-violet, #af52de) !important; }
 #admin-modal .app-btn-pill.app-btn-violet:hover { background: #9040c0 !important; }
 
 /* Tabla usuarios: wrap en white card con sticky header */
@@ -1025,7 +1025,7 @@
 #admin-modal .users-table { font-size: 13px !important; }
 #admin-modal .users-table th {
   background: #f5f5f7 !important;
-  color: #86868b !important;
+  color: var(--text-muted, #86868b) !important;
   font-size: 10px !important;
   font-weight: 600 !important;
   letter-spacing: 0.06em !important;
@@ -1080,7 +1080,7 @@
 /* Save btn en tabla: pill celeste Shimano */
 #admin-modal .users-table .save-btn,
 #admin-modal .users-card .save-btn {
-  background: #49A2DA !important;
+  background: var(--ap-fill, #49A2DA) !important;
   color: #ffffff !important;
   border: none !important;
   border-radius: 999px !important;
@@ -1092,20 +1092,20 @@
   transition: background 150ms ease-out, transform 100ms ease-out;
 }
 #admin-modal .users-table .save-btn:hover,
-#admin-modal .users-card .save-btn:hover { background: #3A8CC0 !important; }
+#admin-modal .users-card .save-btn:hover { background: var(--ap-fill-hover, #3A8CC0) !important; }
 #admin-modal .users-table .save-btn:active,
 #admin-modal .users-card .save-btn:active { transform: scale(0.97); }
 #admin-modal .users-table .save-btn:disabled,
 #admin-modal .users-card .save-btn:disabled {
   background: #e5e5ea !important;
-  color: #86868b !important;
+  color: var(--text-muted, #86868b) !important;
 }
 
 /* Eliminar btn: gris subtle -> rojo en hover (menos "shouty") */
 #admin-modal .users-table .rm-user-btn,
 #admin-modal .users-card .rm-user-btn {
   background: transparent !important;
-  color: #86868b !important;
+  color: var(--text-muted, #86868b) !important;
   border: 1px solid #d2d2d7 !important;
   border-radius: 999px !important;
   padding: 6px 12px !important;
@@ -1125,7 +1125,7 @@
 /* "PROTEGIDO" y "(VOS)" badges: pill gris subtle en vez de violeta bold */
 #admin-modal .users-table td [style*="color:#7c3aed"],
 #admin-modal .users-card [style*="color:#7c3aed"] {
-  color: #86868b !important;
+  color: var(--text-muted, #86868b) !important;
   background: #f5f5f7 !important;
   border: 1px solid #e5e5ea !important;
   border-radius: 999px !important;
@@ -1154,11 +1154,11 @@
   letter-spacing: -0.015em !important;
 }
 #admin-modal .users-card .uc-name {
-  color: #86868b !important;
+  color: var(--text-muted, #86868b) !important;
   font-size: 12px !important;
 }
 #admin-modal .users-card .uc-row label {
-  color: #86868b !important;
+  color: var(--text-muted, #86868b) !important;
   font-size: 10px !important;
   font-weight: 600 !important;
   letter-spacing: 0.05em !important;
@@ -1189,7 +1189,7 @@
   margin-bottom: 14px !important;
 }
 #admin-modal .danger-btn {
-  background: #ff3b30 !important;
+  background: var(--color-danger, #ff3b30) !important;
   color: #ffffff !important;
   border: none !important;
   border-radius: 999px !important;
@@ -1261,14 +1261,14 @@
   letter-spacing: -0.022em !important;
 }
 #product-master-modal .modal-head .subt {
-  color: #86868b !important;
+  color: var(--text-muted, #86868b) !important;
   font-size: 13px !important;
   font-weight: 400 !important;
   opacity: 1 !important;
   letter-spacing: -0.01em;
 }
 #product-master-modal .modal-close {
-  color: #86868b !important;
+  color: var(--text-muted, #86868b) !important;
   font-size: 26px !important;
   transition: color 150ms ease-out;
 }
@@ -1282,7 +1282,7 @@
 
 /* Fila de filtros: labels con typography Apple, inputs pill 10px */
 #product-master-modal #pm-master-body > div:first-child span {
-  color: #86868b !important;
+  color: var(--text-muted, #86868b) !important;
   font-size: 10px !important;
   font-weight: 600 !important;
   letter-spacing: 0.06em !important;
@@ -1354,11 +1354,11 @@
   letter-spacing: -0.01em;
 }
 #product-master-modal #pm-master-sync-block > div:first-child span[style*="color:#64748b"] {
-  color: #86868b !important;
+  color: var(--text-muted, #86868b) !important;
   font-size: 11px !important;
 }
 #product-master-modal #pm-master-sync-stock-btn {
-  background: #49A2DA !important;
+  background: var(--ap-fill, #49A2DA) !important;
   color: #ffffff !important;
   border-radius: 999px !important;
   padding: 9px 16px !important;
@@ -1369,12 +1369,12 @@
   box-shadow: none !important;
   transition: background 150ms ease-out, transform 100ms ease-out;
 }
-#product-master-modal #pm-master-sync-stock-btn:hover { background: #3A8CC0 !important; }
+#product-master-modal #pm-master-sync-stock-btn:hover { background: var(--ap-fill-hover, #3A8CC0) !important; }
 #product-master-modal #pm-master-sync-stock-btn:active { transform: scale(0.97) !important; }
 
 /* Info line (SKUs count) */
 #product-master-modal #pm-master-info {
-  color: #86868b !important;
+  color: var(--text-muted, #86868b) !important;
   font-size: 12px !important;
   font-weight: 500 !important;
   letter-spacing: -0.01em !important;
@@ -1466,14 +1466,14 @@
   letter-spacing: -0.022em !important;
 }
 #sap-modal .modal-head .subt {
-  color: #86868b !important;
+  color: var(--text-muted, #86868b) !important;
   font-size: 13px !important;
   font-weight: 400 !important;
   opacity: 1 !important;
   letter-spacing: -0.01em;
 }
 #sap-modal .modal-close {
-  color: #86868b !important;
+  color: var(--text-muted, #86868b) !important;
   font-size: 26px !important;
   transition: color 150ms ease-out;
 }
@@ -1487,7 +1487,7 @@
   gap: 4px !important;
 }
 #sap-modal .sap-tab {
-  color: #86868b !important;
+  color: var(--text-muted, #86868b) !important;
   font-size: 12px !important;
   font-weight: 600 !important;
   letter-spacing: -0.01em !important;
@@ -1498,7 +1498,7 @@
 }
 #sap-modal .sap-tab:hover { color: #1d1d1f !important; }
 #sap-modal .sap-tab.active {
-  color: #49A2DA !important;
+  color: var(--ap-fill, #49A2DA) !important;
   border-bottom-color: #49A2DA !important;
 }
 
@@ -1544,7 +1544,7 @@
 #sap-modal .sap-stat.ok .n { color: #34c759 !important; }
 #sap-modal .sap-stat.warn .n { color: #ff9500 !important; }
 #sap-modal .sap-stat .l {
-  color: #86868b !important;
+  color: var(--text-muted, #86868b) !important;
   font-size: 10px !important;
   font-weight: 600 !important;
   letter-spacing: 0.06em !important;
@@ -1589,19 +1589,19 @@
   transform: none !important;
 }
 #sap-modal .sap-btn:active:not(:disabled) { transform: scale(0.97) !important; }
-#sap-modal .sap-btn.primary { background: #49A2DA !important; color: #ffffff !important; border: none !important; }
-#sap-modal .sap-btn.primary:hover:not(:disabled) { background: #3A8CC0 !important; }
+#sap-modal .sap-btn.primary { background: var(--ap-fill, #49A2DA) !important; color: #ffffff !important; border: none !important; }
+#sap-modal .sap-btn.primary:hover:not(:disabled) { background: var(--ap-fill-hover, #3A8CC0) !important; }
 #sap-modal .sap-btn.secondary {
   background: #ffffff !important;
-  color: #49A2DA !important;
+  color: var(--ap-fill, #49A2DA) !important;
   border: 1px solid #49A2DA !important;
 }
 #sap-modal .sap-btn.secondary:hover:not(:disabled) { background: rgba(73, 162, 218, 0.08) !important; }
-#sap-modal .sap-btn.success { background: #34c759 !important; color: #ffffff !important; border: none !important; }
-#sap-modal .sap-btn.success:hover:not(:disabled) { background: #2ba64a !important; }
+#sap-modal .sap-btn.success { background: var(--ap-green-fill, #34c759) !important; color: #ffffff !important; border: none !important; }
+#sap-modal .sap-btn.success:hover:not(:disabled) { background: var(--ap-green-hover, #2ba64a) !important; }
 #sap-modal .sap-btn:disabled {
   background: #e5e5ea !important;
-  color: #86868b !important;
+  color: var(--text-muted, #86868b) !important;
   cursor: not-allowed;
   border: none !important;
 }
@@ -1625,7 +1625,7 @@
 #sap-modal .sap-section-head .sec-title.ok { color: #248a3d !important; }
 #sap-modal .sap-section-head .sec-title.warn { color: #a86200 !important; }
 #sap-modal .sap-section-head .sec-meta {
-  color: #86868b !important;
+  color: var(--text-muted, #86868b) !important;
   font-size: 11px !important;
   font-weight: 500 !important;
   letter-spacing: -0.01em !important;
@@ -1732,18 +1732,18 @@
   font-weight: 500 !important;
   letter-spacing: -0.01em !important;
   background: #f5f5f7 !important;
-  color: #86868b !important;
+  color: var(--text-muted, #86868b) !important;
   border: 1px solid #e5e5ea !important;
   font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', system-ui, sans-serif !important;
 }
 .hdr-info-badge .dot { width: 6px !important; height: 6px !important; }
 .hdr-info-badge.sap-ok { background: rgba(52, 199, 89, 0.10) !important; color: #248a3d !important; border-color: rgba(52, 199, 89, 0.28) !important; }
-.hdr-info-badge.sap-ok .dot { background: #34c759 !important; box-shadow: 0 0 0 2px rgba(52, 199, 89, 0.20) !important; }
+.hdr-info-badge.sap-ok .dot { background: var(--ap-green-fill, #34c759) !important; box-shadow: 0 0 0 2px rgba(52, 199, 89, 0.20) !important; }
 .hdr-info-badge.sap-warn { background: rgba(255, 149, 0, 0.10) !important; color: #a86200 !important; border-color: rgba(255, 149, 0, 0.28) !important; }
 .hdr-info-badge.sap-warn .dot { background: #ff9500 !important; box-shadow: 0 0 0 2px rgba(255, 149, 0, 0.20) !important; }
 .hdr-info-badge.sap-err { background: rgba(255, 59, 48, 0.10) !important; color: #d92e26 !important; border-color: rgba(255, 59, 48, 0.28) !important; }
-.hdr-info-badge.sap-err .dot { background: #ff3b30 !important; box-shadow: 0 0 0 2px rgba(255, 59, 48, 0.20) !important; }
-.hdr-info-badge.sap-unknown { background: #f5f5f7 !important; color: #86868b !important; border-color: #e5e5ea !important; }
+.hdr-info-badge.sap-err .dot { background: var(--color-danger, #ff3b30) !important; box-shadow: 0 0 0 2px rgba(255, 59, 48, 0.20) !important; }
+.hdr-info-badge.sap-unknown { background: #f5f5f7 !important; color: var(--text-muted, #86868b) !important; border-color: #e5e5ea !important; }
 .hdr-info-badge.sap-unknown .dot { background: #b0b0b8 !important; box-shadow: none !important; }
 
 /* Botones header (TARGETS/CAMPAÑAS/SAP/MASTER CLIENTES/USUARIOS/PRODUCTOS/SALIR):
@@ -1771,7 +1771,7 @@
 .user-info .logout-btn:active { transform: scale(0.97) !important; }
 /* Salir: destructive */
 .user-info .logout-btn[onclick*="signOut"] {
-  color: #86868b !important;
+  color: var(--text-muted, #86868b) !important;
   border-color: transparent !important;
 }
 .user-info .logout-btn[onclick*="signOut"]:hover {
@@ -1806,7 +1806,7 @@
 .stats-bar .stat-box .lbl {
   font-size: 9px !important;
   font-weight: 600 !important;
-  color: #86868b !important;
+  color: var(--text-muted, #86868b) !important;
   letter-spacing: 0.06em !important;
   text-transform: uppercase !important;
   margin-top: 2px !important;
@@ -1822,7 +1822,7 @@
   border-bottom-right-radius: 0 !important;
 }
 .controls > label {
-  color: #86868b !important;
+  color: var(--text-muted, #86868b) !important;
   font-size: 10px !important;
   font-weight: 600 !important;
   letter-spacing: 0.06em !important;
@@ -2015,14 +2015,14 @@
   color: #1d1d1f !important;
 }
 .stats-bar-left .stat-box .lbl {
-  color: #86868b !important;
+  color: var(--text-muted, #86868b) !important;
   font-size: 8px !important;
   font-weight: 600 !important;
   letter-spacing: 0.05em !important;
 }
 .stats-bar-left .stat-box .sub { color: #b0b0b8 !important; }
 .stats-bar-left .slft-stat-fact .num { color: #34c759 !important; }
-.stats-bar-left .slft-stat-cumpl .num { color: #49A2DA !important; }
+.stats-bar-left .slft-stat-cumpl .num { color: var(--ap-fill, #49A2DA) !important; }
 
 /* Waitlist container: separar del grid con espacio */
 .sidebar-left-waitlist {
@@ -2143,7 +2143,7 @@
 }
 /* Localidad */
 .slft-wl-loc {
-  color: #86868b !important;
+  color: var(--text-muted, #86868b) !important;
   font-size: 10.5px !important;
   font-weight: 500 !important;
   margin-bottom: 3px !important;
@@ -2261,7 +2261,7 @@
 .sidebar .tab-btn[data-tab=locs].active,
 .sidebar .tab-btn[data-tab=clients].active,
 .sidebar .tab-btn[data-tab=pedidos].active {
-  background: #34c759 !important;
+  background: var(--ap-green-fill, #34c759) !important;
   color: #ffffff !important;
   border-color: #34c759 !important;
 }
@@ -2283,7 +2283,7 @@
   color: #2b6f96 !important;
 }
 .sidebar .tab-btn[data-tab=rutas].active {
-  background: #49A2DA !important;
+  background: var(--ap-fill, #49A2DA) !important;
   color: #ffffff !important;
   border-color: #49A2DA !important;
 }
@@ -2339,7 +2339,7 @@
   margin-bottom: 4px !important;
 }
 #pane-notif > div[style*="color:#64748b"] {
-  color: #86868b !important;
+  color: var(--text-muted, #86868b) !important;
   font-size: 12px !important;
   line-height: 1.5 !important;
   margin-bottom: 14px !important;
@@ -2355,7 +2355,7 @@
   gap: 2px !important;
 }
 #pane-notif .ntab-btn {
-  color: #86868b !important;
+  color: var(--text-muted, #86868b) !important;
   font-size: 11px !important;
   font-weight: 600 !important;
   letter-spacing: -0.01em !important;
@@ -2368,7 +2368,7 @@
 }
 #pane-notif .ntab-btn:hover { color: #1d1d1f !important; background: none !important; }
 #pane-notif .ntab-btn.active {
-  color: #49A2DA !important;
+  color: var(--ap-fill, #49A2DA) !important;
   border-bottom-color: #49A2DA !important;
   background: none !important;
 }
@@ -2384,7 +2384,7 @@
 
 /* Count badges dentro de sub-tabs: pill rojo Apple */
 #pane-notif .ntab-count {
-  background: #ff3b30 !important;
+  background: var(--color-danger, #ff3b30) !important;
   color: #ffffff !important;
   border-radius: 999px !important;
   padding: 1px 7px !important;
@@ -2398,7 +2398,7 @@
 
 /* Empty state (No tenes alertas) */
 #pane-notif .notif-empty {
-  color: #86868b !important;
+  color: var(--text-muted, #86868b) !important;
   font-size: 13px !important;
   font-weight: 500 !important;
   padding: 40px 20px !important;
@@ -2412,7 +2412,7 @@
   margin-top: 16px !important;
 }
 #pane-notif .qmodal-btn.primary {
-  background: #34c759 !important;
+  background: var(--ap-green-fill, #34c759) !important;
   color: #ffffff !important;
   border: none !important;
   border-radius: 999px !important;
@@ -2424,7 +2424,7 @@
   box-shadow: none !important;
   transition: background 150ms ease-out, transform 100ms ease-out !important;
 }
-#pane-notif .qmodal-btn.primary:hover { background: #2ba64a !important; }
+#pane-notif .qmodal-btn.primary:hover { background: var(--ap-green-hover, #2ba64a) !important; }
 #pane-notif .qmodal-btn.primary:active { transform: scale(0.97) !important; }
 
 /* Inputs / selects / textarea del form "Crear tarea": Apple pill */
@@ -2562,7 +2562,7 @@
   box-shadow: 0 2px 6px rgba(0, 0, 0, 0.06) !important;
 }
 .leaflet-popup-close-button {
-  color: #86868b !important;
+  color: var(--text-muted, #86868b) !important;
   font-size: 20px !important;
   padding: 6px 8px 0 0 !important;
   transition: color 150ms ease-out;
@@ -2610,13 +2610,13 @@
   background: rgba(255, 255, 255, 0.85) !important;
   backdrop-filter: blur(8px);
   -webkit-backdrop-filter: blur(8px);
-  color: #86868b !important;
+  color: var(--text-muted, #86868b) !important;
   font-size: 10px !important;
   padding: 3px 8px !important;
   border-radius: 6px 0 0 0 !important;
   font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', system-ui, sans-serif !important;
 }
-.leaflet-control-attribution a { color: #49A2DA !important; }
+.leaflet-control-attribution a { color: var(--ap-fill, #49A2DA) !important; }
 
 /* ============================================================
    v663 (2026-08-26) apple-design REDISEÑO VISUAL batch de 8 modales
@@ -2701,7 +2701,7 @@
 #backorders-modal .modal-head .subt,
 #estado-modal .modal-head .subt,
 #waitlist-modal .modal-head .subt {
-  color: #86868b !important;
+  color: var(--text-muted, #86868b) !important;
   font-size: 13px !important;
   font-weight: 400 !important;
   opacity: 1 !important;
@@ -2714,7 +2714,7 @@
 #backorders-modal .modal-close,
 #estado-modal .modal-close,
 #waitlist-modal .modal-close {
-  color: #86868b !important;
+  color: var(--text-muted, #86868b) !important;
   font-size: 26px !important;
   transition: color 150ms ease-out;
 }
@@ -2746,7 +2746,7 @@
 /* Tabs Activas/Historicas/Graficos: pills segmented control */
 #mis-camps-modal button[onclick*="setMisCampsTab"] {
   background: transparent !important;
-  color: #86868b !important;
+  color: var(--text-muted, #86868b) !important;
   border: 1px solid #d2d2d7 !important;
   border-radius: 999px !important;
   padding: 8px 16px !important;
@@ -2758,13 +2758,13 @@
 }
 #mis-camps-modal button[onclick*="setMisCampsTab"]:hover { background: #f5f5f7 !important; }
 #mis-camps-modal button[onclick*="setMisCampsTab"].active {
-  background: #49A2DA !important;
+  background: var(--ap-fill, #49A2DA) !important;
   color: #ffffff !important;
   border-color: #49A2DA !important;
 }
 /* Cards de campaña con acciones */
 #mis-camps-modal button[onclick*="openMisCampsGraficos"] {
-  background: #af52de !important;
+  background: var(--color-accent-violet, #af52de) !important;
   color: #ffffff !important;
   border: none !important;
   border-radius: 999px !important;
@@ -2775,7 +2775,7 @@
 #dashboard-modal button[onclick*="setDashboardTab"],
 #dashboard-modal .dsh-tab-btn {
   background: transparent !important;
-  color: #86868b !important;
+  color: var(--text-muted, #86868b) !important;
   border: 1px solid #d2d2d7 !important;
   border-radius: 999px !important;
   padding: 8px 16px !important;
@@ -2789,7 +2789,7 @@
 #dashboard-modal button[onclick*="setDashboardTab"]:hover { background: #f5f5f7 !important; }
 #dashboard-modal .dsh-tab-btn.active,
 #dashboard-modal button[onclick*="setDashboardTab"].active {
-  background: #49A2DA !important;
+  background: var(--ap-fill, #49A2DA) !important;
   color: #ffffff !important;
   border-color: #49A2DA !important;
 }
@@ -2838,7 +2838,7 @@
 }
 /* Boton APLICAR pill verde Apple */
 #seguimiento-modal button[onclick*="applySeguimiento"] {
-  background: #34c759 !important;
+  background: var(--ap-green-fill, #34c759) !important;
   color: #ffffff !important;
   border: none !important;
   border-radius: 999px !important;
@@ -2849,12 +2849,12 @@
   text-transform: none !important;
   box-shadow: none !important;
 }
-#seguimiento-modal button[onclick*="applySeguimiento"]:hover { background: #2ba64a !important; }
+#seguimiento-modal button[onclick*="applySeguimiento"]:hover { background: var(--ap-green-hover, #2ba64a) !important; }
 /* Sub-tabs RESUMEN/VISITAS/PEDIDOS/PENDIENTES/etc: segmented style */
 #seguimiento-modal button[onclick*="setSeguimientoSubtab"],
 #seguimiento-modal button[onclick*="setSegSubtab"] {
   background: transparent !important;
-  color: #86868b !important;
+  color: var(--text-muted, #86868b) !important;
   border: 1px solid #d2d2d7 !important;
   border-radius: 999px !important;
   padding: 8px 14px !important;
@@ -2866,7 +2866,7 @@
 }
 #seguimiento-modal button[onclick*="setSegSubtab"].active,
 #seguimiento-modal button[onclick*="setSeguimientoSubtab"].active {
-  background: #14b8a6 !important;
+  background: var(--ap-fill, #14b8a6) !important;
   color: #ffffff !important;
   border-color: #14b8a6 !important;
 }
@@ -2946,7 +2946,7 @@
 /* Filter buttons Lista de espera / Pendientes / Confirmados SAP */
 #estado-modal .cli-filter-btn {
   background: transparent !important;
-  color: #86868b !important;
+  color: var(--text-muted, #86868b) !important;
   border: 1px solid #d2d2d7 !important;
   border-radius: 999px !important;
   padding: 8px 14px !important;
@@ -2958,12 +2958,12 @@
 }
 #estado-modal .cli-filter-btn:hover { background: #f5f5f7 !important; }
 #estado-modal .cli-filter-btn.active {
-  background: #14b8a6 !important;
+  background: var(--ap-fill, #14b8a6) !important;
   color: #ffffff !important;
   border-color: #14b8a6 !important;
 }
 #estado-modal .cli-filter-btn[data-estado-filter="confirmados"].active {
-  background: #49A2DA !important;
+  background: var(--ap-fill, #49A2DA) !important;
   border-color: #49A2DA !important;
 }
 #estado-modal .cli-filter-btn[data-estado-filter="pendientes"].active {
@@ -3063,7 +3063,7 @@
   letter-spacing: -0.022em !important;
 }
 #forecast-modal #forecast-subtitle {
-  color: #86868b !important;
+  color: var(--text-muted, #86868b) !important;
   opacity: 1 !important;
   font-size: 13px !important;
   font-weight: 400 !important;
@@ -3071,7 +3071,7 @@
 }
 /* Botones del header (Exportar Excel, Cerrar) */
 #forecast-modal #forecast-export-btn {
-  background: #34c759 !important;
+  background: var(--ap-green-fill, #34c759) !important;
   border-radius: 999px !important;
   font-weight: 600 !important;
   font-size: 12px !important;
@@ -3079,8 +3079,8 @@
   padding: 9px 16px !important;
   border: none !important;
 }
-#forecast-modal #forecast-export-btn:disabled { background: #e5e5ea !important; color: #86868b !important; opacity: 1 !important; }
-#forecast-modal #forecast-export-btn:not(:disabled):hover { background: #2ba64a !important; }
+#forecast-modal #forecast-export-btn:disabled { background: #e5e5ea !important; color: var(--text-muted, #86868b) !important; opacity: 1 !important; }
+#forecast-modal #forecast-export-btn:not(:disabled):hover { background: var(--ap-green-hover, #2ba64a) !important; }
 #forecast-modal button[onclick="closeForecastModal()"] {
   background: transparent !important;
   color: #1d1d1f !important;
@@ -3099,7 +3099,7 @@
   padding: 14px 22px !important;
 }
 #forecast-modal > div > div:nth-child(2) > label[style*="background:#0d9488"] {
-  background: #49A2DA !important;
+  background: var(--ap-fill, #49A2DA) !important;
   border-radius: 999px !important;
   padding: 8px 16px !important;
   font-weight: 600 !important;
@@ -3107,18 +3107,18 @@
   letter-spacing: -0.01em !important;
 }
 #forecast-modal #forecast-hint {
-  color: #86868b !important;
+  color: var(--text-muted, #86868b) !important;
   font-size: 12px !important;
   line-height: 1.5;
 }
 #forecast-modal #forecast-hint b { color: #1d1d1f !important; font-weight: 600 !important; }
-#forecast-modal #forecast-stats { color: #86868b !important; }
+#forecast-modal #forecast-stats { color: var(--text-muted, #86868b) !important; }
 /* Body */
 #forecast-modal #forecast-body {
   background: #ffffff !important;
 }
 #forecast-modal #forecast-body > div[style*="color:#94a3b8"] {
-  color: #86868b !important;
+  color: var(--text-muted, #86868b) !important;
   font-size: 13px !important;
   font-weight: 500 !important;
 }
@@ -3162,7 +3162,7 @@
   font-size: 12px !important;
 }
 #pane-clients .contact-summary {
-  color: #86868b !important;
+  color: var(--text-muted, #86868b) !important;
   font-weight: 500 !important;
   letter-spacing: -0.01em !important;
 }
@@ -3187,7 +3187,7 @@
 /* Filter buttons Todos / Cliente en SAP / Leads */
 #pane-clients .cli-filter-btn {
   background: transparent !important;
-  color: #86868b !important;
+  color: var(--text-muted, #86868b) !important;
   border: 1px solid #d2d2d7 !important;
   border-radius: 999px !important;
   padding: 8px 12px !important;
@@ -3199,12 +3199,12 @@
 }
 #pane-clients .cli-filter-btn:hover { background: #f5f5f7 !important; color: #1d1d1f !important; }
 #pane-clients .cli-filter-btn.active {
-  background: #49A2DA !important;
+  background: var(--ap-fill, #49A2DA) !important;
   color: #ffffff !important;
   border-color: #49A2DA !important;
 }
 #pane-clients .cli-filter-btn[data-cli-filter="confirmados"].active {
-  background: #34c759 !important;
+  background: var(--ap-green-fill, #34c759) !important;
   border-color: #34c759 !important;
 }
 #pane-clients .cli-filter-btn[data-cli-filter="pendientes"].active {
@@ -3325,7 +3325,7 @@
 
 /* Boton "VER EN MAPA" dentro de la card - pill celeste Shimano */
 #pane-clients .client-card .cli-map-btn {
-  background: #49A2DA !important;
+  background: var(--ap-fill, #49A2DA) !important;
   color: #ffffff !important;
   border: none !important;
   border-radius: 999px !important;
@@ -3338,14 +3338,14 @@
   transition: background 150ms ease-out, transform 100ms ease-out !important;
 }
 #pane-clients .client-card .cli-map-btn:hover {
-  background: #3A8CC0 !important;
+  background: var(--ap-fill-hover, #3A8CC0) !important;
   transform: none !important;
   box-shadow: 0 1px 3px rgba(73, 162, 218, 0.25) !important;
 }
 #pane-clients .client-card .cli-map-btn:active { transform: scale(0.97) !important; }
 #pane-clients .client-card .cli-map-btn[disabled] {
   background: #e5e5ea !important;
-  color: #86868b !important;
+  color: var(--text-muted, #86868b) !important;
   box-shadow: none !important;
 }
 /* Boton "Envio gratis" (Ioannis) */
@@ -3391,14 +3391,14 @@
   letter-spacing: -0.022em !important;
 }
 #sap-alta-info-modal .modal-head .subt {
-  color: #86868b !important;
+  color: var(--text-muted, #86868b) !important;
   font-size: 13px !important;
   font-weight: 400 !important;
   opacity: 1 !important;
   letter-spacing: -0.01em;
 }
 #sap-alta-info-modal .modal-close {
-  color: #86868b !important;
+  color: var(--text-muted, #86868b) !important;
   font-size: 26px !important;
   transition: color 150ms ease-out;
 }
@@ -3435,7 +3435,7 @@
 
 /* Label "NOMBRE DEL LOCAL / FANTASIA" */
 #sap-alta-info-modal .users-wrap > label[style*="color:#475569"] {
-  color: #86868b !important;
+  color: var(--text-muted, #86868b) !important;
   font-size: 10px !important;
   font-weight: 600 !important;
   letter-spacing: 0.06em !important;
@@ -3444,7 +3444,7 @@
 }
 /* Hint "Marca del comercio..." */
 #sap-alta-info-modal .users-wrap > div[style*="color:#94a3b8"] {
-  color: #86868b !important;
+  color: var(--text-muted, #86868b) !important;
   font-size: 11px !important;
   margin-bottom: 8px !important;
 }
@@ -3477,7 +3477,7 @@
   margin-bottom: 16px !important;
 }
 #sap-alta-info-modal .users-wrap > div[style*="background:#f8fafc"] > div:first-child {
-  color: #86868b !important;
+  color: var(--text-muted, #86868b) !important;
   font-size: 10px !important;
   font-weight: 600 !important;
   letter-spacing: 0.06em !important;
@@ -3497,11 +3497,11 @@
   transition: background 150ms ease-out, transform 100ms ease-out !important;
   box-shadow: none !important;
 }
-#sap-alta-info-modal button[onclick*="contactado_con_doc"] { background: #34c759 !important; }
-#sap-alta-info-modal button[onclick*="contactado_con_doc"]:hover { background: #2ba64a !important; }
+#sap-alta-info-modal button[onclick*="contactado_con_doc"] { background: var(--ap-green-fill, #34c759) !important; }
+#sap-alta-info-modal button[onclick*="contactado_con_doc"]:hover { background: var(--ap-green-hover, #2ba64a) !important; }
 #sap-alta-info-modal button[onclick*="contactado_sin_doc"] { background: #ff9500 !important; }
 #sap-alta-info-modal button[onclick*="contactado_sin_doc"]:hover { background: #d97706 !important; }
-#sap-alta-info-modal button[onclick*="'eliminar'"] { background: #ff3b30 !important; }
+#sap-alta-info-modal button[onclick*="'eliminar'"] { background: var(--color-danger, #ff3b30) !important; }
 #sap-alta-info-modal button[onclick*="'eliminar'"]:hover { background: #d92e26 !important; }
 #sap-alta-info-modal button[onclick*="setLeadEstado"]:active { transform: scale(0.98) !important; }
 
@@ -3543,7 +3543,7 @@
 
 /* Botones abajo: Guardar, Editar direccion, Cerrar */
 #sap-alta-info-modal .btn-confirm {
-  background: #34c759 !important;
+  background: var(--ap-green-fill, #34c759) !important;
   color: #ffffff !important;
   border: none !important;
   border-radius: 999px !important;
@@ -3555,13 +3555,13 @@
   box-shadow: none !important;
   transition: background 150ms ease-out, transform 100ms ease-out !important;
 }
-#sap-alta-info-modal .btn-confirm:hover { background: #2ba64a !important; box-shadow: none !important; }
+#sap-alta-info-modal .btn-confirm:hover { background: var(--ap-green-hover, #2ba64a) !important; box-shadow: none !important; }
 #sap-alta-info-modal .btn-confirm:active { transform: scale(0.97) !important; }
 
 /* Boton "Editar direccion" (outlined blue) */
 #sap-alta-info-modal button[onclick*="openSapAltaAddressModal"] {
   background: #ffffff !important;
-  color: #49A2DA !important;
+  color: var(--ap-fill, #49A2DA) !important;
   border: 1px solid #49A2DA !important;
   border-radius: 999px !important;
   padding: 10px 18px !important;
@@ -3580,7 +3580,7 @@
 /* Boton "Cerrar" (btn-cancel rojo -> apple destructive subtle) */
 #sap-alta-info-modal .btn-cancel {
   background: transparent !important;
-  color: #86868b !important;
+  color: var(--text-muted, #86868b) !important;
   border: 1px solid #d2d2d7 !important;
   border-radius: 999px !important;
   padding: 10px 20px !important;
@@ -3639,7 +3639,7 @@
 }
 #pane-pedidos .toggle-pedidos button {
   background: transparent !important;
-  color: #86868b !important;
+  color: var(--text-muted, #86868b) !important;
   font-size: 11px !important;
   font-weight: 600 !important;
   letter-spacing: -0.01em !important;
@@ -3688,7 +3688,7 @@
   margin-bottom: 10px !important;
 }
 #pane-pedidos .contact-summary {
-  color: #86868b !important;
+  color: var(--text-muted, #86868b) !important;
   font-weight: 500 !important;
   font-size: 11.5px !important;
   letter-spacing: -0.01em !important;
@@ -3768,13 +3768,13 @@
   letter-spacing: -0.015em !important;
 }
 #pane-pedidos .pedido-client-card .ped-meta {
-  color: #86868b !important;
+  color: var(--text-muted, #86868b) !important;
   font-size: 10.5px !important;
   font-weight: 500 !important;
 }
 /* Titular subtitle "Titular:..." */
 #pane-pedidos .pedido-client-card [style*="color:#475569"] {
-  color: #86868b !important;
+  color: var(--text-muted, #86868b) !important;
   font-size: 10.5px !important;
 }
 #pane-pedidos .pedido-client-card [style*="color:#94a3b8"] {
@@ -3830,7 +3830,7 @@
 #pane-pedidos #pedidos-content > div[style*="color:#94a3b8"] {
   background: #f5f5f7 !important;
   border-radius: 12px !important;
-  color: #86868b !important;
+  color: var(--text-muted, #86868b) !important;
   font-size: 13px !important;
   padding: 20px 16px !important;
 }
@@ -3869,14 +3869,14 @@
   letter-spacing: -0.022em !important;
 }
 #client-menu-modal .modal-head .subt {
-  color: #86868b !important;
+  color: var(--text-muted, #86868b) !important;
   font-size: 13px !important;
   font-weight: 400 !important;
   opacity: 1 !important;
   letter-spacing: -0.01em;
 }
 #client-menu-modal .modal-close {
-  color: #86868b !important;
+  color: var(--text-muted, #86868b) !important;
   font-size: 26px !important;
   transition: color 150ms ease-out;
 }
@@ -3898,7 +3898,7 @@
   margin-bottom: 4px !important;
 }
 #client-menu-modal #ccm-e4b-bo-app > div:nth-child(2) {
-  color: #86868b !important;
+  color: var(--text-muted, #86868b) !important;
   font-size: 11px !important;
   margin-bottom: 10px !important;
 }
@@ -3937,7 +3937,7 @@
   margin-bottom: 4px !important;
 }
 #client-menu-modal #ccm-e4b-asig-app > div:nth-child(2) {
-  color: #86868b !important;
+  color: var(--text-muted, #86868b) !important;
   font-size: 11px !important;
   margin-bottom: 10px !important;
 }
@@ -3983,7 +3983,7 @@
   margin-bottom: 3px !important;
 }
 #client-menu-modal .ccm-opt-body p {
-  color: #86868b !important;
+  color: var(--text-muted, #86868b) !important;
   font-size: 12px !important;
   line-height: 1.45 !important;
   letter-spacing: -0.01em;
@@ -3991,14 +3991,14 @@
 
 /* Ccm-opt.action (Crear pedido) - verde Apple gradient -> solid pill */
 #client-menu-modal .ccm-opt.action {
-  background: #34c759 !important;
+  background: var(--ap-green-fill, #34c759) !important;
   border: none !important;
   padding: 16px 18px !important;
   margin-top: 6px !important;
   transition: all 150ms ease-out !important;
 }
 #client-menu-modal .ccm-opt.action:hover {
-  background: #2ba64a !important;
+  background: var(--ap-green-hover, #2ba64a) !important;
   box-shadow: 0 4px 14px rgba(52, 199, 89, 0.35) !important;
   transform: translateY(-1px);
 }
@@ -4016,10 +4016,10 @@
 
 /* Ccm-opt.action con inline gradient azul (Cargar pedido por Excel) */
 #client-menu-modal .ccm-opt.action[style*="linear-gradient(135deg,#1e3a8a"] {
-  background: #49A2DA !important;
+  background: var(--ap-fill, #49A2DA) !important;
 }
 #client-menu-modal .ccm-opt.action[style*="linear-gradient(135deg,#1e3a8a"]:hover {
-  background: #3A8CC0 !important;
+  background: var(--ap-fill-hover, #3A8CC0) !important;
   box-shadow: 0 4px 14px rgba(73, 162, 218, 0.35) !important;
 }
 
@@ -4054,7 +4054,7 @@
 /* Sub-tabs SOLICITAR/RENDIR/MIS/TODAS - segmented control */
 #pane-rendiciones .rd-subtab-btn {
   background: transparent !important;
-  color: #86868b !important;
+  color: var(--text-muted, #86868b) !important;
   border: 1px solid #d2d2d7 !important;
   border-radius: 999px !important;
   padding: 8px 10px !important;
@@ -4074,7 +4074,7 @@
 /* Form labels + inputs */
 #pane-rendiciones label,
 #pane-rendiciones .vf-row label {
-  color: #86868b !important;
+  color: var(--text-muted, #86868b) !important;
   font-size: 10px !important;
   font-weight: 600 !important;
   letter-spacing: 0.06em !important;
@@ -4122,7 +4122,7 @@
 /* Sub-tabs ALTA RAPIDA / MIS SOLICITUDES */
 #pane-altacli .ac-subtab-btn {
   background: transparent !important;
-  color: #86868b !important;
+  color: var(--text-muted, #86868b) !important;
   border: 1px solid #d2d2d7 !important;
   border-radius: 999px !important;
   padding: 10px 12px !important;
@@ -4135,7 +4135,7 @@
 }
 #pane-altacli .ac-subtab-btn:hover { background: #f5f5f7 !important; color: #1d1d1f !important; }
 #pane-altacli .ac-subtab-btn.active {
-  background: #49A2DA !important;
+  background: var(--ap-fill, #49A2DA) !important;
   color: #ffffff !important;
   border-color: #49A2DA !important;
 }
@@ -4155,7 +4155,7 @@
 /* Form labels + inputs */
 #pane-altacli label,
 #pane-altacli .vf-row label {
-  color: #86868b !important;
+  color: var(--text-muted, #86868b) !important;
   font-size: 10px !important;
   font-weight: 600 !important;
   letter-spacing: 0.06em !important;
@@ -4188,7 +4188,7 @@
 /* Boton "Enviar solicitud" o similar submits dentro del pane */
 #pane-altacli .btn-confirm,
 #pane-altacli button[onclick*="submit"] {
-  background: #49A2DA !important;
+  background: var(--ap-fill, #49A2DA) !important;
   color: #ffffff !important;
   border: none !important;
   border-radius: 999px !important;
@@ -4199,7 +4199,7 @@
   text-transform: none !important;
   box-shadow: none !important;
 }
-#pane-altacli .btn-confirm:hover { background: #3A8CC0 !important; }
+#pane-altacli .btn-confirm:hover { background: var(--ap-fill-hover, #3A8CC0) !important; }
 
 /* ==== #visita-modal (Formulario Visita / Registro Contacto) ==== */
 #visita-modal.modal-overlay {
@@ -4234,7 +4234,7 @@
   letter-spacing: -0.022em !important;
 }
 #visita-modal .modal-head .subt {
-  color: #86868b !important;
+  color: var(--text-muted, #86868b) !important;
   font-size: 13px !important;
   font-weight: 400 !important;
   opacity: 1 !important;
@@ -4242,7 +4242,7 @@
 }
 #visita-modal .modal-head .subt b[style*="color:#fca5a5"] { color: #ff3b30 !important; }
 #visita-modal .modal-close {
-  color: #86868b !important;
+  color: var(--text-muted, #86868b) !important;
   font-size: 26px !important;
   transition: color 150ms ease-out;
 }
@@ -4256,7 +4256,7 @@
 }
 #visita-modal .vt-btn {
   background: none !important;
-  color: #86868b !important;
+  color: var(--text-muted, #86868b) !important;
   font-size: 12px !important;
   font-weight: 600 !important;
   letter-spacing: -0.01em !important;
@@ -4267,7 +4267,7 @@
 }
 #visita-modal .vt-btn:hover { color: #1d1d1f !important; background: none !important; }
 #visita-modal .vt-btn.active {
-  color: #49A2DA !important;
+  color: var(--ap-fill, #49A2DA) !important;
   border-bottom-color: #49A2DA !important;
   background: none !important;
 }
@@ -4275,7 +4275,7 @@
 #visita-modal .visita-body { padding: 20px 24px !important; background: #ffffff !important; }
 /* Form labels */
 #visita-modal .vf-row label {
-  color: #86868b !important;
+  color: var(--text-muted, #86868b) !important;
   font-size: 10px !important;
   font-weight: 600 !important;
   letter-spacing: 0.06em !important;
@@ -4283,7 +4283,7 @@
 }
 #visita-modal .vf-row .req { color: #ff3b30 !important; font-weight: 700 !important; }
 #visita-modal .vf-row .vf-hint {
-  color: #86868b !important;
+  color: var(--text-muted, #86868b) !important;
   font-size: 10.5px !important;
   font-weight: 400 !important;
   text-transform: none !important;
@@ -4330,7 +4330,7 @@
   color: #1d1d1f !important;
 }
 #visita-modal .vf-multi button.active {
-  background: #49A2DA !important;
+  background: var(--ap-fill, #49A2DA) !important;
   border-color: #49A2DA !important;
   color: #ffffff !important;
 }
@@ -4338,18 +4338,18 @@
   content: "" !important;
   margin: 0 !important;
 }
-#visita-modal .vf-multi-hint { color: #86868b !important; font-style: normal !important; font-size: 10.5px !important; }
+#visita-modal .vf-multi-hint { color: var(--text-muted, #86868b) !important; font-style: normal !important; font-size: 10.5px !important; }
 /* Modal footer con submit + cancel */
 #visita-modal .modal-footer {
   background: #f5f5f7 !important;
   border-top: 1px solid #e5e5ea !important;
   padding: 16px 24px !important;
 }
-#visita-modal .modal-footer > span { color: #86868b !important; font-size: 11px !important; }
+#visita-modal .modal-footer > span { color: var(--text-muted, #86868b) !important; font-size: 11px !important; }
 /* Botones Cancelar / Enviar formulario / Registrar contacto */
 #visita-modal .btn-cancel {
   background: transparent !important;
-  color: #86868b !important;
+  color: var(--text-muted, #86868b) !important;
   border: 1px solid #d2d2d7 !important;
   border-radius: 999px !important;
   padding: 10px 20px !important;
@@ -4379,9 +4379,9 @@
   box-shadow: none !important;
   transition: background 150ms ease-out, transform 100ms ease-out !important;
 }
-#visita-modal #visita-submit-btn[style*="#7c3aed"] { background: #af52de !important; }
+#visita-modal #visita-submit-btn[style*="#7c3aed"] { background: var(--color-accent-violet, #af52de) !important; }
 #visita-modal #visita-submit-btn[style*="#7c3aed"]:hover { background: #9040c0 !important; }
-#visita-modal #visita-submit-btn[style*="#0d9488"] { background: #14b8a6 !important; }
+#visita-modal #visita-submit-btn[style*="#0d9488"] { background: var(--ap-fill, #14b8a6) !important; }
 #visita-modal #visita-submit-btn[style*="#0d9488"]:hover { background: #0d9488 !important; }
 #visita-modal #visita-submit-btn:active { transform: scale(0.97) !important; }
 /* Visit filters (Mis visitas tab) - selects pill */
@@ -4432,14 +4432,14 @@
   letter-spacing: -0.022em !important;
 }
 #localidad-modal .modal-head .subt {
-  color: #86868b !important;
+  color: var(--text-muted, #86868b) !important;
   font-size: 13px !important;
   font-weight: 400 !important;
   opacity: 1 !important;
   letter-spacing: -0.01em;
 }
 #localidad-modal .modal-close {
-  color: #86868b !important;
+  color: var(--text-muted, #86868b) !important;
   font-size: 26px !important;
   transition: color 150ms ease-out;
 }
@@ -4486,7 +4486,7 @@
 }
 #localidad-modal .btn-cancel {
   background: transparent !important;
-  color: #86868b !important;
+  color: var(--text-muted, #86868b) !important;
   border: 1px solid #d2d2d7 !important;
   border-radius: 999px !important;
   padding: 10px 20px !important;
@@ -4555,14 +4555,14 @@
   letter-spacing: -0.022em !important;
 }
 #backorders-graficos-modal .modal-head .subt {
-  color: #86868b !important;
+  color: var(--text-muted, #86868b) !important;
   font-size: 13px !important;
   font-weight: 400 !important;
   opacity: 1 !important;
   letter-spacing: -0.01em;
 }
 #backorders-graficos-modal .modal-close {
-  color: #86868b !important;
+  color: var(--text-muted, #86868b) !important;
   font-size: 26px !important;
   transition: color 150ms ease-out;
 }
@@ -4576,7 +4576,7 @@
 
 /* Stats line "N clientes · M SKUs · total X unidades..." */
 #backorders-graficos-modal #backorders-graficos-content div[style*="color:#64748b"] {
-  color: #86868b !important;
+  color: var(--text-muted, #86868b) !important;
   font-size: 12px !important;
   font-weight: 500 !important;
   letter-spacing: -0.01em !important;
@@ -4607,7 +4607,7 @@
 
 /* Boton EXCEL: pill verde Apple (era verde #166534 pesado uppercase 800) */
 #backorders-graficos-modal button[onclick*="exportBackordersGraficos"] {
-  background: #34c759 !important;
+  background: var(--ap-green-fill, #34c759) !important;
   color: #ffffff !important;
   border: none !important;
   border-radius: 999px !important;
@@ -4619,7 +4619,7 @@
   box-shadow: none !important;
   transition: background 150ms ease-out, transform 100ms ease-out !important;
 }
-#backorders-graficos-modal button[onclick*="exportBackordersGraficos"]:hover { background: #2ba64a !important; }
+#backorders-graficos-modal button[onclick*="exportBackordersGraficos"]:hover { background: var(--ap-green-hover, #2ba64a) !important; }
 #backorders-graficos-modal button[onclick*="exportBackordersGraficos"]:active { transform: scale(0.97) !important; }
 
 /* h4 titulo seccion "TOP CLIENTES CON MAS..." - preserva color por modo
@@ -4682,14 +4682,14 @@
 
 /* Empty state "Sin datos" */
 #backorders-graficos-modal #backorders-graficos-content div[style*="text-align:center"][style*="color:#94a3b8"] {
-  color: #86868b !important;
+  color: var(--text-muted, #86868b) !important;
   font-size: 13px !important;
   font-weight: 500 !important;
 }
 
 /* Footer note "(top 30 de N clientes)" */
 #backorders-graficos-modal #backorders-graficos-content div[style*="color:#94a3b8"][style*="text-align:center"][style*="margin-top:6px"] {
-  color: #86868b !important;
+  color: var(--text-muted, #86868b) !important;
   font-size: 11px !important;
   font-style: normal !important;
 }
@@ -4740,14 +4740,14 @@
   letter-spacing: -0.022em !important;
 }
 #export-modal .modal-head .subt {
-  color: #86868b !important;
+  color: var(--text-muted, #86868b) !important;
   font-size: 13px !important;
   font-weight: 400 !important;
   opacity: 1 !important;
   letter-spacing: -0.01em;
 }
 #export-modal .modal-close {
-  color: #86868b !important;
+  color: var(--text-muted, #86868b) !important;
   font-size: 26px !important;
   transition: color 150ms ease-out;
 }
@@ -4785,7 +4785,7 @@
   margin-bottom: 3px !important;
 }
 #export-modal .exp-body p {
-  color: #86868b !important;
+  color: var(--text-muted, #86868b) !important;
   font-size: 12px !important;
   line-height: 1.45 !important;
   letter-spacing: -0.01em;
@@ -4868,7 +4868,7 @@
 
 /* Sections h3 "INFRAESTRUCTURA", "WORKFLOWS CRITICOS", "PEDIDOS" - uppercase gris sistema */
 #panel-control-modal .pc-section h3 {
-  color: #86868b !important;
+  color: var(--text-muted, #86868b) !important;
   font-size: 10px !important;
   font-weight: 600 !important;
   letter-spacing: 0.08em !important;
@@ -4890,7 +4890,7 @@
 #panel-control-modal .pc-card:hover { transform: translateY(-1px); }
 /* Card title uppercase small gris */
 #panel-control-modal .pc-card div[style*="color:#475569"][style*="text-transform:uppercase"] {
-  color: #86868b !important;
+  color: var(--text-muted, #86868b) !important;
   font-size: 10px !important;
   font-weight: 600 !important;
   letter-spacing: 0.06em !important;
@@ -4909,10 +4909,10 @@
 #panel-control-modal .pc-card div[style*="color:#dc2626"] { color: #ff3b30 !important; }
 #panel-control-modal .pc-card div[style*="color:#c2410c"] { color: #ff9500 !important; }
 #panel-control-modal .pc-card div[style*="color:#166534"] { color: #34c759 !important; }
-#panel-control-modal .pc-card div[style*="color:#1e40af"] { color: #49A2DA !important; }
+#panel-control-modal .pc-card div[style*="color:#1e40af"] { color: var(--ap-fill, #49A2DA) !important; }
 /* Card subtext (11px #64748b) */
 #panel-control-modal .pc-card div[style*="color:#64748b"] {
-  color: #86868b !important;
+  color: var(--text-muted, #86868b) !important;
   font-size: 11.5px !important;
   font-weight: 400 !important;
   letter-spacing: -0.01em !important;
@@ -4932,7 +4932,7 @@
 }
 #panel-control-modal .pc-section th {
   background: #f5f5f7 !important;
-  color: #86868b !important;
+  color: var(--text-muted, #86868b) !important;
   font-size: 10px !important;
   font-weight: 600 !important;
   letter-spacing: 0.06em !important;
@@ -4969,7 +4969,7 @@
 }
 /* Links en tabla */
 #panel-control-modal .pc-section td a {
-  color: #49A2DA !important;
+  color: var(--ap-fill, #49A2DA) !important;
   text-decoration: none;
   transition: color 150ms ease-out;
 }
@@ -5037,7 +5037,7 @@
 #pedido-modal .modal-head .subt,
 #revision-modal .modal-head .subt,
 #waitlist-card-modal .modal-head .subt {
-  color: #86868b !important;
+  color: var(--text-muted, #86868b) !important;
   font-size: 13px !important;
   font-weight: 400 !important;
   opacity: 1 !important;
@@ -5046,7 +5046,7 @@
 #pedido-modal .modal-close,
 #revision-modal .modal-close,
 #waitlist-card-modal .modal-close {
-  color: #86868b !important;
+  color: var(--text-muted, #86868b) !important;
   font-size: 26px !important;
   transition: color 150ms ease-out;
 }
@@ -5084,7 +5084,7 @@
 /* Stock filter buttons Todos/Disponibles/No disp */
 #pedido-modal .pm-stock-btn {
   background: transparent !important;
-  color: #86868b !important;
+  color: var(--text-muted, #86868b) !important;
   border: 1px solid #d2d2d7 !important;
   border-radius: 999px !important;
   padding: 6px 12px !important;
@@ -5095,9 +5095,9 @@
   transition: all 150ms ease-out;
 }
 #pedido-modal .pm-stock-btn:hover { background: #f5f5f7 !important; color: #1d1d1f !important; }
-#pedido-modal .pm-stock-btn.active { background: #49A2DA !important; color: #ffffff !important; border-color: #49A2DA !important; }
-#pedido-modal .pm-stock-btn.ok.active { background: #34c759 !important; border-color: #34c759 !important; }
-#pedido-modal .pm-stock-btn.no.active { background: #ff3b30 !important; border-color: #ff3b30 !important; }
+#pedido-modal .pm-stock-btn.active { background: var(--ap-fill, #49A2DA) !important; color: #ffffff !important; border-color: #49A2DA !important; }
+#pedido-modal .pm-stock-btn.ok.active { background: var(--ap-green-fill, #34c759) !important; border-color: #34c759 !important; }
+#pedido-modal .pm-stock-btn.no.active { background: var(--color-danger, #ff3b30) !important; border-color: #ff3b30 !important; }
 
 /* Modal footer */
 #pedido-modal .modal-footer {
@@ -5105,11 +5105,11 @@
   border-top: 1px solid #e5e5ea !important;
   padding: 16px 24px !important;
 }
-#pedido-modal .modal-footer > div span { color: #86868b !important; font-size: 11px !important; }
+#pedido-modal .modal-footer > div span { color: var(--text-muted, #86868b) !important; font-size: 11px !important; }
 /* Botones Cancelar / Enviar a lista de espera / Vista preliminar */
 #pedido-modal .btn-cancel {
   background: transparent !important;
-  color: #86868b !important;
+  color: var(--text-muted, #86868b) !important;
   border: 1px solid #d2d2d7 !important;
   border-radius: 999px !important;
   padding: 10px 20px !important;
@@ -5126,7 +5126,7 @@
   border-color: rgba(255, 59, 48, 0.25) !important;
 }
 #pedido-modal .btn-confirm {
-  background: #34c759 !important;
+  background: var(--ap-green-fill, #34c759) !important;
   color: #ffffff !important;
   border: none !important;
   border-radius: 999px !important;
@@ -5138,7 +5138,7 @@
   box-shadow: none !important;
   transition: background 150ms ease-out, transform 100ms ease-out !important;
 }
-#pedido-modal .btn-confirm:hover { background: #2ba64a !important; }
+#pedido-modal .btn-confirm:hover { background: var(--ap-green-hover, #2ba64a) !important; }
 #pedido-modal .btn-confirm:active { transform: scale(0.97) !important; }
 #pedido-modal .pm-back-to-waitlist {
   background: transparent !important;
@@ -5177,7 +5177,7 @@
   letter-spacing: -0.02em !important;
 }
 #revision-modal .stock-drop-hint {
-  color: #86868b !important;
+  color: var(--text-muted, #86868b) !important;
   font-size: 12px !important;
   font-weight: 400 !important;
 }
@@ -5268,7 +5268,7 @@
 }
 #revision-modal .stock-action-btn.cancel {
   background: transparent !important;
-  color: #86868b !important;
+  color: var(--text-muted, #86868b) !important;
   border: 1px solid #d2d2d7 !important;
 }
 #revision-modal .stock-action-btn.cancel:hover {
@@ -5281,12 +5281,12 @@
   border: none !important;
 }
 /* Boton "Descargar revision" (inline background:#0f766e teal) */
-#revision-modal .stock-action-btn.publish[style*="#0f766e"] { background: #14b8a6 !important; }
+#revision-modal .stock-action-btn.publish[style*="#0f766e"] { background: var(--ap-fill, #14b8a6) !important; }
 #revision-modal .stock-action-btn.publish[style*="#0f766e"]:hover:not(:disabled) { background: #0d9488 !important; }
 /* Boton "Dejar recalculando" (inline background:#7c3aed violeta) */
-#revision-modal .stock-action-btn.publish[style*="#7c3aed"] { background: #af52de !important; }
+#revision-modal .stock-action-btn.publish[style*="#7c3aed"] { background: var(--color-accent-violet, #af52de) !important; }
 #revision-modal .stock-action-btn.publish[style*="#7c3aed"]:hover:not(:disabled) { background: #9040c0 !important; }
-#revision-modal .stock-action-btn.publish:disabled { background: #e5e5ea !important; color: #86868b !important; cursor: not-allowed; }
+#revision-modal .stock-action-btn.publish:disabled { background: #e5e5ea !important; color: var(--text-muted, #86868b) !important; cursor: not-allowed; }
 
 /* ==== #waitlist-card-modal (Pedido en espera) ==== */
 #waitlist-card-modal .modal-body { padding: 24px !important; background: #f5f5f7 !important; }
@@ -5313,7 +5313,7 @@
   font-weight: 600 !important;
   letter-spacing: -0.015em !important;
 }
-#waitlist-card-modal #wcard-sap-asignado div[style*="color:#166534"] { color: #86868b !important; font-size: 11.5px !important; }
+#waitlist-card-modal #wcard-sap-asignado div[style*="color:#166534"] { color: var(--text-muted, #86868b) !important; font-size: 11.5px !important; }
 /* SAP Asignado nuevos (bg amarillo light) */
 #waitlist-card-modal #wcard-sap-asignado-nuevos {
   background: rgba(255, 149, 0, 0.06) !important;
@@ -5327,7 +5327,7 @@
   font-weight: 600 !important;
   letter-spacing: -0.015em !important;
 }
-#waitlist-card-modal #wcard-sap-asignado-nuevos div[style*="color:#854d0e"] { color: #86868b !important; font-size: 11.5px !important; }
+#waitlist-card-modal #wcard-sap-asignado-nuevos div[style*="color:#854d0e"] { color: var(--text-muted, #86868b) !important; font-size: 11.5px !important; }
 /* E4B ASIG (bg azul light) */
 #waitlist-card-modal #wcard-e4b-asig-app {
   background: rgba(73, 162, 218, 0.06) !important;
@@ -5341,7 +5341,7 @@
   font-weight: 600 !important;
   letter-spacing: -0.015em !important;
 }
-#waitlist-card-modal #wcard-e4b-asig-app div[style*="color:#1e3a8a"] { color: #86868b !important; font-size: 11.5px !important; }
+#waitlist-card-modal #wcard-e4b-asig-app div[style*="color:#1e3a8a"] { color: var(--text-muted, #86868b) !important; font-size: 11.5px !important; }
 /* E4B BO (bg rojo light) */
 #waitlist-card-modal #wcard-e4b-bo-app {
   background: rgba(255, 59, 48, 0.05) !important;
@@ -5355,7 +5355,7 @@
   font-weight: 600 !important;
   letter-spacing: -0.015em !important;
 }
-#waitlist-card-modal #wcard-e4b-bo-app div[style*="color:#7f1d1d"] { color: #86868b !important; font-size: 11.5px !important; }
+#waitlist-card-modal #wcard-e4b-bo-app div[style*="color:#7f1d1d"] { color: var(--text-muted, #86868b) !important; font-size: 11.5px !important; }
 
 /* Search input add producto */
 #waitlist-card-modal #wcard-add-input {
@@ -5480,7 +5480,7 @@
 }
 #waitlist-card-modal .stock-action-btn.cancel {
   background: transparent !important;
-  color: #86868b !important;
+  color: var(--text-muted, #86868b) !important;
   border: 1px solid #d2d2d7 !important;
 }
 #waitlist-card-modal .stock-action-btn.cancel:hover {
@@ -5607,7 +5607,7 @@
   color: #a86200 !important;
 }
 #pane-pedidos .confirmed-card .cc-meta {
-  color: #86868b !important;
+  color: var(--text-muted, #86868b) !important;
   font-size: 10.5px !important;
   font-weight: 500 !important;
 }
@@ -5650,7 +5650,7 @@
 #pane-pedidos #pedidos-content > div[style*="background:#f8fafc"] {
   background: #f5f5f7 !important;
   border-radius: 12px !important;
-  color: #86868b !important;
+  color: var(--text-muted, #86868b) !important;
   font-size: 13px !important;
   padding: 20px 16px !important;
 }
@@ -5686,14 +5686,14 @@
   letter-spacing: -0.022em !important;
 }
 #zonas-modal .modal-head .subt {
-  color: #86868b !important;
+  color: var(--text-muted, #86868b) !important;
   font-size: 13px !important;
   font-weight: 400 !important;
   opacity: 1 !important;
   letter-spacing: -0.01em;
 }
 #zonas-modal .modal-close {
-  color: #86868b !important;
+  color: var(--text-muted, #86868b) !important;
   font-size: 26px !important;
   transition: color 150ms ease-out;
 }
@@ -5709,7 +5709,7 @@
 /* Tabs POR TIENDA / POR LOCALIDAD / POR PROVINCIA / HISTORIAL */
 #zonas-modal .zonas-tab-btn {
   background: transparent !important;
-  color: #86868b !important;
+  color: var(--text-muted, #86868b) !important;
   border: 1px solid #d2d2d7 !important;
   border-radius: 999px !important;
   padding: 8px 14px !important;
@@ -5725,7 +5725,7 @@
   border-color: #86868b !important;
 }
 #zonas-modal .zonas-tab-btn.active {
-  background: #af52de !important;
+  background: var(--color-accent-violet, #af52de) !important;
   color: #ffffff !important;
   border-color: #af52de !important;
 }
@@ -5754,7 +5754,7 @@
 /* Boton SOLO SIN ASIGNAR */
 #zonas-modal #zonas-filter-unassigned {
   background: transparent !important;
-  color: #86868b !important;
+  color: var(--text-muted, #86868b) !important;
   border: 1px solid #d2d2d7 !important;
   border-radius: 999px !important;
   padding: 8px 14px !important;
@@ -5809,7 +5809,7 @@
 }
 #zonas-modal #zonas-content th {
   background: #f5f5f7 !important;
-  color: #86868b !important;
+  color: var(--text-muted, #86868b) !important;
   font-size: 10px !important;
   font-weight: 600 !important;
   letter-spacing: 0.06em !important;
@@ -5896,7 +5896,7 @@
 }
 /* Exportar mapeo (bg teal #0f766e inline) - pill teal Apple */
 #zonas-modal .zonas-action-btn[style*="#0f766e"] {
-  background: #14b8a6 !important;
+  background: var(--ap-fill, #14b8a6) !important;
   color: #ffffff !important;
 }
 #zonas-modal .zonas-action-btn[style*="#0f766e"]:hover { background: #0d9488 !important; }
@@ -5911,13 +5911,13 @@
 }
 /* Guardar cambios */
 #zonas-modal .zonas-action-btn.save {
-  background: #34c759 !important;
+  background: var(--ap-green-fill, #34c759) !important;
   color: #ffffff !important;
 }
-#zonas-modal .zonas-action-btn.save:hover:not(:disabled) { background: #2ba64a !important; }
+#zonas-modal .zonas-action-btn.save:hover:not(:disabled) { background: var(--ap-green-hover, #2ba64a) !important; }
 #zonas-modal .zonas-action-btn.save:disabled {
   background: #e5e5ea !important;
-  color: #86868b !important;
+  color: var(--text-muted, #86868b) !important;
   cursor: not-allowed;
 }
 #zonas-modal .zonas-action-btn:active:not(:disabled) { transform: scale(0.97) !important; }
@@ -5970,14 +5970,14 @@
   letter-spacing: -0.022em !important;
 }
 #contacto-estado-modal .modal-head .subt {
-  color: #86868b !important;
+  color: var(--text-muted, #86868b) !important;
   font-size: 13px !important;
   font-weight: 400 !important;
   opacity: 1 !important;
   letter-spacing: -0.01em;
 }
 #contacto-estado-modal .modal-close {
-  color: #86868b !important;
+  color: var(--text-muted, #86868b) !important;
   font-size: 26px !important;
   transition: color 150ms ease-out;
 }
@@ -6018,9 +6018,9 @@
 }
 /* RESPONDIO - verde Apple */
 #contacto-estado-modal #ce-btn-respondio {
-  background: #34c759 !important;
+  background: var(--ap-green-fill, #34c759) !important;
 }
-#contacto-estado-modal #ce-btn-respondio:hover { background: #2ba64a !important; }
+#contacto-estado-modal #ce-btn-respondio:hover { background: var(--ap-green-hover, #2ba64a) !important; }
 /* NO RESPONDIO - gris Apple neutral */
 #contacto-estado-modal #ce-btn-no-respondio {
   background: #86868b !important;
@@ -6028,7 +6028,7 @@
 #contacto-estado-modal #ce-btn-no-respondio:hover { background: #6d6d72 !important; }
 /* ELIMINAR - rojo Apple */
 #contacto-estado-modal button[onclick*="deleteContactoFromEstadoModal"] {
-  background: #ff3b30 !important;
+  background: var(--color-danger, #ff3b30) !important;
 }
 #contacto-estado-modal button[onclick*="deleteContactoFromEstadoModal"]:hover {
   background: #d92e26 !important;
@@ -6042,7 +6042,7 @@
 /* Boton Cerrar (bottom right) */
 #contacto-estado-modal button[onclick*="closeContactoEstadoModal"]:not(.modal-close) {
   background: transparent !important;
-  color: #86868b !important;
+  color: var(--text-muted, #86868b) !important;
   border: 1px solid #d2d2d7 !important;
   border-radius: 999px !important;
   padding: 8px 18px !important;
@@ -6123,7 +6123,7 @@
   letter-spacing: -0.022em !important;
 }
 .modal-overlay .modal-head .subt {
-  color: #86868b !important;
+  color: var(--text-muted, #86868b) !important;
   font-size: 13px !important;
   font-weight: 400 !important;
   opacity: 1 !important;
@@ -6131,7 +6131,7 @@
 }
 .modal-overlay .modal-head .subt b[style*="color:#fca5a5"] { color: #ff3b30 !important; }
 .modal-overlay .modal-close {
-  color: #86868b !important;
+  color: var(--text-muted, #86868b) !important;
   background: transparent !important;
   border: none !important;
   font-size: 26px !important;
@@ -6144,14 +6144,14 @@
   background: #f5f5f7 !important;
   border-top: 1px solid #e5e5ea !important;
   padding: 14px 22px !important;
-  color: #86868b !important;
+  color: var(--text-muted, #86868b) !important;
   font-size: 11px !important;
 }
 
 /* Botones estandar btn-confirm / btn-cancel (usados en varios modales
    sin override ID-specific). Preserva verde/rojo apple pill. */
 .modal-overlay .btn-confirm {
-  background: #34c759 !important;
+  background: var(--ap-green-fill, #34c759) !important;
   color: #ffffff !important;
   border: none !important;
   border-radius: 999px !important;
@@ -6163,16 +6163,16 @@
   box-shadow: none !important;
   transition: background 150ms ease-out, transform 100ms ease-out !important;
 }
-.modal-overlay .btn-confirm:hover:not(:disabled) { background: #2ba64a !important; }
+.modal-overlay .btn-confirm:hover:not(:disabled) { background: var(--ap-green-hover, #2ba64a) !important; }
 .modal-overlay .btn-confirm:active:not(:disabled) { transform: scale(0.97) !important; }
 .modal-overlay .btn-confirm:disabled {
   background: #e5e5ea !important;
-  color: #86868b !important;
+  color: var(--text-muted, #86868b) !important;
   cursor: not-allowed;
 }
 .modal-overlay .btn-cancel {
   background: transparent !important;
-  color: #86868b !important;
+  color: var(--text-muted, #86868b) !important;
   border: 1px solid #d2d2d7 !important;
   border-radius: 999px !important;
   padding: 10px 20px !important;
@@ -6240,14 +6240,14 @@
   margin-bottom: 8px !important;
 }
 .access-denied p {
-  color: #86868b !important;
+  color: var(--text-muted, #86868b) !important;
   font-size: 14px !important;
   line-height: 1.5 !important;
   letter-spacing: -0.01em !important;
   margin-bottom: 20px !important;
 }
 .access-denied .logout-btn {
-  background: #ff3b30 !important;
+  background: var(--color-danger, #ff3b30) !important;
   color: #ffffff !important;
   border: none !important;
   border-radius: 999px !important;
@@ -6397,7 +6397,7 @@
   text-transform: none !important;
 }
 #pedido-cliente-picker .pcp-close {
-  color: #86868b !important;
+  color: var(--text-muted, #86868b) !important;
   font-size: 26px !important;
   transition: color 150ms ease-out;
 }
@@ -6442,7 +6442,7 @@
   background: rgba(73, 162, 218, 0.08) !important;
 }
 #pedido-cliente-picker .pcp-empty {
-  color: #86868b !important;
+  color: var(--text-muted, #86868b) !important;
   font-size: 13px !important;
   padding: 40px 20px !important;
 }
@@ -6465,7 +6465,7 @@
 #pane-rutas #rmode-reco,
 #pane-rutas #rmode-pers {
   background: transparent !important;
-  color: #86868b !important;
+  color: var(--text-muted, #86868b) !important;
   border: 1px solid #d2d2d7 !important;
   border-radius: 10px !important;
   padding: 10px 12px !important;
@@ -6481,12 +6481,12 @@
   color: #1d1d1f !important;
 }
 #pane-rutas #rmode-reco.active {
-  background: #49A2DA !important;
+  background: var(--ap-fill, #49A2DA) !important;
   color: #ffffff !important;
   border-color: #49A2DA !important;
 }
 #pane-rutas #rmode-pers.active {
-  background: #af52de !important;
+  background: var(--color-accent-violet, #af52de) !important;
   color: #ffffff !important;
   border-color: #af52de !important;
 }
@@ -6500,7 +6500,7 @@
 #pane-rutas #rt-mes,
 #pane-rutas #rt-hist {
   background: transparent !important;
-  color: #86868b !important;
+  color: var(--text-muted, #86868b) !important;
   border: none !important;
   border-radius: 8px !important;
   padding: 8px 10px !important;
@@ -6522,7 +6522,7 @@
   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
 }
 #pane-rutas .rt-recalc-btn {
-  background: #49A2DA !important;
+  background: var(--ap-fill, #49A2DA) !important;
   color: #ffffff !important;
   border: none !important;
   border-radius: 999px !important;
@@ -6533,9 +6533,9 @@
   text-transform: none !important;
   box-shadow: none !important;
 }
-#pane-rutas .rt-recalc-btn:hover { background: #3A8CC0 !important; }
+#pane-rutas .rt-recalc-btn:hover { background: var(--ap-fill-hover, #3A8CC0) !important; }
 #pane-rutas #ruta-pers-controls button {
-  background: #af52de !important;
+  background: var(--color-accent-violet, #af52de) !important;
   color: #ffffff !important;
   border-radius: 999px !important;
   padding: 10px 20px !important;
@@ -6600,7 +6600,7 @@
   background: #ffffff !important;
 }
 #pane-rutas .ruta-num {
-  color: #86868b !important;
+  color: var(--text-muted, #86868b) !important;
   font-size: 10px !important;
   font-weight: 600 !important;
   letter-spacing: 0.06em !important;
@@ -6631,7 +6631,7 @@
   margin-bottom: 3px !important;
 }
 #pane-rutas .ruta-meta {
-  color: #86868b !important;
+  color: var(--text-muted, #86868b) !important;
   font-size: 11px !important;
   margin-bottom: 8px !important;
 }
@@ -6641,12 +6641,12 @@
   height: 6px !important;
 }
 #pane-rutas .ruta-progress-fill {
-  background: #49A2DA !important;
+  background: var(--ap-fill, #49A2DA) !important;
   border-radius: 999px !important;
 }
-#pane-rutas .ruta-card.completa .ruta-progress-fill { background: #34c759 !important; }
+#pane-rutas .ruta-card.completa .ruta-progress-fill { background: var(--ap-green-fill, #34c759) !important; }
 #pane-rutas .ruta-progress-label {
-  color: #86868b !important;
+  color: var(--text-muted, #86868b) !important;
   font-size: 10px !important;
   font-weight: 500 !important;
   letter-spacing: -0.01em !important;
@@ -6683,7 +6683,7 @@
 #pane-rutas .ruta-back-btn {
   background: none !important;
   border: none !important;
-  color: #49A2DA !important;
+  color: var(--ap-fill, #49A2DA) !important;
   font-size: 12px !important;
   font-weight: 600 !important;
   text-transform: none !important;
@@ -6702,7 +6702,7 @@
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.04);
 }
 #pane-rutas .ruta-detalle-head .rdh-num {
-  color: #86868b !important;
+  color: var(--text-muted, #86868b) !important;
   font-size: 10px !important;
   font-weight: 600 !important;
   letter-spacing: 0.06em !important;
@@ -6717,7 +6717,7 @@
   margin-top: 4px !important;
 }
 #pane-rutas .ruta-detalle-head .rdh-meta {
-  color: #86868b !important;
+  color: var(--text-muted, #86868b) !important;
   font-size: 12px !important;
   margin-top: 8px !important;
   opacity: 1 !important;
@@ -6768,7 +6768,7 @@
   border-left-color: #ffcc00 !important;
 }
 #pane-rutas .ruta-tienda-num {
-  color: #86868b !important;
+  color: var(--text-muted, #86868b) !important;
   font-size: 10px !important;
   font-weight: 600 !important;
   letter-spacing: 0.04em !important;
@@ -6780,7 +6780,7 @@
   letter-spacing: -0.015em !important;
 }
 #pane-rutas .ruta-tienda-loc {
-  color: #86868b !important;
+  color: var(--text-muted, #86868b) !important;
   font-size: 11px !important;
   font-weight: 500 !important;
 }
@@ -6830,10 +6830,10 @@
   transition: background 150ms ease-out, transform 100ms ease-out !important;
 }
 #pane-rutas .ruta-tienda-btn.primary {
-  background: #49A2DA !important;
+  background: var(--ap-fill, #49A2DA) !important;
   color: #ffffff !important;
 }
-#pane-rutas .ruta-tienda-btn.primary:hover { background: #3A8CC0 !important; }
+#pane-rutas .ruta-tienda-btn.primary:hover { background: var(--ap-fill-hover, #3A8CC0) !important; }
 #pane-rutas .ruta-tienda-btn.outline {
   background: #ffffff !important;
   color: #34c759 !important;
@@ -7032,7 +7032,7 @@
 }
 #ficha-cliente-modal .modal-head .subt,
 #ficha-cliente-modal .modal-head #fc-meta {
-  color: #86868b !important;
+  color: var(--text-muted, #86868b) !important;
   font-size: 12px !important;
   font-weight: 400 !important;
   opacity: 1 !important;
@@ -7049,7 +7049,7 @@
   letter-spacing: 0.6px !important;
 }
 #ficha-cliente-modal .modal-head .modal-close {
-  color: #86868b !important;
+  color: var(--text-muted, #86868b) !important;
   font-size: 24px !important;
   font-weight: 400 !important;
   transition: color 150ms ease-out;
@@ -7074,7 +7074,7 @@
 }
 /* Texto introductorio Apple style */
 #ficha-cliente-modal .modal-body > div:first-child {
-  color: #86868b !important;
+  color: var(--text-muted, #86868b) !important;
   font-size: 13px !important;
   line-height: 1.45 !important;
   margin-bottom: 2px !important;
@@ -7090,7 +7090,7 @@
 }
 #ficha-cliente-modal .modal-body label span {
   font-weight: 400 !important;
-  color: #86868b !important;
+  color: var(--text-muted, #86868b) !important;
 }
 /* Selects + inputs Apple */
 #ficha-cliente-modal .modal-body select,
@@ -7123,13 +7123,13 @@
 }
 #ficha-cliente-modal #cm-credito-cheque-status {
   font-size: 11px !important;
-  color: #86868b !important;
+  color: var(--text-muted, #86868b) !important;
   margin-top: 6px !important;
   min-height: 14px;
 }
 #ficha-cliente-modal #fc-status {
   font-size: 11px !important;
-  color: #86868b !important;
+  color: var(--text-muted, #86868b) !important;
   margin-top: 4px !important;
 }
 

@@ -3038,6 +3038,7 @@ body.can-revision .pm-back-to-waitlist{display:inline-flex}
      y el CSS externo se cachea independiente. Cargado como blocking despues
      del <style> legacy para que gane por cascade order + specificity. -->
 <link rel="stylesheet" href="./styles/apple-design.css">
+<link rel="stylesheet" href="./styles/apple-global.css">
 </head>
 <body>
 <!-- v1501 §103 (2026-10-27): banner "Sin conexión" para política lectura offline-aware.
@@ -3220,7 +3221,7 @@ body.can-revision .pm-back-to-waitlist{display:inline-flex}
   <label>Localidad:</label>
   <select class="zone-select small" id="loc-select"><option value="ALL">Todas</option></select>
   <!-- Boton "Refrescar app" SOLO mobile (en desktop hay equivalente en el mapa). -->
-  <button class="btn-mobile-refresh" id="btn-mobile-refresh" onclick="forceUpdateApp()" title="Forzar actualizacion: limpia cache + recarga la app con la ultima version">&#8635; REFRESCAR APP</button>
+  <button class="btn-mobile-refresh" id="btn-mobile-refresh" onclick="forceUpdateApp()" title="Forzar actualizacion: limpia cache + recarga la app con la ultima version">&#8635; Refrescar app</button>
   <!-- Filtro Tipo removido - ya no aporta valor desde que el padron se
        unifico con SAP y los tipos legacy (Existentes/Prospectos/
        Distribuidores/Ventas Especiales) dejaron de tener sentido
@@ -6475,7 +6476,7 @@ _logT('script start');
 // Se loguea apenas arranca el script asi en F12 -> Console se ve clarito
 // que version esta corriendo. Tambien chequeamos contra la version del SW
 // para detectar desync (HTML nuevo + SW viejo o viceversa).
-const APP_VERSION = 'v1652';
+const APP_VERSION = 'v1653';
 window.APP_VERSION = APP_VERSION;
 
 // v1581 (2026-11-25): helper debounce global para buscadores pesados.
@@ -12436,13 +12437,13 @@ function _renderFichaClienteBuyer() {
   const topSkus = window.topSkus || [];
   if (topSkus.length > 0) {
     const skusSection = _fcBuyerMakeEl('div', 'background:#fff;border-radius:8px;border:1px solid var(--border-subtle);margin-bottom:12px;overflow:hidden');
-    const skusHeader = _fcBuyerMakeEl('div', 'padding:10px 14px;background:#0f172a;color:#fff;display:flex;align-items:center;gap:10px;flex-wrap:wrap');
+    const skusHeader = _fcBuyerMakeEl('div', 'padding:10px 14px;background:#f5f5f7;color:#1d1d1f;display:flex;align-items:center;gap:10px;flex-wrap:wrap');
     skusHeader.appendChild(_fcBuyerMakeEl('span', 'font-size:11px;font-weight:800;letter-spacing:.5px;flex-shrink:0', 'SKUs COMPRADOS'));
-    skusHeader.appendChild(_fcBuyerMakeEl('span', 'font-size:10.5px;color:#94a3b8;font-weight:600;flex-shrink:0', '(' + topSkus.length + ' total)'));
+    skusHeader.appendChild(_fcBuyerMakeEl('span', 'font-size:10.5px;color:#6e6e73;font-weight:600;flex-shrink:0', '(' + topSkus.length + ' total)'));
     const searchInput = document.createElement('input');
     searchInput.type = 'text';
     searchInput.placeholder = 'Buscar SKU o nombre…';
-    searchInput.style.cssText = 'flex:1;min-width:140px;padding:5px 10px;border:1px solid #475569;border-radius:4px;background:#1e293b;color:#fff;font-size:11px;outline:none';
+    searchInput.style.cssText = 'flex:1;min-width:140px;padding:7px 12px;border:1px solid #d2d2d7;border-radius:10px;background:#fff;color:#1d1d1f;font-size:13px';
     skusHeader.appendChild(searchInput);
     skusSection.appendChild(skusHeader);
 
