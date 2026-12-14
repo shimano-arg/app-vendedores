@@ -20,6 +20,11 @@
  *     app_config/sap_sync_state.lastInvoiceDocEntry
  *   - Query: /Invoices?$filter=DocEntry gt cursor&$orderby=DocEntry&$top=100
  *
+ * RECHECK:
+ *   - El cursor lee cada Invoice una sola vez. Las que no se pudieron resolver
+ *     quedan en app_config/sap_sync_state.recheckInvoiceDocEntries y se vuelven
+ *     a leer, una por una, en las corridas siguientes.
+ *
  * Testeable con mocks de fetch + fbDb (Firestore).
  */
 
@@ -29,6 +34,7 @@ const BASE_TYPE_ORDER = 17; // Sales Order (Invoice -> SO)
 const BASE_TYPE_QUOTATION = 23; // Sales Quotation (SO -> SQ)
 const DEFAULT_BATCH_SIZE = 100;
 const SYNC_STATE_DOC = 'app_config/sap_sync_state';
+const RECHECK_BATCH = 40;
 
 function deleteOrNull(/** @type {any} */ deps) {
   return deps.FieldValue && typeof deps.FieldValue.delete === 'function'
@@ -87,6 +93,7 @@ function appendClosureRepairHistory(
  * @property {number|null} soDocEntry
  * @property {string} pedidoAppId
  * @property {Array<{itemCode: string, qty: number, lineNum: number}>} lines
+ * @property {boolean} [recheck] Invoice releída después de que pasó el cursor.
  *
  * @typedef {Object} SyncOrphan
  * @property {number} invoiceDocEntry
@@ -167,6 +174,56 @@ async function fetchInvoices(session, cursor, batchSize, deps) {
 }
 
 /**
+ * Invoices anotadas para volver a leer.
+ * @param {InvoiceSyncDeps} deps
+ * @returns {Promise<number[]>}
+ */
+async function readRecheck(deps) {
+  const data = (await deps.fbDb.doc(SYNC_STATE_DOC).get()).data() || {};
+  const list = Array.isArray(data.recheckInvoiceDocEntries) ? data.recheckInvoiceDocEntries : [];
+  return list.map(Number).filter((/** @type {number} */ n) => n > 0);
+}
+
+/**
+ * Saca las resueltas y agrega las que fallaron. En transacción: el sync manual
+ * y el programado pueden correr a la vez.
+ * @param {InvoiceSyncDeps} deps
+ * @param {Set<number>} resueltas
+ * @param {Set<number>} fallidas
+ */
+async function updateRecheck(deps, resueltas, fallidas) {
+  if (resueltas.size === 0 && fallidas.size === 0) return;
+  const ref = deps.fbDb.doc(SYNC_STATE_DOC);
+  await deps.fbDb.runTransaction(async (/** @type {any} */ tx) => {
+    const data = (await tx.get(ref)).data() || {};
+    const prev = Array.isArray(data.recheckInvoiceDocEntries) ? data.recheckInvoiceDocEntries : [];
+    const next = prev.map(Number).filter((/** @type {number} */ n) => !resueltas.has(n));
+    for (const n of fallidas) if (!next.includes(n)) next.push(n);
+    tx.set(ref, { recheckInvoiceDocEntries: next }, { merge: true });
+  });
+}
+
+/**
+ * Una Invoice puntual. A diferencia del listado, trae `Cancelled`.
+ * @param {any} session
+ * @param {number} docEntry
+ * @param {InvoiceSyncDeps} deps
+ * @returns {Promise<any>}
+ */
+async function fetchInvoice(session, docEntry, deps) {
+  const select = 'DocEntry,DocNum,DocDate,DocumentStatus,Cancelled,CardCode,CardName,DocumentLines';
+  const res = await sapGet(
+    session,
+    `/b1s/v1/Invoices(${docEntry})?$select=${encodeURIComponent(select)}`,
+    deps
+  );
+  if (res.status !== 200 || !Array.isArray(res.body?.DocumentLines)) {
+    throw new Error(`fetchInvoice ${docEntry} status=${res.status}`);
+  }
+  return res.body;
+}
+
+/**
  * Query SAP: /Orders({soDocEntry})?$select=DocEntry,DocumentLines
  * @param {any} session
  * @param {number} soDocEntry
@@ -176,7 +233,9 @@ async function fetchInvoices(session, cursor, batchSize, deps) {
 async function fetchSalesOrder(session, soDocEntry, deps) {
   const endpoint = `/b1s/v1/Orders(${soDocEntry})?$select=DocEntry,DocumentLines`;
   const res = await sapGet(session, endpoint, deps);
-  if (res.status !== 200) return null;
+  if (res.status === 404) return null;
+  // Un error transitorio no es "sin orden": el caller la anota para reintentar.
+  if (res.status !== 200) throw new Error(`fetchSalesOrder ${soDocEntry} status=${res.status}`);
   return res.body || null;
 }
 
@@ -414,7 +473,8 @@ export async function applyInvoiceMatch(deps, match) {
     // Idempotente: solo se escribe cuando appliedInvoiceDocEntries estaba vacío
     // ANTES de este match, y preserva la primera fecha ante invoices subsiguientes.
     if (applied.length === 0 && !data.firstInvoicedAt) {
-      update.firstInvoicedAt = nowIso;
+      const docDate = match.recheck ? Date.parse(match.invoiceDocDate) : Number.NaN;
+      update.firstInvoicedAt = Number.isFinite(docDate) ? new Date(docDate).toISOString() : nowIso;
     }
     const autoManualClosure = isAutomaticManualClosure(data);
     if (autoManualClosure) {
@@ -493,6 +553,21 @@ export async function syncSapInvoices(deps) {
     const invoices = await fetchInvoices(session, cursorBefore, batchSize, deps);
     invoicesRead = invoices.length;
 
+    /** @type {Set<number>} */
+    const rechecked = new Set();
+    /** @type {Set<number>} */
+    const toRecheck = new Set();
+    if (mode === 'active') {
+      for (const docEntry of (await readRecheck(deps)).slice(0, RECHECK_BATCH)) {
+        try {
+          invoices.push(await fetchInvoice(session, docEntry, deps));
+          rechecked.add(docEntry);
+        } catch (e) {
+          errors.push(`recheck: ${String(e)}`); // sigue anotada
+        }
+      }
+    }
+
     // 1) Resolver lineage de cada invoice
     /** @type {Map<number, {invoice: any, lineage: Array<{sqDocEntry: number, soDocEntry: number, itemCode: string, qty: number, lineNum: number}>}>} */
     const perInvoice = new Map();
@@ -516,6 +591,7 @@ export async function syncSapInvoices(deps) {
           });
         }
       } catch (e) {
+        toRecheck.add(docEntry);
         orphans.push({
           invoiceDocEntry: docEntry,
           invoiceDocNum: inv.DocNum,
@@ -570,6 +646,7 @@ export async function syncSapInvoices(deps) {
             qty: l.qty,
             lineNum: l.lineNum,
           })),
+          ...(rechecked.has(docEntry) ? { recheck: true } : {}),
         });
       }
     }
@@ -602,12 +679,16 @@ export async function syncSapInvoices(deps) {
           errors.push(
             `applyInvoiceMatch pedidoAppId=${match.pedidoAppId} invoice=${match.invoiceDocEntry}: ${String(e)}`
           );
-          failedInvoiceDocEntries.push(Number(match.invoiceDocEntry) || 0);
+          // Una releída no puede mover el cursor: vuelve a la lista.
+          if (match.recheck) toRecheck.add(Number(match.invoiceDocEntry));
+          else failedInvoiceDocEntries.push(Number(match.invoiceDocEntry) || 0);
         }
       }
     }
 
-    // 5) Escribir cursor
+    // 5) Escribir cursor (antes, la lista de reintento: si esto falla, la
+    // corrida siguiente vuelve a leer las mismas Invoices).
+    if (mode === 'active') await updateRecheck(deps, rechecked, toRecheck);
     // v1172 Backend H1: si hay errors en applyInvoiceMatch, retroceder el
     // cursor para que proxima run reintente desde la minima Invoice fallida.
     // Si todo OK, avanzar a maxDocEntry normal.
