@@ -1145,8 +1145,8 @@ function renderMisRendiciones() {
     const tipoTag = r.tipo === 'gasto' ? 'GASTO' : 'SOLICITUD';
     const ttl =
       r.tipo === 'gasto'
-        ? (r.descripcion || '-') + ' &middot; ' + (r.tipoGasto || '')
-        : (r.tipoOperacion || '-') + ' &middot; ' + (r.motivo || '');
+        ? (r.descripcion || '-') + ' · ' + (r.tipoGasto || '')
+        : (r.tipoOperacion || '-') + ' · ' + (r.motivo || '');
     const rId = r._fsId || r._id || r.id || '';
     // Card clickeable -> abre modal con detalle completo (incluye foto del
     // ticket / adjunto). Reutiliza openRendicionDetail que ya usa el admin
@@ -1318,8 +1318,8 @@ function renderTodasRendiciones() {
     const tipoTag = r.tipo === 'gasto' ? 'GASTO' : 'SOLICITUD';
     const ttl =
       r.tipo === 'gasto'
-        ? (r.descripcion || '-') + ' &middot; ' + (r.tipoGasto || '')
-        : (r.tipoOperacion || '-') + ' &middot; ' + (r.motivo || '');
+        ? (r.descripcion || '-') + ' · ' + (r.tipoGasto || '')
+        : (r.tipoOperacion || '-') + ' · ' + (r.motivo || '');
     const rId = r._fsId || r._id || r.id || '';
     const vendorLbl = r.ownerName || r.ownerEmail || '(sin owner)';
     html +=
@@ -1584,6 +1584,9 @@ window.openRendicionDetail = async function (rendId, notifId) {
     }
     const r = Object.assign({ _id: rendId }, snap.data());
     const c = document.getElementById('ca-detail-content');
+    // La ventana se comparte con el alta de clientes: cada uno pone su título.
+    const titulo = document.querySelector('#ca-detail-modal h2');
+    if (titulo) titulo.textContent = 'Detalle de rendición';
     let h =
       '<div style="padding:18px 20px;font-size:12px;color:var(--text-primary);line-height:1.6">';
     h +=

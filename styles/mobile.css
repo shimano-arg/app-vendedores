@@ -517,6 +517,506 @@
   #planner-col-detail-overlay div[style*='font-size'] { font-size: 15px !important; }
   #planner-col-detail-overlay > div > div:first-child div[style*='font-size:16px'] { font-size: 20px !important; }
   #planner-col-detail-overlay button { min-height: 44px !important; font-size: 15px !important; }
+
+  /* ===== 11. Base de las demás ventanas y pestañas =====
+     Con :where() pesa cero: cualquier regla de las otras secciones le gana. */
+  :where(.modal-box, .qmodal-box) { background: #f2f2f7 !important; color: #1c1c1e !important; }
+  :where(.modal-head) { background: #f2f2f7 !important; border: 0 !important; box-shadow: none !important; }
+  :where(.modal-box, .tab-pane, .qmodal-box) :where([style*='font-size:8'], [style*='font-size:9'], [style*='font-size:10'], [style*='font-size:11'], [style*='font-size:12'], [style*='font-size: 8'], [style*='font-size: 9'], [style*='font-size: 10'], [style*='font-size: 11'], [style*='font-size: 12']):where(:not(input, select, textarea, button)) { font-size: 14px !important; }
+  :where(.modal-box, .tab-pane, .qmodal-box) :where(button, label, h3, h4, h5, summary, [style*='uppercase']) { text-transform: none !important; letter-spacing: 0 !important; }
+  :where(.modal-box, .tab-pane, .qmodal-box) :where(button:not(.modal-close)) { min-height: 44px !important; border-radius: 12px !important; font-size: 15px !important; font-weight: 600 !important; box-shadow: none !important; }
+  :where(.modal-box, .tab-pane, .qmodal-box) :where(input:not([type='checkbox'], [type='radio'], [type='hidden'], [type='file'], [type='range'], [type='color']), select, textarea) { border: 0 !important; border-radius: 12px !important; background-color: #fff !important; color: #1c1c1e !important; }
+  :where(.modal-box, .tab-pane) :where(textarea) { min-height: 88px !important; padding: 12px !important; font-size: 16px !important; }
+  :where(.users-wrap, .modal-body, .visita-body, .sap-body, .targets-modal-body) { padding: 4px 16px calc(24px + env(safe-area-inset-bottom, 0px)) !important; background: transparent !important; }
+  :where(.modal-box, .tab-pane) :where(.no-data, .notif-empty, .mc-empty) { padding: 28px 16px !important; border: 0 !important; background: transparent !important; color: #636368 !important; font-size: 16px !important; font-style: normal !important; text-align: center !important; }
+  :where(.modal-footer, .qmodal-foot) { padding: 10px 16px calc(12px + env(safe-area-inset-bottom, 0px)) !important; border: 0 !important; background: #fff !important; }
+  html body .controls > select.zone-select { border: 0 !important; font-size: 16px !important; text-overflow: ellipsis !important; }
+  /* Tarjetas blancas: los campos de adentro van en gris. */
+  :is(.client-card, .visit-card, .rd-mias-card, .notif-item, .ruta-card, .ac-app-card, .users-card, .dash-card, .mc-camp-card, .camp-list-item, .camp-form, .sap-card, .sap-bloqueado-group, .reparto-apple-card, .loc-card, .client-data-block, .client-actions-block) { margin: 0 0 10px !important; padding: 14px !important; border: 0 !important; border-radius: 16px !important; background: #fff !important; box-shadow: none !important; transform: none !important; }
+  :is(#admin-modal #users-wrap > div[id$='-section'], #admin-modal .danger-zone) { margin: 0 0 10px !important; padding: 14px !important; border: 0 !important; border-radius: 16px !important; background: #fff !important; box-shadow: none !important; transform: none !important; }
+  :is(.users-card, .dash-card, .mc-camp-card, .camp-list-item, .sap-bloqueado-group, .client-data-block) :is(input:not([type='checkbox']), select, textarea) { background-color: #f2f2f7 !important; }
+  #users-wrap > div[id$='-section'] :is(input, select, textarea) { background-color: #f2f2f7 !important; }
+  /* Selector de dos a cuatro opciones, como el de iOS. */
+  :is(.visita-tabs, .fc-tabs, .ac-subtabs, .rd-subtabs, .notif-tabs-bar, .dash-tabs-segment) { display: flex !important; flex-wrap: nowrap !important; gap: 2px !important; width: auto !important; margin: 0 0 12px !important; padding: 2px !important; border: 0 !important; border-radius: 12px !important; background: #e4e4ea !important; box-shadow: none !important; }
+  :is(#campaigns-modal .camp-tabs, #mis-camps-modal .modal-head + div > div, #zonas-modal .modal-body > div:first-child, #rd-pane-todas > div:has(> .rd-todas-filter)) { display: flex !important; flex-wrap: nowrap !important; gap: 2px !important; width: auto !important; margin: 0 0 12px !important; padding: 2px !important; border: 0 !important; border-radius: 12px !important; background: #e4e4ea !important; box-shadow: none !important; }
+  :is(.visita-tabs, .fc-tabs) { margin: 0 16px 12px !important; }
+  :is(.vt-btn, .fc-tab, .ac-subtab-btn, .rd-subtab-btn, .ntab-btn, .dash-tab-btn, .camp-tab-btn, .mc-cli-tab-btn, .zonas-tab-btn, .rd-todas-filter) { position: relative !important; flex: 1 1 auto !important; min-width: 0 !important; min-height: 44px !important; margin: 0 !important; padding: 4px 6px !important; border: 0 !important; border-radius: 10px !important; background: transparent !important; color: #1c1c1e !important; box-shadow: none !important; font-size: 14px !important; font-weight: 500 !important; line-height: 1.2 !important; letter-spacing: -0.01em !important; text-align: center !important; text-transform: none !important; white-space: normal !important; }
+  :is(.vt-btn, .fc-tab, .ac-subtab-btn, .rd-subtab-btn, .ntab-btn, .dash-tab-btn, .camp-tab-btn, .mc-cli-tab-btn, .zonas-tab-btn, .rd-todas-filter).active { background: #fff !important; color: #1c1c1e !important; font-weight: 600 !important; box-shadow: 0 1px 3px rgba(0, 0, 0, 0.14) !important; }
+  :is(.vt-btn, .fc-tab, .ac-subtab-btn, .rd-subtab-btn, .ntab-btn, .dash-tab-btn, .camp-tab-btn, .mc-cli-tab-btn)::after { display: none !important; }
+  :is(.rd-sub-count, .ac-sub-count, .ntab-count, .camp-tab-btn span, .mc-cli-tab-btn span) { position: static !important; min-width: 0 !important; margin: 0 0 0 3px !important; padding: 0 !important; background: transparent !important; color: #636368 !important; font-size: 13px !important; font-weight: 500 !important; }
+  /* Etiquetas de estado. */
+  :is(.cli-state-badge, .cli-origen-inline, .mc-tag, .rd-status, .rd-tipo-tag, .task-status-tag, .ac-app-status, .ruta-fecha-badge, .sap-tag, .reparto-apple-chip, .visit-card .vc-name > span) { display: inline-block !important; margin: 0 !important; padding: 3px 9px !important; border: 0 !important; border-radius: 9px !important; font-size: 13px !important; font-weight: 600 !important; letter-spacing: 0 !important; line-height: 1.3 !important; text-transform: none !important; white-space: normal !important; }
+  /* Botones: principal azul, los demás en gris, borrar en rojo. */
+  :is(.visit-card, .ruta-card, .mc-camp-card, .camp-list-item, .notif-item, .ac-app-card, .mc-table, .users-card) button { min-height: 44px !important; margin: 0 !important; padding: 0 14px !important; border: 0 !important; border-radius: 12px !important; background: #ececf1 !important; color: var(--ap-fill) !important; font-size: 15px !important; font-weight: 600 !important; letter-spacing: 0 !important; text-transform: none !important; }
+  :is(.visit-card, .ruta-card, .mc-camp-card, .camp-list-item, .notif-item, .ac-app-card, .mc-table, .users-card) button:is([onclick*='delete'], [onclick*='Delete'], [onclick*='remove'], .rm-user-btn, .mc-del-btn) { color: #c4302b !important; }
+  :is(.modal-footer, .qmodal-foot) :is(.btn-cancel, .qmodal-btn.cancel) { border: 0 !important; border-radius: 14px !important; background: #ececf1 !important; color: #1c1c1e !important; font-size: 16px !important; }
+  :is(.modal-footer, .qmodal-foot) :is(.btn-confirm, .qmodal-btn.primary), .tab-pane .btn-confirm { min-height: 50px !important; border: 0 !important; border-radius: 14px !important; background: var(--ap-fill) !important; color: #fff !important; font-size: 16px !important; font-weight: 600 !important; }
+  .modal-footer > span { font-size: 13px !important; }
+  /* Formularios. */
+  .ac-row { margin-bottom: 14px !important; }
+  .ac-row > label, .vf-row > label { display: block !important; margin-bottom: 6px !important; color: #48484d !important; font-size: 15px !important; font-weight: 500 !important; letter-spacing: 0 !important; text-transform: none !important; }
+  .vf-hint, .ac-row .vf-hint { margin-left: 2px !important; color: #636368 !important; font-size: 13px !important; font-weight: 400 !important; }
+  .ac-row > div[style*='font-size'] { font-size: 13px !important; }
+  .photo-grid { display: flex !important; flex-wrap: wrap !important; gap: 8px !important; }
+  .req { font-size: 15px !important; }
+  .photo-grid .photo-cell { width: 96px !important; height: 96px !important; border: 0 !important; border-radius: 16px !important; background: #fff !important; color: var(--ap-fill) !important; font-size: 14px !important; font-weight: 600 !important; letter-spacing: 0 !important; line-height: 1.2 !important; text-align: center !important; text-transform: none !important; }
+  .tab-pane > div > div[style*='background:#f'], #ac-pane-rapida > div:first-child, #notifs-pane-crear > div:first-child { border: 0 !important; border-radius: 16px !important; background: #fff !important; color: #48484d !important; font-size: 14px !important; }
+  #ac-pane-rapida > div:first-child div { color: #48484d !important; font-size: 14px !important; font-style: normal !important; }
+  #ac-pane-rapida > div:first-child > div:first-child { color: #1c1c1e !important; font-size: 17px !important; font-weight: 600 !important; }
+
+  /* ===== 12. Clientes, localidades, Cartera y Master ===== */
+  .contact-controls { justify-content: space-between !important; margin: 0 !important; padding: 0 2px 4px !important; border: 0 !important; background: transparent !important; }
+  .contact-summary { color: #636368 !important; font-size: 15px !important; font-weight: 400 !important; }
+  .contact-controls .contact-reset { min-height: 44px !important; padding: 0 4px !important; border: 0 !important; background: transparent !important; color: var(--ap-fill) !important; box-shadow: none !important; }
+  #pane-clients .cli-filter-row { display: flex !important; flex-wrap: nowrap !important; gap: 2px !important; margin: 0 0 8px !important; padding: 2px !important; border-radius: 12px !important; background: #e4e4ea !important; }
+  #pane-clients .cli-filter-btn { flex: 1 !important; min-width: 0 !important; padding: 4px 6px !important; border: 0 !important; border-radius: 10px !important; background: transparent !important; color: #1c1c1e !important; box-shadow: none !important; font-size: 14px !important; font-weight: 500 !important; white-space: normal !important; }
+  #pane-clients .cli-filter-btn.active { background: #fff !important; font-weight: 600 !important; box-shadow: 0 1px 3px rgba(0, 0, 0, 0.14) !important; }
+  .tab-pane .ped-search-wrap { margin: 0 0 10px !important; padding: 0 !important; background: transparent !important; }
+  .tab-pane .ped-search { width: 100% !important; border-radius: 12px !important; }
+  #clients-content .client-card { display: flex !important; flex-wrap: wrap !important; gap: 8px !important; }
+  #clients-content .client-card .client-body { flex: 1 1 100% !important; min-width: 0 !important; padding-right: 44px !important; }
+  #clients-content .client-name { color: #1c1c1e !important; font-size: 17px !important; font-weight: 600 !important; }
+  #clients-content .client-name span { font-size: 13px !important; text-transform: none !important; letter-spacing: 0 !important; border-radius: 9px !important; }
+  #clients-content .client-body > div[style*='font-size'] { font-size: 15px !important; }
+  #clients-content .client-meta { display: flex !important; flex-wrap: wrap !important; align-items: center !important; gap: 6px !important; margin-top: 6px !important; color: #636368 !important; font-size: 15px !important; }
+  #clients-content .client-card :is(.cli-map-btn, .cli-delete-btn) { position: static !important; flex: 1 !important; justify-content: center !important; min-height: 44px !important; margin: 0 !important; padding: 0 10px !important; border: 0 !important; border-radius: 12px !important; background: #ececf1 !important; text-align: center !important; color: var(--ap-fill) !important; font-size: 15px !important; font-weight: 600 !important; letter-spacing: 0 !important; text-transform: none !important; }
+  body.is-ioannis #clients-content .client-card .cli-envio-btn { position: static !important; flex: 1 !important; justify-content: center !important; min-height: 44px !important; border-radius: 12px !important; font-size: 15px !important; font-weight: 600 !important; box-shadow: none !important; }
+  #clients-content .client-card .cli-map-btn:disabled { color: #8a8a90 !important; }
+  #sidebar-content > div { font-size: 16px !important; }
+  #sidebar-content :is(.loc-card, .locality-card, .loc-item) :is(div, span) { font-size: 15px !important; }
+  #lcm-content > div { font-size: 15px !important; }
+  #lcm-content > div > div { padding: 14px !important; border: 0 !important; border-radius: 16px !important; background: #fff !important; }
+  #lcm-content > div > div > div > div { font-size: 15px !important; }
+  #lcm-content > div > div > div > div:first-child { font-size: 17px !important; font-weight: 600 !important; }
+  #lcm-content > div > div > div > div:first-child > span { border-radius: 9px !important; padding: 3px 9px !important; font-size: 13px !important; font-weight: 600 !important; letter-spacing: 0 !important; }
+
+  /* Cliente y Ficha. */
+  #client-modal .modal-head .badge { font-size: 13px !important; padding: 3px 9px !important; border-radius: 9px !important; letter-spacing: 0 !important; text-transform: none !important; }
+  :is(#client-modal, #ficha-cliente-modal) .modal-body { max-height: none !important; flex: 1 !important; overflow-y: auto !important; }
+  :is(#client-modal, #ficha-cliente-modal, #sap-alta-info-modal) label { color: #48484d !important; font-size: 15px !important; font-weight: 500 !important; }
+  #client-modal .client-data-block > div:first-child, #client-modal .client-actions-head .cah-label { color: #1c1c1e !important; font-size: 17px !important; font-weight: 600 !important; letter-spacing: 0 !important; text-transform: none !important; }
+  #cm-precaucion-block { border: 0 !important; border-radius: 14px !important; padding: 12px !important; }
+  #cm-precaucion-block label div { font-size: 14px !important; }
+  #cm-precaucion-block textarea { background: #fff !important; }
+  #sap-alta-info-modal button:not(.modal-close) { min-height: 48px !important; border: 0 !important; border-radius: 14px !important; background: #ececf1 !important; color: var(--ap-fill) !important; font-size: 16px !important; font-weight: 600 !important; }
+  #client-modal input[type='checkbox'], #sap-alta-info-modal input[type='checkbox'] { width: 22px !important; height: 22px !important; }
+  #client-modal .client-data-block button, #client-modal .client-action-btn { flex: 1 !important; min-height: 48px !important; border: 0 !important; border-radius: 14px !important; font-size: 16px !important; font-weight: 600 !important; letter-spacing: 0 !important; text-transform: none !important; box-shadow: none !important; }
+  #client-modal .client-data-block button { justify-content: center !important; background: #ececf1 !important; color: var(--ap-fill) !important; }
+  #client-modal #cm-actions-hint { padding: 0 !important; border: 0 !important; background: transparent !important; font-size: 14px !important; }
+  #client-modal .modal-section { margin: 20px 0 0 !important; padding: 0 !important; border: 0 !important; }
+  #client-modal .modal-section h3 { margin: 0 0 8px !important; padding: 0 !important; border: 0 !important; color: #1c1c1e !important; font-size: 20px !important; font-weight: 700 !important; letter-spacing: -0.02em !important; text-transform: none !important; }
+  #client-modal :is(#cm-history, #cm-reco) > div { border: 0 !important; border-radius: 16px !important; background: #fff !important; font-size: 15px !important; }
+  #client-modal :is(#cm-history, #cm-reco) :is(div, span, b) { font-size: 15px !important; }
+  #ficha-cliente-modal .modal-head h2 { font-size: 20px !important; }
+  #fc-segmentacion-comercial { padding: 14px !important; border: 0 !important; border-radius: 16px !important; background: #fff !important; }
+  #fc-segmentacion-comercial h3 { color: #1c1c1e !important; font-size: 17px !important; }
+  #fc-segmentacion-comercial > div:last-child > div { display: flex !important; flex-direction: column !important; justify-content: flex-end !important; min-width: 0 !important; }
+  :is(#fc-segmentacion-comercial, #ficha-cliente-modal details) select { background-color: #f2f2f7 !important; }
+  #ficha-cliente-modal details { border: 0 !important; border-radius: 16px !important; background: #fff !important; }
+  #ficha-cliente-modal summary { display: flex !important; align-items: center !important; min-height: 32px !important; color: #1c1c1e !important; font-size: 15px !important; }
+  #fc-buyer-content { padding: 0 16px 24px !important; background: transparent !important; }
+  .fc-buyer-period-toggle { gap: 2px !important; padding: 2px !important; border-radius: 12px !important; background: #e4e4ea !important; }
+  .fc-buyer-period-btn { flex: 1 !important; border: 0 !important; background: transparent !important; color: #1c1c1e !important; font-size: 14px !important; }
+  .fc-buyer-period-btn.active { background: #fff !important; color: #1c1c1e !important; }
+  .fc-buyer-kpi { border: 0 !important; border-radius: 16px !important; }
+  .fc-buyer-kpi :is(.fc-buyer-kpi-label, .fc-buyer-kpi-sub) { font-size: 13px !important; letter-spacing: 0 !important; text-transform: none !important; }
+
+  /* Cartera y Master: se desliza la ventana entera y el título queda fijo. */
+  :is(#cartera-modal, #master-cli-modal) .modal-box { display: block !important; overflow-y: auto !important; border-radius: 18px 18px 0 0 !important; background: #f2f2f7 !important; }
+  :is(.cartera-head, #master-cli-modal .modal-head) { position: sticky !important; top: 0 !important; z-index: 4 !important; padding: 12px 8px 12px 16px !important; border: 0 !important; background: #f2f2f7 !important; }
+  :is(.cartera-head, #master-cli-modal .modal-head) h2 { font-size: 0 !important; }
+  .cartera-head h2::before { content: 'Cartera' !important; font-size: 28px !important; }
+  #master-cli-modal .modal-head h2::before { content: 'Master Clientes' !important; font-size: 28px !important; }
+  #master-cli-modal .modal-head .subt { display: none !important; }
+  .cartera-head .subt { font-size: 15px !important; }
+  #cartera-modal .cartera-close { flex: none !important; width: 44px !important; height: 44px !important; background: transparent !important; font-size: 22px !important; }
+  #cartera-modal .cartera-toolbar { flex-wrap: wrap !important; gap: 6px 10px !important; padding: 0 16px 10px !important; border: 0 !important; background: transparent !important; }
+  #cartera-modal .cartera-toolbar label { display: none !important; }
+  #cartera-modal .cartera-select { flex: 1 1 100% !important; max-width: none !important; min-height: 44px !important; border: 0 !important; border-radius: 12px !important; background-color: #fff !important; }
+  #cartera-modal .cartera-snapshot { padding: 0 !important; background: transparent !important; font-size: 13px !important; }
+  #cartera-modal #cartera-kpis:not([style*='none']) { display: grid !important; grid-template-columns: 1fr 1fr !important; gap: 8px !important; padding: 0 16px 12px !important; border: 0 !important; background: transparent !important; }
+  #cartera-modal .cartera-kpi { padding: 12px 14px !important; border: 0 !important; border-radius: 16px !important; background: #fff !important; text-align: left !important; transform: none !important; box-shadow: none !important; }
+  #cartera-modal .cartera-kpi.active { box-shadow: 0 0 0 2px var(--ap-fill) !important; }
+  #cartera-modal .cartera-kpi::after { display: none !important; }
+  #cartera-modal .cartera-kpi .cartera-kpi-num { font-size: 24px !important; }
+  #cartera-modal .cartera-kpi .cartera-kpi-label { color: #48484d !important; font-size: 14px !important; font-weight: 400 !important; letter-spacing: 0 !important; line-height: 1.25 !important; text-transform: lowercase !important; }
+  #cartera-modal .cartera-kpi .cartera-kpi-label::first-letter { text-transform: uppercase !important; }
+  #cartera-modal .cartera-search-row { gap: 8px !important; padding: 0 16px 10px !important; border: 0 !important; background: transparent !important; }
+  #cartera-modal .cartera-search { border: 0 !important; border-radius: 12px !important; background: #fff !important; }
+  #cartera-modal .cartera-export-btn { min-height: 44px !important; border-radius: 12px !important; background: #fff !important; color: var(--ap-fill) !important; font-size: 15px !important; box-shadow: none !important; }
+  #cartera-modal #cartera-table-wrap { overflow: visible !important; padding: 0 16px 24px !important; background: transparent !important; }
+  #cartera-modal :is(#cartera-empty, #cartera-loading) { font-size: 16px !important; }
+  #cartera-modal :is(#cartera-table:not([style*='none']), tbody) { display: block !important; }
+  /* Los títulos de la tabla quedan como botones para ordenar. */
+  #cartera-modal #cartera-table thead { display: block !important; margin: 0 -16px 10px !important; overflow-x: auto !important; scrollbar-width: none !important; }
+  #cartera-modal #cartera-table thead tr { display: flex !important; align-items: center !important; gap: 8px !important; width: max-content !important; padding: 0 16px !important; }
+  #cartera-modal #cartera-table thead tr::before { content: 'Ordenar:' !important; color: #636368 !important; font-size: 15px !important; }
+  #cartera-modal #cartera-table thead th { position: static !important; display: flex !important; align-items: center !important; width: auto !important; min-height: 44px !important; padding: 0 14px !important; border: 0 !important; border-radius: 22px !important; background: #fff !important; color: #1c1c1e !important; font-size: 15px !important; font-weight: 500 !important; letter-spacing: 0 !important; text-transform: none !important; }
+  #cartera-modal #cartera-table thead th:not([style*='pointer']) { display: none !important; }
+  #cartera-modal #cartera-table tbody tr { display: grid !important; grid-template-columns: repeat(6, minmax(0, 1fr)) !important; gap: 4px 8px !important; margin-bottom: 10px !important; padding: 14px !important; border: 0 !important; border-radius: 16px !important; background: #fff !important; }
+  #cartera-modal #cartera-table tbody td { grid-column: span 2 !important; padding: 4px 0 0 !important; border: 0 !important; font-size: 15px !important; font-weight: 500 !important; text-align: left !important; }
+  #cartera-modal #cartera-table tbody td::before { display: block !important; color: #636368 !important; font-size: 13px !important; font-weight: 400 !important; }
+  #cartera-modal #cartera-table tbody td:nth-child(1) { grid-column: 1 / -1 !important; padding: 0 !important; font-size: 17px !important; font-weight: 600 !important; }
+  #cartera-modal #cartera-table tbody td:nth-child(3) { grid-column: 1 / -1 !important; grid-row: 3 !important; padding: 2px 0 !important; }
+  #cartera-modal #cartera-table tbody td:nth-child(3) span { display: inline-block !important; padding: 3px 9px !important; border-radius: 9px !important; background: #ececf1 !important; font-size: 13px !important; }
+  #cartera-modal #cartera-table tbody td:nth-child(2) { grid-column: 1 / -1 !important; grid-row: 2 !important; padding: 0 !important; color: #636368 !important; font-weight: 400 !important; }
+  #cartera-modal #cartera-table tbody td:nth-child(4)::before { content: 'Última visita' !important; }
+  #cartera-modal #cartera-table tbody td:nth-child(5)::before { content: 'Contacto' !important; }
+  #cartera-modal #cartera-table tbody td:nth-child(6)::before { content: 'Compra' !important; }
+  #cartera-modal #cartera-table tbody td:nth-child(7) { grid-column: 1 / 4 !important; }
+  #cartera-modal #cartera-table tbody td:nth-child(7)::before { content: 'Facturado 12 meses' !important; }
+  #cartera-modal #cartera-table tbody td:nth-child(8) { grid-column: 4 / 7 !important; }
+  #cartera-modal #cartera-table tbody td:nth-child(8)::before { content: 'Deuda' !important; }
+  #cartera-modal #cartera-table td small { font-size: 13px !important; }
+
+  #master-cli-modal .mc-toolbar { display: grid !important; grid-template-columns: 1fr 1fr !important; gap: 8px !important; padding: 0 16px 8px !important; border: 0 !important; background: transparent !important; }
+  #master-cli-modal .mc-toolbar > :is(#mc-search, #mc-filt-vendor) { grid-column: 1 / -1 !important; }
+  #master-cli-modal .mc-toolbar > #mc-search { order: -1 !important; }
+  #master-cli-modal .mc-toolbar :is(select, input) { min-height: 44px !important; border: 0 !important; border-radius: 12px !important; background-color: #fff !important; font-size: 16px !important; }
+  #master-cli-modal .mc-toolbar button { min-height: 44px !important; padding: 0 10px !important; border: 0 !important; border-radius: 12px !important; background: #fff !important; color: var(--ap-fill) !important; font-size: 15px !important; font-weight: 600 !important; letter-spacing: 0 !important; text-transform: none !important; }
+  #master-cli-modal .mc-toolbar button.active { background: var(--ap-fill) !important; color: #fff !important; }
+  #master-cli-modal .mc-stats-row { display: block !important; padding: 0 16px !important; border: 0 !important; background: transparent !important; }
+  #master-cli-modal .mc-stats { gap: 2px 12px !important; padding: 4px 2px !important; border: 0 !important; background: transparent !important; }
+  #master-cli-modal .mc-stats span { padding: 0 !important; border: 0 !important; background: transparent !important; color: #636368 !important; font-size: 14px !important; font-weight: 400 !important; }
+  #master-cli-modal .mc-ocultar-empl { min-height: 44px !important; padding: 0 2px !important; font-size: 15px !important; }
+  #master-cli-modal .mc-ocultar-empl input { width: 22px !important; height: 22px !important; }
+  #master-cli-modal #mc-body { height: auto !important; max-height: none !important; overflow: visible !important; padding: 4px 16px 24px !important; background: transparent !important; }
+  #master-cli-modal :is(.mc-table, .mc-table > tbody) { background: transparent !important; }
+  #master-cli-modal .mc-name span { border-radius: 9px !important; font-size: 13px !important; }
+  #master-cli-modal .mc-table { display: block !important; min-width: 0 !important; }
+  #master-cli-modal .mc-table > thead { display: none !important; }
+  #master-cli-modal .mc-table > tbody { display: block !important; }
+  #master-cli-modal .mc-table > tbody > tr { display: grid !important; grid-template-columns: 1fr 1fr !important; gap: 8px !important; margin-bottom: 10px !important; padding: 14px !important; border: 0 !important; border-radius: 16px !important; background: #fff !important; contain-intrinsic-size: auto 290px !important; }
+  #master-cli-modal .mc-table > tbody > tr > td { display: block !important; min-width: 0 !important; padding: 0 !important; border: 0 !important; background: transparent !important; font-size: 15px !important; }
+  #master-cli-modal .mc-table > tbody > tr > td:is(:nth-child(1), :nth-child(4), :nth-child(5), :nth-child(6)) { grid-column: 1 / -1 !important; }
+  #master-cli-modal .mc-table > tbody > tr > td:not(:nth-child(1), :nth-child(6))::before { display: block !important; margin-bottom: 4px !important; color: #636368 !important; font-size: 13px !important; }
+  #master-cli-modal .mc-table > tbody > tr > td:nth-child(2)::before { content: 'Localidad' !important; }
+  #master-cli-modal .mc-table > tbody > tr > td:nth-child(3)::before { content: 'Provincia' !important; }
+  #master-cli-modal .mc-table > tbody > tr > td:nth-child(4)::before { content: 'Vendedor' !important; }
+  #master-cli-modal .mc-table > tbody > tr > td:nth-child(5)::before { content: 'Dirección exacta' !important; }
+  #master-cli-modal .mc-table :is(input, select) { width: 100% !important; min-height: 44px !important; padding: 0 12px !important; border: 0 !important; border-radius: 12px !important; background-color: #f2f2f7 !important; font-size: 16px !important; }
+  #master-cli-modal .mc-table td:nth-child(6) > div { display: flex !important; gap: 8px !important; }
+  #master-cli-modal .mc-table td:nth-child(6) button { flex: 1 !important; padding: 0 8px !important; }
+  #master-cli-modal .mc-table .mc-save-btn.changed { background: var(--ap-fill) !important; color: #fff !important; animation: none !important; }
+  #master-cli-modal .mc-name { display: flex !important; align-items: center !important; min-height: 32px !important; font-size: 17px !important; font-weight: 600 !important; }
+  #master-cli-modal .mc-ficha-caret { flex: none !important; width: 20px !important; font-size: 13px !important; }
+  #master-cli-modal .mc-meta { font-size: 14px !important; }
+  #master-cli-modal .mc-table tr.mc-ficha-row { display: block !important; margin-top: -14px !important; }
+  #master-cli-modal .mc-ficha { grid-template-columns: 1fr !important; padding: 0 !important; }
+  #master-cli-modal .mc-ficha-sec { padding: 12px 0 !important; border: 0 !important; border-radius: 0 !important; background: transparent !important; }
+  #master-cli-modal .mc-ficha-sec h4 { color: #1c1c1e !important; font-size: 16px !important; font-weight: 600 !important; letter-spacing: 0 !important; text-transform: none !important; }
+  #master-cli-modal .mc-ficha-item :is(dt, dd) { font-size: 15px !important; }
+  #master-cli-modal .mc-ficha-note { font-size: 13px !important; }
+
+  /* ===== 13. Visitas, contactos, rutas y altas ===== */
+  #visita-choice-modal .modal-box > div:last-child { padding: 4px 16px 24px !important; }
+  #visita-choice-modal .modal-box > div:last-child button { padding: 18px 16px !important; border: 0 !important; border-radius: 16px !important; background: #fff !important; text-align: left !important; }
+  #visita-choice-modal .modal-box > div:last-child button * { margin: 0 !important; font-size: 15px !important; font-weight: 400 !important; color: #636368 !important; text-align: left !important; }
+  #visita-choice-modal .modal-box > div:last-child button > :first-child { display: none !important; }
+  #visita-choice-modal .modal-box > div:last-child button > :nth-child(2) { margin-bottom: 4px !important; color: #1c1c1e !important; font-size: 17px !important; font-weight: 600 !important; }
+  :is(#visita-modal, #quick-visita-modal) .fs-dropdown { border: 0 !important; border-radius: 12px !important; box-shadow: 0 6px 24px rgba(0, 0, 0, 0.18) !important; }
+  #visita-modal .fs-dropdown > * { min-height: 44px !important; padding: 10px 14px !important; font-size: 16px !important; }
+  #visita-modal .fs-clear { width: 44px !important; height: 44px !important; min-height: 0 !important; border-radius: 50% !important; background: transparent !important; }
+  #visita-modal .visita-body { flex: 1 !important; min-height: 0 !important; overflow-y: auto !important; }
+  #visita-modal .vf-row { margin-bottom: 18px !important; }
+  #visita-modal .vf-multi { gap: 8px !important; }
+  #visita-modal .vf-multi button { min-height: 44px !important; padding: 0 16px !important; border: 0 !important; border-radius: 22px !important; background: #fff !important; color: #1c1c1e !important; font-size: 15px !important; font-weight: 500 !important; letter-spacing: 0 !important; text-transform: lowercase !important; }
+  #visita-modal .vf-multi button::first-letter { text-transform: uppercase !important; }
+  #visita-modal .vf-multi button:is(.active, .sel, .selected, .on) { background: var(--ap-fill) !important; color: #fff !important; }
+  #visita-modal .vf-multi-hint { font-size: 13px !important; }
+  #visita-modal :is(.vf-likert, .vf-toggle) { display: flex !important; gap: 8px !important; }
+  #visita-modal :is(.vf-likert, .vf-toggle) button { flex: 1 !important; min-height: 48px !important; border: 0 !important; border-radius: 12px !important; background: #fff !important; color: #1c1c1e !important; font-size: 17px !important; font-weight: 600 !important; }
+  #visita-modal :is(.vf-likert, .vf-toggle) button:is(.active, .sel, .selected, .on) { background: var(--ap-fill) !important; color: #fff !important; }
+  #visita-modal :is(#vf-loc-detected, #vf-gps-info) { border: 0 !important; border-radius: 12px !important; font-size: 14px !important; }
+  #visita-modal #visita-footer > span { display: none !important; }
+  #visita-modal #visita-footer > div { width: 100% !important; }
+  #visita-modal #visita-footer button { flex: 1 !important; min-height: 50px !important; margin: 0 !important; }
+  #visita-modal #visita-footer .btn-confirm { flex: 1.6 !important; }
+  .visit-filters { display: grid !important; grid-template-columns: 1fr 1fr !important; gap: 8px !important; margin: 0 0 12px !important; padding: 0 !important; border: 0 !important; background: transparent !important; }
+  .visit-filters select { width: 100% !important; min-width: 0 !important; text-overflow: ellipsis !important; }
+  .visit-filters #vfilt-vendedor { grid-column: 1 / -1 !important; }
+  .visit-card .vc-head { flex-direction: column !important; gap: 10px !important; }
+  .visit-card .vc-head > div { width: 100% !important; }
+  .visit-card .vc-name { display: flex !important; flex-wrap: wrap !important; align-items: center !important; gap: 6px !important; font-size: 17px !important; font-weight: 600 !important; }
+  .visit-card .vc-meta { margin-top: 4px !important; color: #636368 !important; font-size: 15px !important; letter-spacing: 0 !important; }
+  .visit-card .vc-head > .vc-date { flex-direction: row !important; align-items: center !important; justify-content: space-between !important; color: #1c1c1e !important; font-size: 15px !important; font-weight: 500 !important; letter-spacing: 0 !important; }
+  #quick-visita-modal .modal-box > div { font-size: 15px !important; }
+  #quick-visita-modal :is([id='qvm-submit-btn'], button[onclick^='closeQuickVisitaModal']:not(.modal-close)) { flex: 1 !important; min-height: 50px !important; border: 0 !important; border-radius: 14px !important; font-size: 16px !important; }
+  #quick-visita-modal button[onclick^='closeQuickVisitaModal']:not(.modal-close) { background: #ececf1 !important; color: #1c1c1e !important; }
+  #contacto-estado-modal .modal-box > div:last-child { padding: 4px 16px 24px !important; }
+  #contacto-estado-modal #ce-modal-info { border: 0 !important; border-radius: 16px !important; background: #fff !important; font-size: 15px !important; }
+  #contacto-estado-modal .modal-box > div:last-child > button { min-height: 52px !important; border-radius: 14px !important; background: #fff !important; color: #c4302b !important; box-shadow: none !important; font-size: 16px !important; font-weight: 600 !important; text-align: center !important; }
+  #contacto-estado-modal #ce-btn-respondio { background: var(--ap-fill) !important; color: #fff !important; }
+  #contacto-estado-modal #ce-btn-no-respondio { color: var(--ap-fill) !important; }
+  #contacto-estado-modal .modal-box > div:last-child > div:last-child { display: none !important; }
+  #visit-add-photos-modal .modal-box > div { font-size: 15px !important; }
+  #ruta-pers-controls { padding: 0 !important; border: 0 !important; background: transparent !important; }
+  :is(#ruta-pers-controls button, #ruta-personalizada-modal button[onclick*='icker']) { flex: 1 !important; min-height: 50px !important; border: 0 !important; border-radius: 14px !important; background: #fff !important; color: var(--ap-fill) !important; font-size: 16px !important; font-weight: 600 !important; }
+  .ruta-card .ruta-num { padding: 0 !important; background: transparent !important; color: #636368 !important; font-size: 14px !important; font-weight: 400 !important; letter-spacing: 0 !important; text-transform: none !important; }
+  .ruta-card .ruta-status { padding: 0 !important; background: transparent !important; color: #636368 !important; font-size: 14px !important; font-weight: 400 !important; letter-spacing: 0 !important; text-transform: none !important; }
+  .ruta-card .ruta-title { font-size: 17px !important; font-weight: 600 !important; }
+  .ruta-card .ruta-meta { font-size: 15px !important; font-style: normal !important; }
+  .ruta-card button { flex: 1 !important; }
+  #ruta-personalizada-modal .modal-footer { display: flex !important; flex-direction: row !important; gap: 8px !important; }
+  #ruta-personalizada-modal .modal-footer button { flex: 1 !important; width: auto !important; min-height: 50px !important; }
+  #ruta-personalizada-modal #rpm-tiendas-list > div { border: 0 !important; border-radius: 12px !important; background: #fff !important; }
+  .ac-app-card h5 { margin: 0 0 4px !important; font-size: 17px !important; font-weight: 600 !important; }
+  .ac-app-card .ac-app-meta { font-size: 15px !important; color: #636368 !important; }
+
+  /* ===== 14. Rendiciones y Notificaciones ===== */
+  .rd-mias-card h5 { display: flex !important; flex-wrap: wrap !important; align-items: center !important; gap: 6px !important; margin: 0 0 6px !important; font-size: 17px !important; font-weight: 600 !important; }
+  .rd-mias-card .rd-tipo-tag { background: #ececf1 !important; color: #48484d !important; }
+  .rd-mias-card .rd-meta { margin-bottom: 8px !important; color: #636368 !important; font-size: 15px !important; }
+  .rd-mias-card > div[style*='margin:-8px'] { margin: 0 0 8px !important; border-radius: 10px !important; }
+  .rd-mias-card > div[style*='#0891b2'] { color: var(--ap-fill) !important; font-size: 15px !important; font-weight: 600 !important; }
+  #rd-pane-mias .btn-camp, #rd-disparador-container button { min-height: 48px !important; border: 0 !important; border-radius: 14px !important; background: #fff !important; color: var(--ap-fill) !important; font-size: 16px !important; font-weight: 600 !important; letter-spacing: 0 !important; text-transform: none !important; }
+  #rd-disparador-container { margin-bottom: 10px !important; }
+  #ca-detail-modal .users-wrap > div { padding: 0 !important; }
+  #ca-detail-modal .users-wrap > div > :is(div, p) { font-size: 16px !important; }
+  #ca-detail-modal .users-wrap h4 { margin: 16px 0 8px !important; padding: 0 !important; border: 0 !important; color: #1c1c1e !important; font-size: 17px !important; font-weight: 600 !important; }
+  #ca-detail-modal .users-wrap > div > div[style*='grid'] { grid-template-columns: 1fr !important; gap: 0 !important; padding: 0 14px !important; border-radius: 16px !important; background: #fff !important; }
+  #ca-detail-modal .users-wrap > div > div[style*='grid'] > div { display: flex !important; justify-content: space-between !important; gap: 12px !important; padding: 12px 0 !important; border-bottom: 1px solid #e3e3e8 !important; overflow-wrap: anywhere !important; text-align: right !important; }
+  #ca-detail-modal .users-wrap > div > div[style*='grid'] > div:last-child { border-bottom: 0 !important; }
+  #ca-detail-modal .users-wrap > div > div[style*='grid'] b { flex: none !important; color: #636368 !important; font-weight: 400 !important; text-align: left !important; }
+  #ca-detail-modal .users-wrap button { min-height: 50px !important; border-radius: 14px !important; font-size: 16px !important; }
+  #pane-notif > div:nth-child(2) { display: none !important; }
+  #pane-notif > div .qmodal-btn[onclick^='markAllNotifsRead'] { display: none !important; }
+  #pane-notif .qmodal-btn[onclick^='sendTaskNotification'] { min-height: 50px !important; border-radius: 14px !important; background: var(--ap-fill) !important; font-size: 16px !important; }
+  .notif-tabs-bar .ntab-btn { grid-area: auto !important; border-right: 0 !important; }
+  #notifs-list > div:first-child:not(.notif-item) { padding: 0 2px !important; border: 0 !important; background: transparent !important; }
+  #notifs-list > div:first-child > button { padding: 0 4px !important; background: transparent !important; color: var(--ap-fill) !important; }
+  .notif-item :is(h4, .task-title) { margin: 0 0 4px !important; color: #1c1c1e !important; font-size: 17px !important; font-weight: 600 !important; }
+  .notif-item.type-task .task-title { color: #1c1c1e !important; font-size: 17px !important; }
+  .notif-item .task-status-tag { margin-left: 6px !important; }
+  .notif-item .task-sender { margin: 0 0 2px !important; padding: 0 !important; background: transparent !important; color: #636368 !important; font-size: 14px !important; font-weight: 400 !important; letter-spacing: 0 !important; text-transform: none !important; }
+  .notif-item :is(.nm, .task-desc) { margin: 0 !important; padding: 0 !important; border: 0 !important; background: transparent !important; color: #48484d !important; font-size: 16px !important; }
+  .notif-item .nf { flex-wrap: wrap !important; font-size: 14px !important; }
+  .notif-item .notif-item-actions { display: flex !important; flex-wrap: wrap !important; gap: 8px !important; margin: 10px 0 0 !important; }
+  .notif-item .notif-item-actions button { flex: 1 !important; }
+  .notif-item .notif-item-actions:not([style*='flex-end']) button:first-child { background: var(--ap-fill) !important; color: #fff !important; }
+
+  /* ===== 15. Dashboards y campañas ===== */
+  #dashboard-modal .modal-head { flex-wrap: wrap !important; }
+  #dashboard-modal .modal-head h2 { font-size: 0 !important; }
+  #dashboard-modal .modal-head h2::before { content: 'Dashboard' !important; font-size: 28px !important; }
+  #dashboard-modal .modal-head > div:first-child { flex: 1 !important; }
+  #dashboard-modal .modal-head .subt { display: none !important; }
+  #dashboard-modal .modal-head > button:not(.modal-close) { order: 2 !important; flex: 1 1 100% !important; margin: 0 8px 0 0 !important; padding: 0 14px !important; border: 0 !important; border-radius: 14px !important; background: #fff !important; color: var(--ap-fill) !important; font-size: 15px !important; }
+  .dash-tabs-wrap { display: block !important; padding: 0 16px !important; border: 0 !important; background: transparent !important; }
+  #dashboard-content > div:not([class]) { padding: 0 !important; border: 0 !important; }
+  .dash-card h4 { margin: 0 0 10px !important; color: #1c1c1e !important; font-size: 17px !important; font-weight: 600 !important; letter-spacing: 0 !important; text-transform: none !important; }
+  .dash-card h4 .sub { color: #636368 !important; font-size: 14px !important; font-weight: 400 !important; }
+  .dash-card[style*='gradient'] { background: var(--ap-fill) !important; }
+  .dash-card[style*='gradient'] :is(h4, .sub, .lbl) { color: #fff !important; }
+  .dash-card[style*='gradient'] .dash-stat { background: rgba(255, 255, 255, 0.16) !important; }
+  .dash-card label { color: #48484d !important; font-size: 15px !important; font-weight: 500 !important; }
+  .dash-stat { border: 0 !important; border-radius: 12px !important; padding: 12px !important; }
+  .dash-stat .num { font-size: 20px !important; font-weight: 700 !important; letter-spacing: -0.02em !important; }
+  .dash-stat .lbl { font-size: 13px !important; font-weight: 400 !important; letter-spacing: 0 !important; text-transform: none !important; }
+  .dash-card > div:not(.dash-grid):not([class*='bar']) { font-size: 15px !important; }
+  .dash-card > div > div { border-color: #e3e3e8 !important; }
+  .dash-card :is(span, div)[style*='font-size:1'] { font-size: 15px !important; }
+  .dash-card :is(span, div)[style*='font-size:9'], .dash-card :is(span, div)[style*='font-size:10'] { font-size: 13px !important; letter-spacing: 0 !important; text-transform: none !important; }
+  /* Barras: nombre arriba y barra a todo el ancho. */
+  :is(#dashboard-content, #mis-camps-graficos-content) h4 { margin: 8px 0 !important; color: #1c1c1e !important; font-size: 20px !important; font-weight: 700 !important; letter-spacing: -0.02em !important; text-transform: none !important; }
+  :is(#dashboard-content, #mis-camps-graficos-content) .dash-card h4 { margin: 0 0 10px !important; font-size: 17px !important; letter-spacing: 0 !important; }
+  :is(#dashboard-content, #mis-camps-graficos-content) h4 + div:has(> div[style*='grid']) { gap: 14px !important; padding: 14px !important; border-radius: 16px !important; background: #fff !important; }
+  :is(#dashboard-content, #mis-camps-graficos-content) div[style*='200px 1fr'] { grid-template-columns: minmax(0, 1fr) auto !important; gap: 4px 12px !important; font-size: 15px !important; }
+  :is(#dashboard-content, #mis-camps-graficos-content) div[style*='200px 1fr'] > div:nth-child(1) { grid-column: 1 / -1 !important; font-weight: 500 !important; white-space: normal !important; }
+  :is(#dashboard-content, #mis-camps-graficos-content) div[style*='200px 1fr'] > div:nth-child(2) { align-self: center !important; height: 10px !important; }
+  :is(#dashboard-content, #mis-camps-graficos-content) svg { box-sizing: border-box !important; padding: 8px 14px 4px 30px !important; border: 0 !important; border-radius: 16px !important; background: #fff !important; overflow: visible !important; }
+  :is(#dashboard-content, #mis-camps-graficos-content) svg text { font-size: 20px !important; }
+  #mis-camps-graficos-content > div { padding: 0 !important; }
+  #mis-camps-graficos-content > div > div:first-child { border: 0 !important; border-radius: 14px !important; }
+  #mis-camps-graficos-content button { flex: 1 !important; border: 0 !important; }
+
+  #dashboard-ventas-body { padding: 0 16px calc(24px + env(safe-area-inset-bottom, 0px)) !important; }
+  #dashboard-ventas-body :is(.dv-filtros, .dv-section, .dv-card) { border: 0 !important; border-radius: 16px !important; background: #fff !important; }
+  #dashboard-ventas-body .dv-filtros > summary { display: flex !important; align-items: center !important; min-height: 48px !important; padding: 0 14px !important; font-size: 16px !important; font-weight: 600 !important; }
+  #dashboard-ventas-body :is(.dv-filtro-label, .dv-card-title) { color: #636368 !important; font-size: 14px !important; font-weight: 400 !important; letter-spacing: 0 !important; text-transform: none !important; }
+  #dashboard-ventas-body :is(.dv-input, .dv-ms > summary, .dv-ms-locked, .dv-ms-search) { display: flex !important; align-items: center !important; min-height: 44px !important; border: 0 !important; border-radius: 12px !important; background: #f2f2f7 !important; font-size: 16px !important; }
+  #dashboard-ventas-body .dv-ms-pop { border: 0 !important; }
+  #dashboard-ventas-body .dv-ms-opt { align-items: center !important; min-height: 44px !important; font-size: 16px !important; }
+  #dashboard-ventas-body .dv-ms-opt input { width: 22px !important; height: 22px !important; }
+  #dashboard-ventas-body .dv-filtros-actions button { flex: 1 !important; min-height: 48px !important; border: 0 !important; border-radius: 14px !important; background: #ececf1 !important; color: var(--ap-fill) !important; font-size: 16px !important; }
+  #dashboard-ventas-body .dv-filtros-actions .dv-btn-primary { background: var(--ap-fill) !important; color: #fff !important; }
+  #dashboard-ventas-body .dv-link { min-height: 44px !important; padding: 0 4px !important; color: var(--ap-fill) !important; font-size: 15px !important; }
+  #dashboard-ventas-body .dv-section-head h3 { font-size: 17px !important; font-weight: 600 !important; }
+  #dashboard-ventas-body :is(.dv-leyenda, .dv-muted) { font-size: 14px !important; }
+  #dashboard-ventas-body .dv-card-value { font-size: 20px !important; font-weight: 700 !important; }
+  #dashboard-ventas-body .dv-table, #dashboard-ventas-body .dv-table th { font-size: 14px !important; }
+  #dashboard-ventas-body .dv-table th { background: #fff !important; }
+  #dashboard-ventas-body :is(.dv-camp-fechas, .dv-camp-datos) { font-size: 14px !important; }
+  #dashboard-ventas-body .dv-camp-nombre { font-size: 16px !important; }
+
+  #mis-camps-modal .modal-head + div { gap: 8px !important; padding: 0 16px 10px !important; border: 0 !important; background: transparent !important; }
+  #mis-camps-modal .modal-head + div > div { flex: 1 !important; margin: 0 !important; }
+  #mis-camps-modal #mc-graficos-btn { padding: 0 14px !important; border: 0 !important; background: #fff !important; color: var(--ap-fill) !important; }
+  .mc-summary { padding: 0 2px 8px !important; border: 0 !important; background: transparent !important; color: #636368 !important; font-size: 15px !important; font-weight: 400 !important; letter-spacing: 0 !important; text-align: left !important; text-transform: none !important; }
+  .mc-camp-head { flex-wrap: wrap !important; padding: 0 !important; border: 0 !important; background: transparent !important; }
+  .mc-camp-head > div:first-child { flex: 1 1 100% !important; }
+  .mc-camp-name { color: #1c1c1e !important; font-size: 17px !important; font-weight: 600 !important; }
+  .mc-camp-meta { font-size: 14px !important; }
+  .mc-camp-head > div:last-child { width: 100% !important; }
+  .mc-camp-head button { flex: 1 !important; }
+  .mc-camp-body { padding: 0 !important; border: 0 !important; background: transparent !important; }
+  .mc-sku-row { display: block !important; padding: 10px 0 !important; border: 0 !important; border-top: 1px solid #e3e3e8 !important; background: transparent !important; }
+  .mc-sku-code { color: #1c1c1e !important; font-family: inherit !important; font-size: 16px !important; font-weight: 600 !important; }
+  .mc-sku-desc, .mc-sku-cat { font-size: 14px !important; }
+
+  /* ===== 16. Reparto y administración ===== */
+  #reparto-modal .reparto-apple-head { display: grid !important; grid-template-columns: 1fr 1fr 44px !important; align-items: center !important; gap: 8px !important; padding: 12px 8px 10px 16px !important; border: 0 !important; background: #f2f2f7 !important; }
+  #reparto-modal .reparto-apple-head > div:first-child { grid-column: 1 / 3 !important; }
+  #reparto-modal .reparto-apple-head h2 { font-size: 28px !important; line-height: 1.1 !important; }
+  #reparto-modal .reparto-apple-head > div > div { display: none !important; }
+  #reparto-modal .reparto-apple-head > button:not(.reparto-apple-close) { grid-row: 2 !important; justify-content: center !important; min-height: 44px !important; padding: 0 8px !important; border: 0 !important; border-radius: 12px !important; background: #fff !important; color: var(--ap-fill) !important; font-size: 15px !important; font-weight: 600 !important; box-shadow: none !important; }
+  #reparto-modal .reparto-apple-close { grid-column: 3 !important; grid-row: 1 !important; width: 44px !important; height: 44px !important; background: transparent !important; font-size: 20px !important; }
+  #reparto-modal .reparto-apple-head + div { gap: 8px !important; padding: 0 16px !important; }
+  #reparto-modal #reparto-search { border: 0 !important; border-radius: 12px !important; }
+  #reparto-modal #reparto-summary { padding: 2px !important; border: 0 !important; background: transparent !important; color: #636368 !important; font-size: 14px !important; text-align: left !important; }
+  #reparto-modal #reparto-list { gap: 10px !important; padding: 0 0 calc(24px + env(safe-area-inset-bottom, 0px)) !important; }
+  #reparto-modal .reparto-apple-card { margin: 0 !important; padding: 0 !important; overflow: hidden !important; }
+  #reparto-modal .reparto-apple-summary { flex-wrap: wrap !important; gap: 6px 8px !important; min-height: 56px !important; padding: 14px !important; border: 0 !important; background: #fff !important; }
+  #reparto-modal .reparto-apple-summary > div { flex: 1 1 calc(100% - 40px) !important; font-size: 17px !important; }
+  #reparto-modal .reparto-apple-card table, #reparto-modal .reparto-apple-card tbody { display: block !important; }
+  #reparto-modal .reparto-apple-card thead { display: none !important; }
+  #reparto-modal .reparto-apple-card tbody tr { display: grid !important; grid-template-columns: repeat(6, minmax(0, 1fr)) !important; gap: 8px !important; padding: 14px !important; border-top: 1px solid #e3e3e8 !important; }
+  #reparto-modal .reparto-apple-card tbody td { display: block !important; grid-column: span 2 !important; padding: 0 !important; border: 0 !important; font-size: 17px !important; text-align: left !important; }
+  #reparto-modal .reparto-apple-card tbody td[colspan] { grid-column: 1 / -1 !important; background: transparent !important; font-size: 15px !important; }
+  #reparto-modal .reparto-apple-card tbody td:not([colspan]):nth-child(1) { display: none !important; }
+  #reparto-modal .reparto-apple-card tbody td:nth-child(2) { grid-column: 1 / -1 !important; }
+  #reparto-modal .reparto-apple-card tbody td:nth-child(2) div + div { font-size: 14px !important; }
+  #reparto-modal .reparto-apple-card tbody td:nth-child(n + 3)::before { display: block !important; margin-bottom: 2px !important; color: #636368 !important; font-size: 13px !important; font-weight: 400 !important; }
+  #reparto-modal .reparto-apple-card tbody td:nth-child(3)::before { content: 'Espera' !important; }
+  #reparto-modal .reparto-apple-card tbody td:nth-child(4)::before { content: 'Disponible' !important; }
+  #reparto-modal .reparto-apple-card tbody td:nth-child(6)::before { content: 'Pendiente' !important; }
+  #reparto-modal .reparto-apple-card tbody td:is(:nth-child(5), :nth-child(7)) { order: 2 !important; grid-column: span 3 !important; }
+  #reparto-modal .reparto-apple-card tbody td:nth-child(5)::before { content: 'Asignar' !important; }
+  #reparto-modal .reparto-apple-card tbody td:nth-child(7)::before { content: 'Eliminar' !important; }
+  #reparto-modal .reparto-apple-input { width: 100% !important; min-height: 48px !important; border: 0 !important; border-radius: 12px !important; background: #f2f2f7 !important; font-size: 18px !important; font-weight: 600 !important; text-align: center !important; }
+  #reparto-modal .reparto-apple-card > div:last-child { padding: 14px !important; border-top: 1px solid #e3e3e8 !important; background: #fff !important; font-size: 14px !important; }
+  #reparto-modal .reparto-apple-card > div:last-child :is(div, span) { font-size: 14px !important; }
+  #reparto-modal .reparto-apple-card > div:last-child button { flex: 1 !important; min-height: 50px !important; border-radius: 14px !important; font-size: 16px !important; }
+
+  #admin-modal #users-wrap > div[id$='-section'] > div { padding: 0 !important; border: 0 !important; background: transparent !important; text-align: left !important; }
+  #admin-modal #users-wrap > div[id$='-section'] div { justify-content: flex-start !important; text-align: left !important; }
+  #admin-modal #users-wrap > div[id$='-section'] > div > div:first-child { color: #1c1c1e !important; }
+  #admin-modal div[style*='inline-flex'] > button { width: 44px !important; min-height: 44px !important; padding: 0 !important; border-radius: 50% !important; background: transparent !important; color: #c4302b !important; font-size: 22px !important; }
+  .users-card .uc-email { font-size: 17px !important; font-weight: 600 !important; }
+  .users-card .uc-name { font-size: 15px !important; }
+  .users-card .uc-row label { color: #636368 !important; font-size: 14px !important; font-weight: 400 !important; letter-spacing: 0 !important; text-transform: none !important; }
+  .users-card .uc-row button { flex: 1 !important; width: auto !important; }
+  .users-card .uc-actions { display: flex !important; flex-direction: row !important; gap: 8px !important; }
+  .users-card .uc-actions button { flex: 1 !important; }
+  .users-card .uc-actions .save-btn { background: var(--ap-fill) !important; color: #fff !important; }
+
+  #audit-modal .modal-box > div:last-child { flex: 1 !important; min-height: 0 !important; overflow-y: auto !important; padding: 0 16px 24px !important; }
+  #audit-modal .modal-box > div:last-child > div:first-child { grid-template-columns: 1fr 1fr !important; }
+  #audit-modal .modal-box > div:last-child > div:first-child > :is(#audit-filter-user, #audit-filter-action, button) { grid-column: 1 / -1 !important; }
+  #audit-modal :is(input, select) { width: 100% !important; min-width: 0 !important; }
+  #audit-modal .app-btn-pill { border: 0 !important; border-radius: 12px !important; background: #fff !important; color: var(--ap-fill) !important; box-shadow: none !important; }
+  #audit-modal .modal-box > div:last-child > div:has(table) { max-height: none !important; overflow: visible !important; border: 0 !important; }
+  #audit-modal :is(table, tbody) { display: block !important; }
+  #audit-modal thead { display: none !important; }
+  #audit-modal tbody tr { display: block !important; margin-bottom: 10px !important; padding: 14px !important; border: 0 !important; border-radius: 16px !important; background: #fff !important; }
+  #audit-modal tbody td { display: block !important; max-width: none !important; padding: 2px 0 !important; font-family: inherit !important; font-size: 15px !important; white-space: normal !important; overflow-wrap: anywhere !important; }
+  #audit-modal tbody td:nth-child(1), #audit-modal tbody td:nth-child(6) { color: #636368 !important; font-size: 14px !important; }
+  #audit-modal tbody td:nth-child(4) { font-size: 17px !important; }
+
+  #targets-modal .targets-modal-body { flex: 1 !important; min-height: 0 !important; overflow-y: auto !important; }
+  #targets-modal .targets-filter-row { display: grid !important; grid-template-columns: 1.6fr 1fr !important; gap: 8px !important; margin: 0 0 10px !important; }
+  #targets-modal .targets-filter-row select { width: 100% !important; min-width: 0 !important; text-overflow: ellipsis !important; }
+  #targets-modal #tgt-table-wrap { overflow: visible !important; }
+  #targets-modal :is(.targets-table, .targets-table tbody) { display: block !important; min-width: 0 !important; }
+  #targets-modal .targets-table thead { display: none !important; }
+  #targets-modal .targets-table tbody tr { display: grid !important; grid-template-columns: repeat(3, minmax(0, 1fr)) !important; gap: 8px !important; margin-bottom: 10px !important; padding: 14px !important; border-radius: 16px !important; background: #fff !important; }
+  #targets-modal .targets-table tbody td { display: block !important; padding: 0 !important; border: 0 !important; background: transparent !important; font-size: 16px !important; text-align: left !important; }
+  #targets-modal .targets-table tbody td::before { display: block !important; margin-bottom: 4px !important; color: #636368 !important; font-family: var(--ap-font, inherit) !important; font-size: 13px !important; font-weight: 400 !important; }
+  #targets-modal .targets-table tbody td:nth-child(1) { grid-column: 1 / 3 !important; font-size: 17px !important; }
+  #targets-modal .targets-table tbody td:nth-child(7) { grid-column: 3 !important; grid-row: 1 !important; text-align: right !important; }
+  #targets-modal .targets-table tbody td:nth-child(2)::before { content: 'Reel' !important; }
+  #targets-modal .targets-table tbody td:nth-child(3)::before { content: 'Cañas' !important; }
+  #targets-modal .targets-table tbody td:nth-child(4)::before { content: 'Líneas' !important; }
+  #targets-modal .targets-table tbody td:nth-child(5)::before { content: 'Visitas' !important; }
+  #targets-modal .targets-table tbody td:nth-child(6)::before { content: 'Total del mes' !important; }
+  #targets-modal .targets-table tbody td:nth-child(6) { grid-column: span 2 !important; }
+  #targets-modal .tgt-input { width: 100% !important; min-width: 0 !important; padding: 0 8px !important; border: 0 !important; border-radius: 10px !important; background: #f2f2f7 !important; text-align: right !important; }
+  #targets-modal .targets-modal-body > div:last-child button { border: 0 !important; border-radius: 14px !important; background: #fff !important; color: var(--ap-fill) !important; }
+  #targets-modal #tgt-save-btn { background: var(--ap-fill) !important; color: #fff !important; }
+
+  #targets-modal :is(#tgt-table-wrap, .targets-table) { margin: 0 !important; padding: 0 !important; border: 0 !important; border-radius: 0 !important; background: transparent !important; box-shadow: none !important; }
+  #targets-modal .tgt-state-badge { border-radius: 9px !important; padding: 3px 9px !important; font-size: 13px !important; font-weight: 600 !important; letter-spacing: 0 !important; text-transform: none !important; }
+  #target-altas-modal button[onclick^='close'] { width: 44px !important; min-width: 44px !important; height: 44px !important; background: transparent !important; font-size: 22px !important; }
+  #target-altas-modal .modal-box > div { padding: 12px 16px !important; border: 0 !important; }
+  #target-altas-modal .modal-box, #target-altas-modal .modal-box > div { background: #f2f2f7 !important; }
+  #campaigns-modal .camp-form p { font-size: 14px !important; }
+  #campaigns-modal .camp-form button { flex: 1 !important; min-height: 48px !important; border: 0 !important; border-radius: 14px !important; box-shadow: none !important; }
+  #campaigns-modal .camp-list-item { flex-wrap: wrap !important; }
+  #campaigns-modal .camp-list-item > div { flex: 1 1 100% !important; }
+  #campaigns-modal .camp-list-item .cli-name { font-size: 17px !important; font-weight: 600 !important; }
+  #campaigns-modal .camp-list-item .cli-meta { font-size: 14px !important; }
+  #campaigns-modal .cli-skus summary { display: flex !important; align-items: center !important; min-height: 44px !important; color: var(--ap-fill) !important; font-size: 15px !important; }
+  #campaigns-modal .cli-skus span { display: inline-flex !important; align-items: center !important; padding: 0 0 0 12px !important; border-radius: 12px !important; font-size: 14px !important; }
+  #campaigns-modal .cli-skus span button { width: 44px !important; padding: 0 !important; background: transparent !important; font-size: 20px !important; }
+  #campaigns-modal .camp-list-item .cli-del { flex: 1 !important; width: auto !important; background: #ececf1 !important; }
+  #campaigns-modal .camp-list-item .cli-del:empty::before { content: 'Finalizar campaña' !important; }
+  #campaigns-modal .camp-list-item .cli-del:not(:empty) { font-size: 0 !important; }
+  #campaigns-modal .camp-list-item .cli-del:not(:empty)::before { content: 'Eliminar' !important; font-size: 15px !important; }
+  #export-format-modal .export-options, #export-modal .export-options { padding: 4px 16px 24px !important; }
+  .exp-opt { border: 0 !important; border-radius: 16px !important; background: #fff !important; }
+  .exp-body h3 { font-size: 17px !important; font-weight: 600 !important; }
+  .exp-body :is(p, code) { font-size: 14px !important; }
+  #zonas-modal #zonas-content { padding: 0 !important; background: transparent !important; }
+  #zonas-modal #zonas-filters { display: grid !important; grid-template-columns: 1fr 1fr !important; gap: 8px !important; padding: 0 0 10px !important; border: 0 !important; background: transparent !important; }
+  #zonas-modal #zonas-filters > * { width: 100% !important; min-width: 0 !important; margin: 0 !important; }
+  #zonas-modal #zonas-filters > button:not([style*='display:none'], [style*='display: none']) { border: 0 !important; background: #fff !important; color: var(--ap-fill) !important; }
+  #zonas-modal #zonas-filters > #zonas-search { grid-column: 1 / -1 !important; }
+  #zonas-modal .zonas-row { display: block !important; margin-bottom: 10px !important; padding: 14px !important; border: 0 !important; border-radius: 16px !important; background: #fff !important; }
+  #zonas-modal .zonas-row.header { display: none !important; }
+  #zonas-modal .zonas-row.changed { background: #fff8e8 !important; }
+  #zonas-modal .zonas-row .name { font-size: 17px !important; font-weight: 600 !important; }
+  #zonas-modal .zonas-row :is(.meta, .current) { font-size: 14px !important; }
+  #zonas-modal .zonas-row .vendor-pill { padding: 3px 9px !important; border-radius: 9px !important; font-size: 13px !important; letter-spacing: 0 !important; text-transform: none !important; }
+  #zonas-modal .zonas-row select { margin-top: 8px !important; background-color: #f2f2f7 !important; }
+  #sap-modal .sap-tabs, #sap-modal .sap-tabs + * { border: 0 !important; }
+  #sap-modal .sap-tabs { display: flex !important; gap: 8px !important; margin: 0 !important; padding: 0 16px 12px !important; overflow-x: auto !important; background: transparent !important; scrollbar-width: none !important; }
+  #sap-modal .sap-tab:not([style*='none']) { flex: none !important; min-height: 44px !important; padding: 0 16px !important; border: 0 !important; border-radius: 22px !important; background: #fff !important; color: #1c1c1e !important; font-size: 15px !important; font-weight: 500 !important; letter-spacing: 0 !important; text-transform: none !important; }
+  #sap-modal .sap-tab.active { background: var(--ap-fill) !important; color: #fff !important; }
+  #sap-modal .sap-info { padding: 14px !important; border: 0 !important; border-radius: 16px !important; background: #fff !important; color: #48484d !important; font-size: 14px !important; }
+  #sap-modal .sap-stats { grid-template-columns: 1fr 1fr !important; gap: 8px !important; }
+  #sap-modal .sap-stat { border: 0 !important; border-radius: 16px !important; background: #fff !important; }
+  #sap-modal .sap-stat .l { font-size: 13px !important; font-weight: 400 !important; letter-spacing: 0 !important; text-transform: none !important; }
+  #sap-modal .sap-section-head { border: 0 !important; }
+  #sap-modal .sap-section-head .sec-title { font-size: 18px !important; font-weight: 700 !important; letter-spacing: 0 !important; text-transform: none !important; }
+  #sap-modal :is(.sec-meta, .sap-card-meta, .sap-card-lines, .sap-code-tag, .sap-assign-row span) { font-size: 14px !important; }
+  #sap-modal :is(.sap-bloqueado-title, .sap-card-title) { color: #1c1c1e !important; font-size: 17px !important; font-weight: 600 !important; }
+  #sap-modal .sap-assign-row { padding: 0 !important; }
+  #sap-modal .sap-assign-row label { color: #48484d !important; font-size: 15px !important; font-weight: 500 !important; letter-spacing: 0 !important; text-transform: none !important; }
+  #sap-modal .sap-bloqueado-ped { flex-wrap: wrap !important; padding: 10px 0 0 !important; border: 0 !important; border-top: 1px solid #e3e3e8 !important; border-radius: 0 !important; font-size: 15px !important; }
+  #sap-modal .sap-btn { border: 0 !important; border-radius: 12px !important; font-size: 15px !important; font-weight: 600 !important; letter-spacing: 0 !important; text-transform: none !important; }
+  #sap-modal .sap-btn.secondary { background: #fff !important; color: var(--ap-fill) !important; }
+  #sap-modal .sap-bloqueado-group .sap-btn.secondary { background: #ececf1 !important; }
+
+  /* El contenido ocupa todo el alto de la ventana, sin cortes a la mitad. */
+  .modal-overlay .modal-box > :is(.users-wrap, .modal-body, .visita-body, .sap-body, .targets-modal-body, #lcm-content) { flex: 1 1 0% !important; min-height: 0 !important; max-height: none !important; overflow-y: auto !important; align-content: start !important; }
+  #notifs-list, #notifs-realizadas-list, #notifs-enviadas-list { max-height: none !important; overflow: visible !important; }
+  #dashboard-content .dash-card[style*='gradient'] h4 { color: #fff !important; }
+  #visita-choice-modal .modal-box > div:last-child button { align-items: flex-start !important; }
+  #mis-camps-modal .modal-head + div { align-items: flex-start !important; }
+  #ruta-personalizada-modal button[onclick^='openRpmPicker'] { flex: none !important; min-height: 44px !important; padding: 0 14px !important; }
+  #sap-alta-info-modal button[onclick*='save']:not(.modal-close), #sap-alta-info-modal button[onclick*='Save']:not(.modal-close) { background: var(--ap-fill) !important; color: #fff !important; }
+  /* Estas ventanas se abren sin la clase .open: la barra de abajo las tapaba. */
+  body:has(:is(.modal-overlay, .qmodal-overlay):is([style*='display:flex'], [style*='display: flex'], .open)) #mobile-bottom-nav { display: none !important; }
+  #master-cli-modal .mc-table > tbody > tr.mc-ficha-open { margin-bottom: 0 !important; border-radius: 16px 16px 0 0 !important; }
+  #master-cli-modal .mc-table > tbody > tr.mc-ficha-row { margin-top: 0 !important; padding-top: 0 !important; border-radius: 0 0 16px 16px !important; }
+  #cartera-modal .cartera-search-wrap { flex: 1 !important; min-width: 0 !important; }
+  #cartera-modal .cartera-search { width: 100% !important; min-width: 0 !important; }
+  #cartera-modal .cartera-export-btn { flex: none !important; padding: 0 12px !important; }
+  #cartera-modal .cartera-search-row { flex-wrap: nowrap !important; }
+  .camp-card { border: 0 !important; border-radius: 12px !important; background: #f2f2f7 !important; }
+  .camp-card h5 { color: #1c1c1e !important; font-size: 16px !important; font-weight: 600 !important; }
+  .camp-card :is(div, span, .cm-period) { font-size: 14px !important; }
+  .dash-card .camp-card h5 ~ div[style*='height'] { font-size: 13px !important; }
   }
 }
 

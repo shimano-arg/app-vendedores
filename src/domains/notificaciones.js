@@ -694,6 +694,8 @@ window.openClientApplicationDetail = async function (appId, notifId) {
     }
     const a = Object.assign({ _id: appId }, snap.data());
     const c = document.getElementById('ca-detail-content');
+    const titulo = document.querySelector('#ca-detail-modal h2');
+    if (titulo) titulo.textContent = 'Solicitud de alta de cliente';
     let h =
       '<div style="padding:18px 20px;font-size:12px;color:var(--text-primary);line-height:1.6">';
     h +=
@@ -1242,7 +1244,7 @@ function notifItemHtml(n, opts) {
     h += '<div class="nm">' + escapeHtml(n.message || '') + '</div>';
     h +=
       '<div class="nf"><span>' +
-      escapeHtml((n.localidad || '') + ' &middot; ' + (n.provincia || '')) +
+      escapeHtml((n.localidad || '') + ' · ' + (n.provincia || '')) +
       '</span><span>' +
       escapeHtml(dtStr) +
       '</span></div>';
