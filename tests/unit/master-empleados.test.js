@@ -31,3 +31,24 @@ describe('empleados en Master Clientes', () => {
     expect(html).toContain('No mostrar empleados');
   });
 });
+
+describe('exportación del Master Clientes', () => {
+  const SRC = readFileSync('src/domains/exports-core.js', 'utf8');
+  const EXPORT = SRC.slice(
+    SRC.indexOf('window.exportMasterClientes ='),
+    SRC.indexOf('window.exportPreciosStock =')
+  );
+
+  it('los empleados no van con las tiendas ni a un export con vendedor', () => {
+    expect(EXPORT.match(/\(esEmpleado \? rowsEmpleados : rows\)\.push\(/g)).toHaveLength(2);
+    expect(EXPORT.match(/if \(esEmpleado\) \{\s*if \(scopeSet !== null\) return;/g)).toHaveLength(
+      2
+    );
+    expect(EXPORT).toContain('delete fila.VENDEDOR_ASIGNADO;');
+  });
+
+  it('usa el vendedor del cliente, no el de la localidad', () => {
+    expect(EXPORT).toContain('getEffectiveVendorForClient(p, name)');
+    expect(EXPORT).not.toMatch(/const vendor = p\.vendor/);
+  });
+});
