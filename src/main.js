@@ -221,6 +221,7 @@ import { renderSkeletonRowsPure } from './pure/render-skeleton.js';
 import {
   consolidateClientesBO,
   distributeQtyFifo,
+  distributeRepartoCliente,
   groupKeyForClienteBO,
 } from './pure/reparto-consolidate.js';
 // v1505 (2026-10-28): pure fns del nuevo Reparto EXPORT MANUAL + IMPORT.
@@ -779,6 +780,7 @@ const phase0 = {
     repartoConsolidate: {
       consolidateClientesBO,
       distributeQtyFifo,
+      distributeRepartoCliente,
       groupKeyForClienteBO,
     },
     // v1649 (2026-12-13): cards virtuales del modal Reparto para SKUs con BO

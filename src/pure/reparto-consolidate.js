@@ -185,3 +185,32 @@ export function distributeQtyFifo(pedidoIds, qtyAsignar) {
   }
   return out;
 }
+
+/**
+ * Reparte lo asignado y lo eliminado de una fila de cliente entre sus pedidos.
+ * Lo eliminado sale de lo que queda DESPUÉS de asignar, así no se descuentan
+ * los dos del mismo pedido. Lo que no se asigna ni se elimina sigue en BO: no
+ * aparece en el resultado.
+ *
+ * @param {Array<{pedidoId: string, lineIndex: number, qty: number, createdAt?: any}>} pedidoIds
+ * @param {number} qtyAsignar
+ * @param {number} qtyEliminar
+ * @returns {{assignments: Array<{pedidoId: string, lineIndex: number, qtyAsignada: number}>, eliminations: Array<{pedidoId: string, lineIndex: number, qtyEliminar: number}>}}
+ */
+export function distributeRepartoCliente(pedidoIds, qtyAsignar, qtyEliminar) {
+  const lista = Array.isArray(pedidoIds) ? pedidoIds : [];
+  const assignments = distributeQtyFifo(/** @type {any} */ (lista), qtyAsignar);
+  const asignado = new Map(assignments.map((a) => [a.pedidoId + '|' + a.lineIndex, a.qtyAsignada]));
+  const restante = lista.map((p) => ({
+    ...p,
+    qty:
+      (Number(p.qty) || 0) -
+      (asignado.get(String(p.pedidoId || '') + '|' + (Number(p.lineIndex) || 0)) || 0),
+  }));
+  const eliminations = distributeQtyFifo(/** @type {any} */ (restante), qtyEliminar).map((e) => ({
+    pedidoId: e.pedidoId,
+    lineIndex: e.lineIndex,
+    qtyEliminar: e.qtyAsignada,
+  }));
+  return { assignments, eliminations };
+}

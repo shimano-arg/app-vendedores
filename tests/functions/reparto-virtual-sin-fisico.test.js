@@ -113,6 +113,14 @@ describe('v1649 reparto sin ingreso físico', () => {
     expect(deps.state.pedidos.p1.lines[0]).toMatchObject({ state: 'BO', qtyOpen: 5 });
   });
 
+  it('con físico suficiente y sin ingreso registrado: asigna normalmente', async () => {
+    const deps = makeDeps({ fisico: 39 });
+    const r = await asignar(deps, 3);
+    expect(r.errors).toEqual([]);
+    expect(r.ok).toBe(true);
+    expect(deps.state.pedidos.p1.lines[0]).toMatchObject({ state: 'BO', qtyOpen: 2 });
+  });
+
   it('ingreso común con físico 0 sigue bloqueado', async () => {
     const r = await asignar(makeDeps({ fisico: 0, source: 'delta' }), 3);
     expect(r.ok).toBe(false);

@@ -6,6 +6,7 @@ import { describe, expect, it } from 'vitest';
 import {
   consolidateClientesBO,
   distributeQtyFifo,
+  distributeRepartoCliente,
   groupKeyForClienteBO,
 } from '../../src/pure/reparto-consolidate.js';
 
@@ -202,5 +203,31 @@ describe('v1498 §97 — distributeQtyFifo', () => {
   it('T26 pedidoIds vacío: array vacío', () => {
     expect(distributeQtyFifo([], 10)).toEqual([]);
     expect(distributeQtyFifo(/** @type {any} */ (null), 10)).toEqual([]);
+  });
+});
+
+describe('distributeRepartoCliente', () => {
+  const dos = [
+    { pedidoId: 'p1', lineIndex: 0, qty: 5 },
+    { pedidoId: 'p2', lineIndex: 1, qty: 5 },
+  ];
+  it('asignación parcial: no elimina el resto', () => {
+    expect(distributeRepartoCliente([{ pedidoId: 'p1', lineIndex: 0, qty: 10 }], 6, 0)).toEqual({
+      assignments: [{ pedidoId: 'p1', lineIndex: 0, qtyAsignada: 6 }],
+      eliminations: [],
+    });
+  });
+  it('asignar y eliminar con dos pedidos: no descuenta dos veces del primero', () => {
+    expect(distributeRepartoCliente(dos, 5, 3)).toEqual({
+      assignments: [{ pedidoId: 'p1', lineIndex: 0, qtyAsignada: 5 }],
+      eliminations: [{ pedidoId: 'p2', lineIndex: 1, qtyEliminar: 3 }],
+    });
+  });
+  it('solo eliminar, y lista vacía', () => {
+    expect(distributeRepartoCliente(dos, 0, 7).eliminations).toEqual([
+      { pedidoId: 'p1', lineIndex: 0, qtyEliminar: 5 },
+      { pedidoId: 'p2', lineIndex: 1, qtyEliminar: 2 },
+    ]);
+    expect(distributeRepartoCliente([], 3, 1)).toEqual({ assignments: [], eliminations: [] });
   });
 });

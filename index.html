@@ -6475,7 +6475,7 @@ _logT('script start');
 // Se loguea apenas arranca el script asi en F12 -> Console se ve clarito
 // que version esta corriendo. Tambien chequeamos contra la version del SW
 // para detectar desync (HTML nuevo + SW viejo o viceversa).
-const APP_VERSION = 'v1595';
+const APP_VERSION = 'v1650';
 window.APP_VERSION = APP_VERSION;
 
 // v1581 (2026-11-25): helper debounce global para buscadores pesados.
@@ -21726,9 +21726,8 @@ function _repartoRender(){
     ? _withDemand.filter((i) => _repartoStockFisico(i) > 0)
     : _withDemand.slice();
   // v1649 (2026-12-13): fusionar cards virtuales para SKUs con BO vigente sin
-  // ingreso real activo. Siempre visibles (saltean el toggle `_hideNoStock`
-  // porque, por definicion, un virtual tiene fisico=0; el toggle solo aplica
-  // a ingresos reales). Permite a Pablo/admin repartir manualmente cuando
+  // ingreso real activo, tengan o no stock en dep 11. Siempre visibles: el
+  // toggle `_hideNoStock` solo aplica a ingresos reales. Permite a Pablo/admin repartir manualmente cuando
   // llega mercaderia off-system o pre-asignar. applyRepartoManualCF crea el
   // doc on-demand al aplicar sobre un card virtual.
   let _withStock = _realesVisibles;
@@ -21745,10 +21744,9 @@ function _repartoRender(){
           .map((i) => String(i.sku || '').toUpperCase().trim())
           .filter(Boolean)
       );
-      // Con físico en dep 11 la card "SIN INGRESO FÍSICO" sería falsa y el
-      // servidor aplica los topes de stock normales: no ofrecerla.
-      const _virtuales = _virtualFn(globalPedidos, _skusActivos)
-        .filter((v) => !(_repartoStockFisico(v) > 0));
+      // Con físico en dep 11 la card se muestra y se topea como un ingreso
+      // común (ver _repartoVirtualSinFisico); el servidor aplica los mismos topes.
+      const _virtuales = _virtualFn(globalPedidos, _skusActivos);
       if (Array.isArray(_virtuales) && _virtuales.length > 0) {
         for (const _v of _virtuales) window._repartoVirtualCache[_v._id] = _v;
         _withStock = _withStock.concat(_virtuales);
@@ -21801,7 +21799,7 @@ function _repartoRender(){
     if (q) {
       sum.textContent = totalIng + ' resultados para "' + q + '" · '
         + totalUnits + ' unidades · ' + totalCli + _sourceLabel
-        + (totalVirtuales > 0 ? ' · ' + totalVirtuales + ' sin ingreso fisico' : '');
+        + (totalVirtuales > 0 ? ' · ' + totalVirtuales + ' sin ingreso registrado' : '');
     } else {
       sum.textContent = totalReales + ' ingresos pendientes'
         + (totalVirtuales > 0 ? ' + ' + totalVirtuales + ' SKU con BO sin ingreso' : '')
@@ -21883,6 +21881,12 @@ function _repartoRender(){
 // contra el depósito equivocado.
 function _repartoEsTransito(ing){
   return !!(ing && (Number(ing.warehouse) === 12 || String(ing.source || '') === 'dep12'));
+}
+
+// Card virtual sin stock en dep 11: reparto manual, sin tope físico. Con stock,
+// una virtual se comporta como un ingreso común.
+function _repartoVirtualSinFisico(ing){
+  return !!(ing && ing._virtual === true) && !(_repartoStockFisico(ing) > 0);
 }
 
 // v1309 (2026-10-15): Mariano pidio mostrar el STOCK FISICO actual (dep 11)
@@ -22019,15 +22023,16 @@ function _repartoBuildCard(ing, options){
   const _esVirtual = ing && ing._virtual === true;
   const _esTransito = _repartoEsTransito(ing);
   const stockFisico = _repartoStockFisico(ing);
+  const _sinFisico = _repartoVirtualSinFisico(ing);
   const card = document.createElement('details');
-  card.className = 'reparto-apple-card reparto-apple' + (_esVirtual ? ' reparto-apple-card-virtual' : '');
+  card.className = 'reparto-apple-card reparto-apple' + (_sinFisico ? ' reparto-apple-card-virtual' : '');
   card.setAttribute('data-ingreso-id', ing._id);
   card.open = !options || options.open !== false;
   card.style.cssText = 'flex-shrink:0;box-sizing:border-box';
   // Header del card.
   const head = document.createElement('summary');
   head.className = 'reparto-apple-summary';
-  head.style.cssText = 'padding:14px 18px;background:' + (_esVirtual ? 'rgba(255,204,0,.06)' : '#f5f5f7') + ';border-bottom:0.5px solid rgba(0,0,0,.06);display:flex;align-items:center;gap:10px;flex-wrap:wrap';
+  head.style.cssText = 'padding:14px 18px;background:' + (_sinFisico ? 'rgba(255,204,0,.06)' : '#f5f5f7') + ';border-bottom:0.5px solid rgba(0,0,0,.06);display:flex;align-items:center;gap:10px;flex-wrap:wrap';
   const chevron = document.createElement('span');
   chevron.className = 'reparto-apple-chevron';
   chevron.textContent = '›';
@@ -22038,7 +22043,7 @@ function _repartoBuildCard(ing, options){
   skuEl.textContent = ing.sku || '(sin sku)';
   const chipIng = document.createElement('span');
   chipIng.className = 'reparto-apple-chip';
-  if (_esVirtual) {
+  if (_sinFisico) {
     chipIng.style.cssText = 'background:rgba(255,149,0,.18);color:#b25000;font-weight:600';
     chipIng.textContent = 'SIN INGRESO FÍSICO';
     chipIng.title = 'No llegó mercadería al depósito (dep 11) para este SKU. Al aplicar reparto se crea el ingreso con source=manual-sin-fisico.';
@@ -22171,7 +22176,7 @@ function _repartoBuildCard(ing, options){
       + '<td style="text-align:center"><div style="font-weight:600;color:#1d1d1f;letter-spacing:-0.1px">' + _escHtml(c.clientName || '') + '</div>'
       + '<div style="font-size:11px;color:#86868b;margin-top:1px;letter-spacing:-0.05px">' + _escHtml(c.clientLocality || '') + (c.clientProvince ? ', ' + _escHtml(c.clientProvince) : '') + '</div></td>'
       + '<td style="text-align:center;font-weight:700;color:#b25000">' + _repartoFmtQty(_maxBo) + '</td>'
-      + '<td style="text-align:center;color:' + (_esVirtual ? '#b25000' : '#248a3d') + ';font-weight:600">' + (_esVirtual ? '—' : _repartoFmtQty(stockFisico)) + '</td>'
+      + '<td style="text-align:center;color:' + (_sinFisico ? '#b25000' : '#248a3d') + ';font-weight:600">' + (_sinFisico ? '—' : _repartoFmtQty(stockFisico)) + '</td>'
       // Asignado (input)
       + '<td style="text-align:center">'
       + '<input type="number" min="0" max="' + Math.max(_maxBo, stockFisico) + '" step="1" value="0" '
@@ -22250,14 +22255,14 @@ function _repartoBuildCard(ing, options){
   totals.appendChild(bTot);
   // v1649: virtual no tiene físico detectado → mostrar aclaratorio en lugar
   // del numerador "/ N".
-  if (_esVirtual) {
+  if (_sinFisico) {
     totals.appendChild(document.createTextNode(' u · '));
   } else {
     totals.appendChild(document.createTextNode(' / ' + _repartoFmtQty(stockFisico) + ' · '));
   }
   const spanLibre = document.createElement('span');
-  spanLibre.style.cssText = _esVirtual ? 'color:#b25000;font-weight:600' : 'color:#2563eb;font-weight:600';
-  spanLibre.textContent = _esVirtual
+  spanLibre.style.cssText = _sinFisico ? 'color:#b25000;font-weight:600' : 'color:#2563eb;font-weight:600';
+  spanLibre.textContent = _sinFisico
     ? 'Reparto manual (sin ingreso físico registrado)'
     : ((_esTransito ? 'Libre en tránsito ahora: ' : 'Libre ahora: ')
        + _repartoFmtQty(libreAhora));
@@ -22439,8 +22444,8 @@ function _escAttr(s){
 //   - Por cliente: asig + elim <= qtyBackorder (demanda). Sin sobre-asignacion.
 //   - Sum global de asig <= stock fisico actual.
 //   - "Vuelve a backorder" = qtyBackorder - asig - elim (display calculated).
-//   - Si asig + elim < qtyBackorder: la diferencia se trata como ELIMINADA
-//     implicita al aplicar (decisioned by Mariano 2026-10-15).
+//   - Si asig + elim < qtyBackorder: la diferencia SIGUE en backorder. Solo se
+//     cancela lo cargado en Eliminar (decisión 2026-12-14, revierte v1312).
 //   - El default (no toco nada) deja al cliente con backorder entero (safe).
 window._repartoRecalc = function(input){
   const ingresoId = input.getAttribute('data-reparto-ing');
@@ -22454,10 +22459,10 @@ window._repartoRecalc = function(input){
   const _isVirtual = String(ingresoId || '').indexOf('virtual-') === 0;
   const _virtualCache = (window._repartoVirtualCache || {})[ingresoId] || null;
   const ing = _isVirtual ? _virtualCache : _repartoIngresos.find((i) => i._id === ingresoId);
-  const stockFisico = _isVirtual ? 0 : _repartoStockFisico(ing);
-  // v1649: para virtuales no hay cap físico. El cap efectivo es `maxBO` del
-  // input (ya aplicado por HTML `max`). Permitir cualquier qty >= 0.
-  const _cap = _isVirtual ? Infinity : stockFisico;
+  const stockFisico = _repartoStockFisico(ing);
+  // Solo la virtual SIN stock en dep 11 va sin tope físico.
+  const _sinFisico = _repartoVirtualSinFisico(ing);
+  const _cap = _sinFisico ? Infinity : stockFisico;
 
   // v1338 (2026-10-15): quitado el cap maxBO (sobre-asignacion permitida).
   // Pedido Mariano: "tengo 2 en backorder y stock 6, dejame asignar 2 aunque
@@ -22508,8 +22513,8 @@ window._repartoRecalc = function(input){
   // v1649: para virtuales no hay físico → "Libre ahora" no tiene sentido
   // (su span se renderea como texto fijo "Reparto manual..."). El color rojo
   // de overshoot tampoco aplica (no hay cap físico).
-  if (sumAsigLibre && !_isVirtual) sumAsigLibre.textContent = Math.max(0, stockFisico - sumAsig).toLocaleString('es-AR');
-  if (sumAsigEl) sumAsigEl.style.color = (!_isVirtual && sumAsig > stockFisico) ? '#dc2626' : '#1d1d1f';
+  if (sumAsigLibre && !_sinFisico) sumAsigLibre.textContent = Math.max(0, stockFisico - sumAsig).toLocaleString('es-AR');
+  if (sumAsigEl) sumAsigEl.style.color = (!_sinFisico && sumAsig > stockFisico) ? '#dc2626' : '#1d1d1f';
 
   // 6. Habilitar Aplicar reparto si: hay al menos una accion (asig>0 o elim>0)
   //    AND sum asig <= stock fisico. Para virtual: solo exigir action (no hay cap físico).
@@ -22519,7 +22524,7 @@ window._repartoRecalc = function(input){
       document.querySelectorAll('input[data-reparto-ing="' + ingresoId + '"][data-reparto-field="elim"]')
     ).some((inp) => (Number(inp.value) || 0) > 0);
     const hasAction = sumAsig > 0 || anyElim;
-    const overshoot = !_isVirtual && sumAsig > stockFisico;
+    const overshoot = !_sinFisico && sumAsig > stockFisico;
     if (!hasAction || overshoot) {
       applyBtn.disabled = true;
       applyBtn.style.opacity = '0.4';
@@ -22540,11 +22545,18 @@ window._repartoApply = async function(ingresoId){
     ? ((window._repartoVirtualCache || {})[ingresoId] || null)
     : _repartoIngresos.find((i) => i._id === ingresoId);
   if (!ing) return;
-  // v1312: colectar assignments (asig>0) + eliminations (elim>0). Si suma
-  // asig+elim < qtyBackorder del cliente, la diferencia se agrega a elim
-  // implicito (decisioned Mariano 2026-10-15).
+  // HTML nuevo con bundle viejo en cache: sin esta función se asignaría todo al
+  // primer pedido del cliente. Mejor no aplicar y pedir recarga.
+  if (!(window.__phase0 && window.__phase0.pure && window.__phase0.pure.repartoConsolidate
+    && window.__phase0.pure.repartoConsolidate.distributeRepartoCliente)) {
+    alert('No se aplicó nada: la app se está actualizando. Recargá la página y volvé a intentar.');
+    return;
+  }
+  // v1312: colectar assignments (asig>0) + eliminations (elim>0). Lo que
+  // no se asigna ni se elimina no se manda: sigue en backorder.
   const assignments = [];
   const eliminations = [];
+  let quedanEnBackorder = 0; // de los clientes tocados; solo para el aviso
   const asigInputs = document.querySelectorAll(
     'input[data-reparto-ing="' + ingresoId + '"][data-reparto-field="asig"]'
   );
@@ -22556,9 +22568,7 @@ window._repartoApply = async function(ingresoId){
     && window._repartoGroupData) || {};
   const _groupMap = _groupDataAll[ingresoId]
     ? _groupDataAll[ingresoId].groups : null;
-  const _distFn = (window.__phase0 && window.__phase0.pure
-    && window.__phase0.pure.repartoConsolidate
-    && window.__phase0.pure.repartoConsolidate.distributeQtyFifo);
+  const _distFn = window.__phase0.pure.repartoConsolidate.distributeRepartoCliente;
   asigInputs.forEach((inp) => {
     // v1328: Mariano decide uno por uno — enviar TODO lo que escribio. Si
     // el pedido ya esta en SAP, backend rechaza y aparece el error.
@@ -22573,8 +22583,6 @@ window._repartoApply = async function(ingresoId){
     );
     const elimManual = elimInp ? (Number(elimInp.value) || 0) : 0;
     if (asig === 0 && elimManual === 0) return;
-    const diffImplicita = Math.max(0, maxBO - asig - elimManual);
-    const elimTotal = elimManual + diffImplicita;
     // Encontrar grupo consolidado para distribuir FIFO entre múltiples pedidos.
     const group = _groupMap
       ? _groupMap.find((g) => (g.groupKey || g.clientCardCode || g.clientName) === groupKey)
@@ -22582,18 +22590,10 @@ window._repartoApply = async function(ingresoId){
     const pedidoIds = (group && Array.isArray(group.pedidoIds) && group.pedidoIds.length > 0)
       ? group.pedidoIds
       : [{ pedidoId, lineIndex, qty: maxBO }];
-    if (asig > 0 && _distFn) {
-      const dist = _distFn(pedidoIds, asig);
-      for (const d of dist) assignments.push({ pedidoId: d.pedidoId, lineIndex: d.lineIndex, qtyAsignada: d.qtyAsignada });
-    } else if (asig > 0) {
-      assignments.push({ pedidoId, lineIndex, qtyAsignada: asig });
-    }
-    if (elimTotal > 0 && _distFn) {
-      const distE = _distFn(pedidoIds, elimTotal);
-      for (const d of distE) eliminations.push({ pedidoId: d.pedidoId, lineIndex: d.lineIndex, qtyEliminar: d.qtyAsignada });
-    } else if (elimTotal > 0) {
-      eliminations.push({ pedidoId, lineIndex, qtyEliminar: elimTotal });
-    }
+    quedanEnBackorder += Math.max(0, maxBO - asig - elimManual);
+    const dist = _distFn(pedidoIds, asig, elimManual);
+    assignments.push(...dist.assignments);
+    eliminations.push(...dist.eliminations);
   });
   if (assignments.length === 0 && eliminations.length === 0) {
     alert('No hay acciones. Completá al menos un cliente con asignado o eliminar.');
@@ -22606,6 +22606,7 @@ window._repartoApply = async function(ingresoId){
   let msg = 'Vas a aplicar el reparto de ' + ing.sku + ':\n\n';
   if (totalAsig > 0) msg += '• ' + totalAsig + ' unidades asignadas a ' + assignments.length + ' cliente(s)\n';
   if (totalElim > 0) msg += '• ' + totalElim + ' unidades canceladas (eliminadas del backorder)\n';
+  if (quedanEnBackorder > 0) msg += '• ' + quedanEnBackorder + ' unidades de esos clientes siguen en backorder\n';
   if (libre > 0) msg += '• ' + libre + ' unidades quedan libres en stock\n';
   msg += '\n¿Confirmar?';
   if (!window.confirm(msg)) return;

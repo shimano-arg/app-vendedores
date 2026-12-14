@@ -51,7 +51,8 @@ const VIRTUAL_SOURCE = 'cliente-virtual-sin-fisico';
  * Reglas:
  *  - Skippea pedidos sin `_fsId` (no persistidos).
  *  - Skippea pedidos con `closedAt` (cerrados).
- *  - Skippea pedidos transferidos a SAP (`transferidoSAP.docNum`).
+ *  - Incluye pedidos ya enviados a SAP: su BO sigue pendiente y así lo
+ *    cuentan el modal Backorder y los ingresos reales (v1340).
  *  - Skippea lines con `state !== 'BO'` (solo backorder vigente).
  *  - Skippea SKUs ya presentes en `skusConIngresoActivo` (hay doc real).
  *  - Agrupa por SKU; dentro, una entrada `clientesBO` por cada línea BO.
@@ -83,7 +84,6 @@ export function buildVirtualRepartoCards(pedidos, skusConIngresoActivo) {
   for (const p of pedidos) {
     if (!p || !p._fsId) continue;
     if (p.closedAt) continue;
-    if (p.transferidoSAP && p.transferidoSAP.docNum) continue;
     const lines = Array.isArray(p.lines) ? p.lines : [];
     for (let i = 0; i < lines.length; i++) {
       const l = lines[i];
