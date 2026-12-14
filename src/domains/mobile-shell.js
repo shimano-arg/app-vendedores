@@ -458,8 +458,9 @@ function observarPermisos() {
 
 function iniciar() {
   const w = /** @type {any} */ (window);
+  if (typeof w.setTab !== 'function') return; // sin la app cargada no hay nada que armar
   const caja = document.getElementById('m-shell');
-  if (!caja || typeof w.setTab !== 'function') return;
+  if (!caja) return;
 
   setTabOriginal = w.setTab;
   w.setTab = (/** @type {string} */ nombre) => {
