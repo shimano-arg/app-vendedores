@@ -2074,8 +2074,8 @@ body.can-revision .pm-back-to-waitlist{display:inline-flex}
 }
 /* Step containers del CPST: flex column con flex:1. Los dos steps alternan
    display:flex / display:none; cuando están visibles DEBEN usar flex column. */
-#cpst-step-clientes:is([style*="display:flex"],[style*="display: flex"]),
-#cpst-step-preview:is([style*="display:flex"],[style*="display: flex"]){
+#cpst-step-clientes:not([style*="display:none"],[style*="display: none"]),
+#cpst-step-preview:not([style*="display:none"],[style*="display: none"]){
   flex: 1 1 0 !important;
   min-height: 0 !important;
   display: flex !important;

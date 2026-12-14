@@ -12,10 +12,10 @@ describe('crear pedido desde stock asignado: un paso por vez', () => {
     // [style*="flex"] también coincide con flex-direction y mostraba los dos pasos.
     expect(html).not.toMatch(/#cpst-step-(clientes|preview)\[style\*="flex"\]/);
     expect(html).toContain(
-      '#cpst-step-clientes:is([style*="display:flex"],[style*="display: flex"])'
+      '#cpst-step-clientes:not([style*="display:none"],[style*="display: none"])'
     );
     expect(html).toContain(
-      '#cpst-step-preview:is([style*="display:flex"],[style*="display: flex"])'
+      '#cpst-step-preview:not([style*="display:none"],[style*="display: none"])'
     );
   });
 });
