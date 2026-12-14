@@ -2762,6 +2762,8 @@ body.can-revision .pm-back-to-waitlist{display:inline-flex}
 .planner-card.state-fact-pendiente { background: #FFF4C2; border-left: 3px solid #FFCC00; }
 .planner-card.state-cobrado-parcial { background: #FFE0B8; border-left: 3px solid #FF9500; }
 .planner-card.state-cobrado-full { background: #C8F0D4; border-left: 3px solid #34C759; }
+.planner-card.state-sin-factura { background: #EBDCFB; border-left: 3px solid #8E44CE; }
+.planner-badge.planner-badge-sin-factura { background: #6B2FA0; color: #fff; font-weight: 700; }
 .planner-kanban-empty { padding: 48px; text-align: center; opacity: 0.55; font-size: 13px; }
 .planner-card-toggles {
   display: flex; gap: 6px; margin-top: 8px;
@@ -6478,7 +6480,7 @@ _logT('script start');
 // Se loguea apenas arranca el script asi en F12 -> Console se ve clarito
 // que version esta corriendo. Tambien chequeamos contra la version del SW
 // para detectar desync (HTML nuevo + SW viejo o viceversa).
-const APP_VERSION = 'v1658';
+const APP_VERSION = 'v1659';
 window.APP_VERSION = APP_VERSION;
 
 // v1581 (2026-11-25): helper debounce global para buscadores pesados.
@@ -37543,6 +37545,13 @@ function renderPlannerCard(pedido, column) {
     const _tooltip = _reasonMap[_r] || ('Pedido cerrado' + (_r ? ' (' + _r + ')' : ''));
     badges.push({ text: '🔒', cls: 'planner-badge planner-badge-closed', title: _tooltip });
   }
+  if (_plannerOfertaSinFactura(pedido, column)) {
+    badges.push({
+      text: 'SIN FACTURA',
+      cls: 'planner-badge planner-badge-sin-factura',
+      title: 'La oferta se cerró y no tiene ninguna factura registrada. Revisala en SAP.',
+    });
+  }
   // v1563 reparto-dep12 §E4.2: sumar qty confirmed en tránsito vs físico.
   // Línea secundaria "✈️ En tránsito: N u" y badge "100% TRÁNSITO" si todo es tránsito.
   // Flag OFF + sin líneas enTransito: comportamiento histórico (defensivo).
@@ -37600,6 +37609,13 @@ function renderPlannerCard(pedido, column) {
   );
 }
 
+// v1659 (Mariano 2026-12-14): oferta cerrada que nunca se facturó. Una oferta
+// abierta todavía puede facturarse: no es un caso especial. Si aparece la
+// factura, la tarjeta cambia de columna y deja de marcarse sola.
+function _plannerOfertaSinFactura(pedido, column) {
+  return column === 'oferta' && !!(pedido && pedido.closedAt);
+}
+
 function computePlannerCardStateClass(pedido, column) {
   // v1034 (2026-09-22): simplificar semantica de colores por columna:
   // - Facturado: AMARILLO plano (todo pedido en facturar es "no cobrado 100%",
@@ -37612,6 +37628,7 @@ function computePlannerCardStateClass(pedido, column) {
   // llamen la atención.
   if (column === 'facturar') return 'state-fact-pendiente';
   if (column === 'cobrado') return 'state-cobrado-full';
+  if (_plannerOfertaSinFactura(pedido, column)) return 'state-sin-factura';
   return '';
 }
 
