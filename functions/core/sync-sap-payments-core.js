@@ -6,15 +6,15 @@
  * porque nadie escribía `paidAmount` / `paidStatus` en Firestore.
  *
  * Flujo:
- * 1. Listar pedidos abiertos con `sapLinkage.appliedInvoiceDocEntries` no vacío.
- *    (Estos son los que tienen al menos 1 invoice asociada.)
+ * 1. Listar pedidos con `sapLinkage.appliedInvoiceDocEntries` no vacío: los
+ *    abiertos y los cerrados por facturación completa (esos también se cobran).
  * 2. Enum `/Invoices?$orderby=DocEntry desc&$select=DocEntry,DocTotal,PaidToDate`
  *    paginado con $skip (mismo pattern que syncSapOrdersToApp por limitación del
  *    SL de la company — no admite $expand ni $top>20).
  * 3. Build map { docEntry → {DocTotal, PaidToDate} }.
  * 4. Para cada pedido, sumar invoicedAmount + paidAmount desde el map. Los
- *    invoices que no aparecen en el rango del enum (>500 hacia atrás) usan
- *    fallback null — se actualizan en próxima corrida si SAP los devuelve.
+ *    invoices que no aparecen en el rango del enum se piden una por una. Si
+ *    falta alguna, el pedido no se toca: sumar a medias lo haría retroceder.
  * 5. Escribir en el pedido:
  *      - invoicedAmount (Σ DocTotal)
  *      - paidAmount (Σ PaidToDate)
@@ -45,6 +45,8 @@ import { sapGet, sapLogin, sapLogout } from './sap-sl-client.js';
 // típico. Cost: ~100 GETs/corrida (era 25).
 const DEFAULT_INVOICES_LOOKAHEAD = 2000;
 const DEFAULT_PAGE_SIZE = 20; // SL default; ignora $top mayor
+const MAX_TARGETED_INVOICES = 100; // invoices viejas pedidas una por una, por corrida
+const INVOICED_CLOSE_REASONS = ['all_invoiced', 'all_cancelled_or_invoiced_cleanup_v1425'];
 
 /**
  * @typedef {Object} PaymentSyncDeps
@@ -67,23 +69,59 @@ const DEFAULT_PAGE_SIZE = 20; // SL default; ignora $top mayor
  */
 
 /**
- * Lista pedidos abiertos con al menos 1 invoice asociada. Devuelve doc data + id.
+ * Lista pedidos (abiertos o cerrados por facturación completa) con al menos 1
+ * invoice asociada. Devuelve doc data + id.
  *
  * @param {PaymentSyncDeps} deps
  * @returns {Promise<Array<{id: string, data: any}>>}
  */
 async function listPedidosWithInvoices(deps) {
-  const snap = await deps.fbDb.collection('pedidos').where('closedAt', '==', null).get();
-  /** @type {Array<{id: string, data: any}>} */
-  const out = [];
-  snap.forEach((/** @type {any} */ doc) => {
-    const data = doc.data() || {};
-    const applied = data.sapLinkage?.appliedInvoiceDocEntries;
-    if (Array.isArray(applied) && applied.length > 0) {
-      out.push({ id: doc.id, data });
+  const col = deps.fbDb.collection('pedidos');
+  const snaps = [
+    await col.where('closedAt', '==', null).get(),
+    await col.where('closedReason', 'in', INVOICED_CLOSE_REASONS).get(),
+  ];
+  /** @type {Map<string, {id: string, data: any}>} */
+  const out = new Map();
+  for (const snap of snaps) {
+    snap.forEach((/** @type {any} */ doc) => {
+      const data = doc.data() || {};
+      const applied = data.sapLinkage?.appliedInvoiceDocEntries;
+      if (Array.isArray(applied) && applied.length > 0) out.set(doc.id, { id: doc.id, data });
+    });
+  }
+  return [...out.values()];
+}
+
+/**
+ * Agrega al map las invoices que el listado no trajo, pidiéndolas una por una.
+ * Los ya cobrados no hacen falta: conservan su estado.
+ *
+ * @param {any} session
+ * @param {PaymentSyncDeps} deps
+ * @param {Array<{id: string, data: any}>} pedidos
+ * @param {Map<number, {docTotal: number, paidToDate: number}>} map
+ */
+async function fetchMissingInvoices(session, deps, pedidos, map) {
+  const missing = new Set();
+  for (const { data } of pedidos) {
+    if (data.paidStatus === 'paid') continue;
+    for (const de of data.sapLinkage.appliedInvoiceDocEntries) {
+      if (!map.has(Number(de))) missing.add(Number(de));
     }
-  });
-  return out;
+  }
+  for (const de of [...missing].slice(0, MAX_TARGETED_INVOICES)) {
+    const select = encodeURIComponent('DocEntry,DocTotal,PaidToDate');
+    const res = await sapGet(session, `/b1s/v1/Invoices(${de})?$select=${select}`, deps);
+    if (res.status !== 200 || Number(res.body?.DocEntry) !== de) continue;
+    map.set(de, {
+      docTotal: Number(res.body.DocTotal) || 0,
+      paidToDate: Number(res.body.PaidToDate) || 0,
+    });
+  }
+  if (missing.size > 0 && deps.log) {
+    deps.log('syncSapPayments: invoices fuera del listado', { count: missing.size });
+  }
 }
 
 /**
@@ -195,6 +233,16 @@ export async function applyPaymentUpdate(deps, pedidoId, data, invoiceMap, invoi
     }
     invoicedAmount += info.docTotal * fraction;
     paidAmount += info.paidToDate * fraction;
+  }
+  if (missedCount > 0) {
+    return {
+      updated: false,
+      missedCount,
+      invoicedAmount: Number(data.invoicedAmount) || 0,
+      paidAmount: Number(data.paidAmount) || 0,
+      paidStatus: data.paidStatus || null,
+      linesClosedStale: 0,
+    };
   }
   const paidStatus = calcPaidStatus(paidAmount, invoicedAmount);
 
@@ -366,6 +414,7 @@ export async function handleSyncSapPayments(deps) {
     const enumResult = await fetchRecentInvoicesPaymentInfo(session, deps, lookahead);
     invoiceMap = enumResult.map;
     invoicesScanned = enumResult.scanned;
+    await fetchMissingInvoices(session, deps, pedidos, invoiceMap);
     log('syncSapPayments: invoices scanned', { invoicesScanned });
   } finally {
     try {
@@ -411,6 +460,8 @@ export async function handleSyncSapPayments(deps) {
   let linesClosedStale = 0;
   let pedidosWithStaleClosure = 0;
   for (const { id, data } of pedidos) {
+    // Cerrado y cobrado: terminado. Solo cuenta para repartir facturas compartidas.
+    if (data.closedAt && data.paidStatus === 'paid') continue;
     try {
       const r = await applyPaymentUpdate(deps, id, data, invoiceMap, invoiceShareMap);
       if (r.updated) pedidosUpdated++;

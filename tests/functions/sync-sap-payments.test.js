@@ -202,11 +202,9 @@ describe('handleSyncSapPayments', () => {
     const deps = makeDeps(pedidos, invoices);
     const r = await handleSyncSapPayments(deps);
     expect(r.invoicesMissedInWindow).toBe(1);
-    const stored = deps.fbDb._store.get('ped-5');
-    // Solo contamos las invoices que sí aparecieron
-    expect(stored.invoicedAmount).toBe(100000);
-    expect(stored.paidAmount).toBe(50000);
-    expect(stored.paidStatus).toBe('partial');
+    // Falta una de las dos: no se escribe un total a medias.
+    expect(r.pedidosUpdated).toBe(0);
+    expect(deps.fbDb._writes).toEqual([]);
   });
 
   it('case 7: paginación — 30 invoices en 2 páginas (page size default 20)', async () => {
