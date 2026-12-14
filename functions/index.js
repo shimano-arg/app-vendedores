@@ -124,6 +124,7 @@ import { checkNewRendicionDuplicate } from './core/rendicion-duplicate-core.js';
 import {
   applyRepartoManualCore,
   createIngresosRepartoFromDelta,
+  debeBorrarIngresoVirtual,
   reconcileRepartosFaltantes,
   revertSobreAsignadas,
 } from './core/reparto-core.js';
@@ -1705,10 +1706,9 @@ export const applyRepartoManualCF = onCall(
           allowSobrante,
         }
       );
-      // v1649: si creamos el doc virtual pero el core reportó ok=false (sin
-      // throw), rollback best-effort. Si ok=true el core marca status='done'
-      // y el doc queda limpio con audit trail normal.
-      if (createdVirtualDocId && r && r.ok === false) {
+      // v1649: si creamos el doc virtual y el core no aplicó nada, rollback
+      // best-effort. Si tocó algún pedido el doc se conserva como registro.
+      if (createdVirtualDocId && debeBorrarIngresoVirtual(r)) {
         try {
           await db.collection('ingresos_reparto').doc(createdVirtualDocId).delete();
           console.log('[applyRepartoManualCF:virtual:rollback]', { id: createdVirtualDocId });

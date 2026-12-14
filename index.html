@@ -21745,7 +21745,10 @@ function _repartoRender(){
           .map((i) => String(i.sku || '').toUpperCase().trim())
           .filter(Boolean)
       );
-      const _virtuales = _virtualFn(globalPedidos, _skusActivos);
+      // Con físico en dep 11 la card "SIN INGRESO FÍSICO" sería falsa y el
+      // servidor aplica los topes de stock normales: no ofrecerla.
+      const _virtuales = _virtualFn(globalPedidos, _skusActivos)
+        .filter((v) => !(_repartoStockFisico(v) > 0));
       if (Array.isArray(_virtuales) && _virtuales.length > 0) {
         for (const _v of _virtuales) window._repartoVirtualCache[_v._id] = _v;
         _withStock = _withStock.concat(_virtuales);

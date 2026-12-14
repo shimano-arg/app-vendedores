@@ -1000,7 +1000,8 @@ export async function applyRepartoManualCore(deps, opts) {
   const _isTransitoIngresoCap =
     Number(/** @type {any} */ (ingresoDoc).warehouse) === 12 ||
     /** @type {any} */ (ingresoDoc).source === 'dep12';
-  const _isVirtualIngresoCap = /** @type {any} */ (ingresoDoc).source === 'manual-sin-fisico';
+  // Solo con físico 0: si dep 11 tiene stock, rigen los topes v1575 normales.
+  const _isVirtualIngresoCap = esRepartoSinFisico(ingresoDoc, stockFisicoDep11);
   if (
     !ledgerEnabledPreflight &&
     !_isTransitoIngresoCap &&
@@ -1056,9 +1057,7 @@ export async function applyRepartoManualCore(deps, opts) {
       const _isTransitoIngreso =
         Number(/** @type {any} */ (ingresoDoc).warehouse) === 12 ||
         /** @type {any} */ (ingresoDoc).source === 'dep12';
-      const _isVirtualManualIngreso =
-        /** @type {any} */ (ingresoDoc).source === 'manual-sin-fisico';
-      if (!_isVirtualManualIngreso) {
+      if (!_isVirtualIngresoCap) {
         const breakdown = getStockBreakdown(ingresoDoc.sku, {
           getStockFisico: () => stockFisicoDep11,
           getStockTransito: () => stockTransitoDep12, // v1576: dep 12 para cap tránsito
@@ -1325,6 +1324,7 @@ export async function applyRepartoManualCore(deps, opts) {
         if (
           !ledgerContext.enabled &&
           !_isTransitoE5 &&
+          !esRepartoSinFisico(ingresoDoc, fisicoInTx) &&
           currentAsig !== null &&
           currentAsig + asig > fisicoInTx
         ) {
@@ -1522,6 +1522,29 @@ export async function applyRepartoManualCore(deps, opts) {
     );
   }
   return { ok: errors.length === 0, errors, applied, eliminated, skipped };
+}
+
+/**
+ * v1649: reparto manual de mercadería que todavía no figura en dep 11. Es el
+ * único caso que puede asignar sin stock, y solo mientras el físico sea 0.
+ * @param {any} ingresoDoc
+ * @param {number} fisicoDep11
+ */
+function esRepartoSinFisico(ingresoDoc, fisicoDep11) {
+  return !!ingresoDoc && ingresoDoc.source === 'manual-sin-fisico' && !(fisicoDep11 > 0);
+}
+
+/**
+ * v1649: tras un reparto virtual fallido, el ingreso creado on-demand se borra
+ * solo si no se tocó ningún pedido. `ok:false` también puede venir de un
+ * reparto parcial (o de un fallo del audit log) con los pedidos ya escritos:
+ * ahí el doc es el único registro y las líneas ASIG lo referencian.
+ * @param {any} r resultado de applyRepartoManualCore
+ * @returns {boolean}
+ */
+export function debeBorrarIngresoVirtual(r) {
+  if (!r || r.ok !== false) return false;
+  return !(r.applied && r.applied.length > 0) && !(r.eliminated && r.eliminated.length > 0);
 }
 
 /**
