@@ -6,6 +6,9 @@
 // fuente (applyRolePermissions) y no hay que replicarlos acá.
 // Estilos: styles/mobile.css.
 
+import { etiquetaStock } from '../pure/stock-label.js';
+import { prepararPlanner } from './mobile-planner.js';
+
 const MOVIL = '(max-width: 768px)';
 
 /** @type {Record<string, string>} */
@@ -414,12 +417,12 @@ function alTocar(e) {
 function botonCerrarVentana() {
   const abiertas = [
     ...document.querySelectorAll(
-      '.modal-overlay, .planner-modal-backdrop, #cargar-sheet, #pedido-cliente-picker'
+      '.modal-overlay, .planner-modal-backdrop, #planner-col-detail-overlay, #cargar-sheet, #pedido-cliente-picker'
     ),
   ].filter((v) => getComputedStyle(v).display !== 'none');
   const capa = (/** @type {Element} */ v) => Number(getComputedStyle(v).zIndex) || 0;
   const arriba = abiertas.sort((a, b) => capa(a) - capa(b)).pop();
-  return arriba?.querySelector('.modal-close, [onclick^="close"]') || null;
+  return arriba?.querySelector('.modal-close, [onclick^="close"], [onclick$=".remove()"]') || null;
 }
 
 /** @param {PopStateEvent} e */
@@ -476,6 +479,15 @@ function iniciar() {
     w.openEstadoModal();
     w.setEstadoTab(lista);
   };
+  w.mvStock = (/** @type {string} */ sku, /** @type {boolean | null} */ hay) => {
+    const { texto, clase } = etiquetaStock(
+      hay,
+      w.getStockRealmenteDisponible?.(sku),
+      w.getStockTransito?.(sku)
+    );
+    return `<div class="m-solo m-stock ${clase}">${texto}</div>`;
+  };
+  prepararPlanner();
   w.mvRendirGasto = () => {
     w.setTab('rendiciones');
     w.setRendSubtab('gasto');
