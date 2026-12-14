@@ -22,6 +22,7 @@ siguen cargando porque el script las importa top-level, pero NO se invocan
 clientes reales — las funciones que probamos son puras.
 """
 
+import io
 import os
 import sys
 import unittest
@@ -231,6 +232,59 @@ class CoverageRegressionTests(unittest.TestCase):
         ok, msg = snap.check_coverage_regression(c, items_nuevos, date(2026, 12, 14))
         self.assertTrue(ok)
         self.assertIn('2026-11-16', msg)
+
+
+class _FakeLoginResponse:
+    def __init__(self, status: int, body=None):
+        self.status_code = status
+        self.ok = status < 400
+        self._body = body
+
+    def json(self):
+        if self._body is None:
+            raise ValueError('no es JSON')
+        return self._body
+
+
+class FallaExplicitaTests(unittest.TestCase):
+    """2026-12-14: login o INSERT fallidos terminan el proceso con exit != 0."""
+
+    def _login(self, resp):
+        session = mock.Mock()
+        session.post.return_value = resp
+        with mock.patch('sys.stderr', new_callable=io.StringIO) as err:
+            try:
+                snap.sl_login(session, 'https://sl', 'DB', 'user', 'clave-secreta')
+                code = 0
+            except SystemExit as e:
+                code = e.code
+        return code, err.getvalue()
+
+    def test_T7_login_401_aborta_con_codigo_y_mensaje_sap(self):
+        code, err = self._login(_FakeLoginResponse(
+            401, {'error': {'code': 100000027, 'message': {'value': 'Login failed'}}}))
+        self.assertEqual(code, 9)
+        self.assertIn('HTTP 401', err)
+        self.assertIn('Login failed', err)
+        self.assertNotIn('clave-secreta', err)
+
+    def test_T7b_login_error_sin_json_aborta(self):
+        code, err = self._login(_FakeLoginResponse(502))
+        self.assertEqual(code, 9)
+        self.assertIn('HTTP 502', err)
+
+    def test_T7c_login_ok_no_aborta(self):
+        self.assertEqual(self._login(_FakeLoginResponse(200, {}))[0], 0)
+
+    def test_T8_insert_incompleto_aborta(self):
+        for filas, items in ((0, 0), (6352, 6352), (6353, 6352)):
+            with self.subTest(filas=filas, items=items):
+                with self.assertRaises(SystemExit) as cm:
+                    snap.verify_post_load(filas, items, 6353, 6353)
+                self.assertEqual(cm.exception.code, 16)
+
+    def test_T8b_insert_completo_ok(self):
+        snap.verify_post_load(6353, 6353, 6353, 6353)
 
 
 class CaBundleIntegrationTests(unittest.TestCase):
