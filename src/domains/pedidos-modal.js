@@ -1357,12 +1357,14 @@ function renderReviewLines() {
       badgeReview +
       badgeNoStock +
       '</div>';
+    html += '<span class="m-solo m-rotulo">Precio</span>';
     html +=
       '<input type="number" min="0" step="any" value="' +
       p +
       '" placeholder="$" onchange="setOrderPrice(\'' +
       escapeAttr(l.code) +
       '\', this.value);renderReviewLines()" title="Precio unitario"/>';
+    html += '<span class="m-solo m-rotulo">Cant.</span>';
     html +=
       '<input type="number" min="0" step="1" value="' +
       q +

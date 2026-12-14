@@ -72,11 +72,15 @@ export const ACCESOS = {
   enEspera: acceso('Pedidos en espera', 'reloj', 'naranja', {
     detalle: 'Cargados, sin confirmar',
     origen: '#waitlist-btn',
+    accion: 'mvVerPedidos',
+    arg: 'espera',
     contador: '#waitlist-btn-count',
   }),
-  estado: acceso('Estado de pedidos', 'pedido', 'azul', {
-    detalle: 'En espera, pendientes y confirmados',
+  enviados: acceso('Enviados', 'pedido', 'azul', {
+    detalle: 'Pedidos confirmados',
     origen: '#pedidos-btn',
+    accion: 'mvVerPedidos',
+    arg: 'confirmados',
   }),
   deposito: acceso('Depósito', 'camion', 'gris', {
     detalle: 'En preparación o despachados',
@@ -143,7 +147,7 @@ const GRUPOS_INICIO = [
   {
     titulo: 'Todas las secciones',
     ids: [
-      'estado',
+      'enviados',
       'clientes',
       'master',
       'dashboard',
@@ -184,7 +188,7 @@ const PAGINAS = {
   pedidos: {
     titulo: 'Pedidos',
     principal: 'tomarPedido',
-    ids: ['enEspera', 'estado', 'planner', 'deposito'],
+    ids: ['enEspera', 'enviados', 'planner', 'deposito'],
   },
   stock: { titulo: 'Stock', principal: 'consultarStock', ids: ['asignado', 'backorder'] },
 };
@@ -466,6 +470,11 @@ function iniciar() {
   w.setTab = (/** @type {string} */ nombre) => {
     setTabOriginal?.(nombre);
     mostrar(`tab:${pestanaVisible()}`);
+  };
+  // Una sola ventana, con buscador y filtro por vendedor, en la lista pedida.
+  w.mvVerPedidos = (/** @type {string} */ lista) => {
+    w.openEstadoModal();
+    w.setEstadoTab(lista);
   };
   w.mvRendirGasto = () => {
     w.setTab('rendiciones');

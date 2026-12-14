@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { ACCESOS } from '../../src/domains/mobile-shell.js';
 
 const HTML = readFileSync('index.html', 'utf8');
+const SHELL = readFileSync('src/domains/mobile-shell.js', 'utf8');
 const CSS = readFileSync('styles/mobile.css', 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
 
 /** El selector de cada origen es un #id, una clase o un atributo. */
@@ -19,7 +20,7 @@ describe('accesos del celular', () => {
     expect(a.origen || a.accion).toBeTruthy();
     if (a.origen) expect(existe(a.origen)).toBe(true);
     if (a.contador) expect(existe(a.contador)).toBe(true);
-    if (a.accion && a.accion !== 'mvRendirGasto') expect(HTML).toContain(a.accion);
+    if (a.accion) expect(a.accion.startsWith('mv') ? SHELL : HTML).toContain(a.accion);
   });
 
   it('las secciones con permiso dependen de su botón original', () => {
@@ -42,7 +43,7 @@ describe('mobile.css', () => {
 
   it('no cambia nada en computadora', () => {
     const antes = CSS.slice(0, CSS.indexOf('@media')).trim();
-    expect(antes).toBe('#m-shell { display: none; }');
+    expect(antes).toBe('#m-shell, .m-solo { display: none; }');
     expect(CSS.match(/@media[^{]*/g).map((m) => m.trim())).toEqual([
       '@media (max-width: 768px)',
       '@media (prefers-reduced-motion: reduce)',
