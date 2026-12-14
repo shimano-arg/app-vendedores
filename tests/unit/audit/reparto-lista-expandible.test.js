@@ -25,9 +25,20 @@ describe('reparto: lista expandible', () => {
     const section = html.slice(i, i + 900);
 
     expect(section).toContain('matches.forEach((ing, idx)');
-    expect(section).toContain('_repartoBuildCard(ing, { open: idx === 0 })');
+    expect(section).toContain('_hayAbierta ? _abiertas.has(String(ing._id)) : idx === 0');
+    expect(section).toContain('_repartoBuildCard(ing, { open: _open })');
     expect(html).toContain('oninput="_repartoRecalc(this)"');
     expect(html).toContain('btn.onclick = () => _repartoApply(ing._id);');
+  });
+
+  it('v1658: arma la tabla recién al abrir la tarjeta', () => {
+    const i = html.indexOf('function _repartoBuildCard(ing, options)');
+    const card = html.slice(i, html.indexOf('// v1392 §40: cerrar reparto con sobrante', i));
+    expect(card.indexOf('const _armarDetalle')).toBeLessThan(
+      card.indexOf("createElement('table')")
+    );
+    expect(card).toContain('if (card.open) _armarDetalle();');
+    expect(card).toContain("head.addEventListener('click', _armarDetalle)");
   });
 
   it('oculta el marcador nativo y rota el indicador al expandir', () => {
