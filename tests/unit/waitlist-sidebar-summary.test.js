@@ -194,8 +194,12 @@ describe('contrato index.html', () => {
   });
 
   it('las opciones salen de arrForRole (lo que el rol ya ve) y el VDE no ve el selector', () => {
-    expect(html).toContain('_sum.buildVendorFilterOptions(arrForRole)');
-    expect(html).toContain('_sum.filterWaitlistsByVendor(arrForRole, _slftWlVendor)');
+    expect(html).toContain(
+      '_sum.buildVendorFilterOptions(arrForRole, window._waitlistMasterVendor)'
+    );
+    expect(html).toContain(
+      '_sum.filterWaitlistsByVendor(arrForRole, _slftWlVendor, window._waitlistMasterVendor)'
+    );
     expect(html).toMatch(/_isVde \? \[\] : _sum\.buildVendorFilterOptions/);
   });
 

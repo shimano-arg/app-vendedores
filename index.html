@@ -6475,7 +6475,7 @@ _logT('script start');
 // Se loguea apenas arranca el script asi en F12 -> Console se ve clarito
 // que version esta corriendo. Tambien chequeamos contra la version del SW
 // para detectar desync (HTML nuevo + SW viejo o viceversa).
-const APP_VERSION = 'v1650';
+const APP_VERSION = 'v1651';
 window.APP_VERSION = APP_VERSION;
 
 // v1581 (2026-11-25): helper debounce global para buscadores pesados.
@@ -8134,6 +8134,8 @@ function ensureApprovedAltasListener(){
           }
         } catch(e){ console.error('[approvedAltas] updateStats fallback fallo:', e); }
       }
+      // v1651: el filtro por vendedor de la lista de espera sale del Master.
+      try { if (typeof _renderWaitlistSidebar === 'function') _renderWaitlistSidebar(); } catch(e){}
       // Si el modal Master Clientes esta abierto, repintar la tabla para
       // reflejar cambios en altas SAP (direccion, lat/lng, dedupe).
       try { if (typeof updateMcProvisorioCount === 'function') updateMcProvisorioCount(); } catch(e){}
@@ -17798,6 +17800,7 @@ window._resolveClientVendorFromMaster = function(args){
       (typeof getEffectiveVendorForClient === 'function') ? getEffectiveVendorForClient : undefined,
     sapGetClienteCode:
       (typeof sapGetClienteCode === 'function') ? sapGetClienteCode : undefined,
+    isSapConfirmed: (typeof isSapConfirmed === 'function') ? isSapConfirmed : undefined,
   });
   // v1412 §50 logging: para auditar casos borderline en prod.
   if (resolution.reason !== 'ok' && (args && (args.cardCode || args.clientName))) {
@@ -17812,6 +17815,23 @@ window._resolveClientVendorFromMaster = function(args){
     } catch (_e) { /* ignore */ }
   }
   return resolution;
+};
+// v1651: vendedor que muestra HOY el Master Clientes para una orden en espera.
+// La orden guarda una copia al crearse que no cambia si se reasigna el cliente.
+// Devuelve '' si el Master no lo resuelve (queda la copia guardada).
+window._waitlistMasterVendor = function(w){
+  const fn = window.__phase0 && window.__phase0.pure && window.__phase0.pure.masterRowVendor;
+  if (!fn || !w) return '';
+  try {
+    return fn({
+      cardCode: w.clientCardCode || '',
+      points: (typeof POINTS !== 'undefined' && POINTS) || [],
+      approvedAltas: (typeof approvedAltasList !== 'undefined' && approvedAltasList) || [],
+      getEffectiveVendorForClient:
+        (typeof getEffectiveVendorForClient === 'function') ? getEffectiveVendorForClient : undefined,
+      isSapConfirmed: (typeof isSapConfirmed === 'function') ? isSapConfirmed : undefined,
+    });
+  } catch (_e) { return ''; }
 };
 // E3 §stock-servidor-atomico (v1430+): helper que llama a commitPedidoCF.
 // v1431 (2026-10-23) hotfix: distingue error de red/CF caído vs error de negocio.
@@ -21304,7 +21324,7 @@ function _renderWaitlistSidebar(){
   let arrForVendor = arrForRole;
   if (_sum && vendorSel && vendorRow) {
     const _isVde = (typeof userRole !== 'undefined' && userRole === 'vendedor');
-    const _opts = _isVde ? [] : _sum.buildVendorFilterOptions(arrForRole);
+    const _opts = _isVde ? [] : _sum.buildVendorFilterOptions(arrForRole, window._waitlistMasterVendor);
     if (_opts.length < 2) {
       vendorRow.style.display = 'none';
       _slftWlVendor = '__ALL__';
@@ -21328,7 +21348,7 @@ function _renderWaitlistSidebar(){
         });
       }
       vendorSel.value = _slftWlVendor;
-      arrForVendor = _sum.filterWaitlistsByVendor(arrForRole, _slftWlVendor);
+      arrForVendor = _sum.filterWaitlistsByVendor(arrForRole, _slftWlVendor, window._waitlistMasterVendor);
     }
   } else if (vendorRow) {
     vendorRow.style.display = 'none';
@@ -26005,7 +26025,7 @@ function _renderWaitlistCard(){
             timeZone: 'America/Argentina/Buenos_Aires', hour12: false,
           })
         : 'sin fecha');
-  document.getElementById('wcard-subt').textContent = (w.clientLocality || 's/loc') + ' · ' + (w.clientProvince || 's/prov') + ' · Vendor asignado: ' + (w.vendorAssigned || 'sin asignar') + ' · Cargado por ' + (w.ownerDisplayName || w.ownerEmail || '') + ' · ' + ts;
+  document.getElementById('wcard-subt').textContent = (w.clientLocality || 's/loc') + ' · ' + (w.clientProvince || 's/prov') + ' · Vendor asignado: ' + (window._waitlistMasterVendor(w) || w.vendorAssigned || 'sin asignar') + ' · Cargado por ' + (w.ownerDisplayName || w.ownerEmail || '') + ' · ' + ts;
   // v477: render seccion "SAP Asignado - Con Stock" del cliente.
   _renderSapAsignadoConStock(w);
   // v788 (2026-09-04): render seccion "TODO el stock asignado del cliente"
@@ -27209,7 +27229,7 @@ window.waitlistExportToExcel = function(){
     ['Card Code', w.clientCardCode || ''],
     ['Localidad', w.clientLocality || ''],
     ['Provincia', w.clientProvince || ''],
-    ['Vendor asignado', w.vendorAssigned || 'sin asignar'],
+    ['Vendor asignado', window._waitlistMasterVendor(w) || w.vendorAssigned || 'sin asignar'],
     ['Cargado por', cargadoPor],
     ['Fecha carga', ts],
     ['ID pedido', w._id || ''],
@@ -36048,6 +36068,7 @@ function ensureVendorOverridesListener(){
       }
     } catch(e) {}
     // Refrescar mapa y sidebars para reflejar los nuevos vendor keys
+    try { if (typeof _renderWaitlistSidebar === 'function') _renderWaitlistSidebar(); } catch(e){}
     try { if (typeof drawMarkers === 'function') drawMarkers(); } catch(e){}
     try { if (typeof restyleZoneLayers === 'function') restyleZoneLayers(); } catch(e){}
     // Invalidar cache de contornos si la firma cambio. Esto se dispara:
