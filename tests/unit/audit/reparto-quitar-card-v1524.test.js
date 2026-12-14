@@ -16,7 +16,7 @@ function bloque(desde, largo = 2500) {
 describe('reparto: quitar card al cerrar', () => {
   it('helper saca el ingreso del array y su card del DOM', () => {
     const b = bloque('function _repartoQuitarIngresoLocal(ingresoId){', 800);
-    expect(b).toContain('_repartoIngresos = (_repartoIngresos || []).filter');
+    expect(b).toContain('_repartoIngresosDocs = _repartoIngresosDocs.filter');
     expect(b).toContain('.reparto-apple-card[data-ingreso-id="');
     expect(b).toContain('card.remove()');
   });

@@ -6482,7 +6482,7 @@ _logT('script start');
 // Se loguea apenas arranca el script asi en F12 -> Console se ve clarito
 // que version esta corriendo. Tambien chequeamos contra la version del SW
 // para detectar desync (HTML nuevo + SW viejo o viceversa).
-const APP_VERSION = 'v1655';
+const APP_VERSION = 'v1656';
 window.APP_VERSION = APP_VERSION;
 
 // v1581 (2026-11-25): helper debounce global para buscadores pesados.
@@ -21684,11 +21684,12 @@ function _repartoSubscribe(){
       try { window._applyReadPolicyDecision('ingresos_reparto', qs.metadata); } catch (_e) { /* non-fatal */ }
     }
     _repartoFirstSnapshot = false;
-    _repartoIngresos = [];
+    _repartoIngresosDocs = [];
     qs.forEach((d) => {
       const data = d.data() || {};
-      _repartoIngresos.push(Object.assign({ _id: d.id }, data));
+      _repartoIngresosDocs.push(Object.assign({ _id: d.id }, data));
     });
+    _repartoFiltrarVigentes();
     _repartoRender();
   };
   const _errHandlerRep = (err) => {
@@ -21704,6 +21705,35 @@ function _repartoSubscribe(){
 function _repartoFmtQty(n){
   const num = Number(n) || 0;
   return num.toLocaleString('es-AR');
+}
+
+// v1656: una tarjeta por SKU y depósito. Los ingresos de tránsito agotados y
+// los repetidos quedan en _repartoOcultos (ver separarIngresosVigentes).
+var _repartoIngresosDocs = [];
+var _repartoOcultos = [];
+function _repartoFiltrarVigentes(){
+  const _fn = window.__phase0 && window.__phase0.pure && window.__phase0.pure.repartoVirtual
+    && window.__phase0.pure.repartoVirtual.separarIngresosVigentes;
+  const _r = _fn
+    ? _fn(_repartoIngresosDocs, (sku) => (typeof getStockTransito === 'function' ? getStockTransito(sku) : null))
+    : { vigentes: _repartoIngresosDocs, ocultos: [] };
+  _repartoIngresos = _r.vigentes;
+  _repartoOcultos = _r.ocultos;
+}
+// Cierra los ocultos de un SKU antes de repartirlo: si no, el repetido volvería
+// a aparecer al cerrarse el principal.
+async function _repartoCerrarOcultos(sku){
+  const _sku = String(sku || '').toUpperCase().trim();
+  const _docs = _repartoOcultos.filter((i) => String(i.sku || '').toUpperCase().trim() === _sku);
+  if (!_docs.length) return;
+  const _batch = fbDb.batch();
+  _docs.forEach((i) => _batch.update(fbDb.collection('ingresos_reparto').doc(i._id), {
+    status: 'done',
+    appliedAt: new Date().toISOString(),
+    appliedBy: (currentUser && currentUser.email) || '',
+    closureReason: _repartoEsTransito(i) ? 'transito-agotado-o-repetido' : 'repetido',
+  }));
+  await _batch.commit();
 }
 
 function _repartoRender(){
@@ -21735,6 +21765,7 @@ function _repartoRender(){
     return;
   }
   window._repartoRenderPending = false;
+  _repartoFiltrarVigentes(); // el stock pudo cargar después que los ingresos
   // v1294 (2026-10-14): filtro por SKU o nombre de cliente del input search.
   const searchEl = document.getElementById('reparto-search');
   const q = (searchEl && searchEl.value || '').trim().toLowerCase();
@@ -21771,7 +21802,11 @@ function _repartoRender(){
   if (_virtualFn && typeof globalPedidos !== 'undefined' && Array.isArray(globalPedidos)) {
     try {
       const _skusActivos = new Set(
+        // Un SKU que solo tiene tránsito pero ya tiene stock en dep 11 necesita
+        // también la card del depósito.
         (_repartoIngresos || [])
+          .filter((i) => !_repartoEsTransito(i)
+            || !(typeof getStockDisponibleVenta === 'function' && Number(getStockDisponibleVenta(i.sku)) > 0))
           .map((i) => String(i.sku || '').toUpperCase().trim())
           .filter(Boolean)
       );
@@ -22346,7 +22381,8 @@ function _repartoBuildCard(ing, options){
 // esa card (las demas conservan lo que Pablo cargo) e intentamos el render.
 function _repartoQuitarIngresoLocal(ingresoId){
   if (!ingresoId) return;
-  _repartoIngresos = (_repartoIngresos || []).filter((x) => x._id !== ingresoId);
+  _repartoIngresosDocs = _repartoIngresosDocs.filter((x) => x._id !== ingresoId);
+  _repartoFiltrarVigentes();
   // v1649: también limpiar cache de virtuales (si el id es virtual-{SKU}).
   if (window._repartoVirtualCache && window._repartoVirtualCache[ingresoId]) {
     delete window._repartoVirtualCache[ingresoId];
@@ -22375,6 +22411,7 @@ window._repartoCerrarConSobrante = async function(ingresoId){
     + '(§40: BO ya no las reserva). Si querés mantenerlas protegidas, asignalas antes.';
   if (!window.confirm(msg)) return;
   try {
+    await _repartoCerrarOcultos(ing.sku);
     const callable = firebase.app().functions('southamerica-east1').httpsCallable('applyRepartoManualCF');
     const resp = await callable({
       ingresoId,
@@ -22661,6 +22698,7 @@ window._repartoApply = async function(ingresoId){
       pedidoCreatedAt: c.pedidoCreatedAt || null,
       clientCardCode: c.clientCardCode || c.cardCode || '',
     }));
+    await _repartoCerrarOcultos(ing.sku);
     if (!_isVirtual) {
       await fbDb.collection('ingresos_reparto').doc(ingresoId).update({
         clientesBO: liveClis,

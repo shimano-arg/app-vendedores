@@ -140,5 +140,53 @@ export function isVirtualIngreso(ing) {
   return !!(ing && ing._virtual === true);
 }
 
+/**
+ * Ingreso de mercadería en tránsito (dep 12).
+ * @param {any} ing
+ * @returns {boolean}
+ */
+export function esIngresoTransito(ing) {
+  return !!ing && (Number(ing.warehouse) === 12 || ing.source === 'dep12');
+}
+
+/**
+ * Ingresos que corresponde mostrar en Reparto: uno por SKU y depósito (el más
+ * nuevo). Los de tránsito con dep 12 en 0 ya llegaron o se cancelaron: no van.
+ *
+ * @param {Array<any>} ingresos - docs activos de `ingresos_reparto`.
+ * @param {(sku: string) => number|null} getTransito - null: stock sin cargar.
+ * @returns {{ vigentes: Array<any>, ocultos: Array<any> }}
+ */
+export function separarIngresosVigentes(ingresos, getTransito) {
+  /** @type {Map<string, any>} */
+  const porClave = new Map();
+  /** @type {Array<any>} */
+  const ocultos = [];
+  for (const ing of Array.isArray(ingresos) ? ingresos : []) {
+    if (!ing) continue;
+    const sku = String(ing.sku || '')
+      .toUpperCase()
+      .trim();
+    const transito = esIngresoTransito(ing);
+    if (transito) {
+      const qty = getTransito(sku);
+      if (qty != null && !(Number(qty) > 0)) {
+        ocultos.push(ing);
+        continue;
+      }
+    }
+    const clave = sku + (transito ? '|12' : '|11');
+    const otro = porClave.get(clave);
+    if (!otro) {
+      porClave.set(clave, ing);
+      continue;
+    }
+    const esMasNuevo = String(ing.detectedAt || '') > String(otro.detectedAt || '');
+    porClave.set(clave, esMasNuevo ? ing : otro);
+    ocultos.push(esMasNuevo ? otro : ing);
+  }
+  return { vigentes: Array.from(porClave.values()), ocultos };
+}
+
 export const VIRTUAL_INGRESO_ID_PREFIX = VIRTUAL_ID_PREFIX;
 export const VIRTUAL_INGRESO_SOURCE = VIRTUAL_SOURCE;
