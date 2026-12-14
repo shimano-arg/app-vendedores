@@ -6475,7 +6475,7 @@ _logT('script start');
 // Se loguea apenas arranca el script asi en F12 -> Console se ve clarito
 // que version esta corriendo. Tambien chequeamos contra la version del SW
 // para detectar desync (HTML nuevo + SW viejo o viceversa).
-const APP_VERSION = 'v1651';
+const APP_VERSION = 'v1652';
 window.APP_VERSION = APP_VERSION;
 
 // v1581 (2026-11-25): helper debounce global para buscadores pesados.
@@ -8136,6 +8136,10 @@ function ensureApprovedAltasListener(){
       }
       // v1651: el filtro por vendedor de la lista de espera sale del Master.
       try { if (typeof _renderWaitlistSidebar === 'function') _renderWaitlistSidebar(); } catch(e){}
+      if (userRole === 'vendedor') {
+        try { if (typeof _reRenderEstadoIfOpen === 'function') _reRenderEstadoIfOpen(); } catch(e){}
+        try { if (typeof window._refilterPlannerWaitlist === 'function') window._refilterPlannerWaitlist(); } catch(e){}
+      }
       // Si el modal Master Clientes esta abierto, repintar la tabla para
       // reflejar cambios en altas SAP (direccion, lat/lng, dedupe).
       try { if (typeof updateMcProvisorioCount === 'function') updateMcProvisorioCount(); } catch(e){}
@@ -21302,7 +21306,7 @@ function _renderWaitlistSidebar(){
     const _wlVis = window.__phase0 && window.__phase0.pure && window.__phase0.pure.waitlistVisibility;
     const _filterFn = _wlVis && _wlVis.filterWaitlistsForVendor;
     if (_filterFn) {
-      arrForRole = _filterFn(arr, _myUid, _myVendor);
+      arrForRole = _filterFn(arr, _myUid, _myVendor, window._waitlistMasterVendor);
     } else {
       // Fallback inline (bundle no cargado). Reproduce isWaitlistVisibleForVendor.
       arrForRole = arr.filter(w => {
@@ -22749,7 +22753,7 @@ function _renderEstadoList(){
     const _wlVisE = window.__phase0 && window.__phase0.pure && window.__phase0.pure.waitlistVisibility;
     const _filterFnE = _wlVisE && _wlVisE.filterWaitlistsForVendor;
     if (_filterFnE) {
-      arrEspera = _filterFnE(_arrEsperaRaw, _myUid, _myVendor);
+      arrEspera = _filterFnE(_arrEsperaRaw, _myUid, _myVendor, window._waitlistMasterVendor);
     } else {
       arrEspera = _arrEsperaRaw.filter(w => {
         if (!w || !_myUid) return false;
@@ -37186,11 +37190,15 @@ function attachPlannerListeners() {
   const _policyPlWl = (window.__phase0 && window.__phase0.pure
     && window.__phase0.pure.firestoreReadPolicy) || null;
   const _plWlQuery = db.collection('revision_waitlist').orderBy('createdAt', 'asc');
+  let _plWlLastSnap = null;
+  // v1652: el filtro del VDE depende de las altas, que pueden llegar despues.
+  window._refilterPlannerWaitlist = () => { if (unsubPlannerWaitlist && _plWlLastSnap) _plWlHandler(_plWlLastSnap); };
   const _plWlHandler = (snap) => {
     // v1501 §103: decisión offline-aware.
     if (_policyPlWl && snap && snap.metadata && typeof window._applyReadPolicyDecision === 'function') {
       if (!window._applyReadPolicyDecision('revision_waitlist', snap.metadata)) return;
     }
+    _plWlLastSnap = snap;
     plannerWaitlistCache.clear();
     const _wlFilter = (window.__phase0 && window.__phase0.pure && window.__phase0.pure.shouldIncludeWaitlistDoc);
     snap.forEach(d => {
@@ -37201,7 +37209,12 @@ function attachPlannerListeners() {
       if (_isVDEForWaitlist) {
         const _assigned = String(data.assignedVendorUid || '').trim();
         const _owner = String(data.ownerUid || '').trim();
-        if (_assigned) {
+        // v1652: tambien las de clientes que el Master ACTUAL le asigna.
+        const _myKey = String((typeof assignedVendor !== 'undefined' && assignedVendor) || '').trim().toUpperCase();
+        const _masterKey = String(window._waitlistMasterVendor(data) || '').trim().toUpperCase();
+        if (_myKey && _masterKey === _myKey) {
+          // visible
+        } else if (_assigned) {
           if (_assigned !== currentUser.uid) return;
         } else if (_owner !== currentUser.uid) {
           // Legacy sin assignedVendorUid: cae a ownerUid.

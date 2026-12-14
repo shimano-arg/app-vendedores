@@ -23,6 +23,9 @@
  *     campo.
  *
  * Regla implementada por `isWaitlistVisibleForVendor(w, uid)`:
+ *   0. v1652: si el Master Clientes ACTUAL dice que el cliente es suyo
+ *      (`masterVendor(w) === myVendorKey`): visible. `assignedVendorUid` se
+ *      graba al crear la orden y puede haber quedado con otro vendedor.
  *   1. Si `w.assignedVendorUid` está populated: visible SOLO si === uid.
  *   2. Si NO está populated (docs legacy pre-§44): fallback a:
  *      - `w.ownerUid === uid` (lo cargó él mismo), O
@@ -50,10 +53,21 @@
  * @param {string} myUid - UID Firebase del VDE logueado.
  * @param {string} [myVendorKey] - vendorKey canónico ("MAURICIO GIL", etc.) del VDE.
  *   Solo se usa en el fallback para docs legacy sin `assignedVendorUid`.
+ * @param {((w: any) => string) | null} [masterVendor] - vendedor actual del
+ *   cliente según el Master ('' si no lo resuelve).
  * @returns {boolean} true si el VDE puede ver la orden.
  */
-export function isWaitlistVisibleForVendor(w, myUid, myVendorKey) {
+export function isWaitlistVisibleForVendor(w, myUid, myVendorKey, masterVendor) {
   if (!w || !myUid) return false;
+  const myKey = String(myVendorKey || '')
+    .trim()
+    .toUpperCase();
+  if (myKey && typeof masterVendor === 'function') {
+    const current = String(masterVendor(w) || '')
+      .trim()
+      .toUpperCase();
+    if (current === myKey) return true;
+  }
   const assigned = String(w.assignedVendorUid || '').trim();
   if (assigned) {
     // Post-§44: autoridad = assignedVendorUid.
@@ -75,10 +89,11 @@ export function isWaitlistVisibleForVendor(w, myUid, myVendorKey) {
  * @param {Array<WaitlistDoc>} list
  * @param {string} myUid
  * @param {string} [myVendorKey]
+ * @param {((w: any) => string) | null} [masterVendor]
  * @returns {Array<WaitlistDoc>}
  */
-export function filterWaitlistsForVendor(list, myUid, myVendorKey) {
+export function filterWaitlistsForVendor(list, myUid, myVendorKey, masterVendor) {
   if (!Array.isArray(list)) return [];
   if (!myUid) return [];
-  return list.filter((w) => isWaitlistVisibleForVendor(w, myUid, myVendorKey));
+  return list.filter((w) => isWaitlistVisibleForVendor(w, myUid, myVendorKey, masterVendor));
 }
