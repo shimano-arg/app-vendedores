@@ -53,11 +53,16 @@ function _syncTag(msg, ms) {
 }
 
 /**
+ * Stock del depósito del ingreso: dep 12 si es de tránsito, si no dep 11.
  * @param {string} sku
+ * @param {any} [ing]
  * @returns {number}
  */
-function _getStockFisico(sku) {
+function _getStockFisico(sku, ing) {
   const w = /** @type {any} */ (window);
+  if (ing && typeof w._repartoStockFisico === 'function') {
+    return Number(w._repartoStockFisico(ing)) || 0;
+  }
   if (typeof w.getStockDisponibleVenta !== 'function') return 0;
   try {
     return Number(w.getStockDisponibleVenta(sku)) || 0;
@@ -484,7 +489,7 @@ window.handleRepartoImportFileChange = async function (ev) {
       _id: i._id,
       sku: i.sku,
       status: i.status || 'pending',
-      stockDisponible: _getStockFisico(i.sku),
+      stockDisponible: _getStockFisico(i.sku, i),
       clientesBO: Array.isArray(i.clientesBO) ? i.clientesBO : [],
     }));
 

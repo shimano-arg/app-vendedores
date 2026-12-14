@@ -6336,10 +6336,6 @@ body.can-revision .pm-back-to-waitlist{display:inline-flex}
     </div>
     <div style="padding:16px 26px 20px;display:flex;flex-direction:column;gap:14px;flex:1 1 0;overflow:hidden;min-height:0;box-sizing:border-box">
       <input type="search" id="reparto-search" placeholder="Buscar por SKU o cliente" oninput="_repartoRender()" style="padding:11px 16px;border:0.5px solid rgba(0,0,0,.1);border-radius:10px;font-size:14px;font-family:inherit;outline:none;flex-shrink:0;box-sizing:border-box;background:#fff;color:#1d1d1f;letter-spacing:-0.1px;transition:border-color .15s ease,box-shadow .15s ease" />
-      <label style="display:flex;align-items:center;gap:8px;font-size:12.5px;color:#6e6e73;font-family:inherit;letter-spacing:-0.08px;cursor:pointer;flex-shrink:0;user-select:none">
-        <input type="checkbox" id="reparto-hide-nostock" checked onchange="_repartoRender()" style="margin:0;cursor:pointer" />
-        Ocultar SKU sin stock físico (dep 11)
-      </label>
       <div id="reparto-summary" style="padding:10px 14px;background:rgba(255,204,0,.08);border:0.5px solid rgba(255,204,0,.2);border-radius:10px;font-size:12.5px;color:#8a6d00;text-align:center;flex-shrink:0;font-family:inherit;letter-spacing:-0.08px">Cargando ingresos pending…</div>
       <div id="reparto-list" style="flex:1 1 0;min-height:0;overflow-y:auto;overscroll-behavior:contain;padding:4px 0;display:flex;flex-direction:column;gap:12px"></div>
     </div>
@@ -6482,7 +6478,7 @@ _logT('script start');
 // Se loguea apenas arranca el script asi en F12 -> Console se ve clarito
 // que version esta corriendo. Tambien chequeamos contra la version del SW
 // para detectar desync (HTML nuevo + SW viejo o viceversa).
-const APP_VERSION = 'v1656';
+const APP_VERSION = 'v1657';
 window.APP_VERSION = APP_VERSION;
 
 // v1581 (2026-11-25): helper debounce global para buscadores pesados.
@@ -21771,28 +21767,12 @@ function _repartoRender(){
   const q = (searchEl && searchEl.value || '').trim().toLowerCase();
   // v1603: no filtrar por el snapshot histórico cuando ya tenemos el
   // snapshot actual de pedidos. Así también aparecen ingresos cuyo snapshot
-  // original estaba vacío pero hoy tienen clientes BO vigentes; y los que ya
-  // no tienen demanda quedan visibles para poder marcarlos como procesados.
+  // original estaba vacío pero hoy tienen clientes BO vigentes. v1657: los que
+  // ya no tienen backorder no se muestran.
   const _withDemand = (_repartoIngresos || []).filter((i) => {
-    const _source = _repartoClientesActuales(i);
-    return _source.clientes.length > 0
-      || (Array.isArray(i.clientesBO) && i.clientesBO.length > 0);
+    return _repartoClientesActuales(i).clientes.length > 0;
   });
-  // v1353 (2026-10-19): esconder ingresos cuyo stock fisico actual (dep 11)
-  // es 0. Son ruido porque no hay nada que repartir hasta que llegue stock
-  // nuevo. Toggle "Ocultar SKU sin stock fisico" en el header permite
-  // destildar y verlos para marcarlos como procesado si quedaron huerfanos.
-  const _hideEl = document.getElementById('reparto-hide-nostock');
-  const _hideNoStock = !_hideEl || _hideEl.checked;
-  const _realesVisibles = _hideNoStock
-    ? _withDemand.filter((i) => _repartoStockFisico(i) > 0)
-    : _withDemand.slice();
-  // v1649 (2026-12-13): fusionar cards virtuales para SKUs con BO vigente sin
-  // ingreso real activo, tengan o no stock en dep 11. Siempre visibles: el
-  // toggle `_hideNoStock` solo aplica a ingresos reales. Permite a Pablo/admin repartir manualmente cuando
-  // llega mercaderia off-system o pre-asignar. applyRepartoManualCF crea el
-  // doc on-demand al aplicar sobre un card virtual.
-  let _withStock = _realesVisibles;
+  let _withStock = _withDemand;
   // Cachear virtuales por _id para que _repartoRecalc/_repartoApply puedan
   // recuperarlos (no viven en _repartoIngresos).
   window._repartoVirtualCache = Object.create(null);
@@ -21821,6 +21801,10 @@ function _repartoRender(){
       console.error('[reparto] buildVirtualRepartoCards err', _eVirt);
     }
   }
+  // v1657 (Mariano 2026-12-14): Reparto = SKU con backorder Y mercadería en
+  // dep 11 o en tránsito (dep 12). Sin stock queda solo en Backorder. Revierte
+  // las cards "SIN INGRESO FÍSICO" de v1649.
+  _withStock = _withStock.filter((i) => _repartoStockFisico(i) > 0);
   const _matchesRaw = q
     ? _withStock.filter((i) => {
         const skuHit = String(i.sku || '').toLowerCase().includes(q);
@@ -21842,17 +21826,15 @@ function _repartoRender(){
   const totalIng = matches.length;
   // v1649 (2026-12-13): contar virtuales aparte para el summary. Reales usan
   // el helper upstream `_repartoClientesActuales` (fuente: snapshot|live).
-  let totalUnits = 0, totalCli = 0, totalVirtuales = 0, totalReales = 0;
+  let totalUnits = 0, totalCli = 0;
   let _demandaEsSnapshot = false;
   matches.forEach((i) => {
-    totalUnits += Number(i.qtyIngresada) || 0;
+    totalUnits += _repartoStockFisico(i);
     if (i && i._virtual === true) {
-      totalVirtuales++;
       // virtuales ya son "live" por construcción (buildVirtualRepartoCards los
       // arma desde globalPedidos actual); no afectan el label _demandaEsSnapshot.
       totalCli += Array.isArray(i.clientesBO) ? i.clientesBO.length : 0;
     } else {
-      totalReales++;
       const _source = _repartoClientesActuales(i);
       _demandaEsSnapshot = _demandaEsSnapshot || _source.fuente === 'snapshot';
       totalCli += _source.clientes.length;
@@ -21864,12 +21846,10 @@ function _repartoRender(){
       : ' clientes activos';
     if (q) {
       sum.textContent = totalIng + ' resultados para "' + q + '" · '
-        + totalUnits + ' unidades · ' + totalCli + _sourceLabel
-        + (totalVirtuales > 0 ? ' · ' + totalVirtuales + ' sin ingreso registrado' : '');
+        + totalUnits + ' u en stock · ' + totalCli + _sourceLabel;
     } else {
-      sum.textContent = totalReales + ' ingresos pendientes'
-        + (totalVirtuales > 0 ? ' + ' + totalVirtuales + ' SKU con BO sin ingreso' : '')
-        + ' · ' + totalUnits + ' unidades · ' + totalCli + _sourceLabel;
+      sum.textContent = totalIng + ' para repartir · '
+        + totalUnits + ' u en stock · ' + totalCli + _sourceLabel;
     }
   }
   while (list.firstChild) list.removeChild(list.firstChild);
@@ -21877,7 +21857,7 @@ function _repartoRender(){
     const empty = document.createElement('div');
     empty.style.cssText = 'padding:30px;text-align:center;color:#64748b';
     if (q) {
-      empty.textContent = 'Sin resultados para "' + q + '". Probá otro SKU o nombre.';
+      empty.textContent = 'Sin resultados para "' + q + '". Si tiene backorder pero no hay stock, está en Backorder.';
     } else {
       empty.textContent = 'No hay ingresos pendientes. Cuando llegue mercadería al depósito, aparecen aca.';
     }
