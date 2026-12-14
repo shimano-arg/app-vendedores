@@ -65,7 +65,7 @@ export function safeNum(v) {
  *
  * @param {Array<any>} ingresos
  * @param {RepartoExcelFiltros} filtros
- * @param {(sku:string) => number} [getStockFisico]
+ * @param {(sku:string, ing?:any) => number} [getStockFisico]
  * @returns {Array<any>}
  */
 export function filterIngresosForExcelExport(ingresos, filtros, getStockFisico) {
@@ -81,7 +81,7 @@ export function filterIngresosForExcelExport(ingresos, filtros, getStockFisico) 
   if (hideNoStock && typeof getStockFisico === 'function') {
     out = out.filter((i) => {
       try {
-        return (Number(getStockFisico(i.sku)) || 0) > 0;
+        return (Number(getStockFisico(i.sku, i)) || 0) > 0;
       } catch (_e) {
         return false;
       }
@@ -144,7 +144,7 @@ export function filterIngresosForExcelExport(ingresos, filtros, getStockFisico) 
  * @param {Array<any>} ingresos - array de `ingresos_reparto` con `clientesBO[]`.
  * @param {RepartoExcelFiltros} filtros
  * @param {{
- *   getStockFisico?: (sku:string) => number,
+ *   getStockFisico?: (sku:string, ing?:any) => number,
  *   consolidateFn?: (entries:Array<any>) => Array<any>,
  *   getQtyTransitoParaCliente?: (cardCode:string, sku:string) => number,
  * }} [deps] - `getQtyTransitoParaCliente` es opcional (v1565 §E4.3): devuelve
@@ -230,7 +230,7 @@ export function computeRepartoExcelExportRows(ingresos, filtros, deps) {
       }
       _lastSku = sku;
     }
-    const stockFis = stockFn ? safeNum(stockFn(ing.sku)) : safeNum(ing && ing.qtyIngresada);
+    const stockFis = stockFn ? safeNum(stockFn(ing.sku, ing)) : safeNum(ing && ing.qtyIngresada);
     totalStock += stockFis;
     const rawClis = Array.isArray(ing && ing.clientesBO) ? ing.clientesBO : [];
     // v1498 §97: consolidar cliente+SKU usando pure fn si está disponible.

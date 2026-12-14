@@ -44,8 +44,15 @@ describe('reparto: demanda actual vs snapshot de ingreso', () => {
     const render = html.slice(renderStart, renderEnd);
 
     expect(render).toContain('const _withDemand = (_repartoIngresos || []).filter');
-    expect(render).toContain('_source.clientes.length > 0');
-    expect(render).toContain('Array.isArray(i.clientesBO) && i.clientesBO.length > 0');
+    expect(render).toContain('_repartoClientesActuales(i).clientes.length > 0');
+  });
+
+  it('v1657: solo muestra SKU con stock en dep 11 o en tránsito', () => {
+    const renderStart = html.indexOf('function _repartoRender(){');
+    const render = html.slice(renderStart, html.indexOf('// v1309', renderStart));
+
+    expect(render).toContain('_withStock = _withStock.filter((i) => _repartoStockFisico(i) > 0);');
+    expect(html).not.toContain('id="reparto-hide-nostock"');
   });
 
   it('refresca Reparto cuando llega el snapshot actual de pedidos', () => {
