@@ -2880,7 +2880,15 @@ WITH sync_ts_per_table AS (
   UNION ALL
   SELECT 'sap_items_raw',                     MAX(_sync_timestamp) FROM `app-vendedores-shimano.shimano_app.sap_items_raw`
   UNION ALL
-  SELECT 'sap_bp_raw',                        MAX(_sync_timestamp) FROM `app-vendedores-shimano.shimano_app.sap_bp_raw`
+  -- 2026-12-14: en sap_bp_raw esta columna es STRING; sin el cast la vista no compila.
+  SELECT 'sap_bp_raw',                        MAX(SAFE_CAST(_sync_timestamp AS TIMESTAMP)) FROM `app-vendedores-shimano.shimano_app.sap_bp_raw`
+),
+-- 2026-12-14: frescura del snapshot semanal de costos (snapshot-avgprice-sl.yml).
+-- Solo el job automatico: las cargas manuales o reconstruidas no cuentan.
+costo_snapshot AS (
+  SELECT MAX(snapshot_at) AS last_costo_snapshot_utc
+  FROM `app-vendedores-shimano.shimano_app.costo_snapshot_semanal`
+  WHERE STARTS_WITH(cost_source, 'oitm_avg_price_sl_')
 ),
 agg AS (
   SELECT
@@ -2913,8 +2921,14 @@ SELECT
     ELSE 'STALE'
   END                                                                AS status,
   inv_stats.max_doc_num_invoice,
-  inv_stats.max_doc_date_invoice
-FROM agg, inv_stats;
+  inv_stats.max_doc_date_invoice,
+  -- Semaforo propio: NO modifica `status`, que mide el sync cada 30 minutos.
+  -- STALE (rojo) = mas de 8 dias (192 horas) sin snapshot automatico, o ninguno.
+  DATETIME(costo_snapshot.last_costo_snapshot_utc, 'America/Argentina/Buenos_Aires') AS last_costo_snapshot_local,
+  ROUND(TIMESTAMP_DIFF(CURRENT_TIMESTAMP(), costo_snapshot.last_costo_snapshot_utc, MINUTE) / 1440, 2) AS days_since_costo_snapshot,
+  IF(TIMESTAMP_DIFF(CURRENT_TIMESTAMP(), costo_snapshot.last_costo_snapshot_utc, MINUTE) <= 8 * 1440,
+     'OK', 'STALE')                                                  AS costo_snapshot_status
+FROM agg, inv_stats, costo_snapshot;
 
 -- ============================================================
 -- v_waitlist_disponible_ars — v997 (2026-09-18)

@@ -83,34 +83,27 @@ jobs:
           echo "Args: $ARGS"
           python scripts/snapshot_avgprice_sl.py $ARGS
 
-      # 2026-12-09: aviso de fallo. Crea issue con label fijo para que si ya
-      # existe otro abierto con el mismo label, el titulo haga agrupacion
-      # visual (no se spammea la lista pero se puede trackear la duracion).
+      # 2026-12-14: la version anterior usaba dos labels que no existian en el
+      # repo y terminaba en `|| echo`: el 2026-12-09 fallo el job (run
+      # 48320000838), el paso figuro en verde y no se creo ningun issue. Ahora
+      # crea la label si falta, comenta el issue abierto si ya hay uno, y si el
+      # aviso no sale el paso queda en rojo.
       - name: Avisar fallo al Owner (crear issue)
         if: failure()
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
-          set -eu
-          TITLE="[snapshot-avgprice-sl] FAILURE en $(date -u +%Y-%m-%d)"
-          BODY=$(cat <<EOF
-          El workflow \`${{ github.workflow }}\` fallo. Esto significa que el
-          cierre mensual de Bike en \`v_rentabilidad_bike\` no va a tener
-          costo para la semana si no se arregla antes del primer lunes
-          posterior al cierre.
-
-          - Run: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-          - Trigger: ${{ github.event_name }}
-          - Commit: ${{ github.sha }}
-
-          Revisar: logs del step \`Run snapshot\`.
-          Fallas conocidas: SSLCertVerificationError (ver sl_ca_bundle.py),
-          SL /Login HTTP 401, SL /SQLQueries 404 (ensure_sqlquery_exists).
-          EOF
-          )
-          gh issue create \
-            --title "$TITLE" \
-            --body "$BODY" \
-            --label "snapshot-avgprice-sl,ci-failure" \
-            --repo "${{ github.repository }}" \
-            || echo "[warn] gh issue create fallo (label puede faltar); no bloqueante"
+          set -euo pipefail
+          LABEL=snapshot-avgprice-sl
+          gh label create "$LABEL" --color d93f0b --force \
+            --description "Fallo del snapshot semanal de costos"
+          BODY="El snapshot semanal de costos fallo (trigger: ${GITHUB_EVENT_NAME}). Sin snapshot, v_rentabilidad_bike no tiene costo de cierre para la semana. Run: ${RUN_URL} - ver el paso 'Run snapshot' (TLS: sl_ca_bundle.py; exit 9: login SAP; exit 15: cobertura; exit 16: INSERT incompleto)."
+          EXISTING=$(gh issue list --state open --label "$LABEL" --limit 1 --json number --jq '.[0].number // empty')
+          if [ -n "$EXISTING" ]; then
+            gh issue comment "$EXISTING" --body "$BODY"
+          else
+            gh issue create --title "[snapshot-avgprice-sl] fallo del $(date -u +%Y-%m-%d)" \
+              --label "$LABEL" --body "$BODY"
+          fi

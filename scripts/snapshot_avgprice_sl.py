@@ -167,7 +167,18 @@ def sl_login(session: requests.Session, url_base: str, company_db: str,
     r = session.post(f'{url_base}/b1s/v1/Login',
                      json={'CompanyDB': company_db, 'UserName': username, 'Password': pwd},
                      timeout=30)
-    r.raise_for_status()
+    if not r.ok:
+        # 2026-12-14: informar codigo y mensaje de SAP. Nunca imprimir el
+        # payload del request (lleva la password).
+        try:
+            err = r.json().get('error', {})
+            msg = err.get('message', '')
+            detalle = f"{err.get('code')}: {msg.get('value') if isinstance(msg, dict) else msg}"
+        except (ValueError, AttributeError):
+            detalle = '(respuesta sin JSON)'
+        print(f'[FATAL] SL /Login devolvio HTTP {r.status_code} - {detalle[:300]}',
+              file=sys.stderr)
+        sys.exit(9)
     print(f'[login] HTTP {r.status_code}')
 
 
@@ -360,6 +371,14 @@ def check_coverage_regression(client, nuevos_item_codes: set,
     return True, msg
 
 
+def verify_post_load(filas: int, items: int, filas_esp: int, items_esp: int) -> None:
+    """Aborta (exit 16) si lo que quedo en BQ no es lo que se leyo de SAP."""
+    if filas != filas_esp or items != items_esp:
+        print(f'[FATAL] verificacion post-INSERT: {filas} filas / {items} items en BQ, '
+              f'se esperaban {filas_esp} / {items_esp}.', file=sys.stderr)
+        sys.exit(16)
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--fecha', help='Fecha ISO (YYYY-MM-DD). Default: hoy ART.')
@@ -466,6 +485,7 @@ def main():
         rp = list(c.query(q).result())[0]
         print(f'[check] post rows = {rp.n}  items_unique = {rp["items"]}  '
               f'avg = {rp.avg}  min = {rp.mn}  max = {rp.mx}')
+        verify_post_load(rp['n'], rp['items'], stats['con_precio'], stats['unicos'])
     finally:
         sl_logout(session, url_base)
 
