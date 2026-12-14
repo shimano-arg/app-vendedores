@@ -1000,9 +1000,13 @@ export async function applyRepartoManualCore(deps, opts) {
   const _isTransitoIngresoCap =
     Number(/** @type {any} */ (ingresoDoc).warehouse) === 12 ||
     /** @type {any} */ (ingresoDoc).source === 'dep12';
-  const _isVirtualIngresoCap =
-    /** @type {any} */ (ingresoDoc).source === 'manual-sin-fisico';
-  if (!ledgerEnabledPreflight && !_isTransitoIngresoCap && !_isVirtualIngresoCap && sumAsigValid > stockFisicoDep11) {
+  const _isVirtualIngresoCap = /** @type {any} */ (ingresoDoc).source === 'manual-sin-fisico';
+  if (
+    !ledgerEnabledPreflight &&
+    !_isTransitoIngresoCap &&
+    !_isVirtualIngresoCap &&
+    sumAsigValid > stockFisicoDep11
+  ) {
     return {
       ok: false,
       errors: [

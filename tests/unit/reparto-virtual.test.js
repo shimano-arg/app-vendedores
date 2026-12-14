@@ -130,7 +130,12 @@ describe('buildVirtualRepartoCards — agregación multi-cliente', () => {
   it('T20 2 pedidos mismo SKU → 1 card con 2 clientesBO', () => {
     const pedidos = [
       makePedido({ _fsId: 'p1', cardCode: 'C001', clientName: 'Uno' }),
-      makePedido({ _fsId: 'p2', cardCode: 'C002', clientName: 'Dos', lines: [{ code: 'SKU-A', qty: 8, state: 'BO' }] }),
+      makePedido({
+        _fsId: 'p2',
+        cardCode: 'C002',
+        clientName: 'Dos',
+        lines: [{ code: 'SKU-A', qty: 8, state: 'BO' }],
+      }),
     ];
     const r = buildVirtualRepartoCards(pedidos, new Set());
     expect(r).toHaveLength(1);

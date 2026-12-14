@@ -218,15 +218,6 @@ import {
 import { matchSkuFromTitle } from './pure/product-match.js';
 import { suggestForSku } from './pure/product-suggestions.js';
 import { renderSkeletonRowsPure } from './pure/render-skeleton.js';
-// v1498 §97 (2026-10-27): consolidar clientesBO por cliente+SKU en Reparto.
-// Fuente única para evitar filas duplicadas (ej. URQUIOLA + CUDC201XG con
-// 2 pedidos distintos aparecía 2 veces; ahora 1 fila con la suma).
-import {
-  buildVirtualRepartoCards,
-  isVirtualIngreso,
-  VIRTUAL_INGRESO_ID_PREFIX,
-  VIRTUAL_INGRESO_SOURCE,
-} from './pure/reparto-virtual.js';
 import {
   consolidateClientesBO,
   distributeQtyFifo,
@@ -258,6 +249,15 @@ import {
   safeTs,
 } from './pure/reparto-export-rows.js';
 import { redistributeAsigLine } from './pure/reparto-stock-asig.js';
+// v1498 §97 (2026-10-27): consolidar clientesBO por cliente+SKU en Reparto.
+// Fuente única para evitar filas duplicadas (ej. URQUIOLA + CUDC201XG con
+// 2 pedidos distintos aparecía 2 veces; ahora 1 fila con la suma).
+import {
+  buildVirtualRepartoCards,
+  isVirtualIngreso,
+  VIRTUAL_INGRESO_ID_PREFIX,
+  VIRTUAL_INGRESO_SOURCE,
+} from './pure/reparto-virtual.js';
 import { reportCriticalErrorPure } from './pure/report-critical-error.js';
 import {
   enrichPayloadWithClientVendor,

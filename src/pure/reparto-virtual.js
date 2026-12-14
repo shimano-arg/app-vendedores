@@ -71,7 +71,11 @@ export function buildVirtualRepartoCards(pedidos, skusConIngresoActivo) {
       ? skusConIngresoActivo
       : new Set(
           Array.from(skusConIngresoActivo || [])
-            .map((s) => String(s || '').toUpperCase().trim())
+            .map((s) =>
+              String(s || '')
+                .toUpperCase()
+                .trim()
+            )
             .filter(Boolean)
         );
   /** @type {Map<string, VirtualIngreso>} */
@@ -85,7 +89,9 @@ export function buildVirtualRepartoCards(pedidos, skusConIngresoActivo) {
       const l = lines[i];
       if (!l) continue;
       if (l.state !== 'BO') continue;
-      const sku = String(l.code || '').toUpperCase().trim();
+      const sku = String(l.code || '')
+        .toUpperCase()
+        .trim();
       if (!sku) continue;
       if (skuSet.has(sku)) continue;
       // Shape de línea en globalPedidos: `qtyOpen` es la cantidad pendiente

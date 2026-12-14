@@ -1604,7 +1604,9 @@ export const applyRepartoManualCF = onCall(
     /** @type {string|null} */
     let createdVirtualDocId = null;
     if (data.virtual === true) {
-      const vSku = String(data.sku || '').toUpperCase().trim();
+      const vSku = String(data.sku || '')
+        .toUpperCase()
+        .trim();
       const vClientesBO = Array.isArray(data.clientesBO) ? data.clientesBO : [];
       if (!vSku) throw new HttpsError('invalid-argument', 'sku requerido para virtual');
       if (vClientesBO.length === 0) {
@@ -1627,7 +1629,8 @@ export const applyRepartoManualCF = onCall(
         if (!existingQ.empty) {
           throw new HttpsError(
             'aborted',
-            'ya existe un ingreso activo para el SKU ' + vSku +
+            'ya existe un ingreso activo para el SKU ' +
+              vSku +
               '. Refrescá el modal Reparto y aplicá sobre el card real.'
           );
         }
