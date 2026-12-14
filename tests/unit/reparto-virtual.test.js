@@ -75,12 +75,13 @@ describe('buildVirtualRepartoCards — skip rules', () => {
     expect(r).toEqual([]);
   });
 
-  it('T12 pedido transferido a SAP se saltea', () => {
+  it('T12 pedido ya enviado a SAP con BO pendiente se incluye (igual que Backorder)', () => {
     const r = buildVirtualRepartoCards(
       [makePedido({ transferidoSAP: { docNum: 999 } })],
       new Set()
     );
-    expect(r).toEqual([]);
+    expect(r).toHaveLength(1);
+    expect(r[0].clientesBO[0].qtyBackorder).toBe(5);
   });
 
   it('T13 línea con state !== BO se saltea', () => {
