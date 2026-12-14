@@ -6478,7 +6478,7 @@ _logT('script start');
 // Se loguea apenas arranca el script asi en F12 -> Console se ve clarito
 // que version esta corriendo. Tambien chequeamos contra la version del SW
 // para detectar desync (HTML nuevo + SW viejo o viceversa).
-const APP_VERSION = 'v1657';
+const APP_VERSION = 'v1658';
 window.APP_VERSION = APP_VERSION;
 
 // v1581 (2026-11-25): helper debounce global para buscadores pesados.
@@ -21762,6 +21762,8 @@ function _repartoRender(){
   }
   window._repartoRenderPending = false;
   _repartoFiltrarVigentes(); // el stock pudo cargar después que los ingresos
+  _repartoIndiceBO = _repartoIndexarBO();
+  Promise.resolve().then(() => { _repartoIndiceBO = null; }); // este render es sincrónico
   // v1294 (2026-10-14): filtro por SKU o nombre de cliente del input search.
   const searchEl = document.getElementById('reparto-search');
   const q = (searchEl && searchEl.value || '').trim().toLowerCase();
@@ -21852,6 +21854,12 @@ function _repartoRender(){
         + totalUnits + ' u en stock · ' + totalCli + _sourceLabel;
     }
   }
+  // v1658: un refresco no debe cerrar la tarjeta abierta ni volver arriba.
+  const _abiertas = new Set(Array.from(list.querySelectorAll('.reparto-apple-card[open]'))
+    .map((c) => c.getAttribute('data-ingreso-id')));
+  const _hayAbierta = matches.some((i) => _abiertas.has(String(i._id)));
+  const _scroll = list._repartoQ === q ? list.scrollTop : 0;
+  list._repartoQ = q;
   while (list.firstChild) list.removeChild(list.firstChild);
   if (totalIng === 0) {
     const empty = document.createElement('div');
@@ -21880,33 +21888,6 @@ function _repartoRender(){
       });
     }
   } catch (_logErr) {}
-  // Stack S-6 T2 (2026-11-25): pre-warming de los SKUs visibles en la lista
-  // del modal Reparto. Cada card llama `window.getStockBreakdown(ing.sku)` al
-  // construirse; con schedulePrewarm el breakdown de los top-50 se calcula en
-  // background via requestAnimationFrame y las primeras calls sincrónicas
-  // ya pescan hit del cache del pure.
-  (function _schedulePrewarmTopSkusReparto(){
-    try {
-      const _psFn = window.__phase0 && window.__phase0.pure && window.__phase0.pure.prewarmStock
-        && window.__phase0.pure.prewarmStock.schedulePrewarm;
-      if (!_psFn || typeof window.getStockBreakdown !== 'function') return;
-      const _topSkus = Array.from(new Set(matches
-        .map((i) => i && i.sku ? String(i.sku).trim().toUpperCase() : '')
-        .filter(Boolean)))
-        .slice(0, 50);
-      if (_topSkus.length === 0) return;
-      const _snapTs = (window._stockSnapshotMeta && window._stockSnapshotMeta.updatedAt) || '';
-      const _pedLen = (typeof globalPedidos !== 'undefined' && Array.isArray(globalPedidos)) ? globalPedidos.length : 0;
-      const _wlLen = (typeof revisionWaitlist !== 'undefined' && Array.isArray(revisionWaitlist)) ? revisionWaitlist.length : 0;
-      const _agr = window._stockAgregadosActive === true ? '1' : '0';
-      const _depsHash = String(_snapTs) + ':' + _pedLen + ':' + _wlLen + ':' + _agr;
-      const _compute = (sku) => window.getStockBreakdown(sku);
-      const _raf = window.requestAnimationFrame || ((cb) => setTimeout(cb, 0));
-      _raf(function(){
-        try { _psFn(_topSkus, _depsHash, _compute); } catch (_eInner) {}
-      });
-    } catch (_e) { /* best-effort */ }
-  })();
   // Un card por ingreso.
   matches.forEach((ing, idx) => {
     try {
@@ -21914,11 +21895,13 @@ function _repartoRender(){
       // accionable al entrar; el resto se puede desplegar bajo demanda como
       // en Backorder/Stock Asignado. El contenido y sus handlers son los
       // mismos: solo cambia la presentación.
-      list.appendChild(_repartoBuildCard(ing, { open: idx === 0 }));
+      const _open = _hayAbierta ? _abiertas.has(String(ing._id)) : idx === 0;
+      list.appendChild(_repartoBuildCard(ing, { open: _open }));
     } catch (buildErr) {
       console.error('[reparto] build card failed', ing && ing._id, buildErr);
     }
   });
+  if (_scroll > 0) list.scrollTop = _scroll;
 }
 
 // v1604: un ingreso puede representar stock físico de dep 11 o mercadería en
@@ -21955,9 +21938,17 @@ function _repartoStockFisico(ing){
 // marcar el ingreso como procesado si no hay nadie esperando).
 function _repartoLiveClientesBO(sku){
   if (!sku) return [];
-  if (typeof globalPedidos === 'undefined' || !Array.isArray(globalPedidos)) return [];
   const skuUp = String(sku).toUpperCase().trim();
-  const out = [];
+  return (_repartoIndiceBO || _repartoIndexarBO(skuUp)).get(skuUp) || [];
+}
+
+// v1658: backorder vivo agrupado por SKU en una sola pasada por los pedidos.
+// _repartoRender lo arma al empezar y vale solo durante ese render; fuera de
+// ahí se calcula en el momento, para el SKU pedido (`soloSku`).
+var _repartoIndiceBO = null;
+function _repartoIndexarBO(soloSku){
+  const porSku = new Map();
+  if (typeof globalPedidos === 'undefined' || !Array.isArray(globalPedidos)) return porSku;
   for (const p of globalPedidos) {
     if (!p || !p._fsId) continue;
     if (p.closedAt) continue;
@@ -21965,10 +21956,13 @@ function _repartoLiveClientesBO(sku){
     for (let i = 0; i < lines.length; i++) {
       const l = lines[i];
       if (!l) continue;
-      if (String(l.code || '').toUpperCase().trim() !== skuUp) continue;
       if (l.state !== 'BO') continue;
       const qo = Number(l.qtyOpen) || 0;
       if (qo <= 0) continue;
+      const code = String(l.code || '').toUpperCase().trim();
+      if (soloSku && code !== soloSku) continue;
+      let out = porSku.get(code);
+      if (!out) porSku.set(code, (out = []));
       out.push({
         pedidoId: p._fsId,
         lineIndex: i,
@@ -21983,14 +21977,14 @@ function _repartoLiveClientesBO(sku){
     }
   }
   // FIFO: viejos primero. Es la mejor UX para Pablo (los que esperan hace mas).
-  out.sort((a, b) => {
+  porSku.forEach((out) => out.sort((a, b) => {
     const ta = a.pedidoCreatedAt && a.pedidoCreatedAt.toMillis ? a.pedidoCreatedAt.toMillis()
              : typeof a.pedidoCreatedAt === 'string' ? new Date(a.pedidoCreatedAt).getTime() : 0;
     const tb = b.pedidoCreatedAt && b.pedidoCreatedAt.toMillis ? b.pedidoCreatedAt.toMillis()
              : typeof b.pedidoCreatedAt === 'string' ? new Date(b.pedidoCreatedAt).getTime() : 0;
     return ta - tb;
-  });
-  return out;
+  }));
+  return porSku;
 }
 
 // v1603: fuente única para la demanda que muestra Reparto. El documento
@@ -22145,6 +22139,12 @@ function _repartoBuildCard(ing, options){
   // v1312 (2026-10-15): botones FIFO auto + Reset ELIMINADOS. UX simplificada
   // post-rediseno 3-columnas (Asignado / Vuelve a backorder / Eliminar).
   card.appendChild(head);
+  // v1658: la tabla y el pie se arman recién al abrir la tarjeta. Armarlos
+  // para todas congelaba la pantalla con muchos SKU.
+  let _armado = false;
+  const _armarDetalle = () => {
+  if (_armado) return;
+  _armado = true;
   // Tabla clientes (estilos Apple via class).
   const tableWrap = document.createElement('div');
   tableWrap.style.cssText = 'overflow-x:auto';
@@ -22260,8 +22260,7 @@ function _repartoBuildCard(ing, options){
   foot.style.cssText = 'padding:14px 18px;background:#fafafa;border-top:0.5px solid rgba(0,0,0,.05);display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap';
   // v1392 §40: "Libre ahora" lee breakdown.libre del momento. Si Pablo no
   // asigna nada y cierra, esas N unidades quedan libres.
-  // Stack S-6 T2 (2026-11-25): pasa por el cache estable (hit si el
-  // pre-warming de _repartoRender ya lo computó). Fallback inline al
+  // Stack S-6 T2 (2026-11-25): pasa por el cache estable. Fallback inline al
   // wrapper window.getStockBreakdown si el bundle no cargó.
   const _bkNow = (function(){
     try {
@@ -22350,6 +22349,12 @@ function _repartoBuildCard(ing, options){
     }
   }
   card.appendChild(foot);
+  };
+  if (card.open) _armarDetalle();
+  else {
+    head.addEventListener('click', _armarDetalle); // antes de que se despliegue
+    card.addEventListener('toggle', () => { if (card.open) _armarDetalle(); });
+  }
   return card;
 }
 
