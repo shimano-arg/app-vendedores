@@ -6475,7 +6475,7 @@ _logT('script start');
 // Se loguea apenas arranca el script asi en F12 -> Console se ve clarito
 // que version esta corriendo. Tambien chequeamos contra la version del SW
 // para detectar desync (HTML nuevo + SW viejo o viceversa).
-const APP_VERSION = 'v1595';
+const APP_VERSION = 'v1650';
 window.APP_VERSION = APP_VERSION;
 
 // v1581 (2026-11-25): helper debounce global para buscadores pesados.
@@ -22444,8 +22444,8 @@ function _escAttr(s){
 //   - Por cliente: asig + elim <= qtyBackorder (demanda). Sin sobre-asignacion.
 //   - Sum global de asig <= stock fisico actual.
 //   - "Vuelve a backorder" = qtyBackorder - asig - elim (display calculated).
-//   - Si asig + elim < qtyBackorder: la diferencia se trata como ELIMINADA
-//     implicita al aplicar (decisioned by Mariano 2026-10-15).
+//   - Si asig + elim < qtyBackorder: la diferencia SIGUE en backorder. Solo se
+//     cancela lo cargado en Eliminar (decisión 2026-12-14, revierte v1312).
 //   - El default (no toco nada) deja al cliente con backorder entero (safe).
 window._repartoRecalc = function(input){
   const ingresoId = input.getAttribute('data-reparto-ing');
@@ -22545,11 +22545,18 @@ window._repartoApply = async function(ingresoId){
     ? ((window._repartoVirtualCache || {})[ingresoId] || null)
     : _repartoIngresos.find((i) => i._id === ingresoId);
   if (!ing) return;
-  // v1312: colectar assignments (asig>0) + eliminations (elim>0). Si suma
-  // asig+elim < qtyBackorder del cliente, la diferencia se agrega a elim
-  // implicito (decisioned Mariano 2026-10-15).
+  // HTML nuevo con bundle viejo en cache: sin esta función se asignaría todo al
+  // primer pedido del cliente. Mejor no aplicar y pedir recarga.
+  if (!(window.__phase0 && window.__phase0.pure && window.__phase0.pure.repartoConsolidate
+    && window.__phase0.pure.repartoConsolidate.distributeRepartoCliente)) {
+    alert('No se aplicó nada: la app se está actualizando. Recargá la página y volvé a intentar.');
+    return;
+  }
+  // v1312: colectar assignments (asig>0) + eliminations (elim>0). Lo que
+  // no se asigna ni se elimina no se manda: sigue en backorder.
   const assignments = [];
   const eliminations = [];
+  let quedanEnBackorder = 0; // de los clientes tocados; solo para el aviso
   const asigInputs = document.querySelectorAll(
     'input[data-reparto-ing="' + ingresoId + '"][data-reparto-field="asig"]'
   );
@@ -22561,9 +22568,7 @@ window._repartoApply = async function(ingresoId){
     && window._repartoGroupData) || {};
   const _groupMap = _groupDataAll[ingresoId]
     ? _groupDataAll[ingresoId].groups : null;
-  const _distFn = (window.__phase0 && window.__phase0.pure
-    && window.__phase0.pure.repartoConsolidate
-    && window.__phase0.pure.repartoConsolidate.distributeQtyFifo);
+  const _distFn = window.__phase0.pure.repartoConsolidate.distributeRepartoCliente;
   asigInputs.forEach((inp) => {
     // v1328: Mariano decide uno por uno — enviar TODO lo que escribio. Si
     // el pedido ya esta en SAP, backend rechaza y aparece el error.
@@ -22578,8 +22583,6 @@ window._repartoApply = async function(ingresoId){
     );
     const elimManual = elimInp ? (Number(elimInp.value) || 0) : 0;
     if (asig === 0 && elimManual === 0) return;
-    const diffImplicita = Math.max(0, maxBO - asig - elimManual);
-    const elimTotal = elimManual + diffImplicita;
     // Encontrar grupo consolidado para distribuir FIFO entre múltiples pedidos.
     const group = _groupMap
       ? _groupMap.find((g) => (g.groupKey || g.clientCardCode || g.clientName) === groupKey)
@@ -22587,18 +22590,10 @@ window._repartoApply = async function(ingresoId){
     const pedidoIds = (group && Array.isArray(group.pedidoIds) && group.pedidoIds.length > 0)
       ? group.pedidoIds
       : [{ pedidoId, lineIndex, qty: maxBO }];
-    if (asig > 0 && _distFn) {
-      const dist = _distFn(pedidoIds, asig);
-      for (const d of dist) assignments.push({ pedidoId: d.pedidoId, lineIndex: d.lineIndex, qtyAsignada: d.qtyAsignada });
-    } else if (asig > 0) {
-      assignments.push({ pedidoId, lineIndex, qtyAsignada: asig });
-    }
-    if (elimTotal > 0 && _distFn) {
-      const distE = _distFn(pedidoIds, elimTotal);
-      for (const d of distE) eliminations.push({ pedidoId: d.pedidoId, lineIndex: d.lineIndex, qtyEliminar: d.qtyAsignada });
-    } else if (elimTotal > 0) {
-      eliminations.push({ pedidoId, lineIndex, qtyEliminar: elimTotal });
-    }
+    quedanEnBackorder += Math.max(0, maxBO - asig - elimManual);
+    const dist = _distFn(pedidoIds, asig, elimManual);
+    assignments.push(...dist.assignments);
+    eliminations.push(...dist.eliminations);
   });
   if (assignments.length === 0 && eliminations.length === 0) {
     alert('No hay acciones. Completá al menos un cliente con asignado o eliminar.');
@@ -22611,6 +22606,7 @@ window._repartoApply = async function(ingresoId){
   let msg = 'Vas a aplicar el reparto de ' + ing.sku + ':\n\n';
   if (totalAsig > 0) msg += '• ' + totalAsig + ' unidades asignadas a ' + assignments.length + ' cliente(s)\n';
   if (totalElim > 0) msg += '• ' + totalElim + ' unidades canceladas (eliminadas del backorder)\n';
+  if (quedanEnBackorder > 0) msg += '• ' + quedanEnBackorder + ' unidades de esos clientes siguen en backorder\n';
   if (libre > 0) msg += '• ' + libre + ' unidades quedan libres en stock\n';
   msg += '\n¿Confirmar?';
   if (!window.confirm(msg)) return;
