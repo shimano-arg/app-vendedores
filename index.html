@@ -6482,7 +6482,7 @@ _logT('script start');
 // Se loguea apenas arranca el script asi en F12 -> Console se ve clarito
 // que version esta corriendo. Tambien chequeamos contra la version del SW
 // para detectar desync (HTML nuevo + SW viejo o viceversa).
-const APP_VERSION = 'v1661';
+const APP_VERSION = 'v1662';
 window.APP_VERSION = APP_VERSION;
 
 // v1581 (2026-11-25): helper debounce global para buscadores pesados.
@@ -33720,6 +33720,7 @@ window.renderProductMaster = function(){
     html += '<div class="pm-master-card-right" style="display:flex;flex-direction:column;gap:5px;align-items:flex-end;min-width:130px">';
     html += '<div style="font-size:14px;font-weight:800;color:' + precioColor + '">' + precioTxt + precioBadge + '</div>';
     html += stockBadge;
+    if (window.mvStock) html += window.mvStock(p.code, stockRaw); // solo celular: cantidad a la vista
     html += '<div style="display:flex;gap:4px;margin-top:4px;flex-wrap:wrap;justify-content:flex-end">';
     html += '<button onclick="copyProductCode(\'' + escapeAttr(p.code) + '\')" title="Copiar SKU al portapapeles" style="background:#0d9488;color:#fff;border:none;padding:5px 10px;border-radius:5px;font-size:10px;font-weight:800;cursor:pointer;text-transform:uppercase;letter-spacing:.3px">Copiar</button>';
     // Todos los roles ven "Stock" (lee del snapshot Firestore, cada 30 min).
@@ -37338,6 +37339,8 @@ function renderPlannerKanban() {
     return 0;
   };
   Object.keys(byCol).forEach(k => byCol[k].sort((a, b) => tsOf(b) - tsOf(a)));
+  // v1662: openPlannerColumnDetail lee este global; sin esto el detalle salia vacio.
+  window.byCol = byCol;
 
   const html = PLANNER_COLUMNS.map(col => {
     // v1032 (2026-09-22): removido chip con email del responsable del header

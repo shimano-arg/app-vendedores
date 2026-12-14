@@ -287,6 +287,236 @@
   #waitlist-card-modal .stock-action-btn[onclick^='closeWaitlistCardModal'] { display: none !important; }
   #waitlist-card-modal #wcard-delete-btn { color: #c4302b !important; }
   #waitlist-card-modal #wcard-pass-btn { position: sticky !important; bottom: calc(12px + env(safe-area-inset-bottom, 0px)) !important; z-index: 5 !important; margin: 4px 0 calc(12px + env(safe-area-inset-bottom, 0px)) !important; background: var(--ap-fill) !important; color: #fff !important; box-shadow: 0 0 0 12px #f2f2f7 !important; }
+
+  /* ===== 9. Stock, Backorder, Asignado y Depósito: base común ===== */
+  :is(#product-master-modal, #backorders-modal, #backorders-graficos-modal, #crear-pedido-st-modal, #generar-backorder-modal, #deposito-modal) .modal-box { background: #f2f2f7 !important; }
+  :is(#product-master-modal, #backorders-modal, #backorders-graficos-modal, #crear-pedido-st-modal, #generar-backorder-modal, #deposito-modal) .modal-head { background: #f2f2f7 !important; border: 0 !important; }
+  :is(#product-master-modal, #backorders-modal, #deposito-modal) .modal-head h2 { font-size: 28px !important; line-height: 1.1 !important; }
+  :is(#product-master-modal, #backorders-modal, #deposito-modal) .modal-head .subt { display: none !important; }
+  :is(#pm-master-body, #backorders-modal .modal-box > div:last-child, #deposito-modal .modal-box > div:last-child) { display: block !important; flex: 1 !important; min-height: 0 !important; overflow-y: auto !important; padding: 0 16px calc(24px + env(safe-area-inset-bottom, 0px)) !important; }
+  :is(#pm-master-body, #backorders-toolbar, #backorders-graficos-content, #crear-pedido-st-modal, #generar-backorder-modal, #deposito-content) :is(select, input:not([type='checkbox'])) { min-height: 44px !important; margin: 0 !important; border: 0 !important; border-radius: 12px !important; background-color: #fff !important; color: #1c1c1e !important; font-size: 16px !important; font-family: inherit !important; font-weight: 500 !important; }
+
+  /* Consultar stock: buscador fijo, filtros y una tarjeta por producto. */
+  #product-master-modal #pm-master-body > div:first-child { display: contents !important; }
+  #product-master-modal .modal-head h2 { font-size: 0 !important; }
+  #product-master-modal .modal-head h2::before { content: 'Consultar stock' !important; font-size: 28px !important; }
+  #product-master-modal .modal-box > #pm-master-body { display: grid !important; grid-auto-rows: max-content !important; grid-template-columns: 1fr 1fr !important; align-content: start !important; gap: 8px !important; }
+  #pm-master-body > :not(:first-child) { grid-column: 1 / -1 !important; margin: 0 !important; }
+  #product-master-modal #pm-master-body label { min-width: 0 !important; min-height: 44px !important; margin: 0 !important; border: 0 !important; border-radius: 12px !important; background: #fff !important; font-size: 15px !important; }
+  #product-master-modal #pm-master-body label:has(#pm-master-search) { grid-column: 1 / -1 !important; position: sticky !important; top: 0 !important; z-index: 3 !important; box-shadow: 0 0 0 8px #f2f2f7 !important; }
+  #product-master-modal #pm-master-body label:has(#pm-master-fam) { grid-column: 1 / -1 !important; }
+  #product-master-modal #pm-master-body label > span { display: none !important; }
+  #product-master-modal #pm-master-body label > input[type='checkbox'] { width: 20px !important; height: 20px !important; }
+  #pm-master-sync-block { order: 9 !important; padding: 12px 14px !important; border: 0 !important; border-radius: 16px !important; background: #fff !important; }
+  #pm-master-sync-block :is(div, span) { font-size: 14px !important; }
+  #pm-master-sync-stock-btn { width: 100% !important; min-height: 44px !important; border-radius: 12px !important; background: #ececf1 !important; color: var(--ap-fill) !important; font-size: 16px !important; font-weight: 600 !important; letter-spacing: 0 !important; text-transform: none !important; }
+  #pm-master-info { padding: 4px 2px 0 !important; font-size: 14px !important; font-weight: 400 !important; }
+  #pm-master-results { height: auto !important; max-height: none !important; overflow: visible !important; padding: 0 !important; border: 0 !important; background: transparent !important; }
+  .pm-master-card { margin-bottom: 10px !important; }
+  #pm-master-results > div:not(.pm-master-card) { background: transparent !important; font-size: 16px !important; font-style: normal !important; }
+  #pm-master-results > div:not(.pm-master-card) span { font-size: 15px !important; }
+  .pm-master-card { display: block !important; padding: 14px !important; border: 0 !important; border-radius: 16px !important; background: #fff !important; }
+  .pm-master-card-left { min-width: 0 !important; text-align: left !important; }
+  .pm-master-card-left > div:nth-child(1) { display: block !important; margin: 0 !important; padding: 0 !important; background: transparent !important; font-family: inherit !important; font-size: 17px !important; font-weight: 600 !important; }
+  .pm-master-card-left > div:nth-child(2) { font-size: 15px !important; font-weight: 400 !important; color: #48484d !important; }
+  .pm-master-card-left > div:nth-child(3) { font-size: 14px !important; color: #636368 !important; }
+  .pm-master-card-right { display: grid !important; grid-template-columns: 1fr auto !important; gap: 8px !important; align-items: center !important; min-width: 0 !important; margin-top: 10px !important; }
+  .pm-master-card-right > div:first-child { grid-column: 2 !important; grid-row: 1 !important; font-size: 17px !important; font-weight: 600 !important; }
+  .pm-master-card-right > div:first-child > span { font-size: 12px !important; text-transform: none !important; letter-spacing: 0 !important; }
+  .pm-master-card-right > span { display: none !important; }
+  .pm-master-card-right > .m-stock { display: block !important; grid-column: 1 !important; grid-row: 1 !important; font-size: 15px !important; font-weight: 600 !important; }
+  .pm-master-card-right > div:last-child { grid-column: 1 / -1 !important; display: flex !important; flex-wrap: nowrap !important; gap: 8px !important; margin: 0 !important; }
+  .pm-master-card-right button { flex: 1 !important; min-height: 44px !important; border-radius: 12px !important; background: #ececf1 !important; color: var(--ap-fill) !important; font-size: 15px !important; font-weight: 600 !important; letter-spacing: 0 !important; text-transform: none !important; }
+
+  /* Backorder y Stock asignado: los filtros se deslizan con la lista. */
+  #backorders-modal-total { margin: 0 4px 0 0 !important; }
+  #backorders-modal-total-lbl { font-size: 13px !important; letter-spacing: 0 !important; text-transform: none !important; }
+  #backorders-modal-total-val { font-size: 17px !important; font-weight: 600 !important; }
+  #backorders-modal .modal-head h2 { font-size: 24px !important; }
+  #backorders-modal .modal-box > div:last-child { display: grid !important; grid-template-columns: 1fr 1fr !important; align-content: start !important; gap: 8px !important; }
+  #backorders-modal .modal-box > div:last-child > * { grid-column: 1 / -1 !important; margin: 0 !important; }
+  #backorders-modal #backorders-toolbar { display: contents !important; }
+  #backorders-toolbar > * { width: 100% !important; min-width: 0 !important; text-overflow: ellipsis !important; }
+  #backorders-toolbar > input { grid-column: 1 / -1 !important; position: sticky !important; top: 0 !important; z-index: 3 !important; box-shadow: 0 0 0 8px #f2f2f7 !important; }
+  #backorders-modal div:has(> .bo-btn) { flex-wrap: nowrap !important; }
+  #backorders-modal .bo-btn { flex: 1 1 0 !important; width: auto !important; min-width: 0 !important; white-space: normal !important; line-height: 1.2 !important; min-height: 48px !important; margin: 0 !important; padding: 8px 14px !important; border: 0 !important; border-radius: 14px !important; background: #fff !important; color: var(--ap-fill) !important; box-shadow: none !important; font-size: 16px !important; font-weight: 600 !important; letter-spacing: 0 !important; text-transform: none !important; }
+  #backorders-modal :is(#btn-generar-backorder, #btn-crear-pedido-st) { flex-grow: 1.8 !important; order: -1 !important; background: var(--ap-fill) !important; color: #fff !important; }
+  #backorders-summary { padding: 6px 4px 0 !important; border: 0 !important; background: transparent !important; color: #636368 !important; font-size: 15px !important; text-align: left !important; }
+  #backorders-summary + div:not(#backorders-list) { justify-content: flex-start !important; margin-bottom: 4px !important; }
+  #backorders-summary + div:not(#backorders-list) > span { padding: 4px 10px !important; font-size: 13px !important; font-weight: 500 !important; }
+  #backorders-summary span[style*='font-size'] { font-size: 13px !important; }
+  #backorders-list { overflow: visible !important; }
+  #backorders-list > div { font-size: 16px !important; }
+  #backorders-list > table, #backorders-list > table > tbody { display: block !important; }
+  #backorders-list > table > thead { display: none !important; }
+  #backorders-list .bkmat-sku-row { display: grid !important; grid-template: 'sku unidades' auto 'estado unidades' auto / minmax(0, 1fr) auto !important; gap: 8px 12px !important; margin-bottom: 8px !important; padding: 14px !important; border: 0 !important; border-radius: 16px !important; background: #fff !important; }
+  #backorders-list .bkmat-sku-row > td { display: block !important; padding: 0 !important; border: 0 !important; background: transparent !important; }
+  #backorders-list .bkmat-sku-row > td:nth-child(1) { grid-area: sku !important; }
+  #backorders-list .bkmat-sku-row > td:nth-child(2) { grid-area: unidades !important; }
+  #backorders-list .bkmat-sku-row > td:nth-child(3) { grid-area: estado !important; padding-left: 22px !important; text-align: left !important; }
+  #backorders-list .bkmat-caret { width: 14px !important; margin-top: 4px !important; font-size: 12px !important; }
+  #backorders-list .bkmat-caret + div > div:first-child { font-size: 17px !important; font-weight: 600 !important; }
+  #backorders-list .bkmat-caret + div > div:last-child { font-size: 15px !important; white-space: normal !important; color: #48484d !important; }
+  #backorders-list .bkmat-sku-row > td:nth-child(2) > div:first-child { font-size: 20px !important; font-weight: 700 !important; color: #1c1c1e !important; }
+  #backorders-list .bkmat-sku-row > td:nth-child(2) > div:last-child { font-size: 13px !important; letter-spacing: 0 !important; text-transform: none !important; }
+  #backorders-list .bkmat-sku-row > td:nth-child(3) > span { font-size: 12px !important; font-weight: 600 !important; letter-spacing: 0 !important; }
+  #backorders-list .bkmat-cli-wrap:not([style*='none']) { display: block !important; margin: -4px 0 12px !important; padding: 0 14px !important; border-radius: 16px !important; background: #fff !important; }
+  #backorders-list .bkmat-cli-wrap > td, #backorders-list .bkmat-cli-wrap :is(table, tbody) { display: block !important; padding: 0 !important; border: 0 !important; }
+  #backorders-list .bkmat-cli-wrap table tr { display: flex !important; flex-wrap: wrap !important; align-items: center !important; justify-content: space-between !important; gap: 8px !important; padding: 12px 0 !important; border-bottom: 1px solid #e3e3e8 !important; }
+  #backorders-list .bkmat-cli-wrap table tr:last-child { border-bottom: 0 !important; }
+  #backorders-list .bkmat-cli-wrap table td { display: block !important; padding: 0 !important; border: 0 !important; white-space: normal !important; }
+  #backorders-list .bkmat-cli-wrap table td:first-child { flex: 1 1 130px !important; min-width: 0 !important; }
+  #backorders-list .bkmat-cli-wrap table td:last-child { margin-left: auto !important; }
+  #backorders-list .bkmat-cli-wrap td [style*='font-size'] { font-size: 16px !important; font-weight: 600 !important; }
+  #backorders-list .bkmat-cli-wrap td :is(div, span)[style*='font-size:9'], #backorders-list .bkmat-cli-wrap td :is(div, span)[style*='font-size:10'] { font-size: 13px !important; font-weight: 400 !important; letter-spacing: 0 !important; text-transform: none !important; }
+  #backorders-list .bkmat-cli-wrap button { min-width: 44px !important; height: 44px !important; padding: 0 12px !important; border: 0 !important; border-radius: 12px !important; background: #ececf1 !important; color: var(--ap-fill) !important; font-size: 15px !important; letter-spacing: 0 !important; text-transform: none !important; }
+  #backorders-list .bkmat-cli-wrap button[onclick*='_adjustAsigQty'] { font-size: 24px !important; font-weight: 500 !important; }
+  #backorders-list .bkmat-cli-wrap button[onclick*='delete'] { color: #c4302b !important; }
+  #backorders-list .badge-transito { font-size: 13px !important; }
+
+  /* Gráficos: nombre arriba, barra y número abajo. */
+  #backorders-graficos-content { flex: 1 !important; max-height: none !important; padding: 0 !important; background: #f2f2f7 !important; }
+  #backorders-graficos-content > div { padding: 0 16px 24px !important; background: transparent !important; }
+  #backorders-graficos-content > div > div:first-child, #backorders-graficos-content > div > div:first-child > div { font-size: 15px !important; }
+  #backorders-graficos-content > div > div:first-child > div:last-child { width: 100% !important; }
+  #backorders-graficos-content :is(select, button) { flex: 1 !important; min-width: 0 !important; min-height: 44px !important; border: 0 !important; border-radius: 12px !important; font-size: 15px !important; }
+  #backorders-graficos-content button { background: #fff !important; color: var(--ap-fill) !important; font-weight: 600 !important; letter-spacing: 0 !important; text-transform: none !important; }
+  #backorders-graficos-content h4 { margin: 0 0 8px !important; color: #1c1c1e !important; font-size: 20px !important; font-weight: 700 !important; letter-spacing: -0.02em !important; text-transform: none !important; }
+  #backorders-graficos-content h4 + div { gap: 12px !important; padding: 14px !important; border-radius: 16px !important; background: #fff !important; }
+  #backorders-graficos-content h4 + div > div { grid-template-columns: minmax(0, 1fr) auto !important; gap: 4px 12px !important; font-size: 15px !important; }
+  #backorders-graficos-content h4 + div > div > div:nth-child(1) { grid-column: 1 / -1 !important; font-weight: 500 !important; white-space: normal !important; }
+  #backorders-graficos-content h4 + div > div > div:nth-child(2) { height: 10px !important; }
+  #backorders-graficos-content h4 + div > div > div:nth-child(3) { font-weight: 600 !important; }
+  #backorders-graficos-content h4 + div + div { font-size: 14px !important; }
+
+  /* Crear pedido desde asignado y generar backorder. Una regla vieja deja a la
+     vista los dos pasos a la vez: acá se ve solo el que corresponde. */
+  :is(#cpst-step-clientes, #cpst-step-preview):is([style*='display:none'], [style*='display: none']) { display: none !important; }
+  #cpst-confirm-btn { white-space: normal !important; line-height: 1.2 !important; }
+  :is(#crear-pedido-st-modal, #generar-backorder-modal) .modal-head .subt { font-size: 15px !important; }
+  :is(#crear-pedido-st-modal, #generar-backorder-modal) .modal-box > div:last-child { padding: 0 16px calc(12px + env(safe-area-inset-bottom, 0px)) !important; }
+  :is(#cpst-summary, #cpst-preview-meta) { padding: 4px 2px !important; border: 0 !important; background: transparent !important; color: #636368 !important; font-size: 15px !important; }
+  :is(#cpst-clientes-list, #cpst-preview-list) { border: 0 !important; border-radius: 16px !important; background: #fff !important; }
+  :is(#cpst-clientes-list, #cpst-preview-list) > div { min-height: 56px !important; padding: 12px 14px !important; border-bottom: 1px solid #e3e3e8 !important; font-size: 16px !important; }
+  :is(#cpst-clientes-list, #cpst-preview-list) > div > div > div { font-size: 15px !important; }
+  :is(#cpst-clientes-list, #cpst-preview-list) > div > div > div:first-child { font-size: 16px !important; font-weight: 600 !important; }
+  #cpst-preview-cliente { flex: 1 !important; font-size: 17px !important; }
+  #cpst-step-preview > div:first-child { justify-content: flex-start !important; }
+  :is(#cpst-preview-total, #gb-total) { padding: 8px 2px !important; border: 0 !important; background: transparent !important; color: #1c1c1e !important; font-size: 16px !important; }
+  :is(#crear-pedido-st-modal, #generar-backorder-modal) .bo-btn { width: auto !important; min-height: 48px !important; padding: 8px 14px !important; border: 0 !important; border-radius: 14px !important; background: #fff !important; color: var(--ap-fill) !important; box-shadow: none !important; font-size: 16px !important; font-weight: 600 !important; letter-spacing: 0 !important; text-transform: none !important; }
+  :is(#crear-pedido-st-modal, #generar-backorder-modal) :is(#cpst-confirm-btn, #gb-confirm-btn) { flex: 1 !important; background: var(--ap-fill) !important; color: #fff !important; }
+  #generar-backorder-modal :is(label, #gb-cliente-meta, #gb-cliente-meta *) { font-size: 15px !important; }
+  #generar-backorder-modal #gb-cliente-meta:empty { display: none !important; }
+  #generar-backorder-modal div:has(> #gb-lines-list) > div[style*='11px'] { font-size: 14px !important; }
+  #gb-lines-list { padding: 0 !important; border: 0 !important; }
+  #gb-lines-list > div { font-size: 16px !important; }
+  #gb-lines-list > div[style*='grid'] { grid-template-columns: 1fr 1fr 44px !important; margin-bottom: 8px !important; padding: 12px !important; border: 0 !important; border-radius: 16px !important; background: #fff !important; }
+  #gb-lines-list > div > div:first-child { grid-column: 1 / 3 !important; }
+  #gb-lines-list > div > div:first-child > div { font-size: 14px !important; white-space: normal !important; }
+  #gb-lines-list > div > button { grid-column: 3 !important; grid-row: 1 !important; width: 44px !important; height: 44px !important; border: 0 !important; font-size: 24px !important; }
+  #gb-lines-list > div > input { grid-row: 2 !important; }
+  #gb-lines-list > div > select { grid-column: 1 / -1 !important; grid-row: 3 !important; }
+  #gb-lines-list > div > div[id^='gb-line-subtotal'] { grid-column: 1 / -1 !important; grid-row: 4 !important; font-size: 16px !important; color: #1c1c1e !important; }
+  #gb-lines-list :is(input, select) { width: 100% !important; min-width: 0 !important; padding: 0 12px !important; background-color: #f2f2f7 !important; }
+
+  /* Depósito: la tabla de 7 columnas pasa a tarjetas. */
+  #deposito-content > div:not(:has(> table)) { font-size: 15px !important; }
+  #deposito-content > div :is(span, b, i) { font-size: 14px !important; }
+  #deposito-content > div button { flex: 1 !important; min-height: 44px !important; padding: 0 12px !important; border: 0 !important; border-radius: 12px !important; font-size: 15px !important; font-weight: 600 !important; letter-spacing: 0 !important; }
+  #deposito-content button[onclick^='_refresh'] { background: #fff !important; color: var(--ap-fill) !important; }
+  #deposito-content > div:has(> button[onclick^='_setDeposito']) { gap: 2px !important; padding: 2px !important; border-radius: 12px !important; background: #e4e4ea !important; }
+  #deposito-content button[onclick^='_setDeposito'] { border-radius: 10px !important; background: transparent !important; color: #1c1c1e !important; font-weight: 500 !important; }
+  #deposito-content button[onclick^='_setDeposito'].m-activo { background: #fff !important; font-weight: 600 !important; box-shadow: 0 1px 3px rgba(0, 0, 0, 0.14) !important; }
+  #deposito-content #deposito-search-input { flex: 1 1 100% !important; }
+  #deposito-content select { flex: 1 1 0 !important; padding: 0 12px !important; }
+  #deposito-content > div:has(> table) { max-height: none !important; overflow: visible !important; border: 0 !important; }
+  #deposito-content :is(table, tbody) { display: block !important; }
+  #deposito-content thead { display: none !important; }
+  #deposito-content tbody tr { display: grid !important; grid-template-columns: auto auto 1fr !important; gap: 8px 10px !important; margin-bottom: 10px !important; padding: 14px !important; border: 0 !important; border-radius: 16px !important; background: #fff !important; }
+  #deposito-content tbody td { display: block !important; padding: 0 !important; border: 0 !important; color: #1c1c1e !important; font-family: inherit !important; font-size: 15px !important; text-align: left !important; overflow-wrap: anywhere !important; }
+  #deposito-content tbody td:nth-child(3) { grid-column: 1 / -1 !important; grid-row: 1 !important; font-size: 17px !important; }
+  #deposito-content tbody td:nth-child(3) div { font-size: 14px !important; font-weight: 400 !important; color: #636368 !important; }
+  #deposito-content tbody td:nth-child(-n + 2) > span { font-size: 12px !important; letter-spacing: 0 !important; }
+  #deposito-content tbody td:nth-child(5) { grid-row: 2 !important; text-align: right !important; color: #636368 !important; }
+  #deposito-content tbody td:is(:nth-child(4), :nth-child(6), :nth-child(7)) { grid-column: 1 / -1 !important; display: flex !important; justify-content: space-between !important; gap: 12px !important; font-weight: 500 !important; }
+  #deposito-content tbody td:nth-child(4)::before { content: 'Nota' !important; color: #636368 !important; font-weight: 400 !important; }
+  #deposito-content tbody td:nth-child(6)::before { content: 'Artículos' !important; color: #636368 !important; font-weight: 400 !important; }
+  #deposito-content tbody td:nth-child(7)::before { content: 'Ubicación' !important; margin-right: auto !important; color: #636368 !important; font-weight: 400 !important; }
+
+  /* ===== 10. Planner: una etapa por vez ===== */
+  #planner-board-modal { padding: calc(8px + env(safe-area-inset-top, 0px)) 0 0 !important; align-items: flex-end !important; z-index: 9999 !important; }
+  #planner-board-modal > .modal-content { width: 100% !important; max-width: none !important; height: 100% !important; max-height: none !important; border-radius: 18px 18px 0 0 !important; background: #f2f2f7 !important; }
+  #planner-board-modal > .modal-content > div:first-child { display: flex !important; flex-wrap: wrap !important; align-items: center !important; gap: 8px !important; padding: 8px 8px 8px 16px !important; border: 0 !important; background: #f2f2f7 !important; }
+  #planner-board-modal > .modal-content > div:first-child > h2 { order: 1 !important; flex: 1 1 calc(100% - 120px) !important; font-size: 0 !important; }
+  #planner-board-modal > .modal-content > div:first-child > h2::before { content: 'Planner' !important; color: #1c1c1e !important; font-size: 28px !important; font-weight: 700 !important; letter-spacing: -0.022em !important; }
+  #planner-board-modal > .modal-content > div:first-child > span { display: none !important; }
+  #planner-board-modal > .modal-content > div:first-child > :is(button, input, label) { margin: 0 !important; }
+  #planner-board-modal #planner-sync-manual-btn { order: 2 !important; width: 44px !important; height: 44px !important; padding: 0 !important; border-radius: 50% !important; background: #fff !important; color: var(--ap-fill) !important; font-size: 18px !important; }
+  #planner-board-modal button[onclick^='closePlannerBoard'] { order: 3 !important; width: 44px !important; height: 44px !important; padding: 0 !important; background: transparent !important; color: #5f5f65 !important; font-size: 28px !important; font-weight: 400 !important; }
+  #planner-board-modal > .modal-content > div:first-child > input { order: 4 !important; flex: 1 1 34% !important; min-width: 0 !important; min-height: 44px !important; padding: 0 12px !important; border: 0 !important; border-radius: 12px !important; background: #fff !important; color: #1c1c1e !important; font-size: 16px !important; font-weight: 500 !important; }
+  #planner-board-modal #planner-client-filter { flex-basis: 50% !important; }
+  #planner-board-modal #planner-order-filter { margin-right: 8px !important; }
+  #planner-board-modal > .modal-content > div:first-child > label { order: 5 !important; flex: 1 1 130px !important; min-width: 0 !important; gap: 0 !important; color: #636368 !important; font-size: 0 !important; font-weight: 400 !important; letter-spacing: 0 !important; text-transform: none !important; }
+  #planner-board-modal #planner-month-filter { flex: 1 !important; min-width: 0 !important; min-height: 44px !important; padding: 0 12px !important; border: 0 !important; border-radius: 12px !important; background-color: #fff !important; color: #1c1c1e !important; font-size: 16px !important; font-weight: 500 !important; }
+  #planner-board-modal button[data-planner-sub] { order: 6 !important; min-height: 44px !important; padding: 0 12px !important; border: 0 !important; border-radius: 12px !important; background: #e4e4ea !important; color: #1c1c1e !important; font-size: 15px !important; font-weight: 500 !important; letter-spacing: 0 !important; text-transform: none !important; }
+  #planner-board-modal button[data-planner-sub='config'] { margin-right: 8px !important; }
+  #planner-board-modal button[data-planner-sub].active { background: #fff !important; color: #1c1c1e !important; font-weight: 600 !important; }
+  #planner-board-modal #planner-board-modal-body { padding: 0 0 calc(24px + env(safe-area-inset-bottom, 0px)) !important; background: #f2f2f7 !important; }
+  .m-etapas { display: flex !important; gap: 8px !important; position: sticky !important; top: 0 !important; z-index: 3 !important; margin: 0 !important; padding: 4px 16px 10px !important; overflow-x: auto !important; scrollbar-width: none !important; background: #f2f2f7 !important; }
+  .m-etapas button { flex: none !important; min-height: 44px !important; padding: 0 14px !important; border: 0 !important; border-radius: 22px !important; background: #fff !important; color: #1c1c1e !important; font: inherit !important; font-size: 15px !important; font-weight: 500 !important; }
+  .m-etapas button b { margin-left: 4px !important; color: #636368 !important; font-weight: 500 !important; }
+  .m-etapas button[aria-pressed='true'] { background: var(--ap-fill) !important; color: #fff !important; font-weight: 600 !important; }
+  .m-etapas button[aria-pressed='true'] b { color: #fff !important; }
+  #planner-board-modal .planner-kanban { display: block !important; height: auto !important; min-height: 0 !important; padding: 0 16px !important; overflow: visible !important; }
+  #planner-board-modal .planner-col { display: block !important; width: auto !important; min-width: 0 !important; max-width: none !important; padding: 0 !important; border: 0 !important; border-radius: 0 !important; background: transparent !important; box-shadow: none !important; -webkit-backdrop-filter: none !important; backdrop-filter: none !important; }
+  #planner-board-modal .m-etapas ~ .planner-kanban .planner-col:not(.m-visible) { display: none !important; }
+  #planner-board-modal .planner-col-header { padding: 0 2px !important; font-size: 20px !important; }
+  #planner-board-modal .planner-col-header > span { display: flex !important; flex-wrap: wrap !important; align-items: center !important; gap: 4px !important; }
+  #planner-board-modal .planner-col-count { display: none !important; }
+  #planner-board-modal .planner-col-avg-chip { display: inline-flex !important; align-items: center !important; min-height: 44px !important; margin-left: auto !important; padding: 0 12px !important; border-radius: 22px !important; font-size: 14px !important; }
+  #planner-board-modal .planner-col-subtotal { padding: 0 2px 10px !important; opacity: 1 !important; color: #636368 !important; font-size: 15px !important; }
+  #planner-board-modal .planner-col-stats { margin: -4px 2px 10px !important; font-size: 14px !important; }
+  #planner-board-modal .planner-col-cards { display: block !important; padding: 0 !important; overflow: visible !important; }
+  #planner-board-modal .planner-kanban-empty { font-size: 16px !important; }
+  #planner-board-modal .planner-card { margin-bottom: 10px !important; padding: 14px !important; border-radius: 16px !important; box-shadow: none !important; transform: none !important; -webkit-user-drag: none !important; }
+  #planner-board-modal .planner-card-cliente { font-size: 17px !important; }
+  #planner-board-modal .planner-card-meta { opacity: 1 !important; color: #48484d !important; font-size: 15px !important; }
+  #planner-board-modal .planner-card-age { color: #636368 !important; font-size: 14px !important; }
+  #planner-board-modal .planner-card-total { font-size: 17px !important; }
+  #planner-board-modal :is(.planner-badge, .planner-badge-transito-full, .planner-transito-line) { padding: 3px 8px !important; border-radius: 8px !important; font-size: 13px !important; }
+  #planner-config-root { padding: 0 16px !important; font-size: 15px !important; }
+
+  /* Detalle del pedido y de la etapa. */
+  #planner-modal { align-items: flex-end !important; padding-top: calc(8px + env(safe-area-inset-top, 0px)) !important; }
+  #planner-modal .planner-modal { width: 100% !important; max-width: none !important; height: 100% !important; max-height: none !important; border-radius: 18px 18px 0 0 !important; background: #f2f2f7 !important; }
+  #planner-modal .planner-modal-header { padding: 12px 8px 8px 16px !important; border: 0 !important; background: transparent !important; }
+  #planner-modal-title { font-size: 20px !important; }
+  #planner-modal .planner-modal-close { flex: none !important; width: 44px !important; height: 44px !important; padding: 0 !important; opacity: 1 !important; color: #5f5f65 !important; font-size: 20px !important; }
+  #planner-modal .planner-modal-tabs { gap: 2px !important; margin: 0 16px 12px !important; padding: 2px !important; border: 0 !important; border-radius: 12px !important; background: #e4e4ea !important; }
+  #planner-modal .planner-modal-tab { flex: 1 !important; min-height: 44px !important; margin: 0 !important; padding: 0 !important; border: 0 !important; border-radius: 10px !important; opacity: 1 !important; color: #1c1c1e !important; font-size: 15px !important; font-weight: 500 !important; }
+  #planner-modal .planner-modal-tab.active { background: #fff !important; font-weight: 600 !important; box-shadow: 0 1px 3px rgba(0, 0, 0, 0.14) !important; }
+  #planner-modal .planner-modal-body { flex: 1 !important; padding: 0 16px calc(24px + env(safe-area-inset-bottom, 0px)) !important; font-size: 15px !important; }
+  #planner-modal .planner-modal-body :is(div, span, button, label, p, h4, h5)[style*='font-size'] { font-size: 15px !important; }
+  #planner-modal .planner-modal-body :is(button, label) { min-height: 44px !important; border-radius: 12px !important; }
+  #planner-modal .planner-modal-body label { display: inline-flex !important; align-items: center !important; }
+  .planner-modal-lineas-table, .planner-modal-lineas-table :is(tbody, tfoot) { display: block !important; }
+  .planner-modal-lineas-table thead { display: none !important; }
+  .planner-modal-lineas-table tbody tr { display: grid !important; grid-template-columns: auto 1fr auto !important; gap: 4px 14px !important; margin-bottom: 10px !important; padding: 14px !important; border-radius: 16px !important; background: #fff !important; }
+  .planner-modal-lineas-table :is(tbody, tfoot) td { display: block !important; padding: 0 !important; border: 0 !important; font-size: 15px !important; white-space: normal !important; }
+  .planner-modal-lineas-table tbody td:nth-child(1) { grid-column: 1 / -1 !important; font-size: 17px !important; font-weight: 600 !important; }
+  .planner-modal-lineas-table tbody td:nth-child(1) span { padding: 2px 7px !important; border-radius: 8px !important; font-size: 12px !important; }
+  .planner-modal-lineas-table tbody td:nth-child(2) { grid-column: 1 / -1 !important; color: #48484d !important; }
+  .planner-modal-lineas-table tbody td:nth-child(3)::after { content: ' u' !important; }
+  .planner-modal-lineas-table tbody td:nth-child(4) { text-align: left !important; color: #636368 !important; }
+  .planner-modal-lineas-table tbody td:nth-child(5) { font-weight: 600 !important; }
+  .planner-modal-lineas-table tfoot { padding: 14px !important; border-radius: 16px !important; background: #fff !important; }
+  .planner-modal-lineas-table tfoot tr { display: flex !important; justify-content: space-between !important; gap: 12px !important; padding: 4px 0 !important; }
+  .planner-modal-lineas-table tfoot td:first-child { text-align: left !important; }
+  #planner-col-detail-overlay { align-items: flex-end !important; padding-top: calc(8px + env(safe-area-inset-top, 0px)) !important; }
+  #planner-col-detail-overlay > div { width: 100% !important; max-height: 100% !important; border-radius: 18px 18px 0 0 !important; }
+  #planner-col-detail-overlay div[style*='font-size'] { font-size: 15px !important; }
+  #planner-col-detail-overlay > div > div:first-child div[style*='font-size:16px'] { font-size: 20px !important; }
+  #planner-col-detail-overlay button { min-height: 44px !important; font-size: 15px !important; }
   }
 }
 
