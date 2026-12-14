@@ -1,0 +1,105 @@
+/* mobile.css — versión para celular (v1660). Se carga última.
+   TODO va dentro de max-width:768px: en computadora este archivo no hace nada.
+   Para volver atrás: quitar su <link> y la llamada a mvSesionIniciada de index.html.
+   Comportamiento: src/domains/mobile-shell.js. */
+#m-shell { display: none; }
+
+@media (max-width: 768px) {
+  /* ===== 1. Una sección por pantalla ===== */
+  html body { background: #f2f2f7; }
+  #m-shell { display: block; padding: calc(10px + env(safe-area-inset-top, 0px)) 16px 0; color: #1c1c1e; font-size: 17px; line-height: 1.35; }
+  html body .header { display: none !important; }
+  html body .controls { display: none !important; }
+  /* No ocultar .main-container ni .sidebar: adentro viven muchas ventanas y no
+     se verían al abrirlas. Se ocultan solo las pestañas. */
+  html body .main-container { min-height: 0; background: transparent; padding-bottom: 0; }
+  html body[data-m-vista='pestana'] .main-container { padding-bottom: calc(96px + env(safe-area-inset-bottom, 0px)); }
+  html body:not([data-m-vista='pestana']) .sidebar > .tab-pane { display: none !important; }
+  body:not([data-m-vista='pestana']) #m-shell { padding-bottom: calc(104px + env(safe-area-inset-bottom, 0px)); }
+  html body .sidebar { background: transparent !important; padding: 0 16px !important; overflow: visible; }
+  .sidebar #stats-bar-sidebar { display: none !important; }
+  .tab-pane > h3:first-child { display: none !important; }
+  /* Los filtros de zona, solo donde filtran algo. */
+  html body:is([data-m-pestana='clients'], [data-m-pestana='locs']) .controls {
+    display: grid !important; grid-template-columns: 1fr 1fr; gap: 8px; padding: 0 16px 12px !important;
+    background: transparent !important; border: 0 !important; border-radius: 0 !important;
+  }
+  html body .controls > :is(label, #btn-mobile-refresh, .controls-right-group) { display: none !important; }
+  html body .controls > select.zone-select { min-height: 44px; border: 0 !important; border-radius: 12px !important; background-color: #fff !important; padding: 0 12px !important; }
+  html body .controls > #zone-select { grid-column: 1 / -1; }
+
+  /* ===== 2. Piezas ===== */
+  #m-shell button { border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; -webkit-tap-highlight-color: transparent; }
+  #m-shell h1 { margin: 0 0 14px; font-size: 34px; line-height: 1.1; font-weight: 700; letter-spacing: -0.022em; }
+  #m-shell h2 { margin: 26px 0 10px; font-size: 20px; font-weight: 700; letter-spacing: -0.02em; }
+  .m-barra { display: flex; align-items: center; justify-content: space-between; min-height: 44px; margin-bottom: 4px; }
+  .m-logo { width: 92px; height: auto; }
+  #m-shell .m-redondo { position: relative; display: grid; place-items: center; width: 44px; height: 44px; padding: 0; border-radius: 50%; background: #fff; }
+  .m-redondo .m-num { position: absolute; top: -4px; right: -4px; }
+  #m-shell .m-volver { display: inline-flex; align-items: center; gap: 2px; min-height: 44px; margin-left: -6px; padding: 0 10px 0 0; color: var(--ap-fill); }
+  .m-sap { margin: -4px 0 14px; }
+  .m-sap > span { font-size: 13px !important; }
+  .m-atajos { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  #m-shell .m-atajos button { display: flex; flex-direction: column; justify-content: space-between; min-height: 100px; padding: 14px; border-radius: 16px; background: #fff; font-weight: 600; }
+  .m-lista { overflow: hidden; border-radius: 16px; background: #fff; }
+  #m-shell .m-fila { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 56px; padding: 10px 14px; border-radius: 0; border-bottom: 1px solid #e3e3e8; }
+  #m-shell .m-fila:last-child { border-bottom: 0; }
+  #m-shell :is(.m-fila, .m-atajos button, .m-chips button):active { background: #e9e9ee; transform: none; }
+  .m-txt { flex: 1; min-width: 0; }
+  .m-txt b { display: block; font-weight: 600; }
+  .m-txt small { display: block; font-size: 15px; color: #636368; }
+  .m-ir { flex: none; display: flex; color: #b5b5bb; }
+  .m-num { flex: none; min-width: 24px; padding: 2px 7px; border-radius: 12px; background: #d92e26; color: #fff; font-size: 13px; font-weight: 600; text-align: center; }
+  .m-fila .m-num { background: #e4e4ea; color: #1c1c1e; }
+  .m-fila[data-m-acceso='notificaciones'] .m-num { background: #d92e26; color: #fff; }
+  .m-ico { flex: none; display: grid; place-items: center; width: 34px; height: 34px; border-radius: 9px; color: #fff; }
+  .m-azul { background: #2d7cae; }
+  .m-verde { background: #1f8239; }
+  .m-naranja { background: #b45b00; }
+  .m-violeta { background: #6b3fa0; }
+  .m-rojo { background: #c4302b; }
+  .m-gris { background: #5f5f65; }
+  #m-shell .m-principal { display: flex; align-items: center; justify-content: center; gap: 8px; width: 100%; min-height: 52px; margin-bottom: 14px; border-radius: 14px; background: var(--ap-fill); color: #fff; font-weight: 600; }
+  .m-chips { display: flex; gap: 8px; margin: 0 -16px 12px; padding: 0 16px; overflow-x: auto; scrollbar-width: none; }
+  #m-shell .m-chips button { flex: none; min-height: 44px; padding: 0 16px; border-radius: 22px; background: #fff; font-size: 15px; font-weight: 500; }
+  .m-salir b { color: #c4302b; }
+  .m-pie { margin: 16px 0 0; font-size: 13px; color: #636368; text-align: center; overflow-wrap: anywhere; }
+
+  /* ===== 3. Barra inferior ===== */
+  html body #mobile-bottom-nav { height: auto; min-height: calc(62px + env(safe-area-inset-bottom, 0px)); padding: 5px 4px calc(5px + env(safe-area-inset-bottom, 0px)); align-items: stretch; background: rgba(255, 255, 255, 0.92) !important; }
+  html body #mobile-bottom-nav .mnav-btn { flex: 1; width: auto; height: auto; min-height: 52px; flex-direction: column; justify-content: center; gap: 2px; border-radius: 12px; color: #5f5f65 !important; font-size: 12px; font-weight: 500; }
+  html body #mobile-bottom-nav .mnav-btn.active { color: var(--ap-fill) !important; }
+  html body #mobile-bottom-nav .mnav-crear span { display: grid; place-items: center; width: 46px; height: 46px; border-radius: 50%; background: var(--ap-fill); color: #fff; }
+  body:has(:is(#cargar-sheet, #pedido-cliente-picker).open) #mobile-bottom-nav { display: none !important; }
+
+  /* ===== 4. Hoja "Crear" ===== */
+  html body #cargar-sheet .cs-box { max-width: none; padding: 18px 16px calc(24px + env(safe-area-inset-bottom, 0px)); border-radius: 22px 22px 0 0; background: #f2f2f7; }
+  html body #cargar-sheet .cs-title { font-size: 20px; font-weight: 700; letter-spacing: -0.02em; }
+  html body #cargar-sheet .cs-close { display: grid; place-items: center; width: 44px; height: 44px; padding: 0; }
+  html body #cargar-sheet .cs-body { gap: 0; overflow: hidden; border-radius: 16px; background: #fff; }
+  html body #cargar-sheet .cs-cta { flex-direction: column; align-items: flex-start; justify-content: center; gap: 0; min-height: 60px; padding: 10px 14px; border-radius: 0 !important; border-bottom: 1px solid #e3e3e8; background: #fff !important; color: #1c1c1e !important; }
+  html body #cargar-sheet .cs-cta:last-child { border-bottom: 0; }
+  html body #cargar-sheet .cs-cta-icon { display: none; }
+  html body #cargar-sheet .cs-cta-label { font-size: 17px !important; }
+  html body #cargar-sheet .cs-cta-sub { margin-top: 0; font-size: 14px; color: #636368; opacity: 1; }
+
+  /* ===== 5. Ventanas: suben desde abajo, con botones cómodos ===== */
+  html body .modal-overlay { padding: calc(8px + env(safe-area-inset-top, 0px)) 0 0 !important; align-items: flex-end !important; }
+  html body .modal-overlay > :is(.modal-box, .modal, .modal-content) { width: 100% !important; max-width: none !important; height: calc(100dvh - 8px - env(safe-area-inset-top, 0px)) !important; max-height: none !important; border-radius: 18px 18px 0 0 !important; }
+  .modal-overlay.open > .modal-box { animation: m-sube 0.35s var(--ap-ease); }
+  html body .modal-head { padding: 12px 8px 12px 16px !important; }
+  html body .modal-head h2 { font-size: 20px !important; letter-spacing: -0.02em !important; }
+  html body .modal-head .subt { font-size: 14px !important; }
+  html body .modal-close { flex: none; display: grid !important; place-items: center; width: 44px !important; height: 44px !important; padding: 0 !important; }
+  html body .modal-box label { font-size: 14px !important; text-transform: none !important; letter-spacing: 0 !important; }
+  html body :is(.modal-box, .tab-pane) :is(input:not([type='checkbox'], [type='radio'], [type='hidden'], [type='file'], [type='range'], [type='color']), select, textarea) { min-height: 44px; font-size: 16px !important; }
+  html body :is(.btn-confirm, .btn-cancel, .stock-action-btn, .app-btn-pill, .sap-btn, .qmodal-btn, .cli-filter-btn, .rd-subtab-btn, .contact-reset) { min-height: 44px !important; font-size: 15px !important; }
+}
+
+@keyframes m-sube {
+  from { transform: translateY(40px); opacity: 0; }
+  to { transform: none; opacity: 1; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .modal-overlay.open > .modal-box { animation: none !important; }
+}

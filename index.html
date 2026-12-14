@@ -3041,6 +3041,7 @@ body.can-revision .pm-back-to-waitlist{display:inline-flex}
      del <style> legacy para que gane por cascade order + specificity. -->
 <link rel="stylesheet" href="./styles/apple-design.css">
 <link rel="stylesheet" href="./styles/apple-global.css">
+<link rel="stylesheet" href="./styles/mobile.css">
 </head>
 <body>
 <!-- v1501 §103 (2026-10-27): banner "Sin conexión" para política lectura offline-aware.
@@ -3206,6 +3207,7 @@ body.can-revision .pm-back-to-waitlist{display:inline-flex}
     <button class="logout-btn" onclick="signOut()" title="Cerrar sesion">Salir</button>
   </div>
 </div>
+<main id="m-shell"></main>
 <div class="controls">
   <label>Zona:</label>
   <select class="zone-select" id="zone-select">
@@ -6480,7 +6482,7 @@ _logT('script start');
 // Se loguea apenas arranca el script asi en F12 -> Console se ve clarito
 // que version esta corriendo. Tambien chequeamos contra la version del SW
 // para detectar desync (HTML nuevo + SW viejo o viceversa).
-const APP_VERSION = 'v1659';
+const APP_VERSION = 'v1660';
 window.APP_VERSION = APP_VERSION;
 
 // v1581 (2026-11-25): helper debounce global para buscadores pesados.
@@ -32881,11 +32883,9 @@ function applyRolePermissions(){
   // (el HTML ya tiene class='active' en el botón Notificaciones y pane-locs
   // arranca con display:none, pero necesitamos validar al primer render).
   try {
-    if (canNotif) {
-      setTab('notif');
-    } else {
-      setTab('locs');
-    }
+    const tabInicial = canNotif ? 'notif' : 'locs';
+    // En el celular arranca en Inicio (src/domains/mobile-shell.js).
+    if (!(window.mvSesionIniciada && window.mvSesionIniciada(tabInicial))) setTab(tabInicial);
   } catch(e) { console.warn('setTab inicial', e); }
   // v429: inicializar el estado del FAB Home al arrancar la app
   try { _updateHomeActiveState(); } catch(e) { console.warn('_updateHomeActiveState inicial', e); }
@@ -40920,24 +40920,14 @@ if ('serviceWorker' in navigator) {
 })();
 
 </script>
-<!-- v429: mobile bottom-nav. Solo visible en @media (max-width:768px).
-     Task 3 conecta handlers; este task solo el skeleton. -->
+<!-- v1660: barra inferior del celular (max-width:768px). mvIr vive en
+     src/domains/mobile-shell.js; los estilos, en styles/mobile.css. -->
 <nav id="mobile-bottom-nav" aria-label="Navegación principal mobile">
-  <button class="mnav-btn" data-mnav-slot="pedido" onclick="openPedidoClientePicker()" aria-label="Nuevo pedido">
-    <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="8" y="2" width="8" height="4" rx="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><path d="M9 12h6M9 16h6"/></svg>
-  </button>
-  <button class="mnav-btn" data-mnav-slot="dashboard" onclick="openDashboardModal()" aria-label="Dashboard">
-    <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v18h18"/><path d="M7 15l4-4 4 4 5-6"/></svg>
-  </button>
-  <button class="mnav-fab" data-mnav-slot="home" onclick="setTab('locs')" aria-label="Inicio (mapa)">
-    <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12l9-9 9 9"/><path d="M5 10v10a1 1 0 0 0 1 1h4v-6h4v6h4a1 1 0 0 0 1-1V10"/></svg>
-  </button>
-  <button class="mnav-btn" data-mnav-slot="cargar" onclick="openCargarSheet()" aria-label="Cargar visita o contacto">
-    <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M12 8v8M8 12h8"/></svg>
-  </button>
-  <button class="mnav-btn" data-mnav-slot="productos" onclick="openProductMasterModal()" aria-label="Buscar productos">
-    <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.35-4.35"/></svg>
-  </button>
+  <button class="mnav-btn" data-mnav-slot="inicio" onclick="mvIr('inicio')"><svg width="25" height="25" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 11l8-7 8 7v9h-5v-6H9v6H4z"/></svg>Inicio</button>
+  <button class="mnav-btn" data-mnav-slot="pedidos" onclick="mvIr('pedidos')"><svg width="25" height="25" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 4h10v16H7zM10 9h4M10 13h4"/></svg>Pedidos</button>
+  <button class="mnav-btn mnav-crear" onclick="openCargarSheet()" aria-label="Crear"><span><svg width="25" height="25" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></span></button>
+  <button class="mnav-btn" data-mnav-slot="stock" onclick="mvIr('stock')"><svg width="25" height="25" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 8l8-4 8 4v8l-8 4-8-4zM4 8l8 4 8-4M12 12v8"/></svg>Stock</button>
+  <button class="mnav-btn" data-mnav-slot="clientes" onclick="mvIr('clientes')"><svg width="25" height="25" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 11a3 3 0 100-6 3 3 0 000 6zM3 19c0-4 12-4 12 0M16 5a3 3 0 010 6M18 14c2 1 3 2 3 5"/></svg>Clientes</button>
 </nav>
 
 <!-- v1166 (2026-10-06): chooser que aparece al clicar Visita/Contactado.
@@ -41042,12 +41032,15 @@ if ('serviceWorker' in navigator) {
 <div id="cargar-sheet" onclick="if(event.target===this)closeCargarSheet()">
   <div class="cs-box">
     <div class="cs-head">
-      <div class="cs-title">¿Qué desea cargar?</div>
+      <div class="cs-title">Crear</div>
       <button class="cs-close" onclick="closeCargarSheet()" aria-label="Cerrar">&times;</button>
     </div>
     <div class="cs-body">
       <!-- v1166 (2026-10-06): simplificado — abre el chooser (Clásica/Rápida)
            desde el sheet móvil también. Antes tenía 4 botones aquí; ahora 2. -->
+      <button class="cs-cta" data-cargar-action="pedido" onclick="closeCargarSheet();openPedidoClientePicker()">
+        <span class="cs-cta-label">Nuevo pedido</span>
+      </button>
       <button class="cs-cta cs-cta-visita" data-cargar-action="visita" onclick="closeCargarSheet();openVisitaChoice('visita')">
         <span class="cs-cta-icon"></span>
         <span class="cs-cta-label">Visita</span>
@@ -41057,6 +41050,9 @@ if ('serviceWorker' in navigator) {
         <span class="cs-cta-icon"></span>
         <span class="cs-cta-label">Contactado</span>
         <span class="cs-cta-sub">Clásico (con form completo) o Rápido (solo cliente+mes)</span>
+      </button>
+      <button class="cs-cta" data-cargar-action="gasto" onclick="closeCargarSheet();mvRendirGasto()">
+        <span class="cs-cta-label">Rendir gasto</span>
       </button>
     </div>
   </div>

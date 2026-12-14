@@ -416,6 +416,7 @@ import './domains/sap-service-layer.js'; // sapSL objeto usado por sap-auto-send
 import './domains/sap-auto-send-listener.js'; // ensureSapAutoSendListener reactivo
 import './domains/sap-admin-panel.js'; // listenSapMaps + ensureSapConfigListener al login
 // Stack S-2 T4 (fire-and-forget, 20% sampling, no behavior change).
+import './domains/mobile-shell.js'; // Inicio + barra inferior del celular (v1660)
 import './domains/instrumentation.js'; // initInstrumentation (Web Vitals + cache + timing)
 
 // v810 (Loop iter 7): panel-control extraido a chunk lazy (Mariano-only, on-demand).
