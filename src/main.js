@@ -263,6 +263,7 @@ import { reportCriticalErrorPure } from './pure/report-critical-error.js';
 import {
   enrichPayloadWithClientVendor,
   formatAssignedVendorReason,
+  masterRowVendor,
   resolveClientVendorFromMaster,
 } from './pure/resolve-client-vendor.js';
 // PR4 (v1477 2026-10-26 §75): fix "undefined" en Pedidos > Confirmados
@@ -625,6 +626,7 @@ const phase0 = {
       resolvePedidoVendorKey,
       vendorColumnForPedido,
     },
+    masterRowVendor,
     resolveClientVendorFromMaster,
     enrichPayloadWithClientVendor,
     formatAssignedVendorReason,

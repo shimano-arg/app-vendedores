@@ -42,6 +42,76 @@ function normCardCode(cc) {
 }
 
 /**
+ * Normaliza un vendorKey guardado como label ("Z5 - Mauricio Gil") a su key.
+ * @param {any} v
+ * @returns {string}
+ */
+function stripZoneLabel(v) {
+  const key = String(v || '').trim();
+  const m = key.match(/^Z\d+\s*[-–—]\s*(.+)$/i);
+  return m ? m[1].trim().toUpperCase() : key;
+}
+
+/**
+ * Fila del Master Clientes para un CardCode con alta SAP, con la misma regla
+ * que arma esa pantalla (getAllTiendas): vale el vendedor del alta, salvo que
+ * el Master muestre en su lugar un punto del padrón con el mismo nombre y
+ * provincia. Un nombre DISTINTO del padrón viejo mapeado al mismo CardCode no
+ * le gana al alta.
+ *
+ * @param {any} args
+ * @returns {{alta: any, point: any, name: string} | null} null si no hay alta
+ *   con ese CardCode y vendedor.
+ */
+function findMasterRow(args) {
+  const cardCode = normCardCode(args.cardCode);
+  if (!cardCode || !Array.isArray(args.approvedAltas)) return null;
+  const alta = args.approvedAltas.find(
+    (/** @type {any} */ a) =>
+      a && normCardCode(a.cardCodeSap) === cardCode && String(a.assignedVendor || '').trim()
+  );
+  if (!alta) return null;
+  const name = String(alta.comercio || alta.fantasia || '').trim();
+  const prov = normCardCode(alta.provincia);
+  const target = name.toLowerCase();
+  for (const p of Array.isArray(args.points) ? args.points : []) {
+    // Alta sin provincia cargada: alcanza con el nombre.
+    if (!p || !target || (prov && normCardCode(p.province) !== prov)) continue;
+    const match = (Array.isArray(p.clients) ? p.clients : []).find(
+      (/** @type {any} */ n) => String(n).trim().toLowerCase() === target
+    );
+    if (!match) continue;
+    if (
+      typeof args.isSapConfirmed === 'function' &&
+      !args.isSapConfirmed(p.province, p.name, match)
+    ) {
+      continue;
+    }
+    return { alta: null, point: p, name: match };
+  }
+  return { alta, point: null, name };
+}
+
+/**
+ * Vendedor que muestra HOY el Master Clientes para un cliente con alta SAP.
+ * Pensado para pantallas: no recorre el padrón buscando CardCodes.
+ *
+ * @param {any} args - cardCode, points, approvedAltas, getEffectiveVendorForClient, isSapConfirmed.
+ * @returns {string} vendorKey, o '' si el Master no lo resuelve por esta vía.
+ */
+export function masterRowVendor(args) {
+  const row = args ? findMasterRow(args) : null;
+  if (!row) return '';
+  let key = '';
+  if (row.alta) key = row.alta.assignedVendor;
+  else if (typeof args.getEffectiveVendorForClient === 'function') {
+    key = args.getEffectiveVendorForClient(row.point, row.name);
+  }
+  key = stripZoneLabel(key || (row.point && row.point.vendor));
+  return key === '__DISTRIBUTOR__' ? '' : key;
+}
+
+/**
  * Resuelve el vendedor de un cliente usando la cadena cliente → zona → vendedor.
  *
  * Steps:
@@ -89,6 +159,7 @@ function normCardCode(cc) {
  * @param {Array<{uid:string, email?:string, vendorKey:string}>} [args.vdiPartnerUsers] - DEPRECATED (compat v1406).
  * @param {(p:any, name:string) => string} [args.getEffectiveVendorForClient]
  * @param {(name:string) => string} [args.sapGetClienteCode]
+ * @param {(province:string, locality:string, name:string) => boolean} [args.isSapConfirmed]
  * @returns {ClientVendorResolution}
  */
 export function resolveClientVendorFromMaster(args) {
@@ -120,8 +191,15 @@ export function resolveClientVendorFromMaster(args) {
   let point = null;
   let matchName = clientName;
 
+  // 0. Alta SAP con ese CardCode: vale la misma fila que muestra el Master.
+  const masterRow = findMasterRow({ ...args, cardCode, points, approvedAltas });
+  if (masterRow && masterRow.point) {
+    point = masterRow.point;
+    matchName = masterRow.name;
+  }
+
   // 1. Buscar POINT por cardCode normalizado.
-  if (cardCode && getCardCode && points.length > 0) {
+  if (!masterRow && cardCode && getCardCode && points.length > 0) {
     for (const p of points) {
       const clients = Array.isArray(p.clients) ? p.clients : [];
       for (const n of clients) {
@@ -140,7 +218,7 @@ export function resolveClientVendorFromMaster(args) {
   }
 
   // 2. Fallback POINT por clientName.
-  if (!point && clientName && points.length > 0) {
+  if (!masterRow && !point && clientName && points.length > 0) {
     const target = clientName.toLowerCase();
     for (const p of points) {
       const clients = Array.isArray(p.clients) ? p.clients : [];
@@ -206,10 +284,7 @@ export function resolveClientVendorFromMaster(args) {
 
   // Normalizar vendorKey: si vino como label "Z<N> - Nombre" (histórico mal
   // formateado), extraer el nombre y uppercase. Idempotente para keys canónicas.
-  const labelMatch = vendorKey.match(/^Z\d+\s*[-–—]\s*(.+)$/i);
-  if (labelMatch) {
-    vendorKey = labelMatch[1].trim().toUpperCase();
-  }
+  vendorKey = stripZoneLabel(vendorKey);
   // "__DISTRIBUTOR__" NO es un vendedor real (venta indirecta via distribuidor).
   if (vendorKey === '__DISTRIBUTOR__') vendorKey = '';
   if (!vendorKey) {

@@ -28,14 +28,18 @@ export const VENDOR_FILTER_ALL = '__ALL__';
 export const VENDOR_FILTER_NONE = '__NONE__';
 
 /**
- * Vendedor de una orden en espera (del cliente master, §44).
+ * Vendedor de una orden en espera (del cliente master, §44). La orden guarda
+ * una copia al crearse que no se actualiza si cambia el Master: con
+ * `masterVendor` manda el Master y la copia queda de respaldo.
  *
  * @param {any} w
+ * @param {((w: any) => string) | null} [masterVendor]
  * @returns {string} vendorKey en mayúsculas, o '' si no tiene.
  */
-export function waitlistVendorKey(w) {
+export function waitlistVendorKey(w, masterVendor) {
   if (!w) return '';
-  const raw = w.vendorAssigned || w.assignedVendorKey || w.ownerVendor || '';
+  const current = typeof masterVendor === 'function' ? masterVendor(w) : '';
+  const raw = current || w.vendorAssigned || w.assignedVendorKey || w.ownerVendor || '';
   return String(raw).trim().toUpperCase();
 }
 
@@ -43,14 +47,15 @@ export function waitlistVendorKey(w) {
  * Opciones del selector de vendedor a partir de las órdenes visibles.
  *
  * @param {any[]} list - órdenes que el rol ya ve.
+ * @param {((w: any) => string) | null} [masterVendor] - ver waitlistVendorKey.
  * @returns {{value: string, key: string, count: number}[]} ordenadas por
  *   nombre; "sin vendedor" al final.
  */
-export function buildVendorFilterOptions(list) {
+export function buildVendorFilterOptions(list, masterVendor) {
   /** @type {Map<string, number>} */
   const counts = new Map();
   for (const w of Array.isArray(list) ? list : []) {
-    const k = waitlistVendorKey(w);
+    const k = waitlistVendorKey(w, masterVendor);
     counts.set(k, (counts.get(k) || 0) + 1);
   }
   const named = [...counts.keys()].filter((k) => k).sort((a, b) => a.localeCompare(b, 'es'));
@@ -64,14 +69,16 @@ export function buildVendorFilterOptions(list) {
  *
  * @param {any[]} list
  * @param {string} value - VENDOR_FILTER_ALL, VENDOR_FILTER_NONE o un vendorKey.
+ * @param {((w: any) => string) | null} [masterVendor] - ver waitlistVendorKey.
  * @returns {any[]}
  */
-export function filterWaitlistsByVendor(list, value) {
+export function filterWaitlistsByVendor(list, value, masterVendor) {
   const arr = Array.isArray(list) ? list : [];
   if (!value || value === VENDOR_FILTER_ALL) return arr;
-  if (value === VENDOR_FILTER_NONE) return arr.filter((w) => waitlistVendorKey(w) === '');
+  if (value === VENDOR_FILTER_NONE)
+    return arr.filter((w) => waitlistVendorKey(w, masterVendor) === '');
   const target = String(value).trim().toUpperCase();
-  return arr.filter((w) => waitlistVendorKey(w) === target);
+  return arr.filter((w) => waitlistVendorKey(w, masterVendor) === target);
 }
 
 /**
