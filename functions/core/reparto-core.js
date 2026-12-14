@@ -992,11 +992,22 @@ export async function applyRepartoManualCore(deps, opts) {
   // v1576 (2026-11-25): si el ingreso es de tránsito (warehouse=12 o source='dep12'),
   // skip este cap — es sobre dep 11 bruto y no aplica. El cap v1576 abajo cubre
   // tránsito contra breakdown.libreTransito.
+  // v1649 (2026-12-13): source='manual-sin-fisico' también skippea — es un
+  // reparto manual sobre mercadería off-system que todavía NO está en el
+  // snapshot (Pablo la tiene físicamente pero SAP no sincronizó aún). El
+  // flow lo crea applyRepartoManualCF al recibir virtual=true desde la UI.
   const sumAsigValid = Number(validation.sumAsignada) || 0;
   const _isTransitoIngresoCap =
     Number(/** @type {any} */ (ingresoDoc).warehouse) === 12 ||
     /** @type {any} */ (ingresoDoc).source === 'dep12';
-  if (!ledgerEnabledPreflight && !_isTransitoIngresoCap && sumAsigValid > stockFisicoDep11) {
+  // Solo con físico 0: si dep 11 tiene stock, rigen los topes v1575 normales.
+  const _isVirtualIngresoCap = esRepartoSinFisico(ingresoDoc, stockFisicoDep11);
+  if (
+    !ledgerEnabledPreflight &&
+    !_isTransitoIngresoCap &&
+    !_isVirtualIngresoCap &&
+    sumAsigValid > stockFisicoDep11
+  ) {
     return {
       ok: false,
       errors: [
@@ -1041,46 +1052,50 @@ export async function applyRepartoManualCore(deps, opts) {
         pedidosOpen.push(Object.assign({ _id: d.id }, d.data() || {}));
       });
       // v1576: resolver tipo de ingreso (dep 11 vs dep 12 tránsito).
+      // v1649 (2026-12-13): source='manual-sin-fisico' skippea el cap libre —
+      // Pablo garantiza la mercadería off-system; el snapshot aún no la refleja.
       const _isTransitoIngreso =
         Number(/** @type {any} */ (ingresoDoc).warehouse) === 12 ||
         /** @type {any} */ (ingresoDoc).source === 'dep12';
-      const breakdown = getStockBreakdown(ingresoDoc.sku, {
-        getStockFisico: () => stockFisicoDep11,
-        getStockTransito: () => stockTransitoDep12, // v1576: dep 12 para cap tránsito
-        pedidos: pedidosOpen,
-      });
-      // v1576: elegir bucket segun tipo del ingreso.
-      const libreParaReparto = _isTransitoIngreso
-        ? Number(breakdown && breakdown.libreTransito) || 0
-        : Number(breakdown && breakdown.libre) || 0;
-      const bucketLabel = _isTransitoIngreso ? 'tránsito dep 12' : 'físico dep 11';
-      if (sumAsigValid > libreParaReparto) {
-        // v1576: mostrar los valores del bucket correcto en el mensaje.
-        const bucketTotal = _isTransitoIngreso
-          ? Number(breakdown && breakdown.transitoDep12) || 0
-          : stockFisicoDep11;
-        const bucketReservado = _isTransitoIngreso
-          ? Math.max(0, bucketTotal - libreParaReparto)
-          : Number(breakdown && breakdown.reservadasTotal) || 0;
-        return {
-          ok: false,
-          errors: [
-            'sum assignments=' +
-              sumAsigValid +
-              ' > stock ' +
-              bucketLabel +
-              ' LIBRE=' +
-              libreParaReparto +
-              ' (' +
-              bucketLabel +
-              '=' +
-              bucketTotal +
-              ', ya reservado=' +
-              bucketReservado +
-              '). Reduci las unidades o espera a que llegue mas stock.',
-          ],
-          applied: [],
-        };
+      if (!_isVirtualIngresoCap) {
+        const breakdown = getStockBreakdown(ingresoDoc.sku, {
+          getStockFisico: () => stockFisicoDep11,
+          getStockTransito: () => stockTransitoDep12, // v1576: dep 12 para cap tránsito
+          pedidos: pedidosOpen,
+        });
+        // v1576: elegir bucket segun tipo del ingreso.
+        const libreParaReparto = _isTransitoIngreso
+          ? Number(breakdown && breakdown.libreTransito) || 0
+          : Number(breakdown && breakdown.libre) || 0;
+        const bucketLabel = _isTransitoIngreso ? 'tránsito dep 12' : 'físico dep 11';
+        if (sumAsigValid > libreParaReparto) {
+          // v1576: mostrar los valores del bucket correcto en el mensaje.
+          const bucketTotal = _isTransitoIngreso
+            ? Number(breakdown && breakdown.transitoDep12) || 0
+            : stockFisicoDep11;
+          const bucketReservado = _isTransitoIngreso
+            ? Math.max(0, bucketTotal - libreParaReparto)
+            : Number(breakdown && breakdown.reservadasTotal) || 0;
+          return {
+            ok: false,
+            errors: [
+              'sum assignments=' +
+                sumAsigValid +
+                ' > stock ' +
+                bucketLabel +
+                ' LIBRE=' +
+                libreParaReparto +
+                ' (' +
+                bucketLabel +
+                '=' +
+                bucketTotal +
+                ', ya reservado=' +
+                bucketReservado +
+                '). Reduci las unidades o espera a que llegue mas stock.',
+            ],
+            applied: [],
+          };
+        }
       }
     } catch (bdErr) {
       log('v1575 breakdown fail', { err: bdErr && bdErr.message });
@@ -1309,6 +1324,7 @@ export async function applyRepartoManualCore(deps, opts) {
         if (
           !ledgerContext.enabled &&
           !_isTransitoE5 &&
+          !esRepartoSinFisico(ingresoDoc, fisicoInTx) &&
           currentAsig !== null &&
           currentAsig + asig > fisicoInTx
         ) {
@@ -1506,6 +1522,29 @@ export async function applyRepartoManualCore(deps, opts) {
     );
   }
   return { ok: errors.length === 0, errors, applied, eliminated, skipped };
+}
+
+/**
+ * v1649: reparto manual de mercadería que todavía no figura en dep 11. Es el
+ * único caso que puede asignar sin stock, y solo mientras el físico sea 0.
+ * @param {any} ingresoDoc
+ * @param {number} fisicoDep11
+ */
+function esRepartoSinFisico(ingresoDoc, fisicoDep11) {
+  return !!ingresoDoc && ingresoDoc.source === 'manual-sin-fisico' && !(fisicoDep11 > 0);
+}
+
+/**
+ * v1649: tras un reparto virtual fallido, el ingreso creado on-demand se borra
+ * solo si no se tocó ningún pedido. `ok:false` también puede venir de un
+ * reparto parcial (o de un fallo del audit log) con los pedidos ya escritos:
+ * ahí el doc es el único registro y las líneas ASIG lo referencian.
+ * @param {any} r resultado de applyRepartoManualCore
+ * @returns {boolean}
+ */
+export function debeBorrarIngresoVirtual(r) {
+  if (!r || r.ok !== false) return false;
+  return !(r.applied && r.applied.length > 0) && !(r.eliminated && r.eliminated.length > 0);
 }
 
 /**
