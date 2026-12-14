@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { syncSapInvoices } from '../../functions/core/invoice-sync-core.js';
 import { handleSyncSapPayments } from '../../functions/core/sync-sap-payments-core.js';
 
+const BORRAR = '<campo borrado>';
 const ESTADO = 'app_config/sap_sync_state';
 
 function fakeDb(docs) {
@@ -50,6 +51,7 @@ function fakeDeps(docs, rutas) {
   const pedidas = [];
   return {
     pedidas,
+    FieldValue: { delete: () => BORRAR }, // como en producción
     fbDb: fakeDb(docs),
     sapConfig: { url: 'https://sap.test', companyDB: 'D', userName: 'U', password: 'P' },
     fetch: async (url) => {
@@ -104,6 +106,7 @@ describe('facturas que el sync ya había pasado de largo', () => {
     await syncSapInvoices(deps);
 
     const p = deps.fbDb.store.get('pedidos/P1');
+    expect(p.closedReason).toBe(BORRAR);
     expect(p.lines[0]).toMatchObject({ qtyInvoiced: 2, state: 'invoiced' });
     expect(p.lines[1]).toMatchObject({ state: 'BO', qtyOpen: 1 });
     expect(p.closedAt).toBeNull();

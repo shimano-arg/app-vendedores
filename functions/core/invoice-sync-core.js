@@ -503,7 +503,9 @@ export async function applyInvoiceMatch(deps, match) {
     } else if (autoManualClosure) {
       // Facturación parcial: vuelve al flujo normal para que las unidades
       // restantes no queden ocultas por un candado de cierre manual.
-      update.closedAt = deleteOrNull(deps);
+      // null, no borrado: las búsquedas de abiertos (closedAt == null) no
+      // encuentran un documento sin el campo.
+      update.closedAt = null;
       update.closedReason = deleteOrNull(deps);
       update.closedBy = deleteOrNull(deps);
     }

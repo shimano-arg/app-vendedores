@@ -459,7 +459,7 @@ async function persistLinkedOrder(
     if (linked.docNum !== null) patch['transferidoSAP.orderDocNum'] = linked.docNum;
     if (candidate.alreadyClosed && isAutomaticManualClosure(data)) {
       const del = deleteOrNull(deps);
-      patch.closedAt = del;
+      patch.closedAt = null; // null, no borrado: si falta el campo, las búsquedas no lo ven
       patch.closedReason = del;
       patch.closedBy = del;
       patch['transferidoSAP.closedManuallyInSap'] = del;
@@ -504,7 +504,7 @@ async function persistLinkedOrder(
   if (linked.docNum !== null) patch['transferidoSAP.orderDocNum'] = linked.docNum;
   if (candidate.alreadyClosed && isAutomaticManualClosure(data)) {
     const del = deleteOrNull(deps);
-    patch.closedAt = del;
+    patch.closedAt = null; // null, no borrado: si falta el campo, las búsquedas no lo ven
     patch.closedReason = del;
     patch.closedBy = del;
     patch['transferidoSAP.closedManuallyInSap'] = del;
