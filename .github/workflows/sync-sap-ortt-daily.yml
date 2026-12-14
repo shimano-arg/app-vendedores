@@ -5,12 +5,13 @@ name: Sync SAP ORTT daily (tipos de cambio)
 # Criticality: high
 # On failure: 3 fallos seguidos → email a Owner
 
-# Cron diario: trae las cotizaciones de los ultimos 10 dias desde SAP
+# Cron diario: trae las cotizaciones de los ultimos 45 dias desde SAP
 # (ORTT) y hace MERGE a sap_tipo_cambio_raw.
 #
 # Horario: 14:00 UTC = 11:00 ART. SAP Argentina carga la cotizacion a la
 # mañana (normalmente antes de las 10am local), asi que a las 11am ya esta.
-# Ventana de 10 dias para re-capturar correcciones post-hoc + feriados.
+# Ventana de 45 dias para re-capturar correcciones post-hoc + feriados, y para
+# que un corte largo se recupere solo (el de 2026-11-17 duro 28 dias).
 #
 # El script usa MERGE idempotente — JAMAS pierde datos aunque la ventana
 # sea corta. Si queres re-cargar historia desde cero usa el workflow
@@ -40,15 +41,17 @@ jobs:
       - name: Install deps
         run: pip install firebase-admin requests google-cloud-bigquery google-cloud-firestore
 
-      - name: Compute start_date (hoy - 10 dias)
+      - name: Compute start_date (hoy - 45 dias)
         id: date
         run: |
-          echo "value=$(date -u -d '10 days ago' +%Y-%m-%d)" >> $GITHUB_OUTPUT
+          echo "value=$(date -u -d '45 days ago' +%Y-%m-%d)" >> $GITHUB_OUTPUT
 
       - name: Run incremental sync
         env:
           FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
           SAP_SL_PASSWORD: ${{ secrets.SAP_SL_PASSWORD }}
+          # Bundle TLS compartido con el resto de los workflows SL (ver scripts/sl_ca_bundle.py).
+          SL_CA_BUNDLE: functions/certs/godaddy_bundle.pem
         # C9: el script es dry-run por defecto; el cron escribe de forma explicita.
         run: >-
           python scripts/backfill_sap_ortt.py
