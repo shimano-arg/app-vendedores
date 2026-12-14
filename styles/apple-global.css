@@ -340,6 +340,12 @@ input:is([type='checkbox'], [type='radio']) { accent-color: var(--ap-fill) !impo
 #pedidos-btn.btn-zonas { box-shadow: none !important; }
 #panel-control-btn.btn-zonas { background: var(--ap-gray-tint) !important; color: var(--text-primary) !important; }
 
+/* ===== 10c. Master Clientes: contadores + "No mostrar empleados" ===== */
+.mc-stats-row { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 4px 16px; padding-right: 22px; background: #fff; }
+.mc-ocultar-empl { display: inline-flex; align-items: center; gap: 8px; min-height: 36px; padding-left: 18px; font-size: 13px; font-weight: 600; color: var(--text-secondary); cursor: pointer; user-select: none; }
+.mc-ocultar-empl input { width: 18px; height: 18px; margin: 0; cursor: pointer; }
+#mc-empl-count { color: var(--text-muted); font-weight: 400; }
+
 /* ===== 11. Transparencia y movimiento reducidos ===== */
 @media (prefers-reduced-transparency: reduce) {
   #mobile-bottom-nav { background: #fff !important; backdrop-filter: none; -webkit-backdrop-filter: none; }

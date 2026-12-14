@@ -4846,7 +4846,13 @@ body.can-revision .pm-back-to-waitlist{display:inline-flex}
              (con sus visitas) y agregandole el cardCode. -->
         <button id="mc-vincular-lead-sap-btn" class="mc-prov-btn" onclick="closeMasterClientesPanel();openLeadMergeModal();" style="display:none" title="(oculto v1305)">Vincular LEAD &harr; SAP</button>
       </div>
-      <div class="mc-stats" id="mc-stats"></div>
+      <div class="mc-stats-row">
+        <div class="mc-stats" id="mc-stats"></div>
+        <label class="mc-ocultar-empl" title="Oculta los clientes con vendedor Empleado y los de código EMPL (compras internas).">
+          <input type="checkbox" id="mc-ocultar-empleados" autocomplete="off" checked onchange="renderMasterClientesTable()"/>
+          <span>No mostrar empleados</span><span id="mc-empl-count"></span>
+        </label>
+      </div>
       <div class="mc-body" id="mc-body"></div>
     </div>
   </div>
@@ -6476,7 +6482,7 @@ _logT('script start');
 // Se loguea apenas arranca el script asi en F12 -> Console se ve clarito
 // que version esta corriendo. Tambien chequeamos contra la version del SW
 // para detectar desync (HTML nuevo + SW viejo o viceversa).
-const APP_VERSION = 'v1653';
+const APP_VERSION = 'v1654';
 window.APP_VERSION = APP_VERSION;
 
 // v1581 (2026-11-25): helper debounce global para buscadores pesados.
