@@ -4,6 +4,9 @@ name: Export SKUs sin precio (XLSX)
 # en el catalogo app pero no tienen precio en la lista #12 PESCA.
 # Enriquece con info de SAP (Frozen/Valid/precios otras listas) para
 # que el equipo SAP sepa que hacer con cada uno.
+#
+# El archivo va por mail y no como artifact: trae costos y el repositorio es
+# público.
 
 on:
   workflow_dispatch: {}
@@ -41,10 +44,31 @@ jobs:
           OUT_PATH: skus_sin_precio.xlsx
         run: python scripts/export_skus_sin_precio.py
 
-      - name: Upload artifact
-        uses: actions/upload-artifact@26f96dfa697d77e81fd5907df203aa23a56210a8 # v4.3.0
-        with:
-          name: skus-sin-precio-xlsx
-          path: skus_sin_precio*.xlsx
-          if-no-files-found: error
-          retention-days: 14
+      - name: Mandar el archivo por mail
+        env:
+          GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
+          MAIL_FROM: bot.shimano.pesca@gmail.com
+          MAIL_TO: erbinomariano@gmail.com
+        run: |
+          python - <<'PY'
+          import glob, os, smtplib
+          from email.message import EmailMessage
+          archivos = sorted(glob.glob('skus_sin_precio*.xlsx'))
+          if not archivos:
+              raise SystemExit('::error::No se generó el archivo')
+          msg = EmailMessage()
+          msg['Subject'] = '[APP VENDEDORES] Productos sin precio'
+          msg['From'] = os.environ['MAIL_FROM']
+          msg['To'] = os.environ['MAIL_TO']
+          msg.set_content('Adjunto el listado de productos sin precio en la lista 12.')
+          for ruta in archivos:
+              with open(ruta, 'rb') as f:
+                  msg.add_attachment(
+                      f.read(), maintype='application',
+                      subtype='vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+                      filename=ruta)
+          with smtplib.SMTP_SSL('smtp.gmail.com', 465, timeout=30) as s:
+              s.login(os.environ['MAIL_FROM'], os.environ['GMAIL_APP_PASSWORD'])
+              s.send_message(msg)
+          print('Archivo enviado por mail.')
+          PY

@@ -3,7 +3,8 @@
 //
 // Dos preguntas:
 //   1. ¿Qué productos tienen más unidades prometidas que stock en depósito 11?
-//   2. ¿Qué ofertas cerró SAP sin pasar todas las unidades a una orden?
+//   2. ¿Qué ofertas cerró SAP en los últimos 7 días sin pasar todas las unidades
+//      a una orden? Las anteriores van solo como total.
 //
 // Reglas:
 // - El stock de la foto ya es neto (InStock - Committed): las órdenes de SAP
@@ -26,6 +27,8 @@
 const PROJECT = 'app-vendedores-shimano';
 const DATASET = `${PROJECT}.shimano_app`;
 
+const DIAS_INCOMPLETAS = 7;
+
 const num = (v) => Number(v) || 0;
 const norm = (v) => String(v || '').trim().toUpperCase();
 const sumar = (arr, campo) => arr.reduce((s, x) => s + x[campo], 0);
@@ -46,6 +49,7 @@ WITH docs AS (
   GROUP BY 1, 2
 )
 SELECT q.doc_entry, q.doc_num, q.cancelled,
+       FORMAT_DATE('%F', q.update_date) actualizada,
        FORMAT_TIMESTAMP('%FT%TZ', q._sync_timestamp) leida,
        JSON_VALUE(l, '$.ItemCode') sku,
        CAST(JSON_VALUE(l, '$.Quantity') AS FLOAT64) pedidas,
@@ -75,6 +79,7 @@ function agruparOfertas(filas) {
       out.set(entry, {
         docNum: f.doc_num,
         cancelada: f.cancelled !== 'tNO',
+        actualizada: f.actualizada || '',
         pedidas: 0,
         abiertas: new Map(),
         afuera: new Map(),
@@ -97,11 +102,13 @@ function agruparOfertas(filas) {
  * @param {any[]} d.pedidos pedidos abiertos
  * @param {Map<number, any> | null} d.ofertas null si no se pudo leer SAP
  * @param {(linea: any, pedido: any) => boolean} d.asigReserva regla del servidor
+ * @param {string} d.cerradasDesde AAAA-MM-DD; última actualización de la oferta en SAP
  */
-function analizar({ stock, pedidos, ofertas, asigReserva }) {
+function analizar({ stock, pedidos, ofertas, asigReserva, cerradasDesde }) {
   const porSku = new Map();
   const asigFuera = [];
   const incompletas = [];
+  const incompletasViejas = { ofertas: 0, unidades: 0 };
   let atrasadasEnApp = 0;
 
   const anotar = (sku, campo, cliente) => {
@@ -151,13 +158,19 @@ function analizar({ stock, pedidos, ofertas, asigReserva }) {
 
     if (oferta && oferta.afuera.size > 0) {
       const lineas = [...oferta.afuera].map(([sku, qty]) => ({ sku, qty }));
-      incompletas.push({
-        ...quien,
-        cancelada: oferta.cancelada,
-        pedidas: oferta.pedidas,
-        afuera: sumar(lineas, 'qty'),
-        lineas: lineas.sort((a, b) => b.qty - a.qty),
-      });
+      const afuera = sumar(lineas, 'qty');
+      if (oferta.actualizada < cerradasDesde) {
+        incompletasViejas.ofertas++;
+        incompletasViejas.unidades += afuera;
+      } else {
+        incompletas.push({
+          ...quien,
+          cancelada: oferta.cancelada,
+          pedidas: oferta.pedidas,
+          afuera,
+          lineas: lineas.sort((a, b) => b.qty - a.qty),
+        });
+      }
     }
   }
 
@@ -169,14 +182,22 @@ function analizar({ stock, pedidos, ofertas, asigReserva }) {
   }
   riesgo.sort((a, b) => b.faltan - a.faltan);
   incompletas.sort((a, b) => b.afuera - a.afuera);
-  return { riesgo, incompletas, asigFuera, atrasadasEnApp, sapLeido: !!ofertas };
+  return {
+    riesgo,
+    incompletas,
+    incompletasViejas,
+    asigFuera,
+    atrasadasEnApp,
+    sapLeido: !!ofertas,
+  };
 }
 
 /** Solo totales: esto queda en el registro público de GitHub. */
 function resumenPublico(r) {
   return [
     `Productos con más prometido que stock: ${r.riesgo.length} (${sumar(r.riesgo, 'faltan')} unidades)`,
-    `Ofertas cerradas con unidades afuera: ${r.incompletas.length} (${sumar(r.incompletas, 'afuera')} unidades)`,
+    `Ofertas cerradas con unidades afuera, últimos ${DIAS_INCOMPLETAS} días: ${r.incompletas.length} (${sumar(r.incompletas, 'afuera')} unidades)`,
+    `Anteriores: ${r.incompletasViejas.ofertas} (${r.incompletasViejas.unidades} unidades)`,
     `Asignadas que no ocupan depósito: ${sumar(r.asigFuera, 'qty')} unidades`,
     `Unidades que la app ve abiertas y SAP ya cerró: ${r.atrasadasEnApp}`,
     `Ofertas de SAP leídas: ${r.sapLeido ? 'sí' : 'NO'}`,
@@ -220,7 +241,7 @@ function renderHtml(r, { stockAt, ofertasAt }) {
       ])
     ),
     tabla(
-      `Ofertas cerradas con unidades afuera: ${sumar(r.incompletas, 'afuera')} unidades`,
+      `Ofertas cerradas con unidades afuera, últimos ${DIAS_INCOMPLETAS} días: ${sumar(r.incompletas, 'afuera')} unidades`,
       ['Cliente', 'Documento', 'Estado', 'Afuera', 'Detalle'],
       r.incompletas.map((x) => [
         esc(x.cliente),
@@ -230,6 +251,7 @@ function renderHtml(r, { stockAt, ofertasAt }) {
         x.lineas.map((l) => `${esc(l.sku)}: ${l.qty}`).join('<br>'),
       ])
     ),
+    `<p>Más viejas: ${r.incompletasViejas.ofertas} ofertas, ${r.incompletasViejas.unidades} unidades.</p>`,
     tabla(
       'Asignadas que no ocupan depósito 11',
       ['Producto', 'Unidades', 'Motivo', 'Cliente'],
@@ -290,6 +312,7 @@ async function main() {
     pedidos,
     ofertas: sap.ofertas,
     asigReserva: (l, p) => lineReservesStockFisico(l, p, ahora),
+    cerradasDesde: new Date(ahora - DIAS_INCOMPLETAS * 86400000).toISOString().slice(0, 10),
   });
   console.log(resumenPublico(r));
 
