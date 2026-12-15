@@ -72,6 +72,34 @@ function _getStockFisico(sku, ing) {
 }
 
 /**
+ * Repartos con los clientes que esperan hoy: los mismos que muestra la pantalla.
+ * @returns {Array<any>}
+ */
+function _repartosActuales() {
+  const w = /** @type {any} */ (window);
+  if (typeof w._repartoIngresosParaExcel !== 'function' || typeof w._repartoEnviar !== 'function') {
+    throw new Error('La app se está actualizando. Recargá la página y volvé a intentar.');
+  }
+  const ingresos = w._repartoIngresosParaExcel();
+  if (!ingresos) {
+    throw new Error(
+      'Los pedidos todavía se están cargando. Esperá unos segundos y volvé a intentar.'
+    );
+  }
+  return ingresos;
+}
+
+/**
+ * Una entrada por cliente, con sus pedidos ordenados del más viejo al más nuevo.
+ * @param {any} ing
+ * @returns {Array<any>}
+ */
+function _clientesConsolidados(ing) {
+  const w = /** @type {any} */ (window);
+  return w.__phase0.pure.repartoConsolidate.consolidateClientesBO(ing.clientesBO);
+}
+
+/**
  * @returns {{search: string, hideNoStock: boolean}}
  */
 function _readFiltrosModalReparto() {
@@ -116,7 +144,13 @@ function _logExportError(exportKind, msg) {
 
 window.exportRepartoManualExcel = async function () {
   const w = /** @type {any} */ (window);
-  const ingresos = Array.isArray(w._repartoIngresos) ? w._repartoIngresos : [];
+  let ingresos;
+  try {
+    ingresos = _repartosActuales();
+  } catch (e) {
+    alert(/** @type {any} */ (e).message);
+    return;
+  }
   if (!ingresos.length) {
     alert('No hay ingresos de reparto para exportar. Abrí el modal "Reparto de ingresos" primero.');
     return;
@@ -404,8 +438,13 @@ window.openRepartoImportDialog = async function () {
     alert('Solo admin o gerente puede importar reparto.');
     return;
   }
-  const w = /** @type {any} */ (window);
-  const ingresos = Array.isArray(w._repartoIngresos) ? w._repartoIngresos : [];
+  let ingresos;
+  try {
+    ingresos = _repartosActuales();
+  } catch (e) {
+    alert(/** @type {any} */ (e).message);
+    return;
+  }
   if (!ingresos.length) {
     alert('No hay ingresos de reparto activos. Abrí el modal Reparto primero.');
     return;
@@ -484,13 +523,13 @@ window.handleRepartoImportFileChange = async function (ev) {
       rows.push(obj);
     });
 
-    const ingresos = Array.isArray(w._repartoIngresos) ? w._repartoIngresos : [];
+    const ingresos = _repartosActuales();
     const repartosActivos = ingresos.map((/** @type {any} */ i) => ({
       _id: i._id,
       sku: i.sku,
       status: i.status || 'pending',
       stockDisponible: _getStockFisico(i.sku, i),
-      clientesBO: Array.isArray(i.clientesBO) ? i.clientesBO : [],
+      clientesBO: _clientesConsolidados(i),
     }));
 
     const validator = w.__phase0 && w.__phase0.pure && w.__phase0.pure.repartoExcelImport;
@@ -874,12 +913,8 @@ window.confirmRepartoImportApply = async function () {
   try {
     const validator = w.__phase0 && w.__phase0.pure && w.__phase0.pure.repartoExcelImport;
     const groups = validator.groupImportMatchesByReparto(_importState.conCambios);
-    const ingresos = Array.isArray(w._repartoIngresos) ? w._repartoIngresos : [];
-
-    const callable = w.firebase
-      .app()
-      .functions('southamerica-east1')
-      .httpsCallable('applyRepartoManualCF');
+    const ingresos = _repartosActuales();
+    const distribuir = w.__phase0.pure.repartoConsolidate.distributeRepartoCliente;
     let okCount = 0;
     let failCount = 0;
     const failures = [];
@@ -893,57 +928,44 @@ window.confirmRepartoImportApply = async function () {
         failures.push('Reparto ' + g.repartoId + ' ya no existe');
         continue;
       }
-      const clientes = Array.isArray(ing.clientesBO) ? ing.clientesBO : [];
+      const clientes = _clientesConsolidados(ing);
+      /** @param {any} v */
+      const norm = (v) =>
+        String(v || '')
+          .toUpperCase()
+          .trim();
+      /** @type {Map<string, {asig: number, elim: number}>} */
+      const porCliente = new Map();
+      for (const a of g.assignments) {
+        porCliente.set(norm(a.cardCode), { asig: a.qtyAsignada, elim: 0 });
+      }
+      for (const e of g.eliminations) {
+        const previo = porCliente.get(norm(e.cardCode));
+        porCliente.set(norm(e.cardCode), { asig: previo ? previo.asig : 0, elim: e.qtyEliminar });
+      }
       /** @type {Array<any>} */
       const assignments = [];
       /** @type {Array<any>} */
       const eliminations = [];
-      for (const a of g.assignments) {
+      for (const [cardCode, { asig, elim }] of porCliente) {
         const c = clientes.find(
-          (/** @type {any} */ x) =>
-            String(x.clientCardCode || x.cardCode || '')
-              .toUpperCase()
-              .trim() === String(a.cardCode).toUpperCase().trim()
+          (/** @type {any} */ x) => norm(x.clientCardCode || x.cardCode) === cardCode
         );
-        if (!c) {
+        if (!c || asig + elim > (Number(c.qtyBackorder) || 0)) {
+          failCount++;
           failures.push(
-            'Reparto ' + g.repartoId + ' / CardCode ' + a.cardCode + ' ya no está en BO'
+            g.sku + ' / ' + cardCode + ': el pedido cambió desde la vista previa, no se aplicó'
           );
           continue;
         }
-        assignments.push({
-          pedidoId: c.pedidoId,
-          lineIndex: Number(c.lineIndex) || 0,
-          qtyAsignada: a.qtyAsignada,
-        });
-      }
-      for (const e of g.eliminations) {
-        const c = clientes.find(
-          (/** @type {any} */ x) =>
-            String(x.clientCardCode || x.cardCode || '')
-              .toUpperCase()
-              .trim() === String(e.cardCode).toUpperCase().trim()
-        );
-        if (!c) {
-          failures.push(
-            'Reparto ' + g.repartoId + ' / CardCode ' + e.cardCode + ' ya no está en BO'
-          );
-          continue;
-        }
-        eliminations.push({
-          pedidoId: c.pedidoId,
-          lineIndex: Number(c.lineIndex) || 0,
-          qtyEliminar: e.qtyEliminar,
-        });
+        // El cliente puede tener el SKU en varios pedidos: del más viejo al más nuevo.
+        const dist = distribuir(c.pedidoIds, asig, elim);
+        assignments.push(...dist.assignments);
+        eliminations.push(...dist.eliminations);
       }
       if (!assignments.length && !eliminations.length) continue;
       try {
-        const res = await callable({
-          ingresoId: g.repartoId,
-          assignments,
-          eliminations,
-        });
-        const r = res.data || {};
+        const r = await w._repartoEnviar(ing, assignments, eliminations);
         if (r.ok) {
           okCount++;
           totalAsignacionesAplicadas += assignments.length;
