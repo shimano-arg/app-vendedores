@@ -242,6 +242,27 @@ async function fetchSalesOrder(session, soDocEntry, deps) {
 }
 
 /**
+ * Oferta del pedido al que alguien vinculó a mano una orden que en SAP no
+ * salió de ninguna oferta. 0 si no hay exactamente uno.
+ * @param {number} soDocEntry
+ * @param {InvoiceSyncDeps} deps
+ * @returns {Promise<number>}
+ */
+async function ofertaDeOrdenVinculada(soDocEntry, deps) {
+  const snap = await deps.fbDb
+    .collection('pedidos')
+    .where('transferidoSAP.orderDocEntry', '==', soDocEntry)
+    .get();
+  /** @type {number[]} */
+  const ofertas = [];
+  snap.forEach((/** @type {any} */ d) => {
+    const t = (d.data() || {}).transferidoSAP || {};
+    if (t.orderLinkedManually && Number(t.docEntry) > 0) ofertas.push(Number(t.docEntry));
+  });
+  return ofertas.length === 1 ? ofertas[0] : 0;
+}
+
+/**
  * Dada una Invoice, resuelve el sqDocEntry a partir del lineage.
  * Invoice.Line.BaseType=17 -> SO.DocEntry.
  * Luego SO.Line.BaseType=23 -> SQ.DocEntry.
@@ -272,6 +293,12 @@ async function resolveLineage(session, invoice, deps) {
       so = soCache.get(soDocEntry);
     } else {
       so = await fetchSalesOrder(session, soDocEntry, deps);
+      const conOferta = (so?.DocumentLines || []).some(
+        (/** @type {any} */ l) => Number(l.BaseType) === BASE_TYPE_QUOTATION
+      );
+      if (so && !conOferta) {
+        so = { ...so, ofertaVinculada: await ofertaDeOrdenVinculada(soDocEntry, deps) };
+      }
       soCache.set(soDocEntry, so);
     }
     if (!so || !Array.isArray(so.DocumentLines)) continue;
@@ -281,9 +308,10 @@ async function resolveLineage(session, invoice, deps) {
       (/** @type {any} */ l) => Number(l.LineNum) === Number(line.BaseLine)
     );
     if (!soLine) continue;
-    if (Number(soLine.BaseType) !== BASE_TYPE_QUOTATION) continue;
-
-    const sqDocEntry = Number(soLine.BaseEntry);
+    const sqDocEntry =
+      Number(soLine.BaseType) === BASE_TYPE_QUOTATION
+        ? Number(soLine.BaseEntry)
+        : so.ofertaVinculada;
     if (!sqDocEntry) continue;
 
     out.push({

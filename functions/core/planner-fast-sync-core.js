@@ -8,6 +8,7 @@
  * igual: lo que falle acá lo recupera la revisión completa.
  */
 import { findPedidosBySqDocEntry, syncSapInvoices } from './invoice-sync-core.js';
+import { sugerirOrdenes } from './planner-ordenes-sueltas-core.js';
 import { sapGet, sapLogin, sapLogout } from './sap-sl-client.js';
 import {
   applyPaymentUpdate,
@@ -20,6 +21,9 @@ import { persistLinkedOrder } from './sync-sap-quotation-closures-core.js';
 const ESTADO = 'app_config/planner_fast_sync';
 const PAGINA = 20; // Service Layer no entrega más por página.
 const MAX_PAGINAS = 5;
+// La primera vez, cuántas órdenes ya pasadas se miran para sugerir vínculos.
+const ORDENES_PREVIAS = 300;
+const CAMPOS_ORDEN = 'DocEntry,DocNum,CardCode,Cancelled,DocumentLines';
 const ESPERA_INGRESO_MS = 10 * 60 * 1000;
 const ESPERA_COBROS_MS = 6 * 60 * 60 * 1000;
 
@@ -179,14 +183,14 @@ async function aplicarCobros(session, deps, pagos) {
 
 /**
  * @param {FastSyncDeps} deps
- * @returns {Promise<{ordenes: number, facturas: any, cobros: number, errores: string[], enEspera?: boolean}>}
+ * @returns {Promise<{ordenes: number, sugeridas: number, facturas: any, cobros: number, errores: string[], enEspera?: boolean}>}
  */
 export async function plannerFastSync(deps) {
   const ahora = (deps.now || (() => new Date()))();
   const ref = deps.fbDb.doc(ESTADO);
   const estado = (await ref.get()).data() || {};
-  /** @type {{ordenes: number, facturas: any, cobros: number, errores: string[], enEspera?: boolean}} */
-  const r = { ordenes: 0, facturas: null, cobros: 0, errores: [] };
+  /** @type {{ordenes: number, sugeridas: number, facturas: any, cobros: number, errores: string[], enEspera?: boolean}} */
+  const r = { ordenes: 0, sugeridas: 0, facturas: null, cobros: 0, errores: [] };
   if (ahora.getTime() < (Number(estado.esperarHasta) || 0)) return { ...r, enEspera: true };
 
   let session;
@@ -207,11 +211,25 @@ export async function plannerFastSync(deps) {
         session,
         deps,
         'Orders',
-        'DocEntry,DocNum,Cancelled,DocumentLines',
+        CAMPOS_ORDEN,
         estado.lastOrderDocEntry
       );
       r.ordenes = await vincularOrdenes(deps, n.docs, ahora.toISOString());
       if (n.cursor !== estado.lastOrderDocEntry) cambios.lastOrderDocEntry = n.cursor;
+      if (estado.lastOrderDocEntry !== undefined) {
+        // Cursor propio: si una sugerencia falla se reintenta, porque la
+        // revisión completa no las recupera.
+        const desde =
+          estado.sugeridasHasta ?? Math.max(0, estado.lastOrderDocEntry - ORDENES_PREVIAS);
+        const s =
+          desde >= estado.lastOrderDocEntry
+            ? n
+            : await documentosNuevos(session, deps, 'Orders', CAMPOS_ORDEN, desde);
+        r.sugeridas = await sugerirOrdenes(deps, s.docs, ahora);
+        const alDia = s.docs.length < PAGINA * MAX_PAGINAS;
+        const hasta = alDia ? Math.max(s.cursor, n.cursor) : s.cursor;
+        if (hasta !== estado.sugeridasHasta) cambios.sugeridasHasta = hasta;
+      }
     } catch (e) {
       r.errores.push(String(e));
     }
