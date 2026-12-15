@@ -1688,6 +1688,47 @@ async function commitInTransaction(deps, tx, payload, now, nowIso) {
     }
   }
 
+  // 5.7b'' Healing de asigRefs. Corre antes de 5.7c porque la absorción necesita
+  // saber qué unidades salen de una asignación vigente. No lee ni escribe Firestore.
+  // v1565 Frente A (2026-11-24, §108): ANTES de los 7 CHECKs semánticos,
+  // healear refs stale que pueden haber quedado obsoletas desde la creación
+  // del waitlist. Casos tratados:
+  //   - Línea revertida a BO por reconcile automático (§40.11) → DROP ref.
+  //   - Línea cancelled por rechazo explícito VDE/admin (§40.6/§40.7/§40.10) → DROP.
+  //   - Línea cancelled consumida por otro pedido (waitlist-confirm) → DROP.
+  //   - Línea cancelled + splitFromLineIndex → REPOINT a gemela viva, o DROP.
+  //   - Línea ASIG con qtyAsignada > qtyOpen → CLAMP a qtyOpen.
+  // Las inconsistencias SKU_MISMATCH / LINE_INDEX_INVALID / LINE_MISSING NO se
+  // healean (siguen abortando downstream) — son bugs reales del payload.
+  // Precedente: SNAKE SRL waitlist 5a0KYAoRAiDO7uKalO6i, 4 refs STATE_MISMATCH
+  // por revertida_a_bo. Ver docs/auditoria/BA_incidente_frente_a_*.md.
+  /** @type {Array<any>} */
+  let _healingEvents = [];
+  if (payload.origen === 'cpst' && asigOrigenSnapshots.size > 0) {
+    try {
+      const healResult = healAsigRefs(payload, asigOrigenSnapshots);
+      if (healResult.healedCount > 0) {
+        _healingEvents = healResult.events;
+        (deps.log || (() => {}))('asig_refs_healed', {
+          draftId: payload.draftId,
+          cardCode: payload.cardCode,
+          waitlistOrigenId: payload.waitlistOrigenId || null,
+          droppedRefs: healResult.droppedRefs,
+          repointedRefs: healResult.repointedRefs,
+          clampedRefs: healResult.clampedRefs,
+          healedCount: healResult.healedCount,
+        });
+      }
+    } catch (healErr) {
+      (deps.log || (() => {}))('asig_ref_healing_error', {
+        draftId: payload.draftId,
+        err: (healErr && healErr.message) || String(healErr),
+      });
+      // Fail-open §77: si el healing crashea, dejamos pasar al CHECK downstream
+      // que abortará con ASIG_REF_INVALID. Nunca bloqueamos por bug del healing.
+    }
+  }
+
   // 5.7c §J (v1455 2026-10-25) — Compute absorciones de BO + pre-fetch pedidos origen.
   /** @type {Record<string, number>} */
   const qtyConfirmedPorSku = {};
@@ -1695,6 +1736,30 @@ async function commitInTransaction(deps, tx, payload, now, nowIso) {
     if (!l || l.state !== 'confirmed') continue;
     const sku = String(l.code || '').toUpperCase();
     qtyConfirmedPorSku[sku] = (qtyConfirmedPorSku[sku] || 0) + (Number(l.qty) || 0);
+  }
+  // Las unidades que salen de Stock Asignado ya dejaron el backorder al asignarse
+  // (BO → ASIG) y su línea ASIG se cancela en 5.9. Absorberlas también del BO
+  // restante descontaba dos veces la misma entrega.
+  if (payload.origen === 'cpst') {
+    for (const l of payload.lines) {
+      if (!l || !Array.isArray(l.asigRefs)) continue;
+      const sku = String(l.sku || '').toUpperCase();
+      if (!qtyConfirmedPorSku[sku]) continue;
+      const asignadas = l.asigRefs
+        .filter(
+          (/** @type {any} */ r) =>
+            r &&
+            String(r.sku || '')
+              .toUpperCase()
+              .trim() === sku
+        )
+        .reduce(
+          (/** @type {number} */ s, /** @type {any} */ r) =>
+            s + Math.max(0, Number(r.qtyAsignada) || 0),
+          0
+        );
+      qtyConfirmedPorSku[sku] -= Math.min(asignadas, Number(l.cantidad) || 0);
+    }
   }
   const absorptionInputLines = Object.keys(qtyConfirmedPorSku)
     .filter((sku) => qtyConfirmedPorSku[sku] > 0)
@@ -1802,45 +1867,7 @@ async function commitInTransaction(deps, tx, payload, now, nowIso) {
   const pendingPedidoWrites = new Map();
 
   // 5.9 Acumular cancelación ASIG si origen='cpst'.
-  // v1565 Frente A (2026-11-24, §108): ANTES de los 7 CHECKs semánticos,
-  // healear refs stale que pueden haber quedado obsoletas desde la creación
-  // del waitlist. Casos tratados:
-  //   - Línea revertida a BO por reconcile automático (§40.11) → DROP ref.
-  //   - Línea cancelled por rechazo explícito VDE/admin (§40.6/§40.7/§40.10) → DROP.
-  //   - Línea cancelled consumida por otro pedido (waitlist-confirm) → DROP.
-  //   - Línea cancelled + splitFromLineIndex → REPOINT a gemela viva, o DROP.
-  //   - Línea ASIG con qtyAsignada > qtyOpen → CLAMP a qtyOpen.
-  // Las inconsistencias SKU_MISMATCH / LINE_INDEX_INVALID / LINE_MISSING NO se
-  // healean (siguen abortando downstream) — son bugs reales del payload.
-  // Precedente: SNAKE SRL waitlist 5a0KYAoRAiDO7uKalO6i, 4 refs STATE_MISMATCH
-  // por revertida_a_bo. Ver docs/auditoria/BA_incidente_frente_a_*.md.
-  /** @type {Array<any>} */
-  let _healingEvents = [];
-  if (payload.origen === 'cpst' && asigOrigenSnapshots.size > 0) {
-    try {
-      const healResult = healAsigRefs(payload, asigOrigenSnapshots);
-      if (healResult.healedCount > 0) {
-        _healingEvents = healResult.events;
-        (deps.log || (() => {}))('asig_refs_healed', {
-          draftId: payload.draftId,
-          cardCode: payload.cardCode,
-          waitlistOrigenId: payload.waitlistOrigenId || null,
-          droppedRefs: healResult.droppedRefs,
-          repointedRefs: healResult.repointedRefs,
-          clampedRefs: healResult.clampedRefs,
-          healedCount: healResult.healedCount,
-        });
-      }
-    } catch (healErr) {
-      (deps.log || (() => {}))('asig_ref_healing_error', {
-        draftId: payload.draftId,
-        err: (healErr && healErr.message) || String(healErr),
-      });
-      // Fail-open §77: si el healing crashea, dejamos pasar al CHECK downstream
-      // que abortará con ASIG_REF_INVALID. Nunca bloqueamos por bug del healing.
-    }
-  }
-
+  // El healing de refs stale (§108) ya corrió antes de 5.7c.
   // VALIDACIONES SEMÁNTICAS (informe 032 §2) — abortan la tx completa si fallan.
   if (payload.origen === 'cpst' && asigOrigenSnapshots.size > 0) {
     accumulateCancelAsigMutations(

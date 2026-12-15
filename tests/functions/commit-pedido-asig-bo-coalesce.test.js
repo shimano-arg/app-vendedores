@@ -665,3 +665,100 @@ describe('§105 fix doble tx.update — regresión del bug de las 122 ASIG huér
     expect(u.data._backfill).toBeTruthy();
   });
 });
+
+describe('§J no descuenta del backorder lo que sale de Stock Asignado', () => {
+  const SKU = 'SKU_X';
+  const linea = (state, n) => ({
+    code: SKU,
+    state,
+    qty: n,
+    qtyOpen: n,
+    qtyInvoiced: 0,
+    qtyCancelled: 0,
+    ...(state === 'ASIG' && { asigAt: '2026-11-12T02:00:00.000Z', asigReserva: true }),
+  });
+
+  /** Confirma `cantidad` unidades con una ref de 10 asignadas a la línea 0. */
+  async function confirmar({ origen, otro, cantidad = 10, sueltas = 0 }) {
+    const state = baseState({ asigCount: 0, boCount: 0 });
+    state.app_config.stock_snapshot.warehouseBreakdown = JSON.stringify({ [SKU]: { 11: 100 } });
+    state.pedidos.origen_pid.lines = origen;
+    if (otro) state.pedidos.otro_pid = { ...state.pedidos.origen_pid, lines: otro };
+    const { fbDb, _state } = makeMockDb(state);
+    const r = await commitPedidoCore(
+      { fbDb, now: () => nowRef },
+      {
+        draftId: 'DRAFT-J-ASIG',
+        cardCode: 'C001',
+        clientName: 'T',
+        origen: 'cpst',
+        lines: [
+          {
+            sku: SKU,
+            cantidad,
+            precio: 100,
+            origenLinea: 'stock-asignado',
+            asigRefs: [{ pedidoId: 'origen_pid', lineIndex: 0, sku: SKU, qtyAsignada: 10 }],
+          },
+          ...(sueltas ? [{ sku: SKU, cantidad: sueltas, precio: 100 }] : []),
+        ],
+        clientVersion: 'v1600',
+        ownerUid: 'U1',
+        ownerEmail: 'u1@test.com',
+        source: 'stock-asignado-batch',
+        waitlistOrigenId: 'waitlist_pid',
+      }
+    );
+    const boAbierto = Object.values(_state.pedidos)
+      .flatMap((p) => p.lines || [])
+      .filter((l) => l.state === 'BO')
+      .reduce((s, l) => s + l.qtyOpen, 0);
+    return { r, boAbierto };
+  }
+
+  it('10 asignadas + 35 en backorder en el mismo pedido: confirmar 10 deja 35', async () => {
+    const { r, boAbierto } = await confirmar({ origen: [linea('ASIG', 10), linea('BO', 35)] });
+    expect(r.ok).toBe(true);
+    expect(r.boAbsorbedTotal).toBe(0);
+    expect(boAbierto).toBe(35);
+  });
+
+  it('el backorder en otro pedido del cliente tampoco baja', async () => {
+    const { r, boAbierto } = await confirmar({
+      origen: [linea('ASIG', 10)],
+      otro: [linea('BO', 35)],
+    });
+    expect(r.ok).toBe(true);
+    expect(boAbierto).toBe(35);
+  });
+
+  it('10 asignadas + 5 de stock libre: solo las 5 descuentan backorder', async () => {
+    const { r, boAbierto } = await confirmar({
+      origen: [linea('ASIG', 10), linea('BO', 35)],
+      cantidad: 15,
+    });
+    expect(r.ok).toBe(true);
+    expect(r.boAbsorbedTotal).toBe(5);
+    expect(boAbierto).toBe(30);
+  });
+
+  it('8 de las 10 asignadas + 5 sueltas: solo las 5 sueltas descuentan', async () => {
+    const { r } = await confirmar({
+      origen: [linea('ASIG', 10), linea('BO', 35)],
+      cantidad: 8,
+      sueltas: 5,
+    });
+    expect(r.ok).toBe(true);
+    expect(r.boAbsorbedTotal).toBe(5);
+  });
+
+  it('si la asignación ya volvió a backorder, la entrega sí la descuenta', async () => {
+    const { r, boAbierto } = await confirmar({
+      origen: [{ ...linea('BO', 10), asigRevertidaReason: 'asig_sin_stock_revertida_a_bo' }],
+      otro: [linea('BO', 35)],
+    });
+    expect(r.ok).toBe(true);
+    expect(r.boAbsorbedTotal).toBe(10);
+    expect(boAbierto).toBe(35);
+  });
+});
