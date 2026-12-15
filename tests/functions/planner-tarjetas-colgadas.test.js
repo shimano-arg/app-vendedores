@@ -175,18 +175,6 @@ describe('cobros', () => {
     });
   });
 
-  it('busca puntualmente la factura que quedó fuera de las últimas 2.000', async () => {
-    const deps = fakeDeps(
-      { 'pedidos/P1': facturado() },
-      {
-        '/Invoices(50)': { DocEntry: 50, DocTotal: 100, PaidToDate: 100 },
-        ...lista([{ DocEntry: 9000, DocTotal: 1, PaidToDate: 0 }]),
-      }
-    );
-    await handleSyncSapPayments(deps);
-    expect(deps.fbDb.store.get('pedidos/P1').paidStatus).toBe('paid');
-  });
-
   it('una tarjeta cobrada no retrocede si SAP no devuelve su factura', async () => {
     const antes = facturado({
       closedAt: null,

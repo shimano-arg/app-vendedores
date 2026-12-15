@@ -469,26 +469,28 @@ export const syncSapOrdersToApp = onSchedule(
 );
 
 /**
- * v1035 (2026-09-22): syncSapPaymentsToApp — scheduled cada 15 min.
+ * v1035 (2026-09-22): syncSapPaymentsToApp — scheduled cada hora.
+ * Los cobros y facturas nuevos los aplica plannerFastSyncToApp cada minuto; esta
+ * revisión completa recupera lo que esa no ve (ej. un cobro anulado).
  * Cierra la columna "Cobrado" del Planner Kanban que estaba vacía porque
  * nadie escribia `paidAmount` / `paidStatus` en Firestore.
  *
  * Flujo:
  * 1. Lista pedidos abiertos con `sapLinkage.appliedInvoiceDocEntries` no vacío.
- * 2. Enum `/Invoices desc` paginado ($skip=0..500) leyendo DocTotal + PaidToDate.
+ * 2. Pide a SAP DocTotal + PaidToDate solo de esas facturas, de a 20.
  * 3. Para cada pedido, suma invoicedAmount + paidAmount y calcula paidStatus.
  * 4. Escribe `pedidos/{id}` con { paidAmount, invoicedAmount, paidStatus }.
  *
  * paidStatus='paid' hace que `computeColumn` mueva el pedido a Cobrado
  * automatico. Ademas `invoicedAmount` fixea el error residual 9.8% de v1033.
  *
- * Idempotente. Costo: ~25 GETs por corrida (500 invoices / 20 default page).
+ * Idempotente.
  * NO tiene modo shadow — enrichment de fields nuevos, safe para deploy directo.
  */
 export const syncSapPaymentsToApp = onSchedule(
   {
     region: REGION,
-    schedule: 'every 15 minutes',
+    schedule: 'every 60 minutes',
     timeZone: 'America/Argentina/Buenos_Aires',
     retryCount: 1,
     memory: '512MiB',
@@ -888,8 +890,8 @@ export const syncSapDocTotalsToApp = onSchedule(
  * Fatechi, 2000220/2000221 Desiata). Fix manual con
  * scripts/close-manual-sap-sqs-2026-09-23.cjs. Este CF automatiza la detección.
  *
- * Idempotente. Costo: ~100 GETs/corrida (LOOKAHEAD=2000, page 20 default),
- * más una verificación dirigida por candidato. FAIL-SAFE: NumAtCard solo
+ * Idempotente. Pide a SAP solo las ofertas de pedidos candidatos, más una
+ * verificación dirigida por cada una cerrada. FAIL-SAFE: NumAtCard solo
  * encuentra candidatos; el core exige BaseType/BaseEntry/BaseLine y deja en
  * reintento cualquier consulta incompleta antes de cerrar manualmente.
  */

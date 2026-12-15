@@ -17,8 +17,8 @@
  *      `paidStatus != 'paid'` (los que están en Oferta/Pending/Confirmado —
  *      Facturado/Cobrado siguen usando invoicedAmount/paidAmount de la CF
  *      syncSapPaymentsToApp).
- *   2. Enum /Quotations y /Orders paginados desc con
- *      $select=DocEntry,DocNum,DocTotal, construye 2 maps.
+ *   2. Pide a SAP solo las órdenes de esos pedidos y, para los que no tienen
+ *      orden (o SAP no la devuelve), su oferta. De a 20 por consulta.
  *   3. Para cada pedido, prioriza SO DocTotal si orderDocEntry existe (SO
  *      es el nodo más avanzado del pipeline SAP). Sino, SQ DocTotal desde
  *      transferidoSAP.docEntry.
@@ -31,18 +31,13 @@
  * Idempotente. Cada corrida re-lee — cambios en SAP (edición manual de líneas,
  * descuentos post-carga) se reflejan solos.
  *
- * Costo: ~100 GETs por corrida (LOOKAHEAD=2000 / page=20 × 2 endpoints).
- * Alineado con syncSapOrdersToApp v1045 y syncSapPaymentsToApp v1048.
- *
  * NO tiene modo shadow — enrichment de field nuevo, cero riesgo de write-back
  * a SAP. Safe para deploy directo.
  */
 
 import { sapDocNetoSinIva } from './sap-doc-neto.js';
-import { sapGet, sapLogin, sapLogout } from './sap-sl-client.js';
-
-const DEFAULT_LOOKAHEAD = 2000;
-const DEFAULT_PAGE_SIZE = 20; // SL default; ignora $top mayor por config de la company.
+import { docsPorDocEntry } from './sap-docs-por-entry.js';
+import { sapLogin, sapLogout } from './sap-sl-client.js';
 
 /**
  * @typedef {Object} DocTotalsSyncDeps
@@ -50,7 +45,6 @@ const DEFAULT_PAGE_SIZE = 20; // SL default; ignora $top mayor por config de la 
  * @property {{ url: string, companyDB: string, userName: string, password: string }} sapConfig
  * @property {any} fbDb Firestore Admin instance.
  * @property {(msg: string, extra?: Record<string, unknown>) => void} [log]
- * @property {number} [lookahead] Cuantos docs SAP scan por endpoint (default 2000).
  *
  * @typedef {Object} DocTotalsSyncResult
  * @property {number} pedidosChecked
@@ -59,7 +53,7 @@ const DEFAULT_PAGE_SIZE = 20; // SL default; ignora $top mayor por config de la 
  * @property {number} pedidosUpdated
  * @property {number} pedidosFromSO
  * @property {number} pedidosFromSQ
- * @property {number} pedidosMissed Pedidos cuyo DocEntry no estaba en el rango scan.
+ * @property {number} pedidosMissed Pedidos cuyo documento SAP no devolvió.
  * @property {number} errors
  */
 
@@ -93,40 +87,24 @@ export async function listCandidatePedidos(deps) {
 }
 
 /**
- * Enum genérico paginado desc de un endpoint SAP SL. Devuelve map DocEntry → DocTotal.
+ * Neto sin IVA de cada documento pedido (v1550: lo que la app muestra como
+ * "VA A SAP"; por eso también VatSum).
  *
  * @param {any} session
  * @param {DocTotalsSyncDeps} deps
- * @param {string} endpointBase Ej '/b1s/v1/Quotations' o '/b1s/v1/Orders'
- * @param {number} lookahead
- * @returns {Promise<{map: Map<number, number>, scanned: number}>}
+ * @param {'Orders' | 'Quotations'} entidad
+ * @param {any[]} docEntries
+ * @returns {Promise<Map<number, number>>}
  */
-async function fetchDocTotals(session, deps, endpointBase, lookahead) {
-  /** @type {Map<number, number>} */
-  const map = new Map();
-  let scanned = 0;
-  // v1550: también VatSum, para guardar el neto SIN IVA (lo que la app
-  // muestra como "VA A SAP"). Antes se guardaba DocTotal con IVA.
-  const select = 'DocEntry,DocNum,DocTotal,VatSum';
-  for (let skip = 0; skip < lookahead; skip += DEFAULT_PAGE_SIZE) {
-    const endpoint =
-      `${endpointBase}?$select=${encodeURIComponent(select)}` +
-      `&$orderby=DocEntry desc&$skip=${skip}&$top=${DEFAULT_PAGE_SIZE}`;
-    const res = await sapGet(session, endpoint, deps);
-    if (res.status !== 200) {
-      throw new Error(`fetchDocTotals ${endpointBase} skip=${skip} status=${res.status}`);
-    }
-    const rows = (res.body && res.body.value) || [];
-    if (rows.length === 0) break;
-    for (const r of rows) {
-      const de = Number(r.DocEntry);
-      if (!de) continue;
-      map.set(de, sapDocNetoSinIva(r) || 0);
-    }
-    scanned += rows.length;
-    if (rows.length < DEFAULT_PAGE_SIZE) break;
-  }
-  return { map, scanned };
+async function fetchDocTotals(session, deps, entidad, docEntries) {
+  const docs = await docsPorDocEntry(
+    session,
+    deps,
+    entidad,
+    'DocEntry,DocNum,DocTotal,VatSum',
+    docEntries
+  );
+  return new Map([...docs].map(([de, d]) => [de, sapDocNetoSinIva(d) || 0]));
 }
 
 /**
@@ -185,7 +163,6 @@ export async function applyDocTotalUpdate(deps, pedidoId, data, sqMap, soMap) {
  */
 export async function handleSyncSapDocTotals(deps) {
   const log = deps.log || (() => {});
-  const lookahead = deps.lookahead || DEFAULT_LOOKAHEAD;
 
   const pedidos = await listCandidatePedidos(deps);
   log('syncSapDocTotals: listed pedidos', { count: pedidos.length });
@@ -207,18 +184,20 @@ export async function handleSyncSapDocTotals(deps) {
   let sqMap = new Map();
   /** @type {Map<number, number>} */
   let soMap = new Map();
-  let sqScanned = 0;
-  let soScanned = 0;
   try {
-    const sqRes = await fetchDocTotals(session, deps, '/b1s/v1/Quotations', lookahead);
-    sqMap = sqRes.map;
-    sqScanned = sqRes.scanned;
-    log('syncSapDocTotals: SQ scanned', { sqScanned, sqMapSize: sqMap.size });
-
-    const soRes = await fetchDocTotals(session, deps, '/b1s/v1/Orders', lookahead);
-    soMap = soRes.map;
-    soScanned = soRes.scanned;
-    log('syncSapDocTotals: SO scanned', { soScanned, soMapSize: soMap.size });
+    const refs = pedidos.map((p) => p.data.transferidoSAP);
+    soMap = await fetchDocTotals(
+      session,
+      deps,
+      'Orders',
+      refs.map((t) => t.orderDocEntry)
+    );
+    sqMap = await fetchDocTotals(
+      session,
+      deps,
+      'Quotations',
+      refs.filter((t) => !soMap.has(Number(t.orderDocEntry))).map((t) => t.docEntry)
+    );
   } finally {
     try {
       await sapLogout(session, deps);
@@ -247,8 +226,8 @@ export async function handleSyncSapDocTotals(deps) {
 
   return {
     pedidosChecked: pedidos.length,
-    sqScanned,
-    soScanned,
+    sqScanned: sqMap.size,
+    soScanned: soMap.size,
     pedidosUpdated,
     pedidosFromSO,
     pedidosFromSQ,

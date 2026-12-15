@@ -3,9 +3,9 @@
  * Consulta rápida del Planner: cada minuto le pide a SAP solo los documentos
  * posteriores al último visto y actualiza solo los pedidos que corresponden.
  *
- * No reemplaza a las revisiones completas de cada 15 minutos, que siguen
- * siendo la red de seguridad. Por eso un error se registra y el cursor avanza
- * igual: lo que falle acá lo recupera la revisión completa.
+ * No reemplaza a las revisiones completas (cada 15 minutos; cobros, cada hora),
+ * que siguen siendo la red de seguridad. Por eso un error se registra y el
+ * cursor avanza igual: lo que falle acá lo recupera la revisión completa.
  */
 import { findPedidosBySqDocEntry, syncSapInvoices } from './invoice-sync-core.js';
 import { sugerirOrdenes } from './planner-ordenes-sueltas-core.js';
@@ -13,7 +13,8 @@ import { sapGet, sapLogin, sapLogout } from './sap-sl-client.js';
 import {
   applyPaymentUpdate,
   armarReparto,
-  fetchInvoicePayment,
+  cobroTerminado,
+  leerImportes,
   participaDeCobros,
 } from './sync-sap-payments-core.js';
 import { persistLinkedOrder } from './sync-sap-quotation-closures-core.js';
@@ -143,19 +144,24 @@ async function pedidosConFacturas(deps, facturas) {
   return [...out.values()];
 }
 
-/** @param {any} session @param {FastSyncDeps} deps @param {any[]} pagos */
-async function aplicarCobros(session, deps, pagos) {
+/** @param {any[]} pagos @returns {number[]} */
+function facturasDe(pagos) {
+  return pagos
+    .flatMap((p) => (Array.isArray(p.PaymentInvoices) ? p.PaymentInvoices : []))
+    .filter((l) => l?.InvoiceType === 'it_Invoice' && Number(l.DocEntry) > 0)
+    .map((l) => Number(l.DocEntry));
+}
+
+/**
+ * Facturado y cobrado de los pedidos que tocan esas facturas.
+ * @param {any} session
+ * @param {FastSyncDeps} deps
+ * @param {Set<number>} tocadas
+ */
+async function actualizarImportes(session, deps, tocadas) {
   const log = deps.log || (() => {});
-  const cobradas = new Set();
-  for (const p of pagos) {
-    for (const l of Array.isArray(p.PaymentInvoices) ? p.PaymentInvoices : []) {
-      if (l?.InvoiceType === 'it_Invoice' && Number(l.DocEntry) > 0) {
-        cobradas.add(Number(l.DocEntry));
-      }
-    }
-  }
-  if (!cobradas.size) return 0;
-  const pedidos = await pedidosConFacturas(deps, [...cobradas]);
+  if (!tocadas.size) return 0;
+  const pedidos = await pedidosConFacturas(deps, [...tocadas]);
   if (!pedidos.length) return 0;
   // El cobro de un pedido suma todas sus facturas, y una factura compartida se
   // reparte entre todos sus pedidos: hacen falta los dos conjuntos completos.
@@ -163,14 +169,10 @@ async function aplicarCobros(session, deps, pagos) {
     ...new Set(pedidos.flatMap((p) => p.data.sapLinkage.appliedInvoiceDocEntries.map(Number))),
   ];
   const reparto = armarReparto(await pedidosConFacturas(deps, facturas));
-  const datos = new Map();
-  for (const f of facturas) {
-    const info = await fetchInvoicePayment(session, deps, f);
-    if (info) datos.set(f, info);
-  }
+  const datos = await leerImportes(session, deps, facturas);
   let total = 0;
   for (const { id, data } of pedidos) {
-    if (data.closedAt && data.paidStatus === 'paid') continue;
+    if (cobroTerminado(data)) continue;
     try {
       const r = await applyPaymentUpdate(deps, id, data, datos, reparto);
       if (r.updated) total++;
@@ -239,6 +241,11 @@ export async function plannerFastSync(deps) {
     r.facturas = await syncSapInvoices({ ...deps, session, omitirRelectura: true });
     r.errores.push(...r.facturas.errors);
 
+    // Una factura recién aplicada también necesita su importe.
+    const tocadas = new Set(
+      r.facturas.matches.map((/** @type {any} */ m) => Number(m.invoiceDocEntry))
+    );
+    let ultimoCobro = estado.lastPaymentDocEntry;
     if (ahora.getTime() >= (Number(estado.cobrosDesde) || 0)) {
       try {
         const n = await documentosNuevos(
@@ -248,12 +255,18 @@ export async function plannerFastSync(deps) {
           'DocEntry,PaymentInvoices',
           estado.lastPaymentDocEntry
         );
-        r.cobros = await aplicarCobros(session, deps, n.docs);
-        if (n.cursor !== estado.lastPaymentDocEntry) cambios.lastPaymentDocEntry = n.cursor;
+        for (const f of facturasDe(n.docs)) tocadas.add(f);
+        ultimoCobro = n.cursor;
       } catch (e) {
         cambios.cobrosDesde = ahora.getTime() + ESPERA_COBROS_MS;
         r.errores.push(String(e));
       }
+    }
+    try {
+      r.cobros = await actualizarImportes(session, deps, tocadas);
+      if (ultimoCobro !== estado.lastPaymentDocEntry) cambios.lastPaymentDocEntry = ultimoCobro;
+    } catch (e) {
+      r.errores.push(String(e)); // el cursor no avanza: se reintenta
     }
   } finally {
     await sapLogout(session, deps);

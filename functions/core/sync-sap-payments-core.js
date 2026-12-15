@@ -8,14 +8,11 @@
  * Flujo:
  * 1. Listar pedidos con `sapLinkage.appliedInvoiceDocEntries` no vacío: los
  *    abiertos y los cerrados por facturación completa (esos también se cobran).
- * 2. Enum `/Invoices?$orderby=DocEntry desc&$select=DocEntry,DocTotal,PaidToDate`
- *    paginado con $skip (mismo pattern que syncSapOrdersToApp por limitación del
- *    SL de la company — no admite $expand ni $top>20).
- * 3. Build map { docEntry → {DocTotal, PaidToDate} }.
- * 4. Para cada pedido, sumar invoicedAmount + paidAmount desde el map. Los
- *    invoices que no aparecen en el rango del enum se piden una por una. Si
- *    falta alguna, el pedido no se toca: sumar a medias lo haría retroceder.
- * 5. Escribir en el pedido:
+ * 2. Pedir a SAP DocTotal y PaidToDate solo de esas facturas (de a 20 por
+ *    consulta), salvo las de pedidos cerrados y cobrados, que ya terminaron.
+ * 3. Para cada pedido, sumar invoicedAmount + paidAmount. Si falta alguna
+ *    factura, el pedido no se toca: sumar a medias lo haría retroceder.
+ * 4. Escribir en el pedido:
  *      - invoicedAmount (Σ DocTotal)
  *      - paidAmount (Σ PaidToDate)
  *      - paidStatus: 'paid' si paidAmount >= invoicedAmount y ambos > 0
@@ -25,27 +22,18 @@
  * Con paidStatus='paid', computeColumn Rule 2 mueve el pedido a Cobrado
  * automáticamente en el próximo render del Planner.
  *
- * Idempotente. Cada corrida re-lee TODAS las invoices activas — cambios
- * incrementales (nuevos payments) se reflejan naturalmente.
- *
- * Costo: ~25 GETs por corrida (500 invoices / 20 default page). Cada 15min
- * = 100 GETs/hr — same order of magnitude que syncSapOrdersToApp.
+ * Idempotente. Corre cada hora: las facturas y los cobros nuevos los aplica
+ * plannerFastSync cada minuto; esto recupera lo que esa consulta no ve, como un
+ * cobro anulado.
  *
  * NO tiene modo shadow — es un enrichment de fields nuevos, no reemplaza dato
  * existente ni tiene side-effect en SAP. Safe para deploy directo.
  */
 
 import { computeStaleLineClosure } from './close-stale-lines-on-cobrado-core.js';
-import { sapGet, sapLogin, sapLogout } from './sap-sl-client.js';
+import { docsPorDocEntry } from './sap-docs-por-entry.js';
+import { sapLogin, sapLogout } from './sap-sl-client.js';
 
-// v1048 (2026-09-23): aumentado 500 → 2000 por mismo motivo que
-// syncSapOrdersToApp v1045. SAP DB tiene múltiples BUs — el scan desc de
-// invoices puede quedar dominado por otras BUs, dejando invoices Pesca
-// viejas fuera. Con LOOKAHEAD=2000, cubrimos ~16 días de volumen contable
-// típico. Cost: ~100 GETs/corrida (era 25).
-const DEFAULT_INVOICES_LOOKAHEAD = 2000;
-const DEFAULT_PAGE_SIZE = 20; // SL default; ignora $top mayor
-const MAX_TARGETED_INVOICES = 100; // invoices viejas pedidas una por una, por corrida
 const INVOICED_CLOSE_REASONS = ['all_invoiced', 'all_cancelled_or_invoiced_cleanup_v1425'];
 
 /**
@@ -54,7 +42,6 @@ const INVOICED_CLOSE_REASONS = ['all_invoiced', 'all_cancelled_or_invoiced_clean
  * @property {{ url: string, companyDB: string, userName: string, password: string }} sapConfig
  * @property {any} fbDb Firestore Admin instance.
  * @property {(msg: string, extra?: Record<string, unknown>) => void} [log]
- * @property {number} [invoicesLookahead] Cuantas invoices scan por corrida (default 500).
  *
  * @typedef {Object} PaymentSyncResult
  * @property {number} pedidosChecked Pedidos con appliedInvoiceDocEntries no vacío
@@ -62,7 +49,7 @@ const INVOICED_CLOSE_REASONS = ['all_invoiced', 'all_cancelled_or_invoiced_clean
  * @property {number} pedidosUpdated Pedidos que efectivamente cambiaron
  * @property {number} pedidosPaidFull Pedidos que quedaron con paidStatus='paid'
  * @property {number} pedidosPaidPartial Pedidos con paidStatus='partial'
- * @property {number} invoicesMissedInWindow Invoices referenciadas pero fuera del rango scan
+ * @property {number} invoicesMissedInWindow Invoices referenciadas que SAP no devolvió
  * @property {number} errors
  * @property {number} linesClosedStale v1255: lineas cerradas por paid+confirmed/ASIG colgadas (CUDC201XG bug)
  * @property {number} pedidosWithStaleClosure v1255: pedidos distintos que tuvieron >=1 linea cerrada
@@ -94,19 +81,34 @@ async function listPedidosWithInvoices(deps) {
 }
 
 /**
- * Importe y cobrado de una factura puntual; null si SAP no la devuelve.
+ * Importe y cobrado de cada factura pedida. Faltan las que SAP no devuelve.
  * @param {any} session
  * @param {any} deps
- * @param {number} docEntry
+ * @param {Iterable<any>} facturas
+ * @returns {Promise<Map<number, {docTotal: number, paidToDate: number}>>}
  */
-export async function fetchInvoicePayment(session, deps, docEntry) {
-  const select = encodeURIComponent('DocEntry,DocTotal,PaidToDate');
-  const res = await sapGet(session, `/b1s/v1/Invoices(${docEntry})?$select=${select}`, deps);
-  if (res.status !== 200 || Number(res.body?.DocEntry) !== docEntry) return null;
-  return {
-    docTotal: Number(res.body.DocTotal) || 0,
-    paidToDate: Number(res.body.PaidToDate) || 0,
-  };
+export async function leerImportes(session, deps, facturas) {
+  const docs = await docsPorDocEntry(
+    session,
+    deps,
+    'Invoices',
+    'DocEntry,DocTotal,PaidToDate',
+    facturas
+  );
+  return new Map(
+    [...docs].map(([de, d]) => [
+      de,
+      { docTotal: Number(d.DocTotal) || 0, paidToDate: Number(d.PaidToDate) || 0 },
+    ])
+  );
+}
+
+/**
+ * Cerrado y cobrado: terminado. Solo cuenta para repartir facturas compartidas.
+ * @param {any} data
+ */
+export function cobroTerminado(data) {
+  return !!data.closedAt && data.paidStatus === 'paid';
 }
 
 /**
@@ -133,68 +135,6 @@ export function armarReparto(pedidos) {
     }
   }
   return reparto;
-}
-
-/**
- * Agrega al map las invoices que el listado no trajo, pidiéndolas una por una.
- * Los ya cobrados no hacen falta: conservan su estado.
- *
- * @param {any} session
- * @param {PaymentSyncDeps} deps
- * @param {Array<{id: string, data: any}>} pedidos
- * @param {Map<number, {docTotal: number, paidToDate: number}>} map
- */
-async function fetchMissingInvoices(session, deps, pedidos, map) {
-  const missing = new Set();
-  for (const { data } of pedidos) {
-    if (data.paidStatus === 'paid') continue;
-    for (const de of data.sapLinkage.appliedInvoiceDocEntries) {
-      if (!map.has(Number(de))) missing.add(Number(de));
-    }
-  }
-  for (const de of [...missing].slice(0, MAX_TARGETED_INVOICES)) {
-    const info = await fetchInvoicePayment(session, deps, de);
-    if (info) map.set(de, info);
-  }
-  if (missing.size > 0 && deps.log) {
-    deps.log('syncSapPayments: invoices fuera del listado', { count: missing.size });
-  }
-}
-
-/**
- * Enum /Invoices desc paginado. Devuelve map { docEntry → {DocTotal, PaidToDate} }.
- *
- * @param {any} session
- * @param {PaymentSyncDeps} deps
- * @param {number} lookahead
- * @returns {Promise<{map: Map<number, {docTotal: number, paidToDate: number}>, scanned: number}>}
- */
-async function fetchRecentInvoicesPaymentInfo(session, deps, lookahead) {
-  const map = new Map();
-  let scanned = 0;
-  const select = 'DocEntry,DocTotal,PaidToDate';
-  for (let skip = 0; skip < lookahead; skip += DEFAULT_PAGE_SIZE) {
-    const endpoint =
-      `/b1s/v1/Invoices?$select=${encodeURIComponent(select)}` +
-      `&$orderby=DocEntry desc&$skip=${skip}&$top=${DEFAULT_PAGE_SIZE}`;
-    const res = await sapGet(session, endpoint, deps);
-    if (res.status !== 200) {
-      throw new Error(`fetchRecentInvoices skip=${skip} status=${res.status}`);
-    }
-    const rows = (res.body && res.body.value) || [];
-    if (rows.length === 0) break;
-    for (const r of rows) {
-      const de = Number(r.DocEntry);
-      if (!de) continue;
-      map.set(de, {
-        docTotal: Number(r.DocTotal) || 0,
-        paidToDate: Number(r.PaidToDate) || 0,
-      });
-    }
-    scanned += rows.length;
-    if (rows.length < DEFAULT_PAGE_SIZE) break; // fin de la data
-  }
-  return { map, scanned };
 }
 
 /**
@@ -426,7 +366,6 @@ export async function applyPaymentUpdate(deps, pedidoId, data, invoiceMap, invoi
  */
 export async function handleSyncSapPayments(deps) {
   const log = deps.log || (() => {});
-  const lookahead = deps.invoicesLookahead || DEFAULT_INVOICES_LOOKAHEAD;
 
   const pedidos = await listPedidosWithInvoices(deps);
   log('syncSapPayments: listed pedidos', { count: pedidos.length });
@@ -448,10 +387,14 @@ export async function handleSyncSapPayments(deps) {
   let invoicesScanned = 0;
   let invoiceMap;
   try {
-    const enumResult = await fetchRecentInvoicesPaymentInfo(session, deps, lookahead);
-    invoiceMap = enumResult.map;
-    invoicesScanned = enumResult.scanned;
-    await fetchMissingInvoices(session, deps, pedidos, invoiceMap);
+    invoiceMap = await leerImportes(
+      session,
+      deps,
+      pedidos
+        .filter((p) => !cobroTerminado(p.data))
+        .flatMap((p) => p.data.sapLinkage.appliedInvoiceDocEntries)
+    );
+    invoicesScanned = invoiceMap.size;
     log('syncSapPayments: invoices scanned', { invoicesScanned });
   } finally {
     try {
@@ -483,8 +426,7 @@ export async function handleSyncSapPayments(deps) {
   let linesClosedStale = 0;
   let pedidosWithStaleClosure = 0;
   for (const { id, data } of pedidos) {
-    // Cerrado y cobrado: terminado. Solo cuenta para repartir facturas compartidas.
-    if (data.closedAt && data.paidStatus === 'paid') continue;
+    if (cobroTerminado(data)) continue;
     try {
       const r = await applyPaymentUpdate(deps, id, data, invoiceMap, invoiceShareMap);
       if (r.updated) pedidosUpdated++;

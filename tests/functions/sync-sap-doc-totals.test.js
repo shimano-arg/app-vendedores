@@ -46,14 +46,24 @@ function makeFakeFbDb(pedidos) {
 // ---- Fake SAP fetch -------------------------------------------------------
 
 /**
- * Mock del SL. Devuelve /Quotations y /Orders paginados desde los maps.
+ * Mock del SL. Devuelve de /Quotations y /Orders solo los DocEntry pedidos.
  */
 function makeFakeFetch(quotationsByDocEntry, ordersByDocEntry) {
   const sqArr = Object.entries(quotationsByDocEntry)
-    .map(([de, info]) => ({ DocEntry: Number(de), DocNum: info.docNum, DocTotal: info.docTotal }))
+    .map(([de, info]) => ({
+      DocEntry: Number(de),
+      DocNum: info.docNum,
+      DocTotal: info.docTotal,
+      VatSum: info.vatSum,
+    }))
     .sort((a, b) => b.DocEntry - a.DocEntry);
   const soArr = Object.entries(ordersByDocEntry)
-    .map(([de, info]) => ({ DocEntry: Number(de), DocNum: info.docNum, DocTotal: info.docTotal }))
+    .map(([de, info]) => ({
+      DocEntry: Number(de),
+      DocNum: info.docNum,
+      DocTotal: info.docTotal,
+      VatSum: info.vatSum,
+    }))
     .sort((a, b) => b.DocEntry - a.DocEntry);
 
   return async (url, init) => {
@@ -69,11 +79,10 @@ function makeFakeFetch(quotationsByDocEntry, ordersByDocEntry) {
     }
     if (url.includes('/Quotations?') || url.includes('/Orders?')) {
       const arr = url.includes('/Quotations?') ? sqArr : soArr;
-      const skipMatch = url.match(/\$skip=(\d+)/);
-      const topMatch = url.match(/\$top=(\d+)/);
-      const skip = skipMatch ? parseInt(skipMatch[1], 10) : 0;
-      const top = topMatch ? parseInt(topMatch[1], 10) : 20;
-      const page = arr.slice(skip, skip + top);
+      const ids = [...decodeURIComponent(url).matchAll(/DocEntry eq (\d+)/g)].map((m) =>
+        Number(m[1])
+      );
+      const page = arr.filter((d) => ids.includes(d.DocEntry)).slice(0, 20);
       return new Response(JSON.stringify({ value: page }), { status: 200 });
     }
     return new Response(JSON.stringify({ error: 'unexpected url ' + url }), { status: 404 });
@@ -86,7 +95,6 @@ function makeDeps(pedidos, quotationsByDocEntry, ordersByDocEntry, extraOpts = {
     sapConfig: { url: 'https://sap.test:50000', companyDB: 'test', userName: 'u', password: 'p' },
     fbDb: makeFakeFbDb(pedidos),
     log: vi.fn(),
-    lookahead: 100,
     ...extraOpts,
   };
 }
@@ -278,5 +286,34 @@ describe('handleSyncSapDocTotals — MAXERA case regression', () => {
     expect(deps.fbDb._store.get('has-SO').sapDocTotal).toBe(822800);
     expect(deps.fbDb._store.get('sq-only').sapDocTotal).toBe(500000);
     expect(deps.fbDb._store.get('missed').sapDocTotal).toBeUndefined();
+  });
+
+  it('pide solo los documentos de los pedidos: la orden, y la oferta si no hay orden', async () => {
+    const pedidos = Array.from({ length: 25 }, (_, i) => ({
+      id: `o${i}`,
+      data: {
+        transferidoSAP: { docNum: 1, docEntry: 100 + i, orderDocEntry: 500 + i },
+        closedAt: null,
+      },
+    }));
+    pedidos.push({
+      id: 'sq',
+      data: { transferidoSAP: { docNum: 1, docEntry: 7 }, closedAt: null },
+    });
+    const ordenes = Object.fromEntries(pedidos.map((_, i) => [500 + i, { docTotal: 10 }]));
+    const deps = makeDeps(pedidos, { 7: { docTotal: 121, vatSum: 21 } }, ordenes);
+    const original = deps.fetch;
+    const urls = [];
+    deps.fetch = (u, i) => {
+      urls.push(decodeURIComponent(u));
+      return original(u, i);
+    };
+    const r = await handleSyncSapDocTotals(deps);
+    expect(r).toMatchObject({ pedidosFromSO: 25, pedidosFromSQ: 1, pedidosMissed: 0 });
+    expect(deps.fbDb._store.get('sq').sapDocTotal).toBe(100); // sin IVA
+    expect(urls.filter((u) => u.includes('/Orders?'))).toHaveLength(2);
+    const ofertas = urls.filter((u) => u.includes('/Quotations?'));
+    expect(ofertas).toHaveLength(1);
+    expect(ofertas[0]).toContain('$filter=DocEntry eq 7&');
   });
 });
