@@ -97,6 +97,7 @@ import {
   applyReservationLedgerDeltas,
   readReservationLedgerInTransaction,
 } from './stock-reservation-ledger-core.js';
+import { whsDeSku } from './stock-sku-lookup.js';
 
 // PR F v1578 §Decisión-2A: errorCode para VDE que intenta consumir waitlist
 // de cliente que no es suyo (ownerUid != él ∧ assignedVendorUid != él).
@@ -943,9 +944,8 @@ async function commitInTransaction(deps, tx, payload, now, nowIso) {
         const _fullParsed = JSON.parse(rawWhsBd) || {};
         // Proyectar solo las keys del payload (skuSet ya normalizado uppercase).
         for (const _sku of skuSet) {
-          if (_fullParsed[_sku]) {
-            warehouseBreakdown[_sku] = _fullParsed[_sku];
-          }
+          const _whs = whsDeSku(_fullParsed, _sku);
+          if (_whs) warehouseBreakdown[_sku] = _whs;
         }
         // _fullParsed queda sin referencias → GC inmediato.
       } catch (_eParseWhs) {
@@ -957,9 +957,8 @@ async function commitInTransaction(deps, tx, payload, now, nowIso) {
     } else if (typeof rawWhsBd === 'object') {
       // Legacy shape (object): también proyectar.
       for (const _sku of skuSet) {
-        if (rawWhsBd[_sku]) {
-          warehouseBreakdown[_sku] = rawWhsBd[_sku];
-        }
+        const _whs = whsDeSku(rawWhsBd, _sku);
+        if (_whs) warehouseBreakdown[_sku] = _whs;
       }
     }
   }
