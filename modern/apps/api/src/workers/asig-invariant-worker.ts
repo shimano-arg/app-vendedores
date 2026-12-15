@@ -9,7 +9,7 @@ import type { DatabaseR14, AsigInvariantRuleId } from '@shimano/db';
  *   Detectar violaciones de invariantes sobre `stock_asignado` que no estan
  *   cubiertas por constraints PG (las que si lo estan: qty>0, qty_entregada
  *   <= qty_asignada, unique por linea activa, FKs). Ver migracion 041 y
- *   R24_31_P11E_ASIG_INVARIANT.md.
+ *   docs/archive/r17-r24/R24_31_P11E_ASIG_INVARIANT.md.
  *
  * Diseño:
  *   - Corre scheduled (propuesto 05:00 ART / 08:00 UTC, fuera de ventana de

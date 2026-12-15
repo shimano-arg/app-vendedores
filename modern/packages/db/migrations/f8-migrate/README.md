@@ -87,7 +87,7 @@ pnpm --filter @shimano/db-f8-migrate test
 51 tests: 42 unit (sin PG) + 9 integration (contra EmbeddedPostgres
 local, puerto aleatorio, datadir temporal).
 
-Mapa F.1-F.10 → tests: ver `R17_F8_RECONCILIACION_REPORT.md`.
+Mapa F.1-F.10 → tests: ver `docs/archive/r17-r24/R17_F8_RECONCILIACION_REPORT.md`.
 
 ## Estado
 

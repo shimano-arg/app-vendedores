@@ -16,7 +16,7 @@
  *     vars requeridos; sin service account, sin ADC.
  *   - Soporte para subcollections (pedidos/{id}/lines, visits/{id}/photos).
  *
- * Shape finding: documentado en R18_F8_SHAPE_REAL.md post-run.
+ * Shape finding: documentado en docs/archive/r17-r24/R18_F8_SHAPE_REAL.md post-run.
  */
 
 import type { FirestoreReader } from './firestore-reader.js';

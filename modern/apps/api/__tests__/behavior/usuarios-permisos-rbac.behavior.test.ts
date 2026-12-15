@@ -23,7 +23,7 @@
  * CONFIRMACION R21: operaciones y apoyo COMPARTEN permisos en API modern:
  *   ambos mapean a `role='reader'`. Legacy tampoco los diferencia a nivel
  *   de rules (`firestore.rules` solo declara admin/gerente/vendedor/
- *   interno/viewer). Documentado en `R21_MATRIZ_PARIDAD_RECONCILIADA.md`.
+ *   interno/viewer). Documentado en `docs/archive/r17-r24/R21_MATRIZ_PARIDAD_RECONCILIADA.md`.
  *
  * R22 Frente C (2026-12-02): Hallazgo H1 CORREGIDO. `reader` ya NO puede
  * POST /targets — preservamos la regla legacy

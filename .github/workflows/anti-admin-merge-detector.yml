@@ -189,7 +189,7 @@ jobs:
 
           - Confirmar que el merge fue necesario y autorizado.
           - Si fue una violación de política: documentar en
-            \`R20_CI_INCIDENTE_ADMIN_R19.md\` (o sucesor).
+            \`docs/archive/r17-r24/R20_CI_INCIDENTE_ADMIN_R19.md\` (o sucesor).
           - Cerrar este issue cuando se resuelva.
           EOF
           )

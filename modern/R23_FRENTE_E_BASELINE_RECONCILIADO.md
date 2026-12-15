@@ -28,7 +28,7 @@ R23 pide reconciliar **USD 73,12 / mes** (baseline histórico) contra las proyec
 
 ## 2. Facturación histórica — fuente
 
-R21 §11 y R22 §0 declaran **USD 73,12 / mes** como ancla histórica confirmada por Mariano. R22 explícitamente NO re-abre el desglose por servicio ("compromiso con la restricción de no publicar números contables exactos" — R22_FINOPS_RECONCILIACION_v2.md §0). R23 respeta ese límite.
+R21 §11 y R22 §0 declaran **USD 73,12 / mes** como ancla histórica confirmada por Mariano. R22 explícitamente NO re-abre el desglose por servicio ("compromiso con la restricción de no publicar números contables exactos" — docs/archive/r17-r24/R22_FINOPS_RECONCILIACION_v2.md §0). R23 respeta ese límite.
 
 Reportes CSV de billing residen fuera del repo público (acceso GCP Console). No se duplican aquí.
 
