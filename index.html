@@ -3365,6 +3365,7 @@ body.can-revision .pm-back-to-waitlist{display:inline-flex}
         <div class="planner-kanban" id="planner-kanban-root"></div>
       </div>
       <div id="planner-pane-config" class="planner-subpane" style="display:none">
+        <div id="planner-revision-root" style="padding:24px 20px 0;max-width:580px"></div>
         <div id="planner-config-root"></div>
       </div>
     </div>
@@ -6482,7 +6483,7 @@ _logT('script start');
 // Se loguea apenas arranca el script asi en F12 -> Console se ve clarito
 // que version esta corriendo. Tambien chequeamos contra la version del SW
 // para detectar desync (HTML nuevo + SW viejo o viceversa).
-const APP_VERSION = 'v1665';
+const APP_VERSION = 'v1666';
 window.APP_VERSION = APP_VERSION;
 
 // v1581 (2026-11-25): helper debounce global para buscadores pesados.
@@ -14684,7 +14685,7 @@ function setPlannerSubtab(key) {
   if (pane) pane.style.display = 'block';
   var btn = document.querySelector('[data-planner-sub="' + key + '"]');
   if (btn) btn.classList.add('active');
-  if (key === 'config') renderPlannerConfig();
+  if (key === 'config') { renderPlannerConfig(); window.renderPlannerRevision?.(); }
 }
 
 // v1008 (2026-09-22): Planner Kanban migrado de tab-pane a modal grande. El

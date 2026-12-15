@@ -83,6 +83,8 @@ function appendClosureRepairHistory(
  * @property {any} [FieldValue] firestore.FieldValue (para limpiar cierres automáticos falsos).
  * @property {(msg: string, extra?: Record<string, unknown>) => void} [log]
  * @property {number} [batchSize] Cuantas Invoices por corrida (default 100).
+ * @property {{cookie: string}} [session] Sesión ya abierta; la cierra quien la abrió.
+ * @property {boolean} [omitirRelectura] No releer las pendientes (consulta rápida).
  *
  * @typedef {Object} SyncMatch
  * @property {number} invoiceDocEntry
@@ -534,7 +536,7 @@ export async function syncSapInvoices(deps) {
 
   let session;
   try {
-    session = await sapLogin(deps);
+    session = deps.session || (await sapLogin(deps));
   } catch (e) {
     errors.push(`sapLogin: ${String(e)}`);
     return {
@@ -559,7 +561,7 @@ export async function syncSapInvoices(deps) {
     const rechecked = new Set();
     /** @type {Set<number>} */
     const toRecheck = new Set();
-    if (mode === 'active') {
+    if (mode === 'active' && !deps.omitirRelectura) {
       for (const docEntry of (await readRecheck(deps)).slice(0, RECHECK_BATCH)) {
         try {
           invoices.push(await fetchInvoice(session, docEntry, deps));
@@ -714,7 +716,7 @@ export async function syncSapInvoices(deps) {
   } catch (e) {
     errors.push(`syncSapInvoices: ${String(e)}`);
   } finally {
-    await sapLogout(session, deps);
+    if (!deps.session) await sapLogout(session, deps);
   }
 
   log('syncSapInvoices done', {

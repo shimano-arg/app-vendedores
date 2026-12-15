@@ -393,6 +393,7 @@ import { applySentryUserContext } from './sentry.js';
 // Dominios que quedan en el shell (side-effect imports, cada uno registra window.foo).
 // Estos DEBEN estar en el shell porque el inline los llama al login vía
 // attachFirebaseListeners() o durante init.
+import './domains/planner/revision.js';
 import './domains/targets.js'; // ensureTargetsListener al login
 import './domains/campanias.js'; // isCampaignApplicableToVendor + describeCampaignScope
 import './domains/dashboard.js'; // listenCampaigns al login + getVendorForKey + renderDashboard

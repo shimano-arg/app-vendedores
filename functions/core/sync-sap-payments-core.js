@@ -94,6 +94,48 @@ async function listPedidosWithInvoices(deps) {
 }
 
 /**
+ * Importe y cobrado de una factura puntual; null si SAP no la devuelve.
+ * @param {any} session
+ * @param {any} deps
+ * @param {number} docEntry
+ */
+export async function fetchInvoicePayment(session, deps, docEntry) {
+  const select = encodeURIComponent('DocEntry,DocTotal,PaidToDate');
+  const res = await sapGet(session, `/b1s/v1/Invoices(${docEntry})?$select=${select}`, deps);
+  if (res.status !== 200 || Number(res.body?.DocEntry) !== docEntry) return null;
+  return {
+    docTotal: Number(res.body.DocTotal) || 0,
+    paidToDate: Number(res.body.PaidToDate) || 0,
+  };
+}
+
+/**
+ * Mismo universo que listPedidosWithInvoices, para un pedido ya leído.
+ * @param {any} data
+ */
+export function participaDeCobros(data) {
+  return data.closedAt === null || INVOICED_CLOSE_REASONS.includes(data.closedReason);
+}
+
+/**
+ * Pedidos de cada factura, para repartir las compartidas.
+ * @param {Array<{id: string, data: any}>} pedidos
+ * @returns {Map<number, Array<{id: string, net: number}>>}
+ */
+export function armarReparto(pedidos) {
+  const reparto = new Map();
+  for (const { id, data } of pedidos) {
+    const net = pedidoNetForShare(data);
+    for (const inv of data.sapLinkage?.appliedInvoiceDocEntries || []) {
+      const key = Number(inv);
+      if (!reparto.has(key)) reparto.set(key, []);
+      reparto.get(key).push({ id, net });
+    }
+  }
+  return reparto;
+}
+
+/**
  * Agrega al map las invoices que el listado no trajo, pidiéndolas una por una.
  * Los ya cobrados no hacen falta: conservan su estado.
  *
@@ -111,13 +153,8 @@ async function fetchMissingInvoices(session, deps, pedidos, map) {
     }
   }
   for (const de of [...missing].slice(0, MAX_TARGETED_INVOICES)) {
-    const select = encodeURIComponent('DocEntry,DocTotal,PaidToDate');
-    const res = await sapGet(session, `/b1s/v1/Invoices(${de})?$select=${select}`, deps);
-    if (res.status !== 200 || Number(res.body?.DocEntry) !== de) continue;
-    map.set(de, {
-      docTotal: Number(res.body.DocTotal) || 0,
-      paidToDate: Number(res.body.PaidToDate) || 0,
-    });
+    const info = await fetchInvoicePayment(session, deps, de);
+    if (info) map.set(de, info);
   }
   if (missing.size > 0 && deps.log) {
     deps.log('syncSapPayments: invoices fuera del listado', { count: missing.size });
@@ -428,22 +465,8 @@ export async function handleSyncSapPayments(deps) {
   // Map: invoiceDocEntry → [{id, net}] con TODOS los pedidos que la referencian.
   // Cuando `applyPaymentUpdate` procese un pedido, si su invoice está en >1
   // entrada, splitea el DocTotal/PaidToDate proporcional al net de cada pedido.
-  /** @type {Map<number, Array<{id: string, net: number}>>} */
-  const invoiceShareMap = new Map();
+  const invoiceShareMap = armarReparto(pedidos);
   let sharedCount = 0;
-  for (const { id, data } of pedidos) {
-    const applied = data.sapLinkage?.appliedInvoiceDocEntries || [];
-    const net = pedidoNetForShare(data);
-    for (const inv of applied) {
-      const key = Number(inv);
-      let arr = invoiceShareMap.get(key);
-      if (!arr) {
-        arr = [];
-        invoiceShareMap.set(key, arr);
-      }
-      arr.push({ id, net });
-    }
-  }
   invoiceShareMap.forEach((arr) => {
     if (arr.length > 1) sharedCount++;
   });
