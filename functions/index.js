@@ -152,6 +152,7 @@ import { runSapSlHealthCheck } from './core/sap-sl-health-core.js';
 import { acquireSession, releaseSession } from './core/sap-sl-session.js';
 // v964 (2026-09-17): auto-cancel SQ expiradas (Fase B shadow + Fase C active).
 import { runSqCancelExpired, runSqCancelManualBulk } from './core/sq-cancel-core.js';
+import { codigosConMinusculas } from './core/stock-sku-lookup.js';
 import { checkStockSyncStale } from './core/stock-sync-alert-core.js';
 // §63 Fase 3 Capa 1 (2026-10-23 v1444): sync stock scheduled nativo
 // (Cloud Scheduler via onSchedule, confiable vs GHA cron que saltea).
@@ -1354,6 +1355,12 @@ export const onPedidoConfirmedSendToSap = onDocumentWritten(
         FieldValue,
         sapClients,
         sapProducts,
+        loadSapItemCodes: async () => {
+          const [snap] = await db.getAll(db.doc('app_config/stock_snapshot'), {
+            fieldMask: ['stock'],
+          });
+          return codigosConMinusculas((snap.data() || {}).stock);
+        },
         sapVendors,
         // v1004 (2026-09-22): DocSeries "APP" del config; buildQuotationPayload
         // lo pasa como payload.Series. Sin esto, SAP aplica default del user SL

@@ -1067,7 +1067,8 @@ window.enviarPedidosASAPViaServiceLayer = async function (pedidos) {
           /** @type {Array<{code: string, requested: number, available: number, lineIdx: number}>} */
           const degraded = [];
           docLines.forEach((d, idx) => {
-            const avail = map.has(d.ItemCode) ? map.get(d.ItemCode).available : 0;
+            const enMapa = map.get(String(d.ItemCode).toUpperCase());
+            const avail = enMapa ? enMapa.available : 0;
             if ((Number(d.Quantity) || 0) > avail) {
               degraded.push({
                 code: d.ItemCode,
