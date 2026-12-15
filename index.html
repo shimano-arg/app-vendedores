@@ -6482,7 +6482,7 @@ _logT('script start');
 // Se loguea apenas arranca el script asi en F12 -> Console se ve clarito
 // que version esta corriendo. Tambien chequeamos contra la version del SW
 // para detectar desync (HTML nuevo + SW viejo o viceversa).
-const APP_VERSION = 'v1664';
+const APP_VERSION = 'v1665';
 window.APP_VERSION = APP_VERSION;
 
 // v1581 (2026-11-25): helper debounce global para buscadores pesados.
@@ -6913,7 +6913,11 @@ window._updateSapHealthBadge = function _updateSapHealthBadge() {
     const _sf = window.__phase0 && window.__phase0.pure && window.__phase0.pure.stockFreshness;
     const _state = window.STOCK_FRESHNESS || (typeof STOCK_FRESHNESS !== 'undefined' ? STOCK_FRESHNESS : null);
     if (_sf && _state) {
-      const d = _sf.describeFreshness(_state, Date.now());
+      // El estado guardado es el del último dato: se recalcula con la hora
+      // actual para que no quede en verde si la sincronización se corta.
+      const _ahora = Date.now();
+      const _vigente = _state.updatedAt != null ? _sf.buildFreshness(_state.source, _state.updatedAt, _ahora) : _state;
+      const d = _sf.describeFreshness(_vigente, _ahora);
       el.className = 'hdr-info-badge ' + d.css;
       lbl.textContent = d.label;
       el.title = d.title +
@@ -37190,7 +37194,8 @@ function _subscribePlannerPedidos() {
   if (unsubPlannerPedidos) { try { unsubPlannerPedidos(); } catch (_) { /* ignore */ } unsubPlannerPedidos = null; }
   const db = fbDb;
   let base = db.collection('pedidos');
-  if (userRole === 'vendedor' && currentUser && currentUser.uid) {
+  const _soloVde = !!(userRole === 'vendedor' && currentUser && currentUser.uid);
+  if (_soloVde) {
     base = base.where('assignedVendorUid', '==', currentUser.uid);
   }
   // v1191: always query by createdAt range. Toggle controls range depth.
@@ -37205,7 +37210,12 @@ function _subscribePlannerPedidos() {
   const cutoffIso = _cutoffIsoFn
     ? _cutoffIsoFn(Date.now(), daysBack)
     : new Date(Date.now() - daysBack * 86400000).toISOString();
-  const query = base.where('createdAt', '>=', cutoffIso);
+  // Vendedor: sumar el rango de fecha pide un índice compuesto que no existe;
+  // Firestore rechazaba la consulta y solo se veía Lista de espera. Se pide por
+  // vendedor, igual que pedidos_all, y la fecha se filtra al recibir.
+  const query = _soloVde ? base : base.where('createdAt', '>=', cutoffIso);
+  const _desdeMs = Date.parse(cutoffIso);
+  const _fechaPl = window.__phase0?.pure?.parseDateFlexible?.pedidoDateForPlanner;
   // v1500 §102 (2026-10-27): política lectura server para `pedidos`.
   // includeMetadataChanges + filter fromCache; sin cambio para listeners
   // auxiliares que ya tienen su propia política.
@@ -37217,7 +37227,14 @@ function _subscribePlannerPedidos() {
       if (!window._applyReadPolicyDecision('pedidos', snap.metadata)) return;
     }
     plannerPedidosCache.clear();
-    snap.forEach(d => plannerPedidosCache.set(d.id, { id: d.id, ...d.data() }));
+    snap.forEach(d => {
+      const p = { id: d.id, ...d.data() };
+      if (_soloVde && _fechaPl) {
+        const f = _fechaPl(p);
+        if (!f || f.getTime() < _desdeMs) return;
+      }
+      plannerPedidosCache.set(d.id, p);
+    });
     renderPlannerKanban();
   };
   const _plErr = (err) => console.warn('pedidos listener:', err?.message);
