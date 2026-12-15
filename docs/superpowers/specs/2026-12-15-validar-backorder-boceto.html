@@ -1,0 +1,101 @@
+<!DOCTYPE html>
+<html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Boceto: validar backorder</title>
+<style>
+:root{--bg:#f5f5f7;--card:#fff;--tx:#1d1d1f;--tx2:#48484d;--mut:#6e6e73;--line:#e5e5ea;--acc:#49a2da;--fill:#2d7cae;--acctx:#24607f;--tint:rgba(73,162,218,.14);--ok:#1a6e2e;--okbg:#e6f7ea;--warn:#955600;--warnbg:#fff4e0}
+*{box-sizing:border-box}
+body{margin:0;background:#e9e9ee;color:var(--tx);font:15px/1.4 -apple-system,BlinkMacSystemFont,'SF Pro Text','Segoe UI',system-ui,sans-serif;font-variant-numeric:tabular-nums}
+.note{max-width:1320px;margin:20px auto 12px;padding:0 20px;color:var(--tx2)}
+.note b{color:var(--tx)}
+.stage{max-width:1320px;margin:0 auto;padding:0 20px 40px;display:flex;gap:28px;align-items:flex-start;flex-wrap:wrap}
+.lab{font-size:13px;color:var(--mut);margin:0 0 8px}
+.desk{flex:1 1 760px;min-width:0}.phone{flex:0 0 380px}
+.desk .win{border-radius:16px;box-shadow:0 12px 40px rgba(0,0,0,.14)}
+.phone .win{border-radius:36px;border:8px solid #1d1d1f;height:780px}
+.win{container-type:inline-size;background:var(--bg);overflow:hidden;display:flex;flex-direction:column}
+.head{background:var(--card);padding:18px 22px 14px;border-bottom:1px solid var(--line)}
+.head h1{font-size:21px;margin:0;letter-spacing:-.01em}.head p{margin:3px 0 0;color:var(--mut);font-size:14px}
+.body{padding:18px 22px;overflow:auto;flex:1}
+.sec{display:flex;justify-content:space-between;align-items:center;gap:12px;margin:0 0 10px}
+.sec h2{font-size:16px;margin:0}
+button{font:inherit;cursor:pointer;border:0;border-radius:10px;min-height:44px;padding:0 14px;background:rgba(120,120,128,.12);color:var(--tx)}
+button:focus-visible,input:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+.link{background:none;color:var(--acctx);padding:0 4px;font-weight:600}
+.row{background:var(--card);border-radius:14px;padding:16px;margin-bottom:12px;border:1.5px solid var(--warn)}
+.row.done{border-color:transparent}
+.top{display:flex;justify-content:space-between;gap:12px;align-items:flex-start}
+.sku{font-weight:650}.desc{color:var(--mut);font-size:14px}
+.pill{font-size:13px;border-radius:99px;padding:3px 10px;white-space:nowrap;background:var(--warnbg);color:var(--warn)}.done .pill{background:var(--okbg);color:var(--ok)}
+.math{display:flex;gap:8px;align-items:stretch;margin:12px 0}
+.n{flex:1;background:var(--bg);border-radius:10px;padding:8px 10px}.n span{display:block;font-size:13px;color:var(--mut)}.n strong{font-size:20px}
+.ctl{display:grid;grid-template-columns:auto 1fr;gap:14px;align-items:end}
+.fields{display:flex;gap:12px}
+.f label{display:block;font-size:13px;color:var(--tx2);margin-bottom:5px}
+.f input{width:118px;height:48px;font-family:inherit;font-size:22px;font-weight:650;text-align:center;border:1.5px solid #b8b8bf;border-radius:10px;background:#fff;color:var(--tx)}
+.row:not(.done) .f.bo input{border-color:var(--fill)}
+.q{display:flex;gap:8px;flex-wrap:wrap}
+.q button.on{background:var(--tint);color:var(--acctx);font-weight:600}
+.res{font-size:14px;color:var(--tx2);margin:12px 0 0;min-height:20px}
+.hint{font-size:14px;color:var(--warn);margin:10px 0 0}
+details{background:var(--card);border-radius:14px;margin-bottom:12px}
+summary{padding:14px 16px;min-height:48px;cursor:pointer;font-weight:600}
+summary small{font-weight:400;color:var(--mut);font-size:14px}
+.o{display:grid;grid-template-columns:1fr auto auto;gap:10px;align-items:center;padding:8px 16px;border-top:1px solid var(--line)}
+.o input{width:74px;height:44px;text-align:center;font-family:inherit;font-size:16px;font-weight:600;border:1px solid #d2d2d7;border-radius:9px}
+.o .x{color:#b3221b;background:none}
+.o.zero .sku{text-decoration:line-through;color:var(--mut)}
+.foot{background:var(--card);border-top:1px solid var(--line);padding:14px 22px;display:flex;justify-content:space-between;align-items:center;gap:14px}
+.foot .sum{font-size:14px;color:var(--tx2)}.foot .sum b{font-size:17px;color:var(--tx);display:block}
+.foot .bt{display:flex;gap:8px}
+.save{background:var(--fill);color:#fff;font-weight:600;padding:0 20px}.save:disabled{background:#d2d2d7;color:#6e6e73;cursor:not-allowed}
+@container (max-width:560px){.head,.body,.foot{padding-left:16px;padding-right:16px}.ctl{grid-template-columns:1fr}.fields .f{flex:1}.f input{width:100%}.q button{flex:1 1 100%}.foot{flex-direction:column;align-items:stretch}.bt .save{flex:1}.sec{align-items:flex-start;flex-direction:column;gap:2px}.sec .link{padding:0}.math{gap:6px}.n{padding:8px}}
+</style></head><body>
+<div class="note"><b>Boceto para opinar, con datos inventados.</b> Probalo: tipeá números, tocá los botones. La computadora y el celular muestran lo mismo.</div>
+<div class="stage"><div class="desk"><p class="lab">En la computadora</p><div class="win" data-v></div></div><div class="phone"><p class="lab">En el celular</p><div class="win" data-v></div></div></div>
+<script>
+const R=[
+ {s:'FX4000FC',d:'Reel FX FC 4000',prev:45,nue:10,stock:0,ped:[['12/09',30],['08/11',15]]},
+ {s:'SN4000FG',d:'Reel Sienna FG 4000',prev:12,nue:12,stock:0,ped:[['20/10',12]],same:1},
+ {s:'FXC66MHC2',d:'Caña FX casting MH 6\'6"',prev:8,nue:6,stock:40,ped:[['03/11',8]]}
+].map(r=>({...r,ent:r.stock?0:null,bo:null}));
+const O=[['CUDC201HG','Reel Curado DC 201HG',6,'14/09'],['BMBP14000XC','Reel Beastmaster 14000',4,'02/10'],['NEXSF420SSA','Caña Nexave surf 4,20 m',5,'02/10'],['FX2500FC','Reel FX FC 2500',20,'12/09'],['IX4000R','Reel IX 4000 R',10,'25/10'],['SLC66MH2A','Caña Solara casting 6\'6"',8,'25/10'],['FXS60MC2','Caña FX spinning 6\'0"',6,'08/11'],['FX1000FC','Reel FX FC 1000',15,'08/11'],['CU301HGK','Reel Curado K 301HG',2,'19/11']].map(o=>({s:o[0],d:o[1],q:o[2],now:o[2],f:o[3]}));
+let open=false;
+const tot=r=>r.prev+r.nue, num=v=>v===''?null:Math.max(0,parseInt(v)||0);
+function from(r){ // saca del pedido más nuevo primero
+  let cut=r.prev-r.bo; if(cut<=0) return '';
+  const p=[];[...r.ped].reverse().forEach(([f,q])=>{const c=Math.min(cut,q);if(c>0){p.push(`${c} del pedido del ${f}`);cut-=c}});
+  return ` Se sacan ${p.join(' y ')}.`;
+}
+function res(r){
+  if(r.bo===null) return '';
+  const e=r.ent?`Se entregan ${r.ent} ahora. `:'';
+  const des=tot(r)-(r.ent||0)-r.bo;
+  return e+`El backorder pasa de ${r.prev} a ${r.bo}.`+from(r)+(des>0&&r.bo>=r.prev?` Se desestiman ${des} nuevas.`:'');
+}
+function html(){
+ const left=R.filter(r=>r.bo===null).length;
+ const hoy=R.reduce((a,r)=>a+r.prev,0)+O.reduce((a,o)=>a+o.q,0);
+ const fin=R.reduce((a,r)=>a+(r.bo===null?r.prev:r.bo),0)+O.reduce((a,o)=>a+o.now,0);
+ return `<div class="head"><h1>Cliente de ejemplo ya tiene productos en backorder</h1><p>El pedido nuevo repite ${R.length} productos. Decidí cuántas unidades quedan.</p></div>
+ <div class="body"><div class="sec"><h2>Productos repetidos</h2><button class="link" data-all>Desestimar todas las nuevas</button></div>
+ ${R.map((r,i)=>{const dn=r.bo!==null;return `<div class="row ${dn?'done':''}"><div class="top"><div><div class="sku">${r.s}</div><div class="desc">${r.d}</div></div><span class="pill">${dn?'Decidido':'Falta decidir'}</span></div>
+ <div class="math"><div class="n"><span>Ya tiene</span><strong>${r.prev}</strong></div><div class="n"><span>Pide ahora</span><strong>+${r.nue}</strong></div><div class="n"><span>Quedaría</span><strong>${tot(r)}</strong></div></div>
+ ${r.same&&!dn?'<p class="hint">Pide la misma cantidad que ya tenía. Puede ser el mismo pedido cargado dos veces.</p>':''}
+ ${r.stock?`<p class="res" style="margin-top:0">Hay <b>${r.stock}</b> en stock. Podés entregar una parte ahora.</p>`:''}
+ <div class="ctl" style="margin-top:12px"><div class="fields">${r.stock?`<div class="f"><label>Entregar ahora</label><input inputmode="numeric" data-e="${i}" value="${r.ent??''}"></div>`:''}<div class="f bo"><label>Dejar en backorder</label><input inputmode="numeric" data-b="${i}" value="${r.bo??''}" placeholder="?"></div></div>
+ <div class="q"><button data-k="${i}" class="${dn&&r.bo===r.prev&&!r.ent?'on':''}">Desestimar nuevas (quedan ${r.prev})</button><button data-s="${i}" class="${dn&&r.bo===tot(r)&&!r.ent?'on':''}">Sumar (quedan ${tot(r)})</button></div></div>
+ ${dn?`<p class="res">${res(r)}</p>`:""}</div>`}).join('')}
+ <details ${open?'open':''}><summary>Otros ${O.length} productos en backorder <small>· tocá para revisar o bajar</small></summary>${O.map((o,i)=>`<div class="o ${o.now===0?'zero':''}"><div><div class="sku">${o.s}</div><div class="desc">${o.d} · desde el ${o.f}</div></div><input inputmode="numeric" data-o="${i}" value="${o.now}"><button class="x" data-x="${i}">${o.now===0?'Volver':'Sacar'}</button></div>`).join('')}</details>
+ <p class="desc">Los otros 4 productos del pedido no están en backorder y entran sin cambios.</p></div>
+ <div class="foot"><div class="sum">Backorder total del cliente<b>${hoy} → ${fin} unidades</b></div><div class="bt"><button>Volver al pedido</button><button class="save" ${left?'disabled':''}>${left?`Falta${left>1?'n':''} ${left} por decidir`:'Guardar'}</button></div></div>`;
+}
+function draw(){document.querySelectorAll('[data-v]').forEach(v=>{const b=v.querySelector('.body'),t=b?b.scrollTop:0;v.innerHTML=html();v.querySelector('.body').scrollTop=t;
+ v.querySelector('details').ontoggle=e=>{if(e.target.open!==open){open=e.target.open;draw()}}})}
+document.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;const d=b.dataset;
+ if('all'in d)R.forEach(r=>{r.bo=r.prev;if(r.stock)r.ent=0});else if(d.k)Object.assign(R[d.k],{bo:R[d.k].prev,ent:R[d.k].stock?0:null});else if(d.s)Object.assign(R[d.s],{bo:tot(R[d.s]),ent:R[d.s].stock?0:null});else if(d.x){const o=O[d.x];o.now=o.now===0?o.q:0}else return;draw()});
+document.addEventListener('change',e=>{const d=e.target.dataset,v=num(e.target.value);
+ if(d.b){const r=R[d.b];r.bo=v===null?null:Math.min(v,tot(r)-(r.ent||0))}
+ else if(d.e){const r=R[d.e];r.ent=Math.min(v||0,r.stock,tot(r));r.bo=Math.max(0,(r.bo===null?r.prev:Math.min(r.bo,r.prev))-(0));r.bo=Math.max(0,Math.min(r.prev,tot(r)-r.ent,r.prev-r.ent))}
+ else if(d.o){O[d.o].now=Math.min(v||0,O[d.o].q)}else return;draw()});
+draw();
+</script></body></html>
