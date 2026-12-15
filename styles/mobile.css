@@ -1017,6 +1017,15 @@
   .camp-card h5 { color: #1c1c1e !important; font-size: 16px !important; font-weight: 600 !important; }
   .camp-card :is(div, span, .cm-period) { font-size: 14px !important; }
   .dash-card .camp-card h5 ~ div[style*='height'] { font-size: 13px !important; }
+
+  /* ===== Vendedor (body.m-vde, index.html): sus accesos; admin y gerente no cambian.
+     Esto solo arma la pantalla: no reemplaza la validación del servidor. ===== */
+  body.m-vde :is(#dashboard-btn, #backorders-btn, #asignacion-backorder-btn) { display: inline-flex !important; }
+  body.m-vde :is(#dashboard-ventas-btn, #dashboard-modal .dash-tabs-wrap, #dashboard-modal button[onclick*='openDashboardVentas']) { display: none !important; }
+  body.m-vde #planner-board-modal :is(button[data-planner-sub], #planner-sync-manual-btn) { display: none !important; }
+  body.m-vde #planner-board-modal > .modal-content > div:first-child > label { margin-right: 8px !important; }
+  body.m-vde #backorders-modal :is(#btn-crear-pedido-st, #btn-generar-backorder) { display: none !important; }
+  body.m-vde #backorders-list :is(button[onclick*='delete'], button[onclick*='_adjustAsigQty']:not([data-adj-bo])) { display: none !important; }
   }
 }
 
