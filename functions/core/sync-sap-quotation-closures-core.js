@@ -523,13 +523,21 @@ export async function persistLinkedOrder(
     const snap = await tx.get(ref);
     if (!snap.exists) return { status: 'gone' };
     const data = snap.data() || {};
-    if (candidate.soloSiFalta && data.transferidoSAP?.orderDocEntry) return { status: 'ya_tenia' };
+    // Un vínculo hecho a mano cede ante el que SAP sí prueba, salvo que ya
+    // haya facturas aplicadas.
+    const aMano =
+      !!data.transferidoSAP?.orderLinkedManually &&
+      !data.sapLinkage?.appliedInvoiceDocEntries?.length;
+    if (candidate.soloSiFalta && data.transferidoSAP?.orderDocEntry && !aMano) {
+      return { status: 'ya_tenia' };
+    }
     /** @type {Record<string, any>} */
     const patch = {
       'transferidoSAP.orderDocEntry': linked.docEntry,
       'transferidoSAP.orderSyncedAt': nowIso,
     };
     if (linked.docNum !== null) patch['transferidoSAP.orderDocNum'] = linked.docNum;
+    if (aMano) patch['transferidoSAP.orderLinkedManually'] = deleteOrNull(deps);
     if (candidate.alreadyClosed && isAutomaticManualClosure(data)) {
       const del = deleteOrNull(deps);
       patch.closedAt = null; // null, no borrado: si falta el campo, las búsquedas no lo ven
