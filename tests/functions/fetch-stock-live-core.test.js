@@ -62,7 +62,7 @@ describe('§63 Capa 2 — fetch-stock-live-core', () => {
     expect(r.slRequests).toBe(1);
   });
 
-  it('T2 — 120 SKUs, 3 batches de 50 en paralelo', async () => {
+  it('T2 — 120 SKUs, 6 batches de 20 en paralelo', async () => {
     let callCount = 0;
     const fetchFn = vi.fn(async (url) => {
       callCount++;
@@ -85,7 +85,7 @@ describe('§63 Capa 2 — fetch-stock-live-core', () => {
     const skus = Array.from({ length: 120 }, (_, i) => `SKU${i}`);
     const r = await fetchStockLiveCore(makeDeps(fetchFn), { skus });
     expect(r.ok).toBe(true);
-    expect(r.slRequests).toBe(3); // ceil(120/50) = 3 batches
+    expect(r.slRequests).toBe(6); // ceil(120/20) = 6 batches
     expect(Object.keys(r.fisicoDep11).length).toBe(120);
     expect(r.fisicoDep11.SKU0).toBe(1);
     expect(r.fisicoDep11.SKU119).toBe(1);
@@ -209,17 +209,17 @@ describe('§63 Capa 2 — fetch-stock-live-core', () => {
   });
 
   it('T9 — exports constantes _INTERNAL', () => {
-    expect(_INTERNAL.BLOCK_SIZE).toBe(50);
+    expect(_INTERNAL.BLOCK_SIZE).toBe(20);
     expect(_INTERNAL.TIMEOUT_MS).toBe(3000);
     expect(_INTERNAL.LINEAS_EN_RIESGO_THRESHOLD).toBe(200);
   });
 
-  it('T10 — chunkSkus parte en bloques exactos de 50', () => {
+  it('T10 — chunkSkus parte en bloques exactos de 20', () => {
     const skus = Array.from({ length: 125 }, (_, i) => `S${i}`);
     const chunks = _INTERNAL.chunkSkus(skus);
-    expect(chunks.length).toBe(3);
-    expect(chunks[0].length).toBe(50);
-    expect(chunks[1].length).toBe(50);
-    expect(chunks[2].length).toBe(25);
+    expect(chunks.length).toBe(7);
+    expect(chunks[0].length).toBe(20);
+    expect(chunks[5].length).toBe(20);
+    expect(chunks[6].length).toBe(5);
   });
 });

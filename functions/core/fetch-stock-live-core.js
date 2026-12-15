@@ -8,7 +8,9 @@
  * SAP_UNAVAILABLE según §Fallback).
  *
  * HALLAZGOS medición 2026-10-23 (ver design doc §4):
- *   - SL rechaza `$filter > 2700 chars` con HTTP 400. Max block_size = 50 SKUs.
+ *   - SL rechaza `$filter > 2700 chars` con HTTP 400 (~50 SKUs).
+ *   - SL devuelve como máximo 20 registros por página: bloques de 20, para no
+ *     depender de pedir la página siguiente. Con 50 se perdían 30 por bloque.
  *   - $select anidado (ItemWarehouseInfoCollection/WarehouseCode) NO soportado
  *     por este SL. Expand options ($;) NO soportado. ItemWarehouseInfoCollection
  *     NO es navegación expandible. Filtramos whs 11 client-side.
@@ -16,7 +18,7 @@
  *   - Timeout 3s por pedido total (no por batch). Paralelismo via Promise.all.
  *
  * STRATEGIES por tamaño del pedido:
- *   - ≤ 200 SKUs únicos: batch completo via SL en bloques de 50 paralelos.
+ *   - ≤ 200 SKUs únicos: batch completo via SL en bloques de 20 paralelos.
  *   - > 200 SKUs: modo "líneas en riesgo" — SL solo donde
  *     qty_pedida >= libre_snapshot[sku]; resto va con snapshot.
  *
@@ -29,8 +31,12 @@
 // Incidente 2026-11-17: enriquecemos errores de undici fetch con e.cause.
 // Mismo patrón que sync-sap-catalog-stock-core.
 import { formatFetchError } from './fetch-error-format.js';
+import {
+  LIVE_STOCK_CHUNK_SIZE as BLOCK_SIZE,
+  LIVE_STOCK_MAX_PAGES_PER_CHUNK as MAX_PAGES,
+  normalizeNextLink,
+} from './sap-stock-recheck-core.js';
 
-const BLOCK_SIZE = 50;
 const TIMEOUT_MS = 3000;
 const LINEAS_EN_RIESGO_THRESHOLD = 200;
 // SEC-H4 (HARDENING5 BATCH 1, 2026-11-19): cap de SKUs por request.
@@ -69,7 +75,7 @@ const MAX_SKUS_PER_REQUEST = 250;
  * @property {string} [reason] 'ok' | 'timeout' | 'sl_error' | 'sl_disabled' | 'sl_not_configured' | 'partial_lineas_en_riesgo' | 'cap_exceeded'.
  * @property {string} [errorCode] 'TOO_MANY_SKUS' (SEC-H4) — cap de MAX_SKUS_PER_REQUEST excedido.
  * @property {number} durationMs
- * @property {number} slRequests Count de batches enviados al SL.
+ * @property {number} slRequests Count de consultas enviadas al SL.
  * @property {string} [error]
  */
 
@@ -107,40 +113,49 @@ function buildBatchUrl(/** @type {string} */ baseUrl, /** @type {string[]} */ sk
  * @param {string} cookie
  * @param {string[]} skus
  * @param {AbortSignal} signal
+ * @param {() => void} onRequest Se llama una vez por consulta enviada.
  * @returns {Promise<{ok: boolean, items: Record<string, number>, status?: number, error?: string}>}
  */
-async function fetchBatch(deps, cookie, skus, signal) {
+async function fetchBatch(deps, cookie, skus, signal, onRequest) {
   const fetchFn = deps.sapConfig.fetch || globalThis.fetch;
-  const url = buildBatchUrl(deps.sapConfig.url, skus);
+  /** @type {string | null} */
+  let url = buildBatchUrl(deps.sapConfig.url, skus);
+  /** @type {Record<string, number>} */
+  const map = {};
   try {
-    const r = await fetchFn(url, {
-      headers: { Cookie: `B1SESSION=${cookie}` },
-      signal,
-    });
-    if (!r.ok) {
-      return { ok: false, items: {}, status: r.status, error: `HTTP ${r.status}` };
-    }
-    const data = await r.json();
-    /** @type {Record<string, number>} */
-    const map = {};
-    for (const it of data.value || []) {
-      // En mayúsculas: así busca quien consume el resultado, venga como venga de SAP.
-      const code = String((it && it.ItemCode) || '')
-        .toUpperCase()
-        .trim();
-      if (!code) continue;
-      const whs = (it && it.ItemWarehouseInfoCollection) || [];
-      for (const w of whs) {
-        if (String(w.WarehouseCode || '') === '11') {
-          const stk = Number(w.InStock || 0);
-          const cmt = Number(w.Committed || 0);
-          const dispNeto = Math.max(stk - cmt, 0);
-          map[code] = Math.round(dispNeto);
-          break;
-        }
+    for (let page = 1; url; page++) {
+      if (page > MAX_PAGES) return { ok: false, items: {}, error: 'SL Items: demasiadas páginas' };
+      onRequest();
+      /** @type {any} */
+      const r = await fetchFn(url, {
+        headers: { Cookie: `B1SESSION=${cookie}` },
+        signal,
+      });
+      if (!r.ok) {
+        return { ok: false, items: {}, status: r.status, error: `HTTP ${r.status}` };
       }
-      // Si no está whs 11 en la collection → fisico = 0.
-      if (!(code in map)) map[code] = 0;
+      const data = await r.json();
+      for (const it of data.value || []) {
+        // En mayúsculas: así busca quien consume el resultado, venga como venga de SAP.
+        const code = String((it && it.ItemCode) || '')
+          .toUpperCase()
+          .trim();
+        if (!code) continue;
+        const whs = (it && it.ItemWarehouseInfoCollection) || [];
+        for (const w of whs) {
+          if (String(w.WarehouseCode || '') === '11') {
+            const stk = Number(w.InStock || 0);
+            const cmt = Number(w.Committed || 0);
+            const dispNeto = Math.max(stk - cmt, 0);
+            map[code] = Math.round(dispNeto);
+            break;
+          }
+        }
+        // Si no está whs 11 en la collection → fisico = 0.
+        if (!(code in map)) map[code] = 0;
+      }
+      const next = normalizeNextLink(data['@odata.nextLink'] || data['odata.nextLink'] || null);
+      url = next ? deps.sapConfig.url + next : null;
     }
     return { ok: true, items: map };
   } catch (e) {
@@ -182,7 +197,7 @@ export async function fetchStockLiveCore(deps, params) {
 
   // SEC-H4 (HARDENING5 BATCH 1, 2026-11-19): cap duro de MAX_SKUS_PER_REQUEST.
   // Validamos ANTES del chunking para prevenir amplificación de carga al SL
-  // (N SKUs → N/50 batches paralelos). El threshold LINEAS_EN_RIESGO existente
+  // (N SKUs → N/20 batches paralelos). El threshold LINEAS_EN_RIESGO existente
   // solo activa modo partial si vienen libreSnapshot+qtyPedida; omitirlos era
   // bypass trivial. El wrapper CF traduce TOO_MANY_SKUS → HttpsError invalid-argument.
   if (skusAll.length > MAX_SKUS_PER_REQUEST) {
@@ -261,8 +276,9 @@ export async function fetchStockLiveCore(deps, params) {
   try {
     const results = await Promise.all(
       chunks.map(async (chunk) => {
-        slRequests++;
-        return fetchBatch(deps, /** @type {string} */ (cookie), chunk, controller.signal);
+        return fetchBatch(deps, /** @type {string} */ (cookie), chunk, controller.signal, () => {
+          slRequests++;
+        });
       })
     );
     for (const r of results) {
