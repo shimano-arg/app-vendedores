@@ -101,6 +101,7 @@ import { buildEmailContent, sendEmail, shouldNotify } from './core/notify-quotat
 import { extractAffectedSkus, recalcSnapshotForSkus } from './core/pedido-snapshot-core.js';
 import { pedidosDelMesCore } from './core/pedidos-del-mes-core.js';
 import { plannerFastSync } from './core/planner-fast-sync-core.js';
+import { resolverSugerencia } from './core/planner-ordenes-sueltas-core.js';
 import { handleResendPlannerEmail } from './core/planner-resend-email-core.js';
 // v1005 (2026-09-22): Planner Kanban — trigger email on column transition.
 import { handlePlannerStageChanged } from './core/planner-stage-change-core.js';
@@ -404,9 +405,10 @@ export const plannerFastSyncToApp = onSchedule(
         .doc(ranAt.replace(/[:.]/g, '-'))
         .set({ ranAt, rapida: true, ...r.facturas });
     }
-    if (r.ordenes || leidas || r.cobros || r.errores.length) {
+    if (r.ordenes || r.sugeridas || leidas || r.cobros || r.errores.length) {
       console.log('plannerFastSyncToApp summary', {
         ordenes: r.ordenes,
+        sugeridas: r.sugeridas,
         facturas: leidas,
         cobros: r.cobros,
         errores: r.errores,
@@ -4856,6 +4858,48 @@ export const updatePedidoLinesCF = onCall(
       // al servidor; mensaje genérico ES al cliente.
       console.error('[updatePedidoLinesCF:general]', e);
       throw new HttpsError('internal', 'error inesperado al guardar lineas');
+    }
+  }
+);
+
+// Planner: confirmar o descartar una orden de SAP cargada sin partir de la oferta.
+export const resolvePlannerOrderCF = onCall(
+  {
+    region: REGION,
+    cors: true,
+    enforceAppCheck: false,
+    memory: '512MiB',
+    timeoutSeconds: 60,
+    secrets: [SAP_SL_PASSWORD],
+  },
+  async (req) => {
+    const auth = req.auth;
+    if (!auth || !auth.uid) {
+      throw new HttpsError('unauthenticated', 'login requerido');
+    }
+    const db = getFirestore();
+    const role = await _requireApprovedRole(db, auth, 'resolve_planner_order');
+    try {
+      const sl =
+        ((await db.doc('app_config/sap_integration').get()).data() || {}).serviceLayer || {};
+      return await resolverSugerencia(
+        {
+          fetch: globalThis.fetch,
+          sapConfig: {
+            url: sl.url,
+            companyDB: sl.companyDB,
+            userName: sl.username || sl.userName,
+            password: SAP_SL_PASSWORD.value(),
+          },
+          fbDb: db,
+          log: (msg, extra) => console.warn(msg, extra || {}),
+        },
+        req.data || {},
+        { uid: auth.uid, role }
+      );
+    } catch (e) {
+      console.error('[resolvePlannerOrderCF]', e);
+      throw new HttpsError('internal', 'error inesperado al vincular la orden');
     }
   }
 );

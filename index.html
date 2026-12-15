@@ -6483,7 +6483,7 @@ _logT('script start');
 // Se loguea apenas arranca el script asi en F12 -> Console se ve clarito
 // que version esta corriendo. Tambien chequeamos contra la version del SW
 // para detectar desync (HTML nuevo + SW viejo o viceversa).
-const APP_VERSION = 'v1666';
+const APP_VERSION = 'v1667';
 window.APP_VERSION = APP_VERSION;
 
 // v1581 (2026-11-25): helper debounce global para buscadores pesados.
@@ -14719,6 +14719,7 @@ function openPlannerBoardModal() {
   setPlannerSubtab('tablero');
   try { attachPlannerListeners(); } catch (e) { console.warn('[planner] attach fail', e); }
   try { renderPlannerKanban(); } catch (e) { console.warn('[planner] render fail', e); }
+  setTimeout(() => window.avisarPlannerRevision?.(), 3000); // después de cargar los pedidos
   try { startPlannerSyncCountdown(); } catch (e) { console.warn('[planner] countdown fail', e); }
 }
 function closePlannerBoardModal() {
