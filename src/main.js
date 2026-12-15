@@ -249,6 +249,7 @@ import {
   safeStr,
   safeTs,
 } from './pure/reparto-export-rows.js';
+import { filtroClientesReparto } from './pure/reparto-filtro-cliente.js';
 import { redistributeAsigLine } from './pure/reparto-stock-asig.js';
 // v1498 §97 (2026-10-27): consolidar clientesBO por cliente+SKU en Reparto.
 // Fuente única para evitar filas duplicadas (ej. URQUIOLA + CUDC201XG con
@@ -787,6 +788,7 @@ const phase0 = {
     },
     // v1498 §97 (2026-10-27): consolidar clientesBO por cliente+SKU en
     // Reparto. Fuente única (fix bug URQUIOLA + CUDC201XG 2 filas → 1 fila 17 un).
+    filtroClientesReparto,
     repartoConsolidate: {
       consolidateClientesBO,
       distributeQtyFifo,
