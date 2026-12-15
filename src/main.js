@@ -29,6 +29,8 @@ import {
   buildBackfillUpdate,
   computeBoAbsorption,
 } from './pure/absorb-bo-on-confirm.js';
+// Validar backorder al cargar. Pure + espejo en functions/core.
+import * as backorderCarga from './pure/backorder-carga.js';
 import {
   computeBackorderExportRows,
   formatBackorderFiltrosHeader,
@@ -740,6 +742,8 @@ const phase0 = {
       buildCatalogDescMapFromProducts,
       hasDesc,
     },
+    // Validar backorder al cargar. Pure + espejo.
+    backorderCarga,
     // §J (v1455 2026-10-25) — BO absorb al confirmar. Pure + espejo.
     absorbBoOnConfirm: {
       computeBoAbsorption,
