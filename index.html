@@ -6483,7 +6483,7 @@ _logT('script start');
 // Se loguea apenas arranca el script asi en F12 -> Console se ve clarito
 // que version esta corriendo. Tambien chequeamos contra la version del SW
 // para detectar desync (HTML nuevo + SW viejo o viceversa).
-const APP_VERSION = 'v1666';
+const APP_VERSION = 'v1667';
 window.APP_VERSION = APP_VERSION;
 
 // v1581 (2026-11-25): helper debounce global para buscadores pesados.
@@ -6761,6 +6761,38 @@ function _getWaitlistCpstEntries() {
   });
 }
 
+// Totales de reservas del servidor para las cuentas de stock. El rol vendedor
+// solo carga los pedidos de sus clientes: sin estos totales, lo reservado para
+// clientes de otros vendedores le figura como libre.
+function _stockEsVistaParcial(){
+  const _m = window.__phase0 && window.__phase0.pure && window.__phase0.pure.stockAgregados;
+  return !!(_m && _m.isVistaParcial(typeof userRole !== 'undefined' ? userRole : null));
+}
+function _stockAgregadosDeps(){
+  const _m = window.__phase0 && window.__phase0.pure && window.__phase0.pure.stockAgregados;
+  if (!_m) return {};
+  const _hay = window._stockAgregadosHay === true;
+  return _m.buildAgregadosDeps({
+    vistaParcial: _stockEsVistaParcial(),
+    active: window._stockAgregadosActive === true,
+    asignadasBySku: _hay ? window._stockAgregadosAsignadasBySku : null,
+    confirmadasBySku: _hay ? window._stockAgregadosConfirmadasBySku : null,
+  });
+}
+// Quien carga todos los pedidos sigue usando los pedidos en vivo.
+function _stockAgregadosDepsVistaParcial(){
+  return _stockEsVistaParcial() ? _stockAgregadosDeps() : {};
+}
+function _stockReservasDesactualizadas(){
+  const _m = window.__phase0 && window.__phase0.pure && window.__phase0.pure.stockAgregados;
+  return !!(_m && _m.reservasDesactualizadas({
+    vistaParcial: _stockEsVistaParcial(),
+    active: window._stockAgregadosActive === true,
+    updatedAtMs: window._stockAgregadosUpdatedAtMs,
+    nowMs: Date.now(),
+  }));
+}
+
 // v1391 (CLAUDE.md §39): fuente única de verdad. Todas las fns viejas son
 // wrappers finos sobre este breakdown.
 window.getStockBreakdown = function(sku, opts){
@@ -6785,9 +6817,6 @@ window.getStockBreakdown = function(sku, opts){
   // filtrado por assignedVendorUid) → STOCK_CHANGED false-ish.
   // Fallback automático: si no está activo, caller pasa snapshotAgregados=false
   // → pure usa iterate legacy. Zero impacto para pedidos normales.
-  const _agregadosActive = window._stockAgregadosActive === true;
-  const _asigMapForDeps = window._stockAgregadosAsignadasBySku || {};
-  const _confMapForDeps = window._stockAgregadosConfirmadasBySku || {};
   return _fn(sku, {
     getStockFisico: (typeof getStockDisponibleVenta === 'function') ? getStockDisponibleVenta : () => 0,
     // Reparto dep12 necesita el mismo desglose de tránsito que el servidor.
@@ -6795,9 +6824,7 @@ window.getStockBreakdown = function(sku, opts){
     getStockTransito: (typeof getStockTransito === 'function') ? getStockTransito : () => 0,
     pedidos: (typeof globalPedidos !== 'undefined' && Array.isArray(globalPedidos)) ? globalPedidos : [],
     waitlistEntries: _getWaitlistCpstEntries(),
-    snapshotAgregados: _agregadosActive,
-    getAsignadaBySku: (sku) => Number(_asigMapForDeps[String(sku || '').toUpperCase()] || 0),
-    getConfirmadaBySku: (sku) => Number(_confMapForDeps[String(sku || '').toUpperCase()] || 0),
+    ..._stockAgregadosDeps(),
   }, opts || {});
 };
 window.STOCK_LABELS = (window.__phase0 && window.__phase0.pure && window.__phase0.pure.STOCK_LABELS) || {
@@ -6825,6 +6852,7 @@ window.getStockRealmenteDisponible = function(sku){
     getStockFisico: (typeof getStockDisponibleVenta === 'function') ? getStockDisponibleVenta : () => 0,
     pedidos: (typeof globalPedidos !== 'undefined' && Array.isArray(globalPedidos)) ? globalPedidos : [],
     waitlistEntries: _getWaitlistCpstEntries(),
+    ..._stockAgregadosDepsVistaParcial(),
   });
 };
 
@@ -6835,6 +6863,7 @@ window.getStockDesglose = function(sku){
     getStockFisico: (typeof getStockDisponibleVenta === 'function') ? getStockDisponibleVenta : () => 0,
     pedidos: (typeof globalPedidos !== 'undefined' && Array.isArray(globalPedidos)) ? globalPedidos : [],
     waitlistEntries: _getWaitlistCpstEntries(),
+    ..._stockAgregadosDepsVistaParcial(),
   });
 };
 
@@ -6852,6 +6881,7 @@ window.getStockPorCliente = function(sku, cardCode){
     getStockFisico: (typeof getStockDisponibleVenta === 'function') ? getStockDisponibleVenta : () => 0,
     pedidos: (typeof globalPedidos !== 'undefined' && Array.isArray(globalPedidos)) ? globalPedidos : [],
     waitlistEntries: _getWaitlistCpstEntries(),
+    ..._stockAgregadosDepsVistaParcial(),
   });
 };
 
@@ -6873,6 +6903,7 @@ window.getStockUtilizableParaClienteExAsig = function(sku, cardCode){
     getStockFisico: (typeof getStockDisponibleVenta === 'function') ? getStockDisponibleVenta : () => 0,
     pedidos: (typeof globalPedidos !== 'undefined' && Array.isArray(globalPedidos)) ? globalPedidos : [],
     waitlistEntries: _getWaitlistCpstEntries(),
+    ..._stockAgregadosDepsVistaParcial(),
   });
 };
 
@@ -18059,6 +18090,8 @@ window._buildClientStockForPayload = function(docData) {
           revisionWaitlist: typeof revisionWaitlist !== 'undefined' ? revisionWaitlist : [],
           getStockFisico: _gsf,
           getStockTransito: window.getStockTransito,
+          // Mismo "libre" que muestra la pantalla: el servidor los compara.
+          ..._stockAgregadosDepsVistaParcial(),
         });
         if (!bd) continue;
         out[sku] = {
@@ -21450,6 +21483,7 @@ function _renderWaitlistSidebar(){
     getStockFisico: (typeof getStockDisponibleVenta === 'function') ? getStockDisponibleVenta : () => 0,
     pedidos: (typeof globalPedidos !== 'undefined' && Array.isArray(globalPedidos)) ? globalPedidos : [],
     waitlistEntries: (typeof _getWaitlistCpstEntries === 'function') ? _getWaitlistCpstEntries() : [],
+    ..._stockAgregadosDepsVistaParcial(),
   };
   filtered.forEach(w => {
     let totalUnid = 0;
@@ -26075,6 +26109,14 @@ function _renderWaitlistCard(){
     }
     _badgeEl.textContent = _preservedText;
     _titleEl.appendChild(_badgeEl);
+    if (_stockReservasDesactualizadas()) {
+      const _avisoEl = document.createElement('span');
+      _avisoEl.id = 'wcard-reservas-aviso';
+      _avisoEl.textContent = 'Reservas de otros vendedores sin actualizar';
+      _avisoEl.title = 'El stock libre puede ser menor al que se muestra. Se controla de nuevo al confirmar el pedido.';
+      _avisoEl.style.cssText = 'display:inline-block;margin-left:8px;padding:3px 8px;background:#fef3c7;color:#92400e;font-size:10px;font-weight:700;border-radius:4px';
+      _titleEl.appendChild(_avisoEl);
+    }
   }
   // v1496 §95 (2026-10-27) PACHI iter 6: formatear createdAt siempre en hora
   // Argentina (America/Argentina/Buenos_Aires) + 24h explícito. Antes v1496:
@@ -26359,7 +26401,7 @@ function _renderWaitlistCard(){
   const _wcardStateHash = {
     pedidosLen: (typeof globalPedidos !== 'undefined' && Array.isArray(globalPedidos)) ? globalPedidos.length : 0,
     waitlistLen: (typeof revisionWaitlist !== 'undefined' && Array.isArray(revisionWaitlist)) ? revisionWaitlist.length : 0,
-    snapshotUpdatedAt: (window._stockSnapshotMeta && window._stockSnapshotMeta.updatedAt) || '',
+    snapshotUpdatedAt: (window._stockSnapshotMeta && window._stockSnapshotMeta.updatedAt) || window._stockAgregadosUpdatedAtMs || '',
     agregadosActive: window._stockAgregadosActive === true,
   };
   (function _schedulePrewarmTopSkusWcard(){
@@ -26393,9 +26435,7 @@ function _renderWaitlistCard(){
     getStockFisico: (typeof getStockDisponibleVenta === 'function') ? getStockDisponibleVenta : () => 0,
     pedidos: (typeof globalPedidos !== 'undefined' && Array.isArray(globalPedidos)) ? globalPedidos : [],
     waitlistEntries: (typeof _getWaitlistCpstEntries === 'function') ? _getWaitlistCpstEntries() : [],
-    snapshotAgregados: window._stockAgregadosActive === true,
-    getAsignadaBySku: (sku) => Number((window._stockAgregadosAsignadasBySku || {})[String(sku || '').toUpperCase()] || 0),
-    getConfirmadaBySku: (sku) => Number((window._stockAgregadosConfirmadasBySku || {})[String(sku || '').toUpperCase()] || 0),
+    ..._stockAgregadosDeps(),
   });
   const _wcardGetStockCached = function(sku){
     try {
@@ -34460,9 +34500,13 @@ function _applyStockSnapshotDoc(d, source) {
     window._stockAgregadosAsignadasBySku = _asigMap || {};
     window._stockAgregadosConfirmadasBySku = _confMap || {};
     window._stockAgregadosActive = _active === true;
+    window._stockAgregadosHay = !!(_asigMap && _confMap);
+    window._stockAgregadosUpdatedAtMs = Number.isFinite(_aggregateAtMs) ? _aggregateAtMs : null;
     window._stockAgregadosVersion = _snapVersion;
   } catch (_eAgregados) {
     window._stockAgregadosActive = false;
+    window._stockAgregadosHay = false;
+    window._stockAgregadosUpdatedAtMs = null;
     window._stockAgregadosAsignadasBySku = {};
     window._stockAgregadosConfirmadasBySku = {};
   }
@@ -34478,6 +34522,10 @@ function _applyStockSnapshotDoc(d, source) {
   try { if (typeof _diagBackorderOverlap === 'function') _diagBackorderOverlap('sap-source-update'); } catch(e) {}
   _markStockMapLoaded();
   _scheduleWaitlistDisponibleRefresh('stock');
+  // Si el pedido abierto avisa reservas sin actualizar, redibujar con las nuevas.
+  try {
+    if (_wcardCurrent && document.getElementById('wcard-reservas-aviso')) _renderWaitlistCard();
+  } catch (_eAviso) {}
   const total = Object.keys(STOCK_MAP).length;
   const ws = Object.values(STOCK_MAP).filter(v => v).length;
   console.log('[stock] desde Firestore (' + source + '): ' + total + ' SKUs (' + ws + ' con stock). updatedAt=' + STOCK_UPDATED_AT);

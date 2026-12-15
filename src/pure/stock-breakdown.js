@@ -475,8 +475,10 @@ function _computeStockBreakdown(sku, deps, opts) {
   ) {
     const _a = Number(deps.getAsignadaBySku(skuUp)) || 0;
     const _c = Number(deps.getConfirmadaBySku(skuUp)) || 0;
-    _asigFisicoFinal = _a;
-    _confFisicoFinal = _c;
+    // El total puede tener unos minutos: un pedido propio recién confirmado ya
+    // está en `deps.pedidos` y todavía no en el total. Gana el mayor.
+    _asigFisicoFinal = Math.max(_a, asignadas.totalFisico);
+    _confFisicoFinal = Math.max(_c, confirmadasSinFacturar.totalFisico);
     _breakdownSource = 'snapshot-agregados-v9';
   }
   const reservasNominales = _confFisicoFinal + _asigFisicoFinal;
