@@ -6483,7 +6483,7 @@ _logT('script start');
 // Se loguea apenas arranca el script asi en F12 -> Console se ve clarito
 // que version esta corriendo. Tambien chequeamos contra la version del SW
 // para detectar desync (HTML nuevo + SW viejo o viceversa).
-const APP_VERSION = 'v1669';
+const APP_VERSION = 'v1670';
 window.APP_VERSION = APP_VERSION;
 
 // v1581 (2026-11-25): helper debounce global para buscadores pesados.
@@ -21811,6 +21811,61 @@ async function _repartoCerrarOcultos(sku){
   await _batch.commit();
 }
 
+// Tarjetas a repartir. Fuente única de la pantalla y del Excel.
+function _repartoCardsVigentes(){
+  // v1603: no filtrar por el snapshot histórico cuando ya tenemos el
+  // snapshot actual de pedidos. Así también aparecen ingresos cuyo snapshot
+  // original estaba vacío pero hoy tienen clientes BO vigentes. v1657: los que
+  // ya no tienen backorder no se muestran.
+  const _withDemand = (_repartoIngresos || []).filter((i) => {
+    return _repartoClientesActuales(i).clientes.length > 0;
+  });
+  let _withStock = _withDemand;
+  const _virtualFn = window.__phase0 && window.__phase0.pure
+    && window.__phase0.pure.repartoVirtual
+    && window.__phase0.pure.repartoVirtual.buildVirtualRepartoCards;
+  if (_virtualFn && typeof globalPedidos !== 'undefined' && Array.isArray(globalPedidos)) {
+    try {
+      const _skusActivos = new Set(
+        // Un SKU que solo tiene tránsito pero ya tiene stock en dep 11 necesita
+        // también la card del depósito.
+        (_repartoIngresos || [])
+          .filter((i) => !_repartoEsTransito(i)
+            || !(typeof getStockDisponibleVenta === 'function' && Number(getStockDisponibleVenta(i.sku)) > 0))
+          .map((i) => String(i.sku || '').toUpperCase().trim())
+          .filter(Boolean)
+      );
+      // Con físico en dep 11 la card se muestra y se topea como un ingreso
+      // común (ver _repartoVirtualSinFisico); el servidor aplica los mismos topes.
+      const _virtuales = _virtualFn(globalPedidos, _skusActivos);
+      if (Array.isArray(_virtuales) && _virtuales.length > 0) {
+        _withStock = _withStock.concat(_virtuales);
+      }
+    } catch (_eVirt) {
+      console.error('[reparto] buildVirtualRepartoCards err', _eVirt);
+    }
+  }
+  // v1657 (Mariano 2026-12-14): Reparto = SKU con backorder Y mercadería en
+  // dep 11 o en tránsito (dep 12). Sin stock queda solo en Backorder. Revierte
+  // las cards "SIN INGRESO FÍSICO" de v1649.
+  return _withStock.filter((i) => _repartoStockFisico(i) > 0);
+}
+// Las mismas tarjetas para exportar e importar el Excel, con los clientes de los
+// pedidos actuales. null = los pedidos todavía no terminaron de cargar.
+function _repartoIngresosParaExcel(){
+  if (window._pedidosSnapshotLoaded !== true) return null;
+  _repartoFiltrarVigentes();
+  _repartoIndiceBO = _repartoIndexarBO();
+  try {
+    return _repartoCardsVigentes().map((i) => Object.assign({}, i, {
+      status: i._virtual === true ? 'pending' : i.status,
+      clientesBO: _repartoLiveClientesBO(i.sku),
+    }));
+  } finally {
+    _repartoIndiceBO = null;
+  }
+}
+
 function _repartoRender(){
   const sum = document.getElementById('reparto-summary');
   const list = document.getElementById('reparto-list');
@@ -21852,46 +21907,11 @@ function _repartoRender(){
   // v1294 (2026-10-14): filtro por SKU o nombre de cliente del input search.
   const searchEl = document.getElementById('reparto-search');
   const q = (searchEl && searchEl.value || '').trim().toLowerCase();
-  // v1603: no filtrar por el snapshot histórico cuando ya tenemos el
-  // snapshot actual de pedidos. Así también aparecen ingresos cuyo snapshot
-  // original estaba vacío pero hoy tienen clientes BO vigentes. v1657: los que
-  // ya no tienen backorder no se muestran.
-  const _withDemand = (_repartoIngresos || []).filter((i) => {
-    return _repartoClientesActuales(i).clientes.length > 0;
-  });
-  let _withStock = _withDemand;
+  const _withStock = _repartoCardsVigentes();
   // Cachear virtuales por _id para que _repartoRecalc/_repartoApply puedan
   // recuperarlos (no viven en _repartoIngresos).
   window._repartoVirtualCache = Object.create(null);
-  const _virtualFn = window.__phase0 && window.__phase0.pure
-    && window.__phase0.pure.repartoVirtual
-    && window.__phase0.pure.repartoVirtual.buildVirtualRepartoCards;
-  if (_virtualFn && typeof globalPedidos !== 'undefined' && Array.isArray(globalPedidos)) {
-    try {
-      const _skusActivos = new Set(
-        // Un SKU que solo tiene tránsito pero ya tiene stock en dep 11 necesita
-        // también la card del depósito.
-        (_repartoIngresos || [])
-          .filter((i) => !_repartoEsTransito(i)
-            || !(typeof getStockDisponibleVenta === 'function' && Number(getStockDisponibleVenta(i.sku)) > 0))
-          .map((i) => String(i.sku || '').toUpperCase().trim())
-          .filter(Boolean)
-      );
-      // Con físico en dep 11 la card se muestra y se topea como un ingreso
-      // común (ver _repartoVirtualSinFisico); el servidor aplica los mismos topes.
-      const _virtuales = _virtualFn(globalPedidos, _skusActivos);
-      if (Array.isArray(_virtuales) && _virtuales.length > 0) {
-        for (const _v of _virtuales) window._repartoVirtualCache[_v._id] = _v;
-        _withStock = _withStock.concat(_virtuales);
-      }
-    } catch (_eVirt) {
-      console.error('[reparto] buildVirtualRepartoCards err', _eVirt);
-    }
-  }
-  // v1657 (Mariano 2026-12-14): Reparto = SKU con backorder Y mercadería en
-  // dep 11 o en tránsito (dep 12). Sin stock queda solo en Backorder. Revierte
-  // las cards "SIN INGRESO FÍSICO" de v1649.
-  _withStock = _withStock.filter((i) => _repartoStockFisico(i) > 0);
+  _withStock.forEach((i) => { if (i._virtual === true) window._repartoVirtualCache[i._id] = i; });
   const _matchesRaw = q
     ? _withStock.filter((i) => {
         const skuHit = String(i.sku || '').toLowerCase().includes(q);
@@ -22716,6 +22736,43 @@ window._repartoRecalc = function(input){
   }
 };
 
+// Envía un reparto al servidor. Lo usan la pantalla y la importación del Excel.
+async function _repartoEnviar(ing, assignments, eliminations){
+  const _virtual = ing._virtual === true;
+  // v1317: pre-apply, actualizar el snapshot de clientesBO del doc Firestore
+  // con los clientes LIVE que vemos en la UI. Backend valida assignments vs
+  // doc.clientesBO; si el snapshot original era stale (clientes del momento
+  // del ingreso ya fueron a SAP), el apply fallaba. Al re-escribir con los
+  // clientes live que acabamos de computar, el backend acepta.
+  // v1649: para virtuales el doc Firestore no existe aún — se crea on-demand
+  // en applyRepartoManualCF con los clientesBO que mandamos en el payload.
+  const liveClis = _repartoLiveClientesBO(ing.sku).map((c) => ({
+    pedidoId: c.pedidoId,
+    lineIndex: c.lineIndex,
+    clientName: c.clientName,
+    clientLocality: c.clientLocality,
+    clientProvince: c.clientProvince,
+    qtyBackorder: c.qtyBackorder,
+    pedidoCreatedAt: c.pedidoCreatedAt || null,
+    clientCardCode: c.clientCardCode || c.cardCode || '',
+  }));
+  await _repartoCerrarOcultos(ing.sku);
+  if (!_virtual) {
+    await fbDb.collection('ingresos_reparto').doc(ing._id).update({
+      clientesBO: liveClis,
+      clientesCount: liveClis.length,
+      qtyBackorderTotal: liveClis.reduce((s, c) => s + (Number(c.qtyBackorder) || 0), 0),
+      clientesBOLiveUpdatedAt: new Date().toISOString(),
+    });
+  }
+  const callable = firebase.app().functions('southamerica-east1').httpsCallable('applyRepartoManualCF');
+  const _payload = _virtual
+    ? { virtual: true, sku: ing.sku, clientesBO: liveClis, assignments, eliminations }
+    : { ingresoId: ing._id, assignments, eliminations };
+  const result = await callable(_payload);
+  return result.data || {};
+}
+
 window._repartoApply = async function(ingresoId){
   // v1649: soporte cards virtuales. _id tipo "virtual-{SKU}" vive en cache
   // global en vez de _repartoIngresos (que son docs Firestore reales).
@@ -22793,38 +22850,7 @@ window._repartoApply = async function(ingresoId){
   const applyBtn = document.querySelector('button[data-reparto-apply="' + ingresoId + '"]');
   if (applyBtn) { applyBtn.disabled = true; applyBtn.textContent = 'Aplicando…'; }
   try {
-    // v1317: pre-apply, actualizar el snapshot de clientesBO del doc Firestore
-    // con los clientes LIVE que vemos en la UI. Backend valida assignments vs
-    // doc.clientesBO; si el snapshot original era stale (clientes del momento
-    // del ingreso ya fueron a SAP), el apply fallaba. Al re-escribir con los
-    // clientes live que acabamos de computar, el backend acepta.
-    // v1649: para virtuales el doc Firestore no existe aún — se crea on-demand
-    // en applyRepartoManualCF con los clientesBO que mandamos en el payload.
-    const liveClis = _repartoLiveClientesBO(ing.sku).map((c) => ({
-      pedidoId: c.pedidoId,
-      lineIndex: c.lineIndex,
-      clientName: c.clientName,
-      clientLocality: c.clientLocality,
-      clientProvince: c.clientProvince,
-      qtyBackorder: c.qtyBackorder,
-      pedidoCreatedAt: c.pedidoCreatedAt || null,
-      clientCardCode: c.clientCardCode || c.cardCode || '',
-    }));
-    await _repartoCerrarOcultos(ing.sku);
-    if (!_isVirtual) {
-      await fbDb.collection('ingresos_reparto').doc(ingresoId).update({
-        clientesBO: liveClis,
-        clientesCount: liveClis.length,
-        qtyBackorderTotal: liveClis.reduce((s, c) => s + (Number(c.qtyBackorder) || 0), 0),
-        clientesBOLiveUpdatedAt: new Date().toISOString(),
-      });
-    }
-    const callable = firebase.app().functions('southamerica-east1').httpsCallable('applyRepartoManualCF');
-    const _payload = _isVirtual
-      ? { virtual: true, sku: ing.sku, clientesBO: liveClis, assignments, eliminations }
-      : { ingresoId, assignments, eliminations };
-    const result = await callable(_payload);
-    const r = result.data || {};
+    const r = await _repartoEnviar(ing, assignments, eliminations);
     if (r.ok) {
       let msg = 'Reparto aplicado: ' + ing.sku;
       if (totalAsig > 0) msg += ' · ' + totalAsig + 'u ASIG';

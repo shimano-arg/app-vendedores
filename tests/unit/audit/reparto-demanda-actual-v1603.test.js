@@ -39,19 +39,23 @@ describe('reparto: demanda actual vs snapshot de ingreso', () => {
   });
 
   it('no descarta ingresos solo porque el snapshot histórico quedó vacío', () => {
-    const renderStart = html.indexOf('function _repartoRender(){');
-    const renderEnd = html.indexOf('// v1309', renderStart);
-    const render = html.slice(renderStart, renderEnd);
+    const render = html.slice(
+      html.indexOf('function _repartoCardsVigentes(){'),
+      html.indexOf('function _repartoRender(){')
+    );
 
     expect(render).toContain('const _withDemand = (_repartoIngresos || []).filter');
     expect(render).toContain('_repartoClientesActuales(i).clientes.length > 0');
   });
 
   it('v1657: solo muestra SKU con stock en dep 11 o en tránsito', () => {
-    const renderStart = html.indexOf('function _repartoRender(){');
-    const render = html.slice(renderStart, html.indexOf('// v1309', renderStart));
+    const render = html.slice(
+      html.indexOf('function _repartoCardsVigentes(){'),
+      html.indexOf('function _repartoRender(){')
+    );
 
-    expect(render).toContain('_withStock = _withStock.filter((i) => _repartoStockFisico(i) > 0);');
+    expect(render).toContain('return _withStock.filter((i) => _repartoStockFisico(i) > 0);');
+    expect(html).toContain('const _withStock = _repartoCardsVigentes();');
     expect(html).not.toContain('id="reparto-hide-nostock"');
   });
 
