@@ -33,7 +33,7 @@ const fila = (sku, pedidas, abiertas, pasadas, extra = {}) => ({
   doc_entry: 100,
   doc_num: 9000,
   cancelled: 'tNO',
-  document_status: abiertas > 0 ? 'bost_Open' : 'bost_Close',
+  actualizada: '2026-12-14',
   sku,
   pedidas,
   abiertas,
@@ -46,6 +46,7 @@ const correr = (stock, pedidos, filas = null) =>
     pedidos,
     ofertas: filas && agruparOfertas(filas),
     asigReserva: (l, p) => lineReservesStockFisico(l, p, NOW),
+    cerradasDesde: '2026-12-08',
   });
 
 describe('riesgo por producto', () => {
@@ -134,6 +135,16 @@ describe('cruce con las ofertas de SAP', () => {
     ]);
   });
 
+  it('las cerradas hace más de 7 días van solo como total', () => {
+    const p = [pedido([conf('A1', 10)], { docEntry: 100, orderDocEntry: 7 })];
+    const vieja = correr({}, p, [fila('A1', 10, 0, 4, { actualizada: '2026-12-07' })]);
+    expect(vieja.incompletas).toEqual([]);
+    expect(vieja.incompletasViejas).toEqual({ ofertas: 1, unidades: 6 });
+    const justo = correr({}, p, [fila('A1', 10, 0, 4, { actualizada: '2026-12-08' })]);
+    expect(justo.incompletas).toHaveLength(1);
+    expect(justo.incompletasViejas).toEqual({ ofertas: 0, unidades: 0 });
+  });
+
   it('una línea abierta todavía no quedó afuera', () => {
     const r = correr(
       { A1: 9 },
@@ -179,8 +190,11 @@ describe('el repositorio es público', () => {
     expect(html).toContain('No se pudieron leer las ofertas de SAP');
   });
 
-  it('el workflow no sube archivos', () => {
-    const yml = readFileSync('.github/workflows/audit-sobreasig-daily.yml', 'utf8');
-    expect(yml).not.toContain('upload-artifact');
-  });
+  it.each(['audit-sobreasig-daily', 'reconstruir-cierre-nov2026', 'export-skus-sin-precio'])(
+    '%s no sube archivos a GitHub',
+    (nombre) => {
+      const yml = readFileSync(`.github/workflows/${nombre}.yml`, 'utf8');
+      expect(yml).not.toContain('upload-artifact');
+    }
+  );
 });

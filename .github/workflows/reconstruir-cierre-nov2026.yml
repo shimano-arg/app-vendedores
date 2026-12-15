@@ -11,7 +11,8 @@ name: Reconstruir cierre Bike nov-2026 (unico-uso)
 #     que la vista reconoce pero NO interfiere con los snapshots
 #     automaticos semanales.
 #   - Solo se dispara manualmente (workflow_dispatch).
-#   - Default dry-run: no escribe en BQ, publica reporte como artifact.
+#   - Default dry-run: no escribe en BQ. El reporte NO se sube: trae costos y el
+#     repositorio es público. Para verlo, correr el script en una PC.
 #
 # Autorizacion: Mariano explicito 2026-12-10, basado en confirmacion
 # de Admin que los costos Bike no cambiaron desde noviembre.
@@ -60,15 +61,6 @@ jobs:
             echo "::warning::EJECUTANDO CARGA REAL A BQ"
             python scripts/reconstruir_cierre_nov2026.py --execute
           else
-            echo "Modo DRY-RUN: no toca BQ, solo reporte."
+            echo "Modo DRY-RUN: no toca BQ."
             python scripts/reconstruir_cierre_nov2026.py --dry-run
           fi
-
-      - name: Upload reporte simulacion
-        if: inputs.execute != true
-        uses: actions/upload-artifact@v4
-        with:
-          name: reconstruir-cierre-nov2026-simulacion
-          path: ${{ github.workspace }}/reporte-reconstruccion/
-          if-no-files-found: error
-          retention-days: 30
