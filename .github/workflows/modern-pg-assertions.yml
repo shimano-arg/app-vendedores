@@ -13,7 +13,7 @@ name: Modern PG Assertions (R19 §5 / R20 §7)
 #   - Workflow dedicado que SIEMPRE exporta REQUIRE_PG=1.
 #   - Si el env unset en el test, el helper `requirePgEnv()` tira (fail-fast).
 #   - Expose como check `pg-assertions` para que el ruleset pueda hacerlo
-#     required (ver R19_RULESET_CHANGES_REQUEST.md).
+#     required (ver docs/archive/r17-r24/R19_RULESET_CHANGES_REQUEST.md).
 #
 # R20 Frente B §7:
 #   - Mismo workflow suma `pg-sap-outbox` corriendo los 4 PG tests del SAP
