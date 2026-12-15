@@ -33,6 +33,7 @@
  */
 
 import { lineReservesStock } from './pedido-snapshot-core.js';
+import { whsDeSku } from './stock-sku-lookup.js';
 
 export const AUTO_CONFIRM_RESULT = Object.freeze({
   SKIP_DISABLED: 'skip_disabled',
@@ -81,7 +82,7 @@ function _parseWarehouseBreakdown(snap) {
  */
 function _computeAvailableWhs11(sku, warehouseBreakdown, openPedidos, selfPedidoId, nowMs) {
   const skuUp = String(sku).toUpperCase();
-  const whsBreakdown = warehouseBreakdown[skuUp] || warehouseBreakdown[sku] || {};
+  const whsBreakdown = whsDeSku(warehouseBreakdown, sku) || {};
   const physical = Number(whsBreakdown[SALES_WAREHOUSE]) || 0;
   let reservedByOthers = 0;
   for (const p of openPedidos) {

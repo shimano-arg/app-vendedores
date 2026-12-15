@@ -47,6 +47,7 @@ import {
   isSapDerivedSnapshotSource,
   readReservationLedgerInTransaction,
 } from './stock-reservation-ledger-core.js';
+import { whsDeSku } from './stock-sku-lookup.js';
 
 const INGRESOS_REPARTO_COLLECTION = 'ingresos_reparto';
 const REPARTO_LOG_COLLECTION = 'reparto_log';
@@ -600,7 +601,7 @@ export async function reconcileRepartosFaltantes(deps, snapshot) {
   // repetidos. Sin dato de dep 12 en el snapshot no se cierra ninguno.
   const hayDatoTransito = Object.values(whsBreakdown).some((w) => Number(w && w['12']) > 0);
   for (const [sku, lista] of transitoPorSku) {
-    const whs = whsBreakdown[sku] || {};
+    const whs = whsDeSku(whsBreakdown, sku) || {};
     if (!hayDatoTransito && !('12' in whs)) continue;
     if (!(Number(whs['12']) > 0)) {
       for (const ing of lista) cerrarAuto(sku, ing, 'transito_agotado_auto');
@@ -1021,10 +1022,7 @@ export async function applyRepartoManualCore(deps, opts) {
       const stockSnap = await deps.fbDb.collection('app_config').doc('stock_snapshot').get();
       const stockData = stockSnap.exists ? stockSnap.data() : null;
       const wbs = _parseWarehouseBreakdown(stockData);
-      const skuKey = String(ingresoDoc.sku || '')
-        .toUpperCase()
-        .trim();
-      const whs = (wbs && wbs[skuKey]) || null;
+      const whs = whsDeSku(wbs, ingresoDoc.sku);
       stockFisicoDep11 = whs ? Number(whs['11'] || 0) : 0;
       stockTransitoDep12 = whs ? Number(whs['12'] || 0) : 0;
     } catch (stockErr) {
@@ -1233,7 +1231,7 @@ export async function applyRepartoManualCore(deps, opts) {
       const stockSnapInTx = await tx.get(deps.fbDb.collection('app_config').doc('stock_snapshot'));
       const stockDataInTx = stockSnapInTx.exists ? stockSnapInTx.data() : null;
       const wbsInTx = _parseWarehouseBreakdown(stockDataInTx);
-      const whsInTx = (wbsInTx && wbsInTx[skuUp]) || null;
+      const whsInTx = whsDeSku(wbsInTx, skuUp);
       const fisicoInTx = whsInTx ? Number(whsInTx['11'] || 0) : 0;
       if (!ledgerEnabledPreflight && fisicoInTx < stockFisicoDep11) {
         throw Object.assign(
@@ -1791,7 +1789,7 @@ export async function revertSobreAsignadas(deps, snapshot, opts) {
   // is also a different bucket: this reconciler only has proof for depósito
   // 11 and must never net it against physical 11.
   for (const sku of skuSet) {
-    const whs = whsBreakdown[sku];
+    const whs = whsDeSku(whsBreakdown, sku);
     if (!whs || !Object.keys(whs).includes('11')) {
       errors.push(`revertSobreAsignadas bloqueado: falta depósito 11 verificable para SKU=${sku}.`);
       return { revertidas, errors, skipped: [], readOnly: true };
@@ -1824,7 +1822,7 @@ export async function revertSobreAsignadas(deps, snapshot, opts) {
         );
         continue;
       }
-      const fisico = Number((whsBreakdown[sku] && whsBreakdown[sku]['11']) || 0);
+      const fisico = Number((whsDeSku(whsBreakdown, sku) || {})['11']) || 0;
       const breakdown = getStockBreakdown(
         sku,
         { getStockFisico: () => fisico, pedidos: pedidosData },

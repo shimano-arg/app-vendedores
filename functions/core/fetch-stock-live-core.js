@@ -124,7 +124,10 @@ async function fetchBatch(deps, cookie, skus, signal) {
     /** @type {Record<string, number>} */
     const map = {};
     for (const it of data.value || []) {
-      const code = String((it && it.ItemCode) || '').trim();
+      // En mayúsculas: así busca quien consume el resultado, venga como venga de SAP.
+      const code = String((it && it.ItemCode) || '')
+        .toUpperCase()
+        .trim();
       if (!code) continue;
       const whs = (it && it.ItemWarehouseInfoCollection) || [];
       for (const w of whs) {
@@ -303,12 +306,12 @@ export async function fetchStockLiveCore(deps, params) {
   const skusLive = Object.keys(fisicoDep11);
   if (partial) {
     for (const sku of skusTarget) {
-      if (!(sku in fisicoDep11)) skusSnapshot.push(sku);
+      if (!(sku.toUpperCase() in fisicoDep11)) skusSnapshot.push(sku);
     }
   } else {
     // No-partial: cualquier SKU que no vino del SL (ej. SKU inexistente en catálogo) → cae a snapshot via fallback caller.
     for (const sku of skusAll) {
-      if (!(sku in fisicoDep11)) skusSnapshot.push(sku);
+      if (!(sku.toUpperCase() in fisicoDep11)) skusSnapshot.push(sku);
     }
   }
   return {

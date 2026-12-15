@@ -31,6 +31,7 @@ import {
   applyReservationLedgerDeltas,
   readReservationLedgerInTransaction,
 } from './stock-reservation-ledger-core.js';
+import { whsDeSku } from './stock-sku-lookup.js';
 import { DEP_FISICO, DEP_TRANSITO, getQtyFromBreakdown } from './warehouse-constants.js';
 
 const INGRESOS_REPARTO_COLLECTION = 'ingresos_reparto';
@@ -433,7 +434,7 @@ export async function scanDep12ToDep11Transitions(deps, afterSnap) {
             // Cambió entre scan y tx (§104). Skip.
             continue;
           }
-          const fisico = getQtyFromBreakdown(whs[item.sku] || {}, DEP_FISICO);
+          const fisico = getQtyFromBreakdown(whsDeSku(whs, item.sku), DEP_FISICO);
           const demanda = transitoDemandaPorSku.get(item.sku) || 0;
           if (fisico < demanda) continue; // no cubre; esperá al próximo delta.
           const qtyMigrada = Number(orig.qtyOpen) || 0;
