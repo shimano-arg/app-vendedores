@@ -6482,7 +6482,7 @@ _logT('script start');
 // Se loguea apenas arranca el script asi en F12 -> Console se ve clarito
 // que version esta corriendo. Tambien chequeamos contra la version del SW
 // para detectar desync (HTML nuevo + SW viejo o viceversa).
-const APP_VERSION = 'v1663';
+const APP_VERSION = 'v1664';
 window.APP_VERSION = APP_VERSION;
 
 // v1581 (2026-11-25): helper debounce global para buscadores pesados.
@@ -16677,14 +16677,16 @@ window.renderBackordersTab = function(){
         // (revertSobreAsignadas) revierte el excedente a BO automáticamente —
         // ya no existen líneas ASIG con nominal > entregable. El bucket
         // sobreAsignada del breakdown se mantiene en 0 siempre.
+        // El vendedor en el celular solo ajusta líneas en backorder (mobile.css).
+        const _adjBo = !_isAsigMode && _pedForAdj.state === 'BO' ? ' data-adj-bo' : '';
         html += '<div style="display:flex;align-items:center;gap:4px;flex-shrink:0">'
-          + '<button onclick="window._adjustAsigQty(' + _argsAdj + ', -1)" title="' + escapeAttr(_titMinus) + '" '
+          + '<button' + _adjBo + ' onclick="window._adjustAsigQty(' + _argsAdj + ', -1)" title="' + escapeAttr(_titMinus) + '" '
             + 'style="width:26px;height:26px;border-radius:50%;border:1px solid #d1d5db;background:#fff;color:#374151;font-size:14px;font-weight:700;cursor:pointer;line-height:1;padding:0;display:flex;align-items:center;justify-content:center">−</button>'
           + '<div style="min-width:36px;text-align:center">'
           +   '<div style="font-size:14px;font-weight:800;color:#c2410c">' + _cur + '</div>'
           +   '<div style="font-size:9px;color:var(--text-muted);text-transform:uppercase;letter-spacing:.4px">unid</div>'
           + '</div>'
-          + '<button onclick="window._adjustAsigQty(' + _argsAdj + ', 1)" title="' + escapeAttr(_titPlus) + '" '
+          + '<button' + _adjBo + ' onclick="window._adjustAsigQty(' + _argsAdj + ', 1)" title="' + escapeAttr(_titPlus) + '" '
             + 'style="width:26px;height:26px;border-radius:50%;border:1px solid #d1d5db;background:#fff;color:#374151;font-size:14px;font-weight:700;cursor:pointer;line-height:1;padding:0;display:flex;align-items:center;justify-content:center">+</button>'
           + '</div>';
       } else {
@@ -17561,6 +17563,27 @@ window._toggleAsigReserva = async function(sku, pedidoId, clienteNombre, qtyAfec
 // - Lock in-flight: evita doble-click que dispare 2 updates concurrentes.
 var _adjustAsigLock = new Set();
 
+function _esVendedorMovil(){
+  return document.body.classList.contains('m-vde') && window.matchMedia('(max-width: 768px)').matches;
+}
+// El servidor valida que el cliente sea suyo y que la línea siga en backorder.
+async function _ajustarBackorderVendedor(sku, pedidoId, clienteNombre, delta){
+  const pedido = (globalPedidos || []).find(p => p._fsId === pedidoId);
+  const unidades = ((pedido && pedido.lines) || [])
+    .filter(l => l && l.state === 'BO' && String(l.sku || l.code || '').trim().toUpperCase() === String(sku).trim().toUpperCase())
+    .reduce((s, l) => s + (Number(l.qtyOpen) || 0), 0);
+  if (delta < 0 && unidades === 1
+    && !confirm('Es la última unidad de ' + sku + ' para ' + clienteNombre + ' en este pedido. ¿Sacarla del backorder?')) return;
+  let r;
+  try {
+    const fn = firebase.app().functions('southamerica-east1').httpsCallable('adjustBackorderCF');
+    r = (await fn({ pedidoId, sku, delta })).data;
+  } catch (e) {
+    console.error('[ajustarBackorderVendedor] fallo', e);
+  }
+  if (!r || !r.ok) alert((r && r.message) || 'No se pudo cambiar la cantidad. Revisá la conexión y volvé a intentar.');
+}
+
 /**
  * Ajusta la qty ASIG de un cliente/pedido/SKU en +/- 1 unidad.
  * @param {string} sku
@@ -17576,6 +17599,10 @@ window._adjustAsigQty = async function(sku, pedidoId, clienteNombre, delta){
   if (_adjustAsigLock.has(lockKey)) return;
   _adjustAsigLock.add(lockKey);
   try {
+    if (_esVendedorMovil()) {
+      if (backordersMode !== 'asignacion') await _ajustarBackorderVendedor(sku, pedidoId, clienteNombre, delta);
+      return;
+    }
     const redistFn = window.redistributeAsigLine;
     if (typeof redistFn !== 'function') {
       alert('redistributeAsigLine no esta disponible. Hard-refresh (Ctrl+Shift+R).');
@@ -32836,6 +32863,9 @@ function applyRolePermissions(){
   const _isPachi1543 = !!(_pachiMod1543 && _pachiMod1543.isPachiRestricted && currentUser
     && _pachiMod1543.isPachiRestricted(currentUser.uid));
   if (bkBtn) bkBtn.style.display = (userRole === 'admin' || _isPachi1543) ? '' : 'none';
+  // Vendedor en el celular: styles/mobile.css define con esta clase qué accesos
+  // ve y qué queda en solo lectura. En computadora no tiene efecto.
+  document.body.classList.toggle('m-vde', userRole === 'vendedor' && !_isPachi1543);
   const asigBkBtn = document.getElementById('asignacion-backorder-btn');
   if (asigBkBtn) asigBkBtn.style.display = (userRole === 'admin') ? '' : 'none';
   // v416 (2026-08-06): boton Zonas del header fue unificado con Master Clientes.

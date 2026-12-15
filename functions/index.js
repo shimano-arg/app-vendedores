@@ -31,6 +31,7 @@ import nodemailer from 'nodemailer';
 // usa dentro de dailyFirestoreBackup para instanciar FirestoreAdminClient.
 // Cargarlo top-level exhausta el timeout de 10s del "backend spec analysis"
 // del deploy de Firebase Functions. Lazy dynamic import inside la function.
+import { adjustBackorderCore } from './core/adjust-backorder-core.js';
 import { updateAsigLineState } from './core/asig-recycle-core.js';
 // v750 (2026-08-31): tracking de transiciones ASIG para analytics mes-a-mes.
 import { detectAsigTransitions, writeTransitionsBatch } from './core/asig-transitions-core.js';
@@ -4800,6 +4801,36 @@ export const updatePedidoLinesCF = onCall(
       // al servidor; mensaje genérico ES al cliente.
       console.error('[updatePedidoLinesCF:general]', e);
       throw new HttpsError('internal', 'error inesperado al guardar lineas');
+    }
+  }
+);
+
+// Backorder en el celular: +/- del vendedor sobre sus propios clientes.
+export const adjustBackorderCF = onCall(
+  {
+    region: REGION,
+    cors: true,
+    enforceAppCheck: false,
+    memory: '256MiB',
+    timeoutSeconds: 30,
+  },
+  async (req) => {
+    const auth = req.auth;
+    if (!auth || !auth.uid) {
+      throw new HttpsError('unauthenticated', 'login requerido');
+    }
+    const email = String(auth.token?.email || '').toLowerCase();
+    const db = getFirestore();
+    const role = await _requireApprovedRole(db, auth, 'adjust_backorder');
+    try {
+      return await adjustBackorderCore({ fbDb: db }, req.data || {}, {
+        uid: auth.uid,
+        email,
+        role,
+      });
+    } catch (e) {
+      console.error('[adjustBackorderCF:general]', e);
+      throw new HttpsError('internal', 'error inesperado al ajustar backorder');
     }
   }
 );
