@@ -26,7 +26,7 @@ describe('reparto: lista expandible', () => {
 
     expect(section).toContain('matches.forEach((ing, idx)');
     expect(section).toContain('_hayAbierta ? _abiertas.has(String(ing._id)) : idx === 0');
-    expect(section).toContain('_repartoBuildCard(ing, { open: _open })');
+    expect(section).toContain('_repartoBuildCard(ing, { open: _open, q })');
     expect(html).toContain('oninput="_repartoRecalc(this)"');
     expect(html).toContain('btn.onclick = () => _repartoApply(ing._id);');
   });
