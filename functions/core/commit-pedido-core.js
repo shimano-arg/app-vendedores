@@ -1275,6 +1275,9 @@ async function commitInTransaction(deps, tx, payload, now, nowIso) {
   const lineasResultado = [];
   /** @type {Array<any>} */
   const docLines = [];
+  /** Unidades confirmadas por renglón del payload (un SKU puede tener varios).
+   * @type {Map<any, number>} */
+  const confirmadaPorLinea = new Map();
 
   // PR 4 §75 (v1477 2026-10-26): catalog map {code → {descripcion}} para
   // resolver descripción de líneas desde el payload. Lectura best-effort:
@@ -1418,6 +1421,7 @@ async function commitInTransaction(deps, tx, payload, now, nowIso) {
         : utilizableLegacy;
       const qtyConfirmed = Math.min(cantidad, utilizable);
       const qtyBO = cantidad - qtyConfirmed;
+      confirmadaPorLinea.set(payloadLine, qtyConfirmed);
 
       let reason = 'ok';
       if (qtyBO > 0 && qtyConfirmed === 0) reason = 'stock_no_disponible';
@@ -1702,13 +1706,13 @@ async function commitInTransaction(deps, tx, payload, now, nowIso) {
   // healean (siguen abortando downstream) — son bugs reales del payload.
   // Precedente: SNAKE SRL waitlist 5a0KYAoRAiDO7uKalO6i, 4 refs STATE_MISMATCH
   // por revertida_a_bo. Ver docs/auditoria/BA_incidente_frente_a_*.md.
-  /** @type {Array<any>} */
-  let _healingEvents = [];
   if (payload.origen === 'cpst' && asigOrigenSnapshots.size > 0) {
     try {
       const healResult = healAsigRefs(payload, asigOrigenSnapshots);
       if (healResult.healedCount > 0) {
-        _healingEvents = healResult.events;
+        // Se guarda acá y no después de las lecturas: si la transacción reintenta,
+        // las refs ya están corregidas y el segundo intento no genera eventos.
+        /** @type {any} */ (payload)._asigRefHealingEvents = healResult.events;
         (deps.log || (() => {}))('asig_refs_healed', {
           draftId: payload.draftId,
           cardCode: payload.cardCode,
@@ -1758,7 +1762,7 @@ async function commitInTransaction(deps, tx, payload, now, nowIso) {
             s + Math.max(0, Number(r.qtyAsignada) || 0),
           0
         );
-      qtyConfirmedPorSku[sku] -= Math.min(asignadas, Number(l.cantidad) || 0);
+      qtyConfirmedPorSku[sku] -= Math.min(asignadas, confirmadaPorLinea.get(l) || 0);
     }
   }
   const absorptionInputLines = Object.keys(qtyConfirmedPorSku)
@@ -1877,11 +1881,6 @@ async function commitInTransaction(deps, tx, payload, now, nowIso) {
       pedidoRef.id,
       nowIso
     );
-  }
-
-  // Propagar events para audit log fuera de la tx (patrón §64.2).
-  if (_healingEvents.length > 0) {
-    /** @type {any} */ (payload)._asigRefHealingEvents = _healingEvents;
   }
 
   // 5.9b §J (v1455 2026-10-25) — Acumular absorciones de BO sobre el mismo
