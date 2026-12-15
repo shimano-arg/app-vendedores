@@ -1,6 +1,7 @@
 """GET /b1s/v1/SalesPersons -> ver MaxDiscount configurado por SlpCode."""
 import json, sys
 import requests
+from registro_publico import priv  # noqa: E402
 
 sys.path.insert(0, 'scripts')
 from sync_sap_to_bigquery import get_sl_config, init_firestore, log, parse_sa_json, sl_login  # noqa: E402
@@ -25,7 +26,7 @@ def main():
             log('---')
             for k, v in sp.items():
                 if v not in (None, '', 0) and 'odata' not in k.lower():
-                    log(f'  {k}: {v}')
+                    log(f'  {k}: {priv(v)}')
     else:
         log(f'Error: {resp.text[:500]}')
 
@@ -39,7 +40,7 @@ def main():
             log('---')
             for k, v in u.items():
                 if v not in (None, '', 0) and 'odata' not in k.lower():
-                    log(f'  {k}: {v}')
+                    log(f'  {k}: {priv(v)}')
 
 
 if __name__ == '__main__':

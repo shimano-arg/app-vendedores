@@ -18,6 +18,7 @@ import sys
 from datetime import date, timedelta
 from urllib import request as urlreq
 from urllib.error import HTTPError
+from registro_publico import priv  # noqa: E402
 
 SETUP_URL = 'https://nur-integra.setuponline.com.ar'
 SETUP_USER = 'nur'
@@ -106,7 +107,7 @@ def main():
             _log('  Sample top 3 mas recientes:')
             for r in rows_sorted[:3]:
                 _log(f'    {r.get("fecha", "")} {r.get("comprobante", "")} '
-                     f'{r.get("destinatario", "")[:30]} #{r.get("id_nota_de_venta", "")}')
+                     f'{priv(r.get("destinatario", "")[:30])} #{r.get("id_nota_de_venta", "")}')
 
 
 if __name__ == '__main__':

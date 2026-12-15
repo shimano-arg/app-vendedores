@@ -22,6 +22,7 @@ import sys
 from datetime import datetime, timedelta
 
 import requests
+from registro_publico import priv  # noqa: E402
 
 sys.path.insert(0, 'scripts')
 from _lib.script_guard import SapWriteGate, guard, mask_url  # noqa: E402
@@ -93,7 +94,7 @@ def main(argv=None) -> int:
         log(f'[FATAL] Pedido {PEDIDO_FS_ID} no existe')
         return 1
     p = doc.to_dict()
-    log(f'Pedido: {p.get("clientName")} - {len(p.get("lines", []))} lineas - orig disc={p.get("discountPct")}%')
+    log(f'Pedido: {priv(p.get("clientName"))} - {len(p.get("lines", []))} lineas - orig disc={p.get("discountPct")}%')
     payload = build_probe_payload(p, PEDIDO_FS_ID, datetime.utcnow())
     url_base = sl_target['url'] or 'https://<sin-config>'
 
@@ -110,7 +111,7 @@ def main(argv=None) -> int:
         resp = gate.request(session, 'POST', f"{cfg['url']}/b1s/v1/Quotations", 'Quotations', payload, timeout=30)
         log(f'Status HTTP: {resp.status_code}')
         try:
-            log(json.dumps(resp.json(), indent=2, ensure_ascii=False)[:4000])
+            log(priv(json.dumps(resp.json(), indent=2, ensure_ascii=False)[:4000]))
         except Exception:
             log(mask_url(resp.text[:4000]))
         if resp.status_code in (200, 201):

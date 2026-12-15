@@ -12,6 +12,7 @@ import json
 import sys
 
 import requests
+from registro_publico import priv  # noqa: E402
 
 sys.path.insert(0, 'scripts')
 from sync_sap_to_bigquery import (  # noqa: E402
@@ -101,7 +102,7 @@ def probe_last_5(cfg: dict, session: requests.Session) -> None:
         log(
             f"[PROBE] Delivery DocEntry={d.get('DocEntry')} DocNum={d.get('DocNum')} "
             f"Date={d.get('DocDate')} SlpCode={d.get('SlpCode')} "
-            f"Card={d.get('CardName')} Total={d.get('DocTotal')} Cancelled={d.get('Cancelled')}"
+            f"Card={priv(d.get('CardName'))} Total={priv(d.get('DocTotal'))} Cancelled={d.get('Cancelled')}"
         )
         # Fetch lines de esta delivery para ver BaseType/BaseEntry.
         de = d.get('DocEntry')
@@ -137,12 +138,12 @@ def probe_for_sebastian_sales_so(cfg: dict, session: requests.Session, so_doc_en
     )
     resp = session.get(url, timeout=30)
     if not resp.ok:
-        log(f'[WARN] GET filter by CardCode {card_code}: HTTP {resp.status_code} - {resp.text[:300]}')
+        log(f'[WARN] GET filter by CardCode {priv(card_code)}: HTTP {resp.status_code} - {resp.text[:300]}')
         return
     rows = resp.json().get('value', [])
-    log(f'[PROBE][CASO SEBASTIAN SALES] Deliveries de {card_code} en julio 2026: {len(rows)}')
+    log(f'[PROBE][CASO SEBASTIAN SALES] Deliveries de {priv(card_code)} en julio 2026: {len(rows)}')
     for r in rows:
-        log(f'  -> DocNum={r.get("DocNum")} Date={r.get("DocDate")} Total={r.get("DocTotal")} Cancelled={r.get("Cancelled")}')
+        log(f'  -> DocNum={r.get("DocNum")} Date={r.get("DocDate")} Total={priv(r.get("DocTotal"))} Cancelled={r.get("Cancelled")}')
         # Chequeamos si esta delivery referencia el SO 35063.
         de = r.get('DocEntry')
         if de is None:

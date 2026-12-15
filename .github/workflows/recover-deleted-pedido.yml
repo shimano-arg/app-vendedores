@@ -44,6 +44,9 @@ jobs:
              "google-api-core==2.24.2"
              "openpyxl==3.1.5"
 
+      - name: Ocultar la búsqueda en el registro
+        run: python -c "import json,os; print('::add-mask::' + json.load(open(os.environ['GITHUB_EVENT_PATH']))['inputs']['search'])"
+
       - name: Run recovery
         env:
           FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
@@ -52,11 +55,10 @@ jobs:
           OUTPUT_PATH: recovered_pedidos.xlsx
         run: python scripts/recover_deleted_pedido_from_bq.py
 
-      - name: Upload Excel
+      - name: Mandar los archivos por mail
         if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: recovered-pedidos
-          path: recovered_pedidos.xlsx
-          retention-days: 30
-          if-no-files-found: warn
+        env:
+          GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
+          MAIL_FROM: bot.shimano.pesca@gmail.com
+          MAIL_TO: mariano.erbino@shimano.com.ar
+        run: python scripts/mandar_archivos.py "Pedidos recuperados" "recovered_pedidos.xlsx"

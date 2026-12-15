@@ -24,6 +24,7 @@ import sys
 import os
 import json
 import datetime
+from registro_publico import priv  # noqa: E402
 
 sys.path.insert(0, 'scripts')
 
@@ -98,7 +99,7 @@ def main():
     log(f'\n[SAMPLE] Primeros 5 clientes a migrar:')
     for d in docs[:5]:
         data = d.to_dict() or {}
-        log(f'  {d.id}: {data.get("comercio", "")[:40]} | prov={data.get("provincia","")} | loc={data.get("localidad","")}')
+        log(f'  {d.id}: {priv(data.get("comercio", "")[:40])} | prov={priv(data.get("provincia",""))} | loc={priv(data.get("localidad",""))}')
 
     if not APPLY:
         log(f'\n[DRY-RUN] {len(docs)} clientes se migrarian:')

@@ -45,6 +45,7 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 import requests
+from registro_publico import priv  # noqa: E402
 
 # 2026-12-09: imports de firebase_admin + google.cloud.bigquery son lazy
 # (dentro de init_firebase_admin / init_bq). Mismo patron que
@@ -272,7 +273,7 @@ def validate(rows: list[dict]) -> dict:
         print(f'[FATAL] ItemCode duplicados en SL con precios distintos '
               f'({len(dupes)} casos). Primeros 5:', file=sys.stderr)
         for code, p1, p2 in dupes[:5]:
-            print(f'    {code}: {p1} vs {p2}', file=sys.stderr)
+            print(f'    {code}: {priv(p1)} vs {priv(p2)}', file=sys.stderr)
         sys.exit(14)
     return {
         'total': len(rows),
@@ -484,7 +485,7 @@ def main():
         """
         rp = list(c.query(q).result())[0]
         print(f'[check] post rows = {rp.n}  items_unique = {rp["items"]}  '
-              f'avg = {rp.avg}  min = {rp.mn}  max = {rp.mx}')
+              f'avg = {priv(rp.avg)}  min = {priv(rp.mn)}  max = {priv(rp.mx)}')
         verify_post_load(rp['n'], rp['items'], stats['con_precio'], stats['unicos'])
     finally:
         sl_logout(session, url_base)

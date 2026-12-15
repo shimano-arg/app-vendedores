@@ -19,6 +19,7 @@ import os
 import sys
 from datetime import date, datetime
 from pathlib import Path
+from registro_publico import priv  # noqa: E402
 
 try:
     from google.cloud import bigquery
@@ -82,7 +83,7 @@ def fetch_deleted(client):
             bigquery.ScalarQueryParameter('pattern', 'STRING', f'(?i){SEARCH}'),
         ],
     )
-    log(f'[BQ] query changelog desde {DATE_FROM} filtrando por "{SEARCH}"...')
+    log(f'[BQ] query changelog desde {DATE_FROM} filtrando por "{priv(SEARCH)}"...')
     rows = list(client.query(q, job_config=job_config).result())
     log(f'[BQ] {len(rows)} eventos matcheados')
     return rows
@@ -301,7 +302,7 @@ def write_excel(events):
 
 def main():
     log(f'=== recover_deleted_pedido_from_bq START ===')
-    log(f'  SEARCH: "{SEARCH}"')
+    log(f'  SEARCH: "{priv(SEARCH)}"')
     log(f'  DATE_FROM: {DATE_FROM}')
     client = bq_client()
     events = fetch_deleted(client)

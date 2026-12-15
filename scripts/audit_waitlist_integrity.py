@@ -26,6 +26,7 @@ from datetime import datetime, timedelta, timezone
 
 import firebase_admin
 from firebase_admin import credentials, firestore
+from registro_publico import priv  # noqa: E402
 
 # Config
 STALE_CONSUMED_HOURS = 1  # docs stage=consumed vivos hace mas de N horas
@@ -69,7 +70,7 @@ def main():
         print(f'   ⚠️  ORDEN {on}: {len(arr)} pedidos')
         for p in arr:
             sap = (p.get('transferidoSAP') or {}).get('docNum') or '(no SAP)'
-            print(f'      - id={p["id"]} client={p.get("clientName")} SAP={sap}')
+            print(f'      - id={p["id"]} client={priv(p.get("clientName"))} SAP={sap}')
         alerts.append(f'ORDEN {on}: {len(arr)} pedidos duplicados')
     if not dupes:
         print('   ✅ OK — no hay duplicados')
@@ -91,8 +92,8 @@ def main():
     print(f'   Total waitlist docs: {len(wl_docs)}')
     print(f'   Zombie: {len(zombies)}')
     for z in zombies:
-        print(f'   ⚠️  {z["id"]} — ORDEN {z["orderNumber"]} {z["clientName"]} stage="{z["stage"] or "sin-stage"}"')
-        alerts.append(f'Waitlist zombie ORDEN {z["orderNumber"]} ({z["clientName"]})')
+        print(f'   ⚠️  {z["id"]} — ORDEN {z["orderNumber"]} {priv(z["clientName"])} stage="{z["stage"] or "sin-stage"}"')
+        alerts.append(f'Waitlist zombie ORDEN {z["orderNumber"]} ({priv(z["clientName"])})')
     if not zombies:
         print('   ✅ OK — no hay zombies')
 

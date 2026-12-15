@@ -11,6 +11,7 @@ Este probe verifica el volumen antes de agregar el fetch al pipeline.
 import sys
 
 import requests
+from registro_publico import priv  # noqa: E402
 
 sys.path.insert(0, 'scripts')
 from sync_sap_to_bigquery import (  # noqa: E402
@@ -56,7 +57,7 @@ def probe_returns(cfg: dict, session: requests.Session) -> None:
     for r in r2.json().get('value', []):
         log(
             f"  DocNum={r.get('DocNum')} Date={r.get('DocDate')} "
-            f"Total={r.get('DocTotal')} Card={r.get('CardName')} "
+            f"Total={priv(r.get('DocTotal'))} Card={priv(r.get('CardName'))} "
             f"Cancelled={r.get('Cancelled')}"
         )
 
