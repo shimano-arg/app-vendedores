@@ -1,283 +1,320 @@
 #!/usr/bin/env node
-// BE_detect_sobreasig_daily — watchdog diario SOLO LECTURA.
+// BE_detect_sobreasig_daily — auditoría diaria de sobreasignación. SOLO LECTURA.
 //
-// Precedente CLAUDE.md §56/§40.8: sobre-asignacion aparece cuando la suma
-// de unidades "comprometidas" en la app (ASIG + confirmed-sin-SO) excede
-// el stock fisico del dep 11.
+// Dos preguntas:
+//   1. ¿Qué productos tienen más unidades prometidas que stock en depósito 11?
+//   2. ¿Qué ofertas cerró SAP sin pasar todas las unidades a una orden?
 //
-// Confirmed con `transferidoSAP.orderDocEntry != null` NO reserva en la
-// app (§40.8): SAP ya la descuenta de Available. Entonces el riesgo
-// REAL son las Cotizaciones sin SO: estan en la Quotation de SAP pero
-// SAP no las descuenta todavia — si otro cliente factura primero, el
-// cliente con solo-Cotizacion se queda sin stock.
+// Reglas:
+// - El stock de la foto ya es neto (InStock - Committed): las órdenes de SAP
+//   están descontadas y no se vuelven a restar.
+// - Prometido = ASIG que reservan stock físico + unidades abiertas en ofertas.
+// - Lo abierto en una oferta lo dice la copia de SAP en BigQuery, que puede
+//   tener horas de atraso: el informe muestra de cuándo es. Si la oferta
+//   todavía no está ahí, se usa lo que dice la app.
 //
-// Precedente concreto 2026-11-25 reportado por Mariano:
-// SKU CLC66H2PY (Shimano Clarus 6'6" Casting): fisico=4, 12u confirmed
-// (ARIZAGA, LA LOMITA x2, PONTORIERO, ANGLER, ROMERO). ANGLER + ROMERO
-// solo tenian Cotizacion (orderDocEntry=undefined) → 4u en riesgo si
-// SAP factura las otras 8u primero.
+// EL REPOSITORIO ES PÚBLICO: los registros y archivos de GitHub Actions los ve
+// cualquiera. Por consola salen solo totales; el detalle con clientes va por
+// mail (--mail) o a un archivo local (--html=ruta).
 //
-// Objetivo: detectar diariamente SKUs con riesgo + mandar email a
-// Mariano con tabla clara: qty_riesgo + clientes afectados + SO count.
+// Uso local:
+//   node scripts/audit/BE_detect_sobreasig_daily.cjs --html=informe.html
 //
-// Uso:
-//   node scripts/audit/BE_detect_sobreasig_daily.cjs
-//   node scripts/audit/BE_detect_sobreasig_daily.cjs --json=/tmp/out.json
-//   node scripts/audit/BE_detect_sobreasig_daily.cjs --min=1 --max-rows=100
+// Salida: 0 sin novedades, 1 hay algo para mirar, 2 la auditoría falló.
 'use strict';
 
 const PROJECT = 'app-vendedores-shimano';
-const admin = require('../../functions/node_modules/firebase-admin');
-if (!admin.apps.length) admin.initializeApp({ projectId: PROJECT });
-const db = admin.firestore();
+const DATASET = `${PROJECT}.shimano_app`;
 
-function parseArgs(argv) {
-  const out = { jsonPath: null, minRiesgoUnits: 1, maxRows: 200 };
-  for (const a of argv) {
-    if (a.startsWith('--json=')) out.jsonPath = a.slice(7);
-    else if (a.startsWith('--min=')) out.minRiesgoUnits = Math.max(1, Number(a.slice(6)) || 1);
-    else if (a.startsWith('--max-rows=')) out.maxRows = Math.max(1, Number(a.slice(11)) || 200);
+const num = (v) => Number(v) || 0;
+const norm = (v) => String(v || '').trim().toUpperCase();
+const sumar = (arr, campo) => arr.reduce((s, x) => s + x[campo], 0);
+
+// Por cada línea de oferta: pedidas, todavía abiertas y pasadas a un documento
+// posterior (orden, remito o factura hechos desde la oferta).
+const SQL_OFERTAS = `
+WITH docs AS (
+  SELECT lines_json FROM \`${DATASET}.sap_orders_raw\` WHERE cancelled = 'tNO'
+  UNION ALL SELECT lines_json FROM \`${DATASET}.sap_deliveries_raw\` WHERE cancelled = 'tNO'
+  UNION ALL SELECT lines_json FROM \`${DATASET}.sap_invoices_raw\` WHERE cancelled = 'tNO'
+), pasadas AS (
+  SELECT CAST(JSON_VALUE(l, '$.BaseEntry') AS INT64) entry,
+         CAST(JSON_VALUE(l, '$.BaseLine') AS INT64) linea,
+         SUM(CAST(JSON_VALUE(l, '$.Quantity') AS FLOAT64)) u
+  FROM docs, UNNEST(JSON_QUERY_ARRAY(lines_json)) l
+  WHERE JSON_VALUE(l, '$.BaseType') = '23'
+  GROUP BY 1, 2
+)
+SELECT q.doc_entry, q.doc_num, q.cancelled,
+       FORMAT_TIMESTAMP('%FT%TZ', q._sync_timestamp) leida,
+       JSON_VALUE(l, '$.ItemCode') sku,
+       CAST(JSON_VALUE(l, '$.Quantity') AS FLOAT64) pedidas,
+       IF(q.cancelled = 'tNO' AND JSON_VALUE(l, '$.LineStatus') = 'bost_Open',
+          CAST(JSON_VALUE(l, '$.RemainingOpenQuantity') AS FLOAT64), 0) abiertas,
+       IFNULL(p.u, 0) pasadas
+FROM \`${DATASET}.sap_quotations_raw\` q, UNNEST(JSON_QUERY_ARRAY(q.lines_json)) l
+LEFT JOIN pasadas p
+  ON p.entry = q.doc_entry AND p.linea = CAST(JSON_VALUE(l, '$.LineNum') AS INT64)
+WHERE q.doc_entry IN UNNEST(@entries)`;
+
+/** Stock neto del depósito 11, por código en mayúsculas. */
+function stockDep11(breakdown) {
+  const out = new Map();
+  for (const [code, whs] of Object.entries(breakdown || {})) {
+    out.set(norm(code), num(whs && whs['11']));
   }
   return out;
 }
 
-async function main() {
-  const args = parseArgs(process.argv.slice(2));
-  console.log('================================================================');
-  console.log(' BE — Watchdog diario SOBRE-ASIGNACION');
-  console.log(' Modo: SOLO LECTURA (sin writes)');
-  console.log(` Filtro: SKUs con riesgo >= ${args.minRiesgoUnits} u`);
-  console.log('================================================================');
-
-  // 1. Stock snapshot: physical quantities por SKU.
-  console.log('[1/4] Cargando app_config/stock_snapshot...');
-  const stockSnap = await db.collection('app_config').doc('stock_snapshot').get();
-  if (!stockSnap.exists) {
-    console.error('FATAL: no existe app_config/stock_snapshot');
-    process.exit(2);
-  }
-  const sd = stockSnap.data() || {};
-  let quantitiesMap = {};
-  try {
-    quantitiesMap = JSON.parse(sd.quantities || '{}');
-  } catch (_e) {
-    console.error('FATAL: no pude parsear stock_snapshot.quantities');
-    process.exit(2);
-  }
-  const snapshotUpdatedAt = sd.updatedAt && sd.updatedAt.toDate
-    ? sd.updatedAt.toDate().toISOString()
-    : String(sd.updatedAt || '');
-  console.log(`  SKUs en snapshot: ${Object.keys(quantitiesMap).length}`);
-  console.log(`  snapshot updatedAt: ${snapshotUpdatedAt}`);
-
-  // 2. Pedidos abiertos con confirmed o ASIG activos.
-  console.log('[2/4] Cargando pedidos abiertos (closedAt == null)...');
-  const pedidosSnap = await db.collection('pedidos').where('closedAt', '==', null).get();
-  console.log(`  pedidos abiertos: ${pedidosSnap.size}`);
-
-  // 3. Acumular por SKU.
-  //   perSku[sku] = {
-  //     asigUnits: n, confirmedSinSOUnits: n, confirmedConSOUnits: n,
-  //     clientesConfirmedSinSO: [{cliente, orderNumber, qty, cotizacionDocNum}],
-  //     clientesConfirmedConSO: [{cliente, orderNumber, qty, sapOrderDocNum}],
-  //     clientesAsig: [{cliente, orderNumber, qty}],
-  //   }
-  const perSku = {};
-  function getBucket(sku) {
-    if (!perSku[sku]) {
-      perSku[sku] = {
-        asigUnits: 0,
-        confirmedSinSOUnits: 0,
-        confirmedConSOUnits: 0,
-        clientesConfirmedSinSO: [],
-        clientesConfirmedConSO: [],
-        clientesAsig: [],
-      };
+/** Filas de SQL_OFERTAS → Map docEntry → oferta con sus totales por producto. */
+function agruparOfertas(filas) {
+  const out = new Map();
+  for (const f of filas) {
+    const entry = num(f.doc_entry);
+    if (!out.has(entry)) {
+      out.set(entry, {
+        docNum: f.doc_num,
+        cancelada: f.cancelled !== 'tNO',
+        pedidas: 0,
+        abiertas: new Map(),
+        afuera: new Map(),
+      });
     }
-    return perSku[sku];
+    const o = out.get(entry);
+    const sku = norm(f.sku);
+    const abiertas = num(f.abiertas);
+    o.pedidas += num(f.pedidas);
+    o.abiertas.set(sku, num(o.abiertas.get(sku)) + abiertas);
+    const afuera = num(f.pedidas) - abiertas - num(f.pasadas);
+    if (afuera > 0) o.afuera.set(sku, num(o.afuera.get(sku)) + afuera);
   }
+  return out;
+}
 
-  pedidosSnap.forEach((doc) => {
-    const d = doc.data() || {};
-    const lines = Array.isArray(d.lines) ? d.lines : [];
-    const cliente = d.clientName || '(sin nombre)';
-    const orderNumber = d.orderNumber || '-';
-    const tSap = d.transferidoSAP || {};
-    const sapDocNum = tSap.docNum || null;
-    const sapOrderDocNum = tSap.orderDocNum || null;
-    const sapOrderDocEntry = tSap.orderDocEntry != null ? tSap.orderDocEntry : null;
+/**
+ * @param {object} d
+ * @param {Map<string, number>} d.stock
+ * @param {any[]} d.pedidos pedidos abiertos
+ * @param {Map<number, any> | null} d.ofertas null si no se pudo leer SAP
+ * @param {(linea: any, pedido: any) => boolean} d.asigReserva regla del servidor
+ */
+function analizar({ stock, pedidos, ofertas, asigReserva }) {
+  const porSku = new Map();
+  const asigFuera = [];
+  const incompletas = [];
+  let atrasadasEnApp = 0;
 
-    for (const ln of lines) {
-      if (!ln) continue;
-      const sku = String(ln.code || '').trim();
-      if (!sku) continue;
-      const qtyOpen = Number(ln.qtyOpen) || 0;
-      if (qtyOpen <= 0) continue;
-      const bucket = getBucket(sku);
+  const anotar = (sku, campo, cliente) => {
+    if (!porSku.has(sku)) porSku.set(sku, { asig: 0, oferta: 0, clientes: [] });
+    const s = porSku.get(sku);
+    s[campo] += cliente.qty;
+    s.clientes.push(cliente);
+  };
 
-      if (ln.state === 'ASIG') {
-        bucket.asigUnits += qtyOpen;
-        bucket.clientesAsig.push({ cliente, orderNumber, qty: qtyOpen });
-      } else if (ln.state === 'confirmed') {
-        if (sapOrderDocEntry != null) {
-          bucket.confirmedConSOUnits += qtyOpen;
-          bucket.clientesConfirmedConSO.push({
-            cliente,
-            orderNumber,
-            qty: qtyOpen,
-            sapOrderDocNum: sapOrderDocNum || '-',
-          });
-        } else {
-          bucket.confirmedSinSOUnits += qtyOpen;
-          bucket.clientesConfirmedSinSO.push({
-            cliente,
-            orderNumber,
-            qty: qtyOpen,
-            cotizacionDocNum: sapDocNum || '-',
-          });
+  for (const p of pedidos) {
+    const t = p.transferidoSAP || {};
+    const oferta = (ofertas && ofertas.get(num(t.docEntry))) || null;
+    const quien = {
+      cliente: p.clientName || '(sin nombre)',
+      orden: p.orderNumber || null,
+      oferta: (oferta && oferta.docNum) || t.docNum || null,
+    };
+    const confirmadas = new Map();
+
+    for (const l of Array.isArray(p.lines) ? p.lines : []) {
+      const sku = norm(l && l.code);
+      const qty = num(l && l.qtyOpen);
+      if (!sku || qty <= 0) continue;
+      if (l.state === 'confirmed') {
+        confirmadas.set(sku, num(confirmadas.get(sku)) + qty);
+      } else if (l.state === 'ASIG') {
+        if (asigReserva(l, p)) anotar(sku, 'asig', { ...quien, tipo: 'asignada', qty });
+        else {
+          const motivo = l.enTransito === true ? 'en tránsito' : 'reserva vencida';
+          asigFuera.push({ ...quien, sku, qty, motivo });
         }
       }
     }
-  });
 
-  // 4. Computar riesgo por SKU.
-  //    riesgo = max(0, (asig + confirmed_sin_SO + confirmed_con_SO) − fisico).
-  //    Las confirmed CON SO SAP ya las descuenta (§40.8), pero las contamos
-  //    en el total porque si fisico < sum(todo) hay tensión real.
-  //    Sin embargo el RIESGO específico es la parte sin SO — si fisico cubre
-  //    las SO + algo de sin-SO queda OK; si no, las sin-SO están expuestas.
-  console.log('[3/4] Computando sobre-asignacion por SKU...');
-  const rows = [];
-  for (const sku of Object.keys(perSku)) {
-    const b = perSku[sku];
-    const fisico = Number(quantitiesMap[sku]) || 0;
-    const comprometidoTotal = b.asigUnits + b.confirmedSinSOUnits + b.confirmedConSOUnits;
-    // Riesgo: unidades sin SO que no tienen respaldo fisico (despues de que
-    // las SO ya se llevaron lo suyo). Formula:
-    //   fisicoLibre = max(0, fisico - asig - confirmedConSO)
-    //   riesgo = max(0, confirmedSinSO - fisicoLibre)
-    const fisicoLibreParaSinSO = Math.max(0, fisico - b.asigUnits - b.confirmedConSOUnits);
-    const riesgoSinSO = Math.max(0, b.confirmedSinSOUnits - fisicoLibreParaSinSO);
-    // Riesgo ASIG puro: si fisico < asig (sobre-asignacion que §40.11 revierte).
-    const riesgoAsig = Math.max(0, b.asigUnits - fisico);
+    for (const [sku, qty] of confirmadas) {
+      let abiertas;
+      if (oferta && oferta.abiertas.has(sku)) {
+        abiertas = Math.min(qty, oferta.abiertas.get(sku));
+        // Con orden ya vinculada es lo normal: la app espera la factura.
+        if (t.orderDocEntry == null) atrasadasEnApp += qty - abiertas;
+      } else {
+        // Sin dato de SAP: si ya hay orden, SAP la descontó del stock.
+        abiertas = t.orderDocEntry == null ? qty : 0;
+      }
+      if (abiertas > 0) anotar(sku, 'oferta', { ...quien, tipo: 'oferta', qty: abiertas });
+    }
 
-    if (riesgoSinSO + riesgoAsig < args.minRiesgoUnits) continue;
-
-    rows.push({
-      sku,
-      fisico,
-      asigUnits: b.asigUnits,
-      confirmedSinSOUnits: b.confirmedSinSOUnits,
-      confirmedConSOUnits: b.confirmedConSOUnits,
-      comprometidoTotal,
-      riesgoSinSO,
-      riesgoAsig,
-      riesgoTotal: riesgoSinSO + riesgoAsig,
-      clientesConfirmedSinSO: b.clientesConfirmedSinSO,
-      clientesConfirmedConSO: b.clientesConfirmedConSO,
-      clientesAsig: b.clientesAsig,
-    });
+    if (oferta && oferta.afuera.size > 0) {
+      const lineas = [...oferta.afuera].map(([sku, qty]) => ({ sku, qty }));
+      incompletas.push({
+        ...quien,
+        cancelada: oferta.cancelada,
+        pedidas: oferta.pedidas,
+        afuera: sumar(lineas, 'qty'),
+        lineas: lineas.sort((a, b) => b.qty - a.qty),
+      });
+    }
   }
 
-  rows.sort((a, b) => b.riesgoTotal - a.riesgoTotal);
-  const topRows = rows.slice(0, args.maxRows);
-  const totalSkusConRiesgo = rows.length;
-  const totalUnidadesEnRiesgo = rows.reduce((s, r) => s + r.riesgoTotal, 0);
-
-  console.log(`  SKUs con riesgo: ${totalSkusConRiesgo}`);
-  console.log(`  Unidades totales en riesgo: ${totalUnidadesEnRiesgo}`);
-  console.log('');
-
-  // Tabla ASCII (top N).
-  console.log('[4/4] Resultados (top ' + topRows.length + ')');
-  console.log('');
-  console.log('SKU                          | Fisico | ASIG | ConfSinSO | ConfConSO | Riesgo | Clientes en riesgo');
-  console.log('-----------------------------|--------|------|-----------|-----------|--------|-------------------');
-  for (const r of topRows) {
-    const skuLabel = r.sku.padEnd(28).slice(0, 28);
-    const fis = String(r.fisico).padStart(6);
-    const asg = String(r.asigUnits).padStart(4);
-    const sinSO = String(r.confirmedSinSOUnits).padStart(9);
-    const conSO = String(r.confirmedConSOUnits).padStart(9);
-    const rie = String(r.riesgoTotal).padStart(6);
-    const clientes = r.clientesConfirmedSinSO
-      .map((c) => `${c.cliente} ${c.qty}u (orden ${c.orderNumber})`)
-      .join('; ');
-    console.log(`${skuLabel} | ${fis} | ${asg} | ${sinSO} | ${conSO} | ${rie} | ${clientes.slice(0, 80)}`);
+  const riesgo = [];
+  for (const [sku, s] of porSku) {
+    const libre = num(stock.get(sku));
+    const faltan = s.asig + s.oferta - libre;
+    if (faltan > 0) riesgo.push({ sku, stock: libre, ...s, faltan });
   }
-
-  // Output JSON opcional.
-  const output = {
-    generatedAt: new Date().toISOString(),
-    snapshotUpdatedAt,
-    totalSkusConRiesgo,
-    totalUnidadesEnRiesgo,
-    minRiesgoUnits: args.minRiesgoUnits,
-    rows: topRows,
-  };
-  if (args.jsonPath) {
-    require('fs').writeFileSync(args.jsonPath, JSON.stringify(output, null, 2));
-    console.log('');
-    console.log(`JSON escrito en: ${args.jsonPath}`);
-  }
-
-  // Markdown siempre en workflow directory (CI puede subir como artifact).
-  const mdLines = [
-    '# Watchdog sobre-asignacion — reporte diario',
-    '',
-    `**Generado**: ${output.generatedAt}`,
-    `**Snapshot stock usado**: ${snapshotUpdatedAt}`,
-    `**SKUs con riesgo**: ${totalSkusConRiesgo}`,
-    `**Unidades totales en riesgo**: ${totalUnidadesEnRiesgo}`,
-    '',
-    '## Metodologia',
-    '',
-    '- `confirmedSinSO`: lineas state=confirmed sin `transferidoSAP.orderDocEntry` → SAP aun no descuenta (Cotizacion abierta pero sin SO). Si otro cliente factura primero, se queda sin stock.',
-    '- `confirmedConSO`: lineas con SO SAP creada. §40.8 dice que no reserva en la app porque SAP ya descuenta de Available.',
-    '- `ASIG`: lineas state=ASIG con `qtyOpen > 0`.',
-    '- `fisicoLibreParaSinSO = max(0, fisico - asig - confirmedConSO)`.',
-    '- `riesgoSinSO = max(0, confirmedSinSO - fisicoLibreParaSinSO)`.',
-    '- `riesgoAsig = max(0, asig - fisico)` — deberia revertirse automaticamente (§40.11), si aparece es sintoma.',
-    '',
-    '## Top SKUs en riesgo',
-    '',
-    '| SKU | Fisico | ASIG | ConfSinSO | ConfConSO | Riesgo | Clientes en riesgo |',
-    '|---|---:|---:|---:|---:|---:|---|',
-  ];
-  for (const r of topRows) {
-    const clientes = r.clientesConfirmedSinSO
-      .map((c) => `${c.cliente} (${c.qty}u, orden ${c.orderNumber}, cot ${c.cotizacionDocNum})`)
-      .join('<br>');
-    mdLines.push(
-      `| ${r.sku} | ${r.fisico} | ${r.asigUnits} | ${r.confirmedSinSOUnits} | ${r.confirmedConSOUnits} | ${r.riesgoTotal} | ${clientes || '(solo ASIG)'} |`
-    );
-  }
-  if (topRows.length === 0) {
-    mdLines.push('| (sin SKUs en riesgo) | - | - | - | - | - | - |');
-  }
-  mdLines.push('');
-  mdLines.push('## Que hacer');
-  mdLines.push('');
-  mdLines.push('Para cada SKU con `riesgoSinSO > 0`:');
-  mdLines.push('1. Revisar si llega mas stock proximo (compra en curso, ingreso en transito).');
-  mdLines.push('2. Priorizar transferir Cotizacion → SO para los clientes criticos (asi SAP se las descuenta primero).');
-  mdLines.push('3. Si NO llega stock: avisar al cliente antes que el otro facture.');
-  mdLines.push('');
-
-  const mdPath = require('path').join(process.cwd(), 'RAW_SOBREASIG_WATCHDOG.md');
-  require('fs').writeFileSync(mdPath, mdLines.join('\n'), 'utf8');
-  console.log('');
-  console.log(`Markdown escrito en: ${mdPath}`);
-
-  // Exit code: 0 si no hay riesgo, 1 si hay (para CI alertar).
-  if (totalUnidadesEnRiesgo >= args.minRiesgoUnits) {
-    console.log('');
-    console.log(`ALERT: ${totalUnidadesEnRiesgo} unidades en riesgo >= min ${args.minRiesgoUnits}`);
-    process.exit(1);
-  }
+  riesgo.sort((a, b) => b.faltan - a.faltan);
+  incompletas.sort((a, b) => b.afuera - a.afuera);
+  return { riesgo, incompletas, asigFuera, atrasadasEnApp, sapLeido: !!ofertas };
 }
 
-main().catch((e) => {
-  console.error('FATAL', e);
-  process.exit(2);
-});
+/** Solo totales: esto queda en el registro público de GitHub. */
+function resumenPublico(r) {
+  return [
+    `Productos con más prometido que stock: ${r.riesgo.length} (${sumar(r.riesgo, 'faltan')} unidades)`,
+    `Ofertas cerradas con unidades afuera: ${r.incompletas.length} (${sumar(r.incompletas, 'afuera')} unidades)`,
+    `Asignadas que no ocupan depósito: ${sumar(r.asigFuera, 'qty')} unidades`,
+    `Unidades que la app ve abiertas y SAP ya cerró: ${r.atrasadasEnApp}`,
+    `Ofertas de SAP leídas: ${r.sapLeido ? 'sí' : 'NO'}`,
+  ].join('\n');
+}
+
+const esc = (v) =>
+  String(v ?? '-').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+
+function tabla(titulo, columnas, filas) {
+  if (!filas.length) return `<h3>${esc(titulo)}</h3><p>Nada para mostrar.</p>`;
+  const fila = (tag, celdas) =>
+    `<tr>${celdas.map((c) => `<${tag} align="left">${c}</${tag}>`).join('')}</tr>`;
+  return (
+    `<h3>${esc(titulo)}</h3><table border="1" cellpadding="5" style="border-collapse:collapse">` +
+    fila('th', columnas.map(esc)) +
+    filas.map((f) => fila('td', f)).join('') +
+    '</table>'
+  );
+}
+
+function renderHtml(r, { stockAt, ofertasAt }) {
+  const doc = (x) => `orden ${esc(x.orden)}, oferta ${esc(x.oferta)}`;
+  return [
+    '<div style="font-family:Arial,sans-serif;font-size:14px">',
+    '<h2>Sobreasignación y ofertas incompletas</h2>',
+    `<p>Stock: ${esc(stockAt)}. Ofertas de SAP: ${esc(ofertasAt)}.</p>`,
+    r.sapLeido
+      ? ''
+      : '<p><b>No se pudieron leer las ofertas de SAP.</b> Puede haber falsas alarmas y no se revisaron ofertas incompletas.</p>',
+    tabla(
+      `Falta stock: ${sumar(r.riesgo, 'faltan')} unidades`,
+      ['Producto', 'Libre dep. 11', 'Asignadas', 'En ofertas', 'Faltan', 'Clientes'],
+      r.riesgo.map((x) => [
+        esc(x.sku),
+        x.stock,
+        x.asig,
+        x.oferta,
+        `<b>${x.faltan}</b>`,
+        x.clientes.map((c) => `${esc(c.cliente)}: ${c.qty} ${c.tipo} (${doc(c)})`).join('<br>'),
+      ])
+    ),
+    tabla(
+      `Ofertas cerradas con unidades afuera: ${sumar(r.incompletas, 'afuera')} unidades`,
+      ['Cliente', 'Documento', 'Estado', 'Afuera', 'Detalle'],
+      r.incompletas.map((x) => [
+        esc(x.cliente),
+        doc(x),
+        x.cancelada ? 'cancelada' : 'cerrada',
+        `<b>${x.afuera}</b> de ${x.pedidas}`,
+        x.lineas.map((l) => `${esc(l.sku)}: ${l.qty}`).join('<br>'),
+      ])
+    ),
+    tabla(
+      'Asignadas que no ocupan depósito 11',
+      ['Producto', 'Unidades', 'Motivo', 'Cliente'],
+      r.asigFuera.map((x) => [esc(x.sku), x.qty, x.motivo, `${esc(x.cliente)} (${doc(x)})`])
+    ),
+    `<p>Unidades que la app ve abiertas y SAP ya cerró: ${r.atrasadasEnApp}.</p></div>`,
+  ].join('\n');
+}
+
+async function leerOfertas(entries) {
+  if (!entries.length) return { ofertas: new Map(), leida: null };
+  const { BigQuery } = require('../../functions/node_modules/@google-cloud/bigquery');
+  const [filas] = await new BigQuery({ projectId: PROJECT }).query({
+    query: SQL_OFERTAS,
+    location: 'southamerica-east1',
+    params: { entries },
+  });
+  return { ofertas: agruparOfertas(filas), leida: filas.length ? filas[0].leida : null };
+}
+
+async function enviarMail(html, asunto) {
+  const { GMAIL_APP_PASSWORD, MAIL_FROM, MAIL_TO } = process.env;
+  if (!GMAIL_APP_PASSWORD || !MAIL_FROM || !MAIL_TO) throw new Error('faltan datos del mail');
+  const nodemailer = require('../../functions/node_modules/nodemailer');
+  await nodemailer
+    .createTransport({ service: 'gmail', auth: { user: MAIL_FROM, pass: GMAIL_APP_PASSWORD } })
+    .sendMail({ from: MAIL_FROM, to: MAIL_TO, subject: asunto, html });
+}
+
+async function main() {
+  const args = process.argv.slice(2);
+  const ruta = (args.find((a) => a.startsWith('--html=')) || '').slice(7);
+  const admin = require('../../functions/node_modules/firebase-admin');
+  if (!admin.apps.length) admin.initializeApp({ projectId: PROJECT });
+  const db = admin.firestore();
+  const { lineReservesStockFisico } = await import(
+    '../../functions/core/collect-asignadas-confirmadas-from-pedidos.js'
+  );
+
+  const foto = (await db.doc('app_config/stock_snapshot').get()).data();
+  if (!foto || !foto.warehouseBreakdown) throw new Error('la foto de stock no tiene depósitos');
+  const snap = await db.collection('pedidos').where('closedAt', '==', null).get();
+  const pedidos = snap.docs.map((d) => d.data());
+
+  const entries = [...new Set(pedidos.map((p) => num(p.transferidoSAP?.docEntry)))].filter(
+    (n) => n > 0
+  );
+  let sap = { ofertas: null, leida: null };
+  try {
+    sap = await leerOfertas(entries);
+  } catch (e) {
+    console.log(`::warning::No se pudieron leer las ofertas de SAP (código ${e?.code ?? '?'})`);
+  }
+
+  const ahora = Date.now();
+  const r = analizar({
+    stock: stockDep11(JSON.parse(foto.warehouseBreakdown)),
+    pedidos,
+    ofertas: sap.ofertas,
+    asigReserva: (l, p) => lineReservesStockFisico(l, p, ahora),
+  });
+  console.log(resumenPublico(r));
+
+  const stockAt = foto.updatedAt?.toDate ? foto.updatedAt.toDate().toISOString() : foto.updatedAt;
+  const html = renderHtml(r, { stockAt, ofertasAt: sap.leida });
+  if (ruta) require('node:fs').writeFileSync(ruta, html, 'utf8');
+
+  const hayNovedad = r.riesgo.length > 0 || r.incompletas.length > 0 || !r.sapLeido;
+  if (hayNovedad && args.includes('--mail')) {
+    await enviarMail(
+      html,
+      `[APP VENDEDORES] Faltan ${sumar(r.riesgo, 'faltan')} unidades; ${r.incompletas.length} ofertas incompletas`
+    );
+    console.log('Detalle enviado por mail.');
+  }
+  return hayNovedad ? 1 : 0;
+}
+
+module.exports = { agruparOfertas, analizar, renderHtml, resumenPublico, stockDep11 };
+
+if (require.main === module) {
+  main().then(process.exit, (e) => {
+    // Sin el mensaje completo: podría traer datos y este registro es público.
+    console.error(`::error::La auditoría falló (${e?.name ?? 'Error'}, código ${e?.code ?? '-'})`);
+    if (!process.env.GITHUB_ACTIONS) console.error(e);
+    process.exit(2);
+  });
+}
