@@ -100,6 +100,7 @@ import { movePedidoToWaitlistCore } from './core/move-pedido-to-waitlist-core.js
 import { buildEmailContent, sendEmail, shouldNotify } from './core/notify-quotation-sent-core.js';
 import { extractAffectedSkus, recalcSnapshotForSkus } from './core/pedido-snapshot-core.js';
 import { pedidosDelMesCore } from './core/pedidos-del-mes-core.js';
+import { plannerFastSync } from './core/planner-fast-sync-core.js';
 import { handleResendPlannerEmail } from './core/planner-resend-email-core.js';
 // v1005 (2026-09-22): Planner Kanban — trigger email on column transition.
 import { handlePlannerStageChanged } from './core/planner-stage-change-core.js';
@@ -357,6 +358,60 @@ export const syncSapInvoicesToApp = onSchedule(
       orphans: result.orphans.length,
       errors: result.errors.length,
     });
+  }
+);
+
+/**
+ * Consulta rápida del Planner, cada minuto: solo órdenes, facturas y cobros
+ * nuevos de SAP. Las revisiones completas de cada 15 minutos siguen igual.
+ */
+export const plannerFastSyncToApp = onSchedule(
+  {
+    region: REGION,
+    schedule: 'every 1 minutes',
+    timeZone: 'America/Argentina/Buenos_Aires',
+    retryCount: 0,
+    maxInstances: 1,
+    memory: '512MiB',
+    timeoutSeconds: 55,
+    secrets: [SAP_SL_PASSWORD],
+  },
+  async () => {
+    const db = getFirestore();
+    const sl = ((await db.doc('app_config/sap_integration').get()).data() || {}).serviceLayer || {};
+    if (!sl.url || !sl.companyDB) {
+      console.warn('plannerFastSyncToApp: sap_integration.serviceLayer incompleto, skip');
+      return;
+    }
+    const r = await plannerFastSync({
+      fetch: globalThis.fetch,
+      sapConfig: {
+        url: sl.url,
+        companyDB: sl.companyDB,
+        userName: sl.username || sl.userName,
+        password: SAP_SL_PASSWORD.value(),
+      },
+      fbDb: db,
+      FieldValue,
+      log: (msg, extra) => console.log(msg, extra || {}),
+    });
+    const leidas = r.facturas?.invoicesRead || 0;
+    // Mismo registro que la revisión completa, solo si hubo facturas.
+    if (leidas) {
+      const ranAt = new Date().toISOString();
+      await db
+        .collection('sap_sync_log')
+        .doc(ranAt.replace(/[:.]/g, '-'))
+        .set({ ranAt, rapida: true, ...r.facturas });
+    }
+    if (r.ordenes || leidas || r.cobros || r.errores.length) {
+      console.log('plannerFastSyncToApp summary', {
+        ordenes: r.ordenes,
+        facturas: leidas,
+        cobros: r.cobros,
+        errores: r.errores,
+      });
+    }
   }
 );
 

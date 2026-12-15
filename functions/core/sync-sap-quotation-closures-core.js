@@ -52,6 +52,9 @@ const AUTO_CLOSURE_BY = 'cf-auto/syncSapQuotationClosures';
 // A ~30 SQs/día closed en steady state, 2000 cubre ~66 días — más que suficiente
 // para que un cierre manual no quede fuera de la ventana en 2 ticks (30min).
 const DEFAULT_CLOSED_LOOKAHEAD = 2000;
+const MAX_PAGINAS_CLIENTE = 15;
+const REVISION_DOC = 'app_config/planner_ofertas_revision';
+const REVISION_VIGENCIA_MS = 6 * 60 * 60 * 1000;
 
 /**
  * @typedef {Object} SyncQuotationClosuresDeps
@@ -174,7 +177,7 @@ export async function fetchQuotationDetail(session, deps, sqDocEntry) {
   try {
     resp = await sapGet(
       session,
-      `/b1s/v1/Quotations(${sqDocEntry})?$select=${encodeURIComponent('DocEntry,DocNum,DocumentStatus,Cancelled,DocumentLines')}`,
+      `/b1s/v1/Quotations(${sqDocEntry})?$select=${encodeURIComponent('DocEntry,DocNum,CardCode,DocDate,DocumentStatus,Cancelled,DocumentLines')}`,
       deps
     );
   } catch (e) {
@@ -257,6 +260,56 @@ export async function findOrderCandidatesByNumAtCard(session, deps, pedidoId) {
 }
 
 /**
+ * Órdenes vigentes del cliente desde la fecha de la oferta. Si no se llega a
+ * leer todo devuelve error: una lista parcial no prueba que no haya orden.
+ * @param {any} session
+ * @param {any} deps
+ * @param {any} quotation
+ * @returns {Promise<{ok: true, rows: any[]} | {ok: false, error: string}>}
+ */
+async function findOrdersByClient(session, deps, quotation) {
+  const cliente = String(quotation.CardCode).replace(/'/g, "''");
+  const desde = String(quotation.DocDate || '').slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(desde)) return { ok: false, error: 'Quotation sin DocDate' };
+  const rows = [];
+  let ultimo = 0;
+  for (let pagina = 0; pagina < MAX_PAGINAS_CLIENTE; pagina++) {
+    const filtro = `CardCode eq '${cliente}' and DocDate ge '${desde}' and DocEntry gt ${ultimo}`;
+    const r = await sapGet(
+      session,
+      `/b1s/v1/Orders?$filter=${encodeURIComponent(filtro)}` +
+        `&$select=${encodeURIComponent('DocEntry,DocNum,Cancelled,DocumentLines')}` +
+        '&$orderby=DocEntry',
+      deps
+    );
+    if (r.status !== 200 || !Array.isArray(r.body?.value)) {
+      return { ok: false, error: `Orders del cliente status=${r.status}` };
+    }
+    for (const o of r.body.value) {
+      ultimo = Math.max(ultimo, Number(o.DocEntry) || 0);
+      if (String(o.Cancelled) !== 'tYES') rows.push(o);
+    }
+    if (r.body.value.length < 20) return { ok: true, rows };
+  }
+  return { ok: false, error: 'Orders del cliente: demasiadas para revisar' };
+}
+
+/**
+ * Ofertas cerradas en SAP que necesitan que alguien las mire. Solo lleva
+ * identificadores: los datos del cliente los pone el Planner según el rol.
+ * @param {any} deps
+ * @returns {Promise<any[]>}
+ */
+async function leerRevision(deps) {
+  try {
+    const items = (await deps.fbDb.doc(REVISION_DOC).get()).data()?.items;
+    return Array.isArray(items) ? items : [];
+  } catch {
+    return [];
+  }
+}
+
+/**
  * Verifica una relación SQ -> SO por línea. `BaseLine` debe apuntar a una
  * línea real de la SQ; así un SO que solo comparte NumAtCard no alcanza.
  *
@@ -301,8 +354,8 @@ export function verifySalesOrderQuotationLink(order, sqDocEntry, quotationLines)
  *
  * @param {import('./sap-sl-client.js').SapSession} session
  * @param {SyncQuotationClosuresDeps} deps
- * @param {{id: string, sqDocEntry: number}} candidate
- * @returns {Promise<{status: 'linked', order: any, quotation: any} | {status: 'manual', quotation: any} | {status: 'retry', error: string}>}
+ * @param {{id: string, sqDocEntry: number, yaRevisada?: boolean}} candidate
+ * @returns {Promise<{status: 'linked', order: any, quotation: any} | {status: 'manual', quotation: any} | {status: 'retry', error: string, motivo?: string, sqDocNum?: number | null}>}
  */
 export async function classifyClosedQuotation(session, deps, candidate) {
   const quoteResult = await fetchQuotationDetail(session, deps, candidate.sqDocEntry);
@@ -372,13 +425,32 @@ export async function classifyClosedQuotation(session, deps, candidate) {
     const link = verifySalesOrderQuotationLink(order, candidate.sqDocEntry, quotationLines);
     if (link) linked.push({ ...link, order });
   }
+  const sqDocNum = Number(quotation.DocNum) || null;
+  // SAP no informa TargetType y la orden puede no llevar NumAtCard: se busca
+  // entre las órdenes del cliente y se exige el mismo vínculo línea por línea.
+  let sinOrden = false;
+  if (!linked.length && targetEvidenceIncomplete && quotation.CardCode && !candidate.yaRevisada) {
+    const delCliente = await findOrdersByClient(session, deps, quotation);
+    if (!delCliente.ok) return { status: 'retry', error: delCliente.error };
+    for (const order of delCliente.rows) {
+      const link = verifySalesOrderQuotationLink(order, candidate.sqDocEntry, quotationLines);
+      if (link) linked.push({ ...link, order });
+    }
+    sinOrden = !linked.length;
+  }
   if (linked.length > 1) {
-    return { status: 'retry', error: `multiple linked orders for SQ ${candidate.sqDocEntry}` };
+    return {
+      status: 'retry',
+      motivo: 'varias_ordenes',
+      sqDocNum,
+      error: `multiple linked orders for SQ ${candidate.sqDocEntry}`,
+    };
   }
   if (linked.length === 1) return { status: 'linked', order: linked[0], quotation };
   if (targetEvidenceIncomplete) {
     return {
       status: 'retry',
+      ...(sinOrden && { motivo: 'sin_orden', sqDocNum }),
       error: 'Quotation detail sin TargetType; vínculo de orden no verificado',
     };
   }
@@ -440,7 +512,7 @@ function closureHistoryWithRepair(
  * falso. La lectura y la decisión de limpiar corren en una transacción para
  * no borrar un cierre legítimo que haya llegado en paralelo.
  */
-async function persistLinkedOrder(
+export async function persistLinkedOrder(
   /** @type {any} */ deps,
   /** @type {any} */ candidate,
   /** @type {any} */ linked,
@@ -451,6 +523,7 @@ async function persistLinkedOrder(
     const snap = await tx.get(ref);
     if (!snap.exists) return { status: 'gone' };
     const data = snap.data() || {};
+    if (candidate.soloSiFalta && data.transferidoSAP?.orderDocEntry) return { status: 'ya_tenia' };
     /** @type {Record<string, any>} */
     const patch = {
       'transferidoSAP.orderDocEntry': linked.docEntry,
@@ -828,14 +901,24 @@ export async function syncSapQuotationClosures(deps) {
     // afirmar que existe una SO ni para afirmar que no existe. Una respuesta
     // fallida, incompleta o ambigua queda en retry; jamás escribe
     // sap_manual_close.
+    const previas = new Map((await leerRevision(deps)).map((x) => [x.pedidoId, x]));
+    /** @type {any[]} */
+    const revision = [];
     for (const _c of candidates) {
       const c = /** @type {{id: string, sqDocEntry: number, alreadyClosed?: boolean}} */ (_c);
       if (!closedSet.has(c.sqDocEntry)) continue;
       try {
         const nowIso = nowFn().toISOString();
-        const classification = await classifyClosedQuotation(session, deps, c);
+        const previa = previas.get(c.id);
+        const yaRevisada =
+          !!previa && nowFn().getTime() - Date.parse(previa.revisadoAt) < REVISION_VIGENCIA_MS;
+        const classification = await classifyClosedQuotation(session, deps, { ...c, yaRevisada });
         if (classification.status === 'retry') {
           errors++;
+          const { motivo, sqDocNum } = classification;
+          if (!c.alreadyClosed && motivo) {
+            revision.push({ pedidoId: c.id, sqDocNum, motivo, revisadoAt: nowIso });
+          } else if (!c.alreadyClosed && previa) revision.push(previa);
           log('[sync-quot-closures] evidence incomplete; retry', {
             pedidoId: c.id,
             sqDocEntry: c.sqDocEntry,
@@ -869,6 +952,13 @@ export async function syncSapQuotationClosures(deps) {
           sqDocEntry: c.sqDocEntry,
           err: e && /** @type {any} */ (e).message ? /** @type {any} */ (e).message : String(e),
         });
+      }
+    }
+    if (JSON.stringify(revision) !== JSON.stringify([...previas.values()])) {
+      try {
+        await deps.fbDb.doc(REVISION_DOC).set({ items: revision });
+      } catch (e) {
+        log('[sync-quot-closures] lista de revisión sin guardar', { err: String(e) });
       }
     }
   } finally {
