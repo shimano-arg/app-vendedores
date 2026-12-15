@@ -260,12 +260,23 @@ function htmlCampana() {
   return `<button type="button" class="m-redondo" data-m-acceso="notificaciones" aria-label="Notificaciones${n ? `: ${n}` : ''}">${icono('campana')}${n ? `<span class="m-num">${n}</span>` : ''}</button>`;
 }
 
-/** Estado de SAP: solo para quien ya lo veía en el encabezado. */
+/**
+ * "Stock en vivo" solo con la sincronización al día; si se atrasa queda el
+ * aviso original con su antigüedad.
+ * @param {string} texto
+ */
+export function textoStock(texto) {
+  return texto.replace(/^Stock actualizado /, 'Stock en vivo · ');
+}
+
+/** Estado del stock: los vendedores y quien ya lo veía en el encabezado. */
 function htmlSap() {
   const chips = document.getElementById('header-badge');
   const sap = document.getElementById('sap-health-badge');
-  if (!chips || !sap || chips.classList.contains('hdr-badge-hidden')) return '';
-  return `<p class="m-sap"><span class="${esc(sap.className)}"><span class="dot"></span>${esc(textoDe('#sap-health-label'))}</span></p>`;
+  if (!chips || !sap) return '';
+  const vendedor = document.body.matches('.m-vde, .is-pachi-restricted');
+  if (!vendedor && chips.classList.contains('hdr-badge-hidden')) return '';
+  return `<p class="m-sap"><span class="${esc(sap.className)}"><span class="dot"></span>${esc(textoStock(textoDe('#sap-health-label')))}</span></p>`;
 }
 
 function htmlInicio() {
