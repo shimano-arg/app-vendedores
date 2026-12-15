@@ -66,7 +66,7 @@ describe('consulta rápida del Planner', () => {
     });
   });
 
-  it('una factura nueva pasa el pedido a facturado', async () => {
+  it('una factura nueva pasa el pedido a facturado, con su importe', async () => {
     const db = firestore({
       [ESTADO]: listo,
       [FACTURAS]: { mode: 'active', lastInvoiceDocEntry: 30 },
@@ -78,12 +78,15 @@ describe('consulta rápida del Planner', () => {
     });
     const factura = {
       DocEntry: 31,
+      DocTotal: 121,
+      PaidToDate: 0,
       DocumentLines: [
         { LineNum: 0, BaseType: 17, BaseEntry: 10, BaseLine: 0, ItemCode: 'SKU1', Quantity: 2 },
       ],
     };
     await correr(db, sap({ ordenes: [orden(10, 100)], facturas: [factura] }));
     expect(db.datos.get('pedidos/a').lines[0].qtyInvoiced).toBe(2);
+    expect(db.datos.get('pedidos/a')).toMatchObject({ invoicedAmount: 121, paidStatus: null });
     expect(db.datos.get(FACTURAS).lastInvoiceDocEntry).toBe(31);
   });
 
@@ -107,6 +110,20 @@ describe('consulta rápida del Planner', () => {
     expect(r.cobros).toBe(1);
     expect(db.datos.get('pedidos/a').paidStatus).toBe('paid');
     expect(db.escritos).not.toContain('pedidos/b');
+    expect(db.datos.get(ESTADO).lastPaymentDocEntry).toBe(6);
+  });
+
+  it('si no puede leer los importes, el cobro queda para el minuto siguiente', async () => {
+    const db = firestore({
+      [ESTADO]: listo,
+      'pedidos/a': { closedAt: null, sapLinkage: { appliedInvoiceDocEntries: [40] } },
+    });
+    const pagos = [{ DocEntry: 6, PaymentInvoices: [{ DocEntry: 40, InvoiceType: 'it_Invoice' }] }];
+    const r = await correr(db, sap({ pagos, estado: { Invoices: 500 } }));
+    expect(r.errores.join()).toContain('Invoices por DocEntry status=500');
+    expect(db.datos.get(ESTADO).lastPaymentDocEntry).toBe(5);
+    await correr(db, sap({ pagos, facturas: [{ DocEntry: 40, DocTotal: 10, PaidToDate: 10 }] }));
+    expect(db.datos.get('pedidos/a').paidStatus).toBe('paid');
     expect(db.datos.get(ESTADO).lastPaymentDocEntry).toBe(6);
   });
 

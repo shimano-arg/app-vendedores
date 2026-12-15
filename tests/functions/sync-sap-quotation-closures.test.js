@@ -1,7 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
   fetchClosedQuotationStatuses,
-  fetchClosedQuotations,
   fetchQuotationsWithDerivedOrder,
   listCandidatePedidos,
   selectCandidatesForClosedSet,
@@ -83,9 +82,10 @@ function makeFetch({
       return new Response('', { status: 204 });
     }
     if (url.includes('/Quotations?')) {
-      const skipMatch = url.match(/\$skip=(\d+)/);
-      const skip = skipMatch ? parseInt(skipMatch[1], 10) : 0;
-      const page = closedQuotations.slice(skip, skip + 20);
+      const ids = [...decodeURIComponent(url).matchAll(/DocEntry eq (\d+)/g)].map((m) =>
+        Number(m[1])
+      );
+      const page = closedQuotations.filter((q) => ids.includes(q.DocEntry)).slice(0, 20);
       return new Response(JSON.stringify({ value: page }), { status: 200 });
     }
     const quotationMatch = url.match(/\/Quotations\((\d+)\)/);
@@ -135,7 +135,6 @@ function makeDeps(pedidos, sapMock = {}, extra = {}) {
     sapConfig: { url: 'https://sap.test:50000', companyDB: 'test', userName: 'u', password: 'p' },
     fbDb: makeFbDb(pedidos),
     log: vi.fn(),
-    closedLookahead: 100,
     batchSize: 100,
     now: () => new Date('2026-09-29T15:00:00Z'),
     ...extra,
@@ -206,71 +205,34 @@ describe('selección contra el lote cerrado de SAP', () => {
   });
 });
 
-describe('fetchClosedQuotations', () => {
-  it('devuelve Set con DocEntry de SQs bost_Close', async () => {
-    const deps = makeDeps(
-      {},
-      {
-        closedQuotations: [
-          { DocEntry: 100, DocumentStatus: 'bost_Close', Cancelled: 'tNO' },
-          { DocEntry: 200, DocumentStatus: 'bost_Close', Cancelled: 'tNO' },
-        ],
-      }
-    );
-    const res = await fetchClosedQuotations({ cookie: 'x' }, deps, 100);
-    expect(res.ok).toBe(true);
-    expect(res.closedSet.has(100)).toBe(true);
-    expect(res.closedSet.has(200)).toBe(true);
-    expect(res.scanned).toBe(2);
-  });
-
-  it('filtra client-side por status Cancelled=tYES', async () => {
-    const deps = makeDeps(
-      {},
-      {
-        closedQuotations: [
-          { DocEntry: 100, DocumentStatus: 'bost_Close', Cancelled: 'tNO' },
-          { DocEntry: 200, DocumentStatus: 'bost_Close', Cancelled: 'tYES' },
-        ],
-      }
-    );
-    const res = await fetchClosedQuotations({ cookie: 'x' }, deps, 100);
-    expect(res.closedSet.has(100)).toBe(true);
-    expect(res.closedSet.has(200)).toBe(false);
-  });
-
-  it('rechaza una paginación que repite la misma página', async () => {
-    const page = Array.from({ length: 20 }, (_, i) => ({
-      DocEntry: 9000 + i,
-      DocumentStatus: 'bost_Close',
-      Cancelled: 'tNO',
-    }));
-    const deps = makeDeps({}, { closedQuotations: [...page, ...page] });
-    const res = await fetchClosedQuotations({ cookie: 'x' }, deps, 40);
-    expect(res.ok).toBe(false);
-    expect(res.error).toContain('repeated page');
-  });
-
-  it('marca truncated y el mínimo del lote al alcanzar el lookahead', async () => {
-    const rows = Array.from({ length: 40 }, (_, i) => ({
-      DocEntry: 2000 - i,
-      DocumentStatus: 'bost_Close',
-      Cancelled: 'tNO',
-    }));
-    const deps = makeDeps({}, { closedQuotations: rows });
-    const res = await fetchClosedQuotations({ cookie: 'x' }, deps, 40);
-    expect(res.ok).toBe(true);
-    expect(res.truncated).toBe(true);
-    expect(res.minDocEntry).toBe(1961);
-  });
-});
-
 describe('fetchClosedQuotationStatuses', () => {
-  it('consulta DocEntry concretos para SQs fuera del lookahead', async () => {
-    const deps = makeDeps({});
-    const res = await fetchClosedQuotationStatuses({ cookie: 'x' }, deps, [840]);
-    expect(res.errors).toEqual([]);
-    expect(res.closedSet.has(840)).toBe(true);
+  const q = (DocEntry, x = {}) => ({
+    DocEntry,
+    DocumentStatus: 'bost_Close',
+    Cancelled: 'tNO',
+    ...x,
+  });
+
+  it('devuelve solo las pedidas que están cerradas y no anuladas', async () => {
+    const closedQuotations = [
+      q(100),
+      q(200, { Cancelled: 'tYES' }),
+      q(300, { DocumentStatus: 'bost_Open' }),
+      q(400),
+    ];
+    const deps = makeDeps({}, { closedQuotations });
+    const res = await fetchClosedQuotationStatuses({ cookie: 'x' }, deps, [100, 200, 300]);
+    expect([...res.closedSet]).toEqual([100]);
+    expect(res.scanned).toBe(3);
+  });
+
+  it('reparte las consultas de a 20', async () => {
+    const ids = Array.from({ length: 45 }, (_, i) => i + 1);
+    const deps = makeDeps({}, { closedQuotations: ids.map((n) => q(n)) });
+    deps.fetch = vi.fn(deps.fetch);
+    const res = await fetchClosedQuotationStatuses({ cookie: 'x' }, deps, ids);
+    expect(res.closedSet.size).toBe(45);
+    expect(deps.fetch).toHaveBeenCalledTimes(3);
   });
 });
 
@@ -415,27 +377,6 @@ describe('syncSapQuotationClosures — SOLEDAD race regression', () => {
     expect(result.closedInApp).toBe(0);
     expect(result.errors).toBe(1);
     expect(deps.fbDb._store.get('p840').closedReason).toBeUndefined();
-  });
-
-  it('consulta una SQ histórica debajo del límite configurado sin resetear otro cursor', async () => {
-    const recentClosed = Array.from({ length: 100 }, (_, i) => ({
-      DocEntry: 10000 + i,
-      DocumentStatus: 'bost_Close',
-      Cancelled: 'tNO',
-    }));
-    const deps = makeDeps(
-      { old: { closedAt: null, transferidoSAP: { docEntry: 840 } } },
-      {
-        closedQuotations: recentClosed,
-        quotationDetails: {
-          840: { DocEntry: 840, DocumentLines: [{ LineNum: 0, TargetType: -1 }] },
-        },
-      },
-      { closedLookahead: 100 }
-    );
-    const result = await syncSapQuotationClosures(deps);
-    expect(result.closedInApp).toBe(1);
-    expect(deps.fbDb._store.get('old').closedReason).toBe('sap_manual_close');
   });
 
   it('destino de línea no soportado o incompleto queda pendiente, nunca manual', async () => {

@@ -87,6 +87,11 @@ export function sap({ ordenes = [], facturas = [], pagos = [], estado = {} } = {
         const f = filas.find((x) => x.DocEntry === Number(uno));
         return new Response(JSON.stringify(f || {}), { status: f ? 200 : 404 });
       }
+      const ids = [...url.matchAll(/DocEntry eq (\d+)/g)].map((m) => Number(m[1]));
+      if (ids.length) {
+        const f = filas.filter((x) => ids.includes(x.DocEntry)).slice(0, 20);
+        return new Response(JSON.stringify({ value: f }));
+      }
       if (url.includes('DocEntry desc')) {
         const f = [...filas].sort((a, b) => b.DocEntry - a.DocEntry).slice(0, 1);
         return new Response(JSON.stringify({ value: f }));

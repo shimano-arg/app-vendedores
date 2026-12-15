@@ -43,8 +43,8 @@ describe('v1550 — VA A SAP usa el total real de SAP', () => {
   });
 
   it('el sync de 30 min pide VatSum y guarda el neto', () => {
-    expect(SYNC).toMatch(/const select = 'DocEntry,DocNum,DocTotal,VatSum';/);
-    expect(SYNC).toMatch(/map\.set\(de, sapDocNetoSinIva\(r\) \|\| 0\);/);
+    expect(SYNC).toMatch(/'DocEntry,DocNum,DocTotal,VatSum'/);
+    expect(SYNC).toMatch(/\[de, sapDocNetoSinIva\(d\) \|\| 0\]/);
   });
 
   it('versión >= v1550 en sync con el SW', () => {

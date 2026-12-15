@@ -4,9 +4,12 @@ import { syncSapQuotationClosures } from '../../functions/core/sync-sap-quotatio
 
 const LISTA = 'app_config/planner_ofertas_revision';
 
-function preparar({ ordenes = [], lista, hora = '2026-12-15T15:00:00Z' }) {
+function preparar({ ordenes = [], lista, hora = '2026-12-15T15:00:00Z', cerrado, falla }) {
   const docs = {
-    'pedidos/a': { closedAt: null, transferidoSAP: { docNum: 1, docEntry: 100 } },
+    'pedidos/a': {
+      closedAt: cerrado ? '2026-12-10' : null,
+      transferidoSAP: { docNum: 1, docEntry: 100, ...(cerrado && { closedManuallyInSap: true }) },
+    },
     ...(lista && { [LISTA]: lista }),
   };
   const consultas = [];
@@ -25,14 +28,15 @@ function preparar({ ordenes = [], lista, hora = '2026-12-15T15:00:00Z' }) {
     consultas,
     deps: {
       now: () => new Date(hora),
-      closedLookahead: 20,
       sapConfig: { url: 'https://sap.test', companyDB: 'd', userName: 'u', password: 'p' },
       fbDb: {
         doc,
         collection: () => ({
           where: (campo) => ({
             get: async () => ({
-              forEach: (f) => campo === 'closedAt' && f({ id: 'a', data: () => docs['pedidos/a'] }),
+              forEach: (f) =>
+                (campo === 'closedAt') === !cerrado &&
+                f({ id: 'a', data: () => docs['pedidos/a'] }),
             }),
           }),
         }),
@@ -54,6 +58,7 @@ function preparar({ ordenes = [], lista, hora = '2026-12-15T15:00:00Z' }) {
           });
         if (url.includes('/Quotations?')) return responder({ value: [cabecera] });
         if (url.includes('NumAtCard eq')) return responder({ value: [] });
+        if (falla) return new Response('{}', { status: 500 });
         const desde = Number(url.match(/DocEntry gt (\d+)/)[1]);
         return responder({ value: ordenes.filter((o) => o.DocEntry > desde).slice(0, 20) });
       },
@@ -106,5 +111,27 @@ describe('ofertas trabadas', () => {
     await syncSapQuotationClosures(despues.deps);
     expect(despues.docs['pedidos/a']['transferidoSAP.orderDocEntry']).toBe(5);
     expect(despues.docs[LISTA].items).toEqual([]);
+  });
+
+  it('un pedido ya cerrado y revisado no se vuelve a pedir durante 6 horas', async () => {
+    const primera = preparar({ cerrado: true });
+    await syncSapQuotationClosures(primera.deps);
+    const lista = primera.docs[LISTA];
+    expect(lista).toEqual({ items: [], cerradas: { a: '2026-12-15T15:00:00.000Z' } });
+
+    const pronto = preparar({ cerrado: true, lista, hora: '2026-12-15T15:15:00Z' });
+    await syncSapQuotationClosures(pronto.deps);
+    expect(pronto.consultas.filter((u) => /Quotations|Orders/.test(u))).toEqual([]);
+    expect(pronto.docs[LISTA]).toEqual(lista);
+
+    const despues = preparar({ cerrado: true, lista, hora: '2026-12-15T21:30:00Z' });
+    await syncSapQuotationClosures(despues.deps);
+    expect(despues.docs[LISTA].cerradas).toEqual({ a: '2026-12-15T21:30:00.000Z' });
+  });
+
+  it('si SAP falla al revisarlo, se reintenta enseguida', async () => {
+    const p = preparar({ cerrado: true, falla: true });
+    await syncSapQuotationClosures(p.deps);
+    expect(p.docs[LISTA]?.cerradas || {}).toEqual({});
   });
 });

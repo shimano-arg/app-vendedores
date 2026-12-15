@@ -48,7 +48,7 @@ function makeFakeFbDb(pedidos) {
 // ---- Fake SAP fetch -------------------------------------------------------
 
 /**
- * SL response mock. Devuelve invoices desde `invoicesByDocEntry` paginados.
+ * SL response mock. Devuelve de `invoicesByDocEntry` solo los DocEntry pedidos.
  * Simula login/logout con 204/200 respectivamente.
  */
 function makeFakeFetch(invoicesByDocEntry, opts = {}) {
@@ -59,8 +59,6 @@ function makeFakeFetch(invoicesByDocEntry, opts = {}) {
       PaidToDate: info.paidToDate,
     }))
     .sort((a, b) => b.DocEntry - a.DocEntry);
-  const failAtScan = opts.failAtScan; // number of pages before throwing
-  let scanCount = 0;
   return async (url, init) => {
     const method = init?.method || 'GET';
     if (url.endsWith('/Login')) {
@@ -73,15 +71,12 @@ function makeFakeFetch(invoicesByDocEntry, opts = {}) {
       return new Response('', { status: 204 });
     }
     if (url.includes('/Invoices?')) {
-      scanCount++;
-      if (failAtScan && scanCount > failAtScan) {
-        return new Response(JSON.stringify({ error: 'boom' }), { status: 500 });
-      }
-      const skipMatch = url.match(/\$skip=(\d+)/);
-      const topMatch = url.match(/\$top=(\d+)/);
-      const skip = skipMatch ? parseInt(skipMatch[1], 10) : 0;
-      const top = topMatch ? parseInt(topMatch[1], 10) : 20;
-      const page = invoicesArr.slice(skip, skip + top);
+      if (opts.falla) return new Response('{}', { status: 500 });
+      const ids = [...decodeURIComponent(url).matchAll(/DocEntry eq (\d+)/g)].map((m) =>
+        Number(m[1])
+      );
+      opts.pedidas?.push(ids);
+      const page = invoicesArr.filter((d) => ids.includes(d.DocEntry)).slice(0, 20);
       return new Response(JSON.stringify({ value: page }), { status: 200 });
     }
     return new Response(JSON.stringify({ error: 'unexpected url ' + url }), { status: 404 });
@@ -94,7 +89,6 @@ function makeDeps(pedidos, invoicesByDocEntry, opts = {}) {
     sapConfig: { url: 'https://sap.test:50000', companyDB: 'test', userName: 'u', password: 'p' },
     fbDb: makeFakeFbDb(pedidos),
     log: vi.fn(),
-    invoicesLookahead: 100,
   };
 }
 
@@ -190,14 +184,13 @@ describe('handleSyncSapPayments', () => {
     expect(r.pedidosPaidFull).toBe(1); // el count sigue reflejando el estado
   });
 
-  it('case 6: invoice fuera del rango scan (invoicesMissedInWindow > 0)', async () => {
+  it('case 6: SAP no devuelve una de las facturas (invoicesMissedInWindow > 0)', async () => {
     const pedidos = [
       {
         id: 'ped-5',
         data: { closedAt: null, sapLinkage: { appliedInvoiceDocEntries: [5001, 9999] } },
       },
     ];
-    // Solo 5001 aparece en el enum. 9999 no está en el mock → miss.
     const invoices = { 5001: { docTotal: 100000, paidToDate: 50000 } };
     const deps = makeDeps(pedidos, invoices);
     const r = await handleSyncSapPayments(deps);
@@ -207,24 +200,43 @@ describe('handleSyncSapPayments', () => {
     expect(deps.fbDb._writes).toEqual([]);
   });
 
-  it('case 7: paginación — 30 invoices en 2 páginas (page size default 20)', async () => {
+  it('case 7: pide solo las facturas de los pedidos, sin repetir y de a 20', async () => {
+    const facturas = Array.from({ length: 25 }, (_, i) => 6001 + i);
+    const con = (ids, x = {}) => ({
+      closedAt: null,
+      sapLinkage: { appliedInvoiceDocEntries: ids },
+      ...x,
+    });
     const pedidos = [
+      { id: 'ped-6', data: con(facturas) },
+      { id: 'ped-7', data: con([6001]) },
       {
-        id: 'ped-6',
-        data: { closedAt: null, sapLinkage: { appliedInvoiceDocEntries: [6001, 6025] } },
+        id: 'terminado',
+        data: con([7000], {
+          closedAt: 'x',
+          closedReason: 'all_invoiced',
+          paidStatus: 'paid',
+        }),
       },
     ];
-    const invoices = {};
-    for (let i = 6001; i <= 6030; i++) {
-      invoices[i] = { docTotal: 1000, paidToDate: 1000 };
-    }
-    const deps = makeDeps(pedidos, invoices);
+    const invoices = { 7000: { docTotal: 1, paidToDate: 1 }, 8000: { docTotal: 1, paidToDate: 1 } };
+    for (const f of facturas) invoices[f] = { docTotal: 1000, paidToDate: 1000 };
+    const pedidas = [];
+    const deps = makeDeps(pedidos, invoices, { pedidas });
     const r = await handleSyncSapPayments(deps);
-    // Ambos docEntries están en el rango
-    expect(r.invoicesScanned).toBe(30);
-    expect(r.invoicesMissedInWindow).toBe(0);
-    const stored = deps.fbDb._store.get('ped-6');
-    expect(stored.paidStatus).toBe('paid');
+    expect(pedidas.map((x) => x.length)).toEqual([20, 5]);
+    expect(pedidas.flat()).toEqual(facturas);
+    expect(r.invoicesScanned).toBe(25);
+    expect(deps.fbDb._store.get('ped-6').paidStatus).toBe('paid');
+  });
+
+  it('si SAP falla no se escribe nada', async () => {
+    const pedidos = [
+      { id: 'p', data: { closedAt: null, sapLinkage: { appliedInvoiceDocEntries: [1] } } },
+    ];
+    const deps = makeDeps(pedidos, {}, { falla: true });
+    await expect(handleSyncSapPayments(deps)).rejects.toThrow('status=500');
+    expect(deps.fbDb._writes).toEqual([]);
   });
 
   it('case 8: pedido sin appliedInvoiceDocEntries → no aparece en listPedidos', async () => {

@@ -1,12 +1,9 @@
 // @ts-nocheck
 import { describe, expect, it, vi } from 'vitest';
 import {
-  fetchClosedQuotations,
   listCandidatePedidos,
   syncSapQuotationClosures,
 } from '../../functions/core/sync-sap-quotation-closures-core.js';
-
-const dummySession = { cookie: 'B1SESSION=abc' };
 
 /**
  * Mock Firestore mínimo. `docs` es {[docId]: data}.
@@ -86,7 +83,7 @@ function makeSapFetch({ pages = [[]], httpStatus = 200, throwErr = null } = {}) 
     fetch: vi.fn(async (url) => {
       calls.push(url);
       if (throwErr) throw throwErr;
-      // Login endpoint (para syncSapQuotationClosures, no para fetchClosedQuotations solo)
+      // Login endpoint (para syncSapQuotationClosures)
       if (String(url).includes('/Login')) {
         return {
           ok: true,
@@ -246,74 +243,6 @@ describe('listCandidatePedidos', () => {
   });
 });
 
-describe('fetchClosedQuotations', () => {
-  it('retorna Set vacío + scanned 0 cuando SAP devuelve página vacía', async () => {
-    const { fetch } = makeSapFetch({ pages: [[]] });
-    const res = await fetchClosedQuotations(dummySession, { fetch, sapConfig, log: () => {} }, 100);
-    expect(res.ok).toBe(true);
-    expect(res.closedSet.size).toBe(0);
-    expect(res.scanned).toBe(0);
-  });
-
-  it('parsea DocEntry de páginas de 20 (SL default page size)', async () => {
-    const page1 = Array.from({ length: 20 }, (_, i) => ({
-      DocEntry: 1000 + i,
-      DocumentStatus: 'bost_Close',
-      Cancelled: 'tNO',
-    }));
-    const page2 = [
-      { DocEntry: 1020, DocumentStatus: 'bost_Close', Cancelled: 'tNO' },
-      { DocEntry: 1021, DocumentStatus: 'bost_Close', Cancelled: 'tNO' },
-    ];
-    const { fetch } = makeSapFetch({ pages: [page1, page2] });
-    const res = await fetchClosedQuotations(dummySession, { fetch, sapConfig, log: () => {} }, 40);
-    expect(res.ok).toBe(true);
-    expect(res.closedSet.size).toBe(22);
-    expect(res.closedSet.has(1000)).toBe(true);
-    expect(res.closedSet.has(1021)).toBe(true);
-    expect(res.scanned).toBe(22);
-  });
-
-  it('defensa doble: descarta rows con Cancelled=tYES aunque el filter debería excluirlos', async () => {
-    const page = [
-      { DocEntry: 1, DocumentStatus: 'bost_Close', Cancelled: 'tNO' },
-      { DocEntry: 2, DocumentStatus: 'bost_Close', Cancelled: 'tYES' }, // el filter debería haberlo excluido
-      { DocEntry: 3, DocumentStatus: 'bost_Open', Cancelled: 'tNO' }, // idem
-    ];
-    const { fetch } = makeSapFetch({ pages: [page] });
-    const res = await fetchClosedQuotations(dummySession, { fetch, sapConfig, log: () => {} }, 20);
-    expect(res.ok).toBe(true);
-    expect(res.closedSet.size).toBe(1);
-    expect(res.closedSet.has(1)).toBe(true);
-  });
-
-  it('corta la paginación al recibir página vacía', async () => {
-    const page1 = [{ DocEntry: 1, DocumentStatus: 'bost_Close', Cancelled: 'tNO' }];
-    const { fetch, calls } = makeSapFetch({ pages: [page1, []] });
-    const res = await fetchClosedQuotations(
-      dummySession,
-      { fetch, sapConfig, log: () => {} },
-      100 // lookahead grande — que corte por página vacía, no por lookahead
-    );
-    expect(res.ok).toBe(true);
-    expect(calls.length).toBe(2); // page1 + página vacía
-  });
-
-  it('devuelve ok:false ante SL 500', async () => {
-    const { fetch } = makeSapFetch({ httpStatus: 500, pages: [[]] });
-    const res = await fetchClosedQuotations(dummySession, { fetch, sapConfig, log: () => {} }, 20);
-    expect(res.ok).toBe(false);
-    expect(res.error).toContain('500');
-  });
-
-  it('devuelve ok:false ante fetch throw', async () => {
-    const { fetch } = makeSapFetch({ throwErr: new Error('ECONNRESET') });
-    const res = await fetchClosedQuotations(dummySession, { fetch, sapConfig, log: () => {} }, 20);
-    expect(res.ok).toBe(false);
-    expect(res.error).toContain('ECONNRESET');
-  });
-});
-
 describe('syncSapQuotationClosures (integration)', () => {
   it('no consulta SAP si no hay candidatos', async () => {
     const { db } = makeFbDb();
@@ -363,7 +292,7 @@ describe('syncSapQuotationClosures (integration)', () => {
     expect(calls.updates[0].id).toBe('P_CLOSED');
   });
 
-  it('no cierra pedidos que están en el lookahead pero ya avanzaron (partial paid) — filtrados en candidates', async () => {
+  it('no cierra pedidos cerrados en SAP que ya avanzaron (partial paid) — filtrados en candidates', async () => {
     const { db, store } = makeFbDb({
       P_PAID: {
         transferidoSAP: { docEntry: 300, docNum: 9999 },
