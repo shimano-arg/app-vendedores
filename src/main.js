@@ -293,6 +293,11 @@ import {
 } from './pure/review-guard-unify.js';
 import { matchesAllTokens } from './pure/search.js';
 import {
+  buildAgregadosDeps,
+  isVistaParcial,
+  reservasDesactualizadas,
+} from './pure/stock-agregados-deps.js';
+import {
   getStockBreakdown,
   invalidateStockBreakdownCache,
   STOCK_LABELS,
@@ -858,6 +863,7 @@ const phase0 = {
     formatAge,
     renderSkeletonRowsPure,
     reportCriticalErrorPure,
+    stockAgregados: { buildAgregadosDeps, isVistaParcial, reservasDesactualizadas },
     getStockRealmenteDisponible,
     getStockDesglose,
     getStockPorCliente,

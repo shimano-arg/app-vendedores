@@ -49,7 +49,19 @@ import { getStockBreakdown, invalidateStockBreakdownCache } from './stock-breakd
  *   reservan stock — las items del CPST ya estaban reservadas como ASIG para el
  *   cliente, y pasar al waitlist no debe liberarlas (sino otro VDE las robaria).
  *   Entries normales (VDE carga pedido manual) NO reservan — son pre-carga.
+ * @property {boolean} [snapshotAgregados] Usar los totales del servidor (ver stock-agregados-deps.js).
+ * @property {(sku: string) => number} [getAsignadaBySku]
+ * @property {(sku: string) => number} [getConfirmadaBySku]
  */
+
+/**
+ * @param {((sku: string) => number) | undefined} fn
+ * @param {string} sku
+ * @returns {number}
+ */
+function _agregado(fn, sku) {
+  return typeof fn === 'function' ? Number(fn(sku)) || 0 : 0;
+}
 
 /**
  * Estados que reservan stock. `confirmed` fue enviado a SAP pero aun no
@@ -337,6 +349,15 @@ export function getStockPorCliente(sku, cardCode, deps, opts) {
       }
     }
   }
+  // Reservas de pedidos que este usuario no puede cargar (otros vendedores):
+  // lo que suma el total del servidor por encima de lo que se ve acá.
+  if (deps && deps.snapshotAgregados === true) {
+    reservadasPorOtros +=
+      Math.max(
+        0,
+        _agregado(deps.getConfirmadaBySku, skuUp) - b.confirmadasSinFacturar.totalFisico
+      ) + Math.max(0, _agregado(deps.getAsignadaBySku, skuUp) - b.asignadas.totalFisico);
+  }
   return {
     fisico,
     reservadasPorCliente,
@@ -390,7 +411,11 @@ export function getStockPorClienteMemo(sku, cardCode, deps, opts) {
     skuUp && deps && typeof deps.getStockFisico === 'function'
       ? Number(deps.getStockFisico(skuUp)) || 0
       : 0;
-  const key = skuUp + '|' + ccUp + '|' + fisico;
+  const agregados =
+    deps.snapshotAgregados === true
+      ? _agregado(deps.getConfirmadaBySku, skuUp) + '/' + _agregado(deps.getAsignadaBySku, skuUp)
+      : '';
+  const key = skuUp + '|' + ccUp + '|' + fisico + '|' + agregados;
 
   let bucket = _stockPorClienteMemo.get(pedidos);
   const now = Date.now();
