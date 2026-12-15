@@ -66,16 +66,6 @@ jobs:
       - name: Run A_pachi_zona_z4_master_desalineado --all-zones
         run: node scripts/audit/A_pachi_zona_z4_master_desalineado.cjs --all-zones
 
-      - name: Upload informe
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: raw_todas_zonas_inconsistencias
-          path: |
-            ~/Desktop/RAW_TODAS_ZONAS_INCONSISTENCIAS.md
-            RAW_TODAS_ZONAS_INCONSISTENCIAS.md
-          if-no-files-found: ignore
-
       # Email alert si hay desalineados > 0 — se parsea del stdout; disabled por
       # default (requiere OK Mariano para activar). Para activar: setear el
       # secret GMAIL_APP_PASSWORD + descomentar el step.

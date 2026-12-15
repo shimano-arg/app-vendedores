@@ -203,12 +203,12 @@ async function main() {
     if (hint) {
       PACHI_UID = hint.uid;
       PACHI_EMAIL = hint.email;
-      console.log(`  WARN: PACHI vendorKey no encontrado en roles.vendor; usando hint ${PACHI_UID_HINT} (role=${hint.role}, email=${hint.email})`);
+      console.log(`  WARN: PACHI vendorKey no encontrado en roles.vendor; usando hint ${PACHI_UID_HINT} (role=${hint.role})`);
     } else {
       console.log(`  WARN: PACHI UID no resuelto por vendorKey ni hint. Marcar como "sin UID"`);
     }
   }
-  console.log(`  PACHI UID: ${PACHI_UID || '(no encontrado)'} email: ${PACHI_EMAIL}`);
+  console.log(`  PACHI UID: ${PACHI_UID || '(no encontrado)'}`);
 
   // Helper resolve vendor del master.
   function resolveVendorForClient(cardCode, clientName) {
@@ -485,7 +485,7 @@ async function main() {
   console.log(`Clientes desalineados: ${desalineados.length}`);
   console.log(`Pedidos abiertos afectados: ${pedAbiertosTot}`);
   console.log(`Pedidos confirmados afectados: ${pedConfirmadosTot}`);
-  console.log(`Caso focal BUEN PIQUE: ${focalPedidos.length} pedidos; vendor master resuelto: "${focalResolved.vendorKey}" (${focalResolved.reason}, ${focalResolved.source || '-'})`);
+  console.log(`Caso focal: ${focalPedidos.length} pedidos; vendor master resuelto: "${focalResolved.vendorKey}" (${focalResolved.reason}, ${focalResolved.source || '-'})`);
 }
 
 main().catch((e) => {

@@ -47,6 +47,7 @@ import sys
 from datetime import datetime, timezone
 
 import requests
+from registro_publico import priv  # noqa: E402
 
 try:
     import firebase_admin
@@ -263,7 +264,7 @@ def report_item(sku: str, item, price_lists: dict) -> dict:
         elif p == 0:
             print(f'    >> Price = 0 (Currency={c})     -> sync la SALTEA')
         else:
-            print(f'    >> Price = {p} {c}  -> deberia aparecer en la app')
+            print(f'    >> Price = {priv(p)} {c}  -> deberia aparecer en la app')
     print()
     print('  Listas con precio > 0:')
     if not with_price:
@@ -274,7 +275,7 @@ def report_item(sku: str, item, price_lists: dict) -> dict:
             nm = meta.get('name', '?')
             base = meta.get('basePriceList')
             factor = meta.get('factor')
-            tag = f'#{no:<3} {nm:<30} | {price} {currency}'
+            tag = f'#{no:<3} {nm:<30} | {priv(price)} {currency}'
             if base is not None:
                 tag += f'   (base=#{base} factor={factor})'
             print('    ' + tag)
@@ -329,7 +330,7 @@ def main() -> int:
             print(f'  app_config/price_list: totalSkus={total}; priceListNum={pd.get("priceListNum")}; updatedAt={pd.get("updatedAt")}; syncBatchId={pd.get("syncBatchId")}')
             for sku in skus:
                 p = fs_prices[sku]
-                print(f'    {sku}: {"NO ESTA" if p is None else f"precio = {p} ARS"}')
+                print(f'    {sku}: {"NO ESTA" if p is None else f"precio = {priv(p)} ARS"}')
         else:
             print('  app_config/price_list: DOC NO EXISTE')
     except Exception as e:
@@ -417,7 +418,7 @@ def main() -> int:
     print('=' * 76)
     print('RESUMEN JSON (para parsear):')
     print('=' * 76)
-    print(json.dumps({'results': results, 'pesca_price_list': PESCA_PRICE_LIST_NUM}, indent=2, ensure_ascii=False))
+    print(priv(json.dumps({'results': results, 'pesca_price_list': PESCA_PRICE_LIST_NUM}, indent=2, ensure_ascii=False)))
 
     try:
         session.post(f"{cfg['url']}/b1s/v1/Logout", timeout=15)

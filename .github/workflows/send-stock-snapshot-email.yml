@@ -82,12 +82,10 @@ jobs:
           DRY_RUN: ${{ inputs.dry_run }}
         run: python scripts/send_stock_snapshot_email.py
 
-      - name: Upload dry-run artifacts
+      - name: Mandar los archivos por mail
         if: ${{ inputs.dry_run == true }}
-        uses: actions/upload-artifact@v4
-        with:
-          name: dryrun-stock-snapshot
-          path: |
-            _dryrun_stock_snapshot.html
-            _dryrun_stock_snapshot.xlsx
-          retention-days: 3
+        env:
+          GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
+          MAIL_FROM: bot.shimano.pesca@gmail.com
+          MAIL_TO: mariano.erbino@shimano.com.ar
+        run: python scripts/mandar_archivos.py "Prueba del informe de stock" "_dryrun_stock_snapshot.html" "_dryrun_stock_snapshot.xlsx"

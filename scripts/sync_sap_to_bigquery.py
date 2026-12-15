@@ -58,6 +58,7 @@ from urllib3.exceptions import InsecureRequestWarning
 # Helper reutilizable aislado para que tests unit no dependan de los
 # imports pesados de BQ/Firebase (ver docstring del helper).
 from sl_http_helpers import sl_get_with_retry as _sl_get_with_retry
+from registro_publico import priv  # noqa: E402
 
 try:
     import firebase_admin
@@ -774,7 +775,7 @@ def load_ar_provinces_map_bq(cfg: dict, session) -> dict:
     log(f'[BP/provincias] {len(result)} codigos AR (fallback + SAP /States)')
     if result:
         sample = list(result.items())[:5]
-        log(f'[BP/provincias] sample: {sample}')
+        log(f'[BP/provincias] sample: {priv(sample)}')
     return result
 
 
@@ -2677,7 +2678,7 @@ def sync_pedido_estados_to_firestore(bq_client: bigquery.Client,
     if dry_run:
         # Ejemplo del primer estado computado para verificar la logica.
         sample = next(iter(estados_by_doc_num.values()))
-        log(f'[PEDIDO_ESTADO] DRY-RUN sample: {sample}')
+        log(f'[PEDIDO_ESTADO] DRY-RUN sample: {priv(sample)}')
         return 0
     # Ahora leemos pedidos Firestore con transferidoSAP.docNum y matcheamos.
     # No hay muchos pedidos (proyecto en transicion Baraldo->venta directa),
@@ -2871,14 +2872,14 @@ def sync_facturacion_snapshot_to_firestore(bq_client: bigquery.Client,
         })
 
     log(f'[FACTURACION] {len(per_vendor)} vendors procesados. '
-        f'Nacional: hoy=${hoy_total:,.0f} mes=${mes_total:,.0f} ano=${ano_total:,.0f}')
+        f'Nacional: hoy=${priv(hoy_total):,.0f} mes=${priv(mes_total):,.0f} ano=${priv(ano_total):,.0f}')
 
     if dry_run:
         for v in per_vendor:
-            log(f'  DRY-RUN {v["vendor"]}: hoy=${v["hoyArs"]:,.0f} '
-                f'mes=${v["mesArs"]:,.0f} ano=${v["anoArs"]:,.0f}')
-        log(f'  DRY-RUN TOTAL_NACIONAL: hoy=${hoy_total:,.0f} '
-            f'mes=${mes_total:,.0f} ano=${ano_total:,.0f}')
+            log(f'  DRY-RUN {v["vendor"]}: hoy=${priv(v["hoyArs"]):,.0f} '
+                f'mes=${priv(v["mesArs"]):,.0f} ano=${priv(v["anoArs"]):,.0f}')
+        log(f'  DRY-RUN TOTAL_NACIONAL: hoy=${priv(hoy_total):,.0f} '
+            f'mes=${priv(mes_total):,.0f} ano=${priv(ano_total):,.0f}')
         return 0
 
     coll = db.collection('facturacion_snapshot')
