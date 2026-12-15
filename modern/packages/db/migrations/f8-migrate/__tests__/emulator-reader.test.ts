@@ -8,7 +8,7 @@
  *   - Fixtures se cargan desde fixtures/firestore-seed/*.json.
  *   - Subcoleccion visita/{id}/photos leible (shape nuevo).
  *   - photos[] embedded tambien leible (shape viejo).
- *   - Documenta shape finding en docs/archive/r17-r24/R18_F8_SHAPE_REAL.md.
+ *   - Documenta shape finding en R18_F8_SHAPE_REAL.md.
  */
 
 import { describe, expect, it } from 'vitest';

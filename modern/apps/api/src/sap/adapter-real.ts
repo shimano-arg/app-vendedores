@@ -10,7 +10,7 @@ import {
  * R22 Frente A §5 — Adapter SAP alineado con el ESCRITOR PRODUCTIVO vigente.
  *
  * El escritor productivo unico vive en `functions/core/auto-send-sap-core.js`
- * (ver docs/archive/r17-r24/R22_SAP_ESCRITOR_CONTRATO_VIGENTE.md). Este adapter NUNCA lo reemplaza;
+ * (ver R22_SAP_ESCRITOR_CONTRATO_VIGENTE.md). Este adapter NUNCA lo reemplaza;
  * reproduce su contrato para que el outbox-worker nuevo pueda certificar
  * paridad de shape + idempotencia sin tocar SAP productivo.
  *

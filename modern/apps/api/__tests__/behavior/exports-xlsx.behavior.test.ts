@@ -40,7 +40,7 @@ import {
  * R15/R18 scaffold and matches the task description §13 Frente E "G8 XLSX
  * REAL" restriction: columns MUST match the canonical shared schema. A
  * real `exceljs` integration is the next step and is tracked by the
- * informe `docs/archive/r17-r24/R19_FRENTE_E_F4_G8_G9.md` under "Pendiente install
+ * informe `R19_FRENTE_E_F4_G8_G9.md` under "Pendiente install
  * autorizado". Once exceljs lands, the parser block below swaps from TSV
  * parse → `new ExcelJS.Workbook().xlsx.load(buffer)` without changing
  * the schema invariants.

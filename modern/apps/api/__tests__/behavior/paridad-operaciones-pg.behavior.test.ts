@@ -33,7 +33,7 @@
  *     `getById`, `listByPedido`, etc. — solo cambia el backend db).
  *   - PG real: cuando `PG_URL`/`DATABASE_URL` este seteado y el harness
  *     inyecte Kysely en `_txRepos`, estos mismos asserts corren contra
- *     una BD embebida. Ver `docs/archive/r17-r24/R21_FRENTE_A_PARIDAD_REAL.md` seccion harness.
+ *     una BD embebida. Ver `R21_FRENTE_A_PARIDAD_REAL.md` seccion harness.
  */
 
 import { describe, it, expect, beforeEach } from 'vitest';
