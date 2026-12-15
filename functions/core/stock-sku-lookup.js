@@ -21,3 +21,23 @@ export function whsDeSku(breakdown, sku) {
   }
   return null;
 }
+
+/**
+ * Códigos que SAP tiene con minúsculas: MAYÚSCULAS → código real. SAP distingue
+ * mayúsculas, así que pedirle la versión en mayúsculas da "no existe". Si SAP
+ * tiene las dos versiones gana la de mayúsculas y no se traduce.
+ *
+ * @param {Record<string, any> | null | undefined} stock campo `stock` de la foto de stock
+ * @returns {Map<string, string>}
+ */
+export function codigosConMinusculas(stock) {
+  /** @type {Map<string, string>} */
+  const out = new Map();
+  if (!stock || typeof stock !== 'object') return out;
+  for (const key of Object.keys(stock)) {
+    const real = key.trim();
+    const up = real.toUpperCase();
+    if (real !== up && !(up in stock)) out.set(up, real);
+  }
+  return out;
+}

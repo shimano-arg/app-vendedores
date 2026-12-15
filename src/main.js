@@ -292,6 +292,7 @@ import {
   formatUnifyConfirmMessage,
   mergeWaitlistIntoOrderLines,
 } from './pure/review-guard-unify.js';
+import { codigoComoEnSap } from './pure/sap-item-code.js';
 import { matchesAllTokens } from './pure/search.js';
 import {
   buildAgregadosDeps,
@@ -949,6 +950,9 @@ const phase0 = {
 if (typeof window !== 'undefined') {
   // @ts-expect-error — window augmentation runtime-only
   window.__phase0 = phase0;
+  // Código del producto como está escrito en SAP (lo usa todo envío a SAP).
+  // @ts-expect-error — augmentation runtime-only
+  window.sapGetProductCode = (c) => codigoComoEnSap(c, window._sapStockCodes);
   // v426 (2026-08-07): displayVendorName expuesto globalmente porque el
   // inline de index.html tambien lo necesita (varios lugares que muestran
   // titleCase(vendor) al user y ahora deben usar el helper con override).
