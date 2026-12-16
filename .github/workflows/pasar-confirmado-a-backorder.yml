@@ -1,7 +1,7 @@
 name: Pasar confirmado a backorder
 
-# Devuelve a backorder unidades confirmadas de más en pedidos que ya están en
-# SAP. Manual y en simulación por defecto. Ver el script para el formato.
+# Devuelve a backorder, o cancela, unidades confirmadas de más en pedidos que ya
+# están en SAP. Manual y en simulación por defecto. Ver el script para el formato.
 # Las correcciones se leen del evento: no pasarlas por `env`, que se publica en
 # el registro.
 
@@ -9,7 +9,7 @@ on:
   workflow_dispatch:
     inputs:
       correcciones:
-        description: 'pedido:producto:confirmadas:backorder:pasar, separadas por coma'
+        description: 'pedido:producto:confirmadas:backorder:pasar[:cancelar], separadas por coma'
         type: string
         required: true
       apply:
