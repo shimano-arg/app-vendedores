@@ -313,6 +313,12 @@
   #pm-master-info { padding: 4px 2px 0 !important; font-size: 14px !important; font-weight: 400 !important; }
   #pm-master-results { height: auto !important; max-height: none !important; overflow: visible !important; padding: 0 !important; border: 0 !important; background: transparent !important; }
   .pm-master-card { margin-bottom: 10px !important; }
+  .m-libre, .m-libre > div { box-sizing: border-box !important; }
+  .m-libre { display: flex !important; align-items: center !important; justify-content: center !important; z-index: 10050 !important; padding: 24px !important; }
+  .m-libre > div { position: relative !important; width: 100% !important; max-width: 340px !important; padding: 44px 20px 36px !important; border-radius: 20px !important; background: #fff !important; text-align: center !important; }
+  .m-libre p { margin: 0 !important; color: #48484d !important; font-size: 20px !important; font-weight: 500 !important; }
+  .m-libre strong { display: block !important; color: #1c1c1e !important; font-size: clamp(56px, 23vw, 96px) !important; font-weight: 700 !important; line-height: 1.1 !important; letter-spacing: -0.03em !important; }
+  .m-libre .modal-close { position: absolute !important; top: 4px !important; right: 4px !important; width: 44px !important; height: 44px !important; padding: 0 !important; border: 0 !important; background: transparent !important; color: #5f5f65 !important; font-size: 28px !important; }
   #pm-master-results > div:not(.pm-master-card) { background: transparent !important; font-size: 16px !important; font-style: normal !important; }
   #pm-master-results > div:not(.pm-master-card) span { font-size: 15px !important; }
   .pm-master-card { display: block !important; padding: 14px !important; border: 0 !important; border-radius: 16px !important; background: #fff !important; }
