@@ -39,6 +39,7 @@
  * Testeable con mocks de fetch + fbDb.
  */
 
+import { pedidosAbiertosConOferta } from './pedidos-abiertos-core.js';
 import { docsPorDocEntry } from './sap-docs-por-entry.js';
 import { sapGet, sapLogin, sapLogout } from './sap-sl-client.js';
 
@@ -88,7 +89,7 @@ export async function listCandidatePedidos(deps, limit = Number.POSITIVE_INFINIT
   // salva automáticamente (unset closure flags + set orderDocEntry).
   // Cuando ya no queden race victims, esta segunda query devuelve 0 resultados
   // y no genera overhead adicional.
-  const snapOpen = await deps.fbDb.collection('pedidos').where('closedAt', '==', null).get();
+  const snapOpen = await pedidosAbiertosConOferta(deps);
   const snapClosedManually = await deps.fbDb
     .collection('pedidos')
     .where('transferidoSAP.closedManuallyInSap', '==', true)
