@@ -8,6 +8,7 @@
  * Uso: `prepararCarga` una vez, antes de la transacción; `decidirBackorder` en
  * cada intento. Un SKU sin decisión ni marca sigue el camino de siempre.
  */
+import { healAsigRefs } from './asig-ref-healing.js';
 import {
   abiertas,
   calcularFilas,
@@ -395,6 +396,78 @@ export function ajustarDescuentos(decision, porSku, confirmadaPorLinea, asignada
   for (const [linea, plan] of decision.planes) {
     const deAsignadas = Math.min(plan.asignadas, confirmadaPorLinea.get(linea) || 0);
     porSku[plan.sku] += Math.max(0, deAsignadas - asignadasVigentes(linea, plan.sku));
+  }
+}
+
+/** Refs caídas cuyas unidades no volvieron a backorder. */
+const NO_VOLVIERON = new Set(['rechazo_explicito', 'consumida_otro_pedido']);
+
+/**
+ * Unidades de cada renglón que dejaron de estar asignadas y hoy siguen abiertas
+ * en el backorder del pedido de origen. Parte siempre de las refs recibidas, así
+ * un reintento da lo mismo.
+ * @param {Renglon[]} renglones
+ * @param {any[]} pedidos abiertos del cliente, con `_fsId`
+ * @returns {number[]} por posición del renglón
+ */
+function devueltasPorRenglon(renglones, pedidos) {
+  const origenes = new Map(
+    pedidos.map((p) => [p._fsId, { exists: true, data: { lines: lista(p.lines) } }])
+  );
+  const copia = { lines: renglones.map((r) => ({ asigRefs: lista(r.asigRefs) })) };
+  const devueltas = renglones.map(() => 0);
+  /** @type {Map<any, number>} */
+  const quedan = new Map();
+  for (const ev of healAsigRefs(copia, /** @type {any} */ (origenes)).events) {
+    if (NO_VOLVIERON.has(ev.reason)) continue;
+    const i = ev.payloadLineIdx;
+    let faltan = num(ev.originalQty ?? ev.qtyAsignada) - num(ev.clampedQty);
+    const desde = [num(ev.lineIndex), ev.newLineIndex ?? num(ev.lineIndex)];
+    const { lines } = /** @type {any} */ (origenes.get(ev.pedidoOrigenId)).data;
+    lines.forEach((/** @type {any} */ l, /** @type {number} */ li) => {
+      if (l?.state !== 'BO' || !l.asigRevertidaReason || skuDe(l) !== renglones[i].sku) return;
+      if (li !== desde[0] && !desde.includes(l.splitFromLineIndex)) return;
+      const abierta = quedan.get(l) ?? num(l.qtyOpen);
+      const n = Math.max(0, Math.min(faltan, abierta));
+      quedan.set(l, abierta - n);
+      faltan -= n;
+      devueltas[i] += n;
+    });
+  }
+  return devueltas;
+}
+
+/**
+ * Suma al descuento del backorder viejo lo que volvió de asignado a backorder y
+ * el pedido pide de nuevo. Lo ya descontado por entregado cuenta: nunca dos
+ * veces. Modifica `porSku`.
+ * @param {{ renglones: Renglon[], pedidos: any[], decision: Decision|null,
+ *   porSku: Record<string, number>, confirmadaPorLinea: Map<any, number>,
+ *   asignadasVigentes: (linea: any, sku: string) => number }} a
+ */
+export function descontarDevueltas(a) {
+  const { renglones, decision, porSku, confirmadaPorLinea, asignadasVigentes } = a;
+  const devueltas = devueltasPorRenglon(renglones, a.pedidos);
+  /** @type {Map<string, { volvieron: number, descontadas: number }>} */
+  const totales = new Map();
+  renglones.forEach(({ linea, sku, asignadas }, i) => {
+    const decidido = !!decision?.decididas.has(sku);
+    const clave = decidido ? sku : String(linea.sku).toUpperCase();
+    const vigentes = asignadasVigentes(linea, clave);
+    const t = totales.get(clave) || {
+      volvieron: 0,
+      descontadas: decidido ? 0 : num(porSku[clave]),
+    };
+    t.volvieron += Math.min(devueltas[i], Math.max(0, asignadas - vigentes));
+    // Con decisión, lo suelto se descuenta aparte: lo devuelto se compara solo con lo asignado.
+    if (decidido) {
+      const deAsignadas = Math.min(asignadas, confirmadaPorLinea.get(linea) || 0);
+      t.descontadas += Math.max(0, deAsignadas - vigentes);
+    }
+    totales.set(clave, t);
+  });
+  for (const [clave, { volvieron, descontadas }] of totales) {
+    if (volvieron > descontadas) porSku[clave] = num(porSku[clave]) + volvieron - descontadas;
   }
 }
 

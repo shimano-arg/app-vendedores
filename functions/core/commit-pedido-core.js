@@ -90,6 +90,7 @@ import {
   ajustarDescuentos,
   anotarEntrega,
   decidirBackorder,
+  descontarDevueltas,
   envioSinPedido,
   marcaOrdenRef,
   prepararCarga,
@@ -736,6 +737,7 @@ export async function commitPedidoCore(deps, payload) {
               userEmail: payload.ownerEmail || null,
               absorptions: result.absorptions,
               totalCubierto: result.boAbsorbedTotal || 0,
+              ...(result._boRepetidas > 0 && { unidadesRepetidas: result._boRepetidas }),
               timestamp: new Date(now),
             })
             .catch((/** @type {any} */ _e) => {
@@ -776,7 +778,15 @@ export async function commitPedidoCore(deps, payload) {
           // No propagar.
         }
       }
-      const { _absorbSkipped: _omitAbsorbSkipped, ...resultForClient } = result;
+      const {
+        _absorbSkipped: _omitAbsorbSkipped,
+        _boRepetidas: repetidas = 0,
+        ...resultForClient
+      } = result;
+      if (repetidas > 0) {
+        resultForClient.boAbsorbedTotal -= repetidas;
+        if (resultForClient.boAbsorbedTotal <= 0) resultForClient.absorptions = [];
+      }
       // Stack S-2 T4: emit phase timers. Fire-and-forget.
       // S-3 adversarial fix F3 (2026-11-25): commitInTransaction puede
       // retornar `{ok:false, errorCode}` directamente (sin throw) para
@@ -1281,6 +1291,7 @@ async function commitInTransaction(deps, tx, payload, now, nowIso, cargaBo) {
         enTransito: _l.enTransito,
         enDep11At: _l.enDep11At,
         closedReason: _l.closedReason,
+        asigRevertidaReason: _l.asigRevertidaReason,
         splitFromLineIndex: _l.splitFromLineIndex,
       };
       _matchedCount++;
@@ -1897,6 +1908,21 @@ async function commitInTransaction(deps, tx, payload, now, nowIso, cargaBo) {
   if (decisionBo) {
     ajustarDescuentos(decisionBo, qtyConfirmedPorSku, confirmadaPorLinea, asignadasVigentes);
   }
+  // Lo que volvió de asignado a backorder ya está abierto en el pedido de origen: el
+  // renglón lo pide de nuevo, se entregue o no.
+  const entregadasPorSku = { ...qtyConfirmedPorSku };
+  if (payload.origen === 'cpst') {
+    descontarDevueltas({
+      renglones: cargaBo.renglones,
+      pedidos: pedidos.filter(
+        (p) => String(p.clientCardCode || '').trim() === String(payload.cardCode).trim()
+      ),
+      decision: decisionBo,
+      porSku: qtyConfirmedPorSku,
+      confirmadaPorLinea,
+      asignadasVigentes,
+    });
+  }
   const absorptionInputLines = Object.keys(qtyConfirmedPorSku)
     .filter((sku) => qtyConfirmedPorSku[sku] > 0)
     .map((sku) => ({ sku, cantidad: qtyConfirmedPorSku[sku] }));
@@ -1979,6 +2005,14 @@ async function commitInTransaction(deps, tx, payload, now, nowIso, cargaBo) {
       }
     }
     if (nuevosExcluidos === 0) break;
+  }
+  // Descontadas por repetidas y no por entregadas: no van en el aviso de lo cubierto.
+  let boRepetidas = 0;
+  for (const sku of Object.keys(qtyConfirmedPorSku)) {
+    const descontadas = absorbResult.absorptions
+      .filter((a) => a.sku === normSku(sku))
+      .reduce((s, a) => s + a.cantidad, 0);
+    boRepetidas += Math.max(0, descontadas - (entregadasPorSku[sku] || 0));
   }
 
   // ===== A partir de acá, solo WRITES (ningún tx.get). =====
@@ -2162,6 +2196,7 @@ async function commitInTransaction(deps, tx, payload, now, nowIso, cargaBo) {
     // N1: cuántos pedidos de otras parejas se dejaron sin absorber (interno).
     boAbsorbSkippedCount: absorbSkipped.length,
     _absorbSkipped: absorbSkipped,
+    _boRepetidas: boRepetidas,
     attempts: 1,
   };
 }

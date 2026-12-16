@@ -1472,3 +1472,141 @@ describe('no reservar ni confirmar más que el stock', () => {
     });
   });
 });
+
+describe('una asignación que volvió a backorder no se duplica', () => {
+  const revertida = { asigRevertidaReason: 'asig_sin_stock_revertida_a_bo' };
+  const enParte = () => [asig(3), bo(2, { ...revertida, splitFromLineIndex: 0 })];
+  const entera = () => [bo(5, revertida)];
+  const suelta = (n) => cana(n);
+  async function probar({ sep, stock, lines = [deAsignado(5, [ref(5)])], otros = {}, ...resto }) {
+    const { modo = 'apagado', boCarga, fallas = 0 } = resto;
+    const b = armar({
+      modo,
+      pedidos: { sep: pedido('09', sep), ...otros },
+      espera: { w1: enEspera([]) },
+      stock: { CANA1: stock },
+    });
+    b.contencion.fallas = fallas;
+    const r = await b.confirmar({
+      origen: 'cpst',
+      waitlistOrigenId: 'w1',
+      autoAcceptStockChange: true,
+      lines,
+      ...(boCarga && { boCarga }),
+    });
+    expect(r.ok).toBe(true);
+    return { b, r, final: [confirmadas(b), b.enBackorder()] };
+  }
+
+  describe.each([
+    ['apagado', undefined],
+    ['pantalla', undefined],
+    ['pantalla', carga()],
+    ['exigir', carga()],
+  ])('%s, boCarga %j', (modo, boCarga) => {
+    it.each([
+      ['volvieron 2 de 5, stock 3', enParte, 3, [3, 2]],
+      ['volvieron las 5, sin stock', entera, 0, [0, 5]],
+      ['volvieron las 5, stock 3', entera, 3, [3, 2]],
+    ])('%s: quedan las 5 pedidas', async (_n, sep, stock, final) => {
+      for (const fallas of [0, 2]) {
+        const r = await probar({ sep: sep(), stock, modo, boCarga, fallas });
+        expect(r.final).toEqual(final);
+      }
+    });
+  });
+
+  it('destildada por un administrador: también vuelve al backorder', async () => {
+    const sep = [bo(5, { asigRevertidaReason: 'asig_destildada_por_admin' })];
+    expect((await probar({ sep, stock: 0 })).final).toEqual([0, 5]);
+  });
+
+  it('partida y la gemela reducida: cuenta lo que volvió', async () => {
+    const vieja = linea('CANA1', 'cancelled', 5, { qtyOpen: 0, splitFromLineIndex: 0 });
+    const gemela = asig(3, { splitFromLineIndex: 0 });
+    const sep = [vieja, gemela, bo(2, { ...revertida, splitFromLineIndex: 1 })];
+    expect((await probar({ sep, stock: 3 })).final).toEqual([3, 2]);
+  });
+
+  it('el backorder viejo que no es de la asignación queda como estaba', async () => {
+    const otros = { nov: pedido('11', [bo(15)]) };
+    expect((await probar({ sep: enParte(), stock: 3, otros })).final).toEqual([3, 17]);
+  });
+
+  it('lo suelto que se entrega no descuenta de nuevo lo que volvió, en cualquier orden', async () => {
+    // 35 en backorder, 5 de ellas son las del renglón asignado; se piden 10 más.
+    const lines = [deAsignado(5, [ref(5)]), suelta(10)];
+    for (const orden of [lines, [...lines].reverse()]) {
+      const sep = [...entera(), bo(30)];
+      expect((await probar({ sep, stock: 5, lines: structuredClone(orden) })).final).toEqual([
+        5, 40,
+      ]);
+    }
+  });
+
+  it.each([
+    ['rechazada', { closedReason: 'cliente_rechazo_cpst' }],
+    ['entregada en otro pedido', { closedReason: 'waitlist-confirm' }],
+  ])('%s: no descuenta backorder', async (_n, extra) => {
+    const sep = [
+      linea('CANA1', 'cancelled', 5, { qtyOpen: 0, ...extra }),
+      bo(2, { ...revertida, splitFromLineIndex: 0 }),
+    ];
+    expect((await probar({ sep, stock: 0 })).final).toEqual([0, 7]);
+  });
+
+  it('lo que volvió y ya no está abierto no baja otro backorder', async () => {
+    const sep = [bo(5, { ...revertida, qtyOpen: 1 })];
+    const otros = { nov: pedido('11', [bo(15)]) };
+    // Las 5 del renglón más 15: la única abierta de las devueltas era la repetida.
+    expect((await probar({ sep, stock: 0, otros })).final).toEqual([0, 20]);
+  });
+
+  it('si ahora se piden menos, el resto de lo devuelto sigue esperando', async () => {
+    const lines = [deAsignado(4, [ref(5)])];
+    expect((await probar({ sep: enParte(), stock: 3, lines })).final).toEqual([3, 2]);
+  });
+
+  it('el aviso cuenta solo lo entregado; el registro, todo lo descontado', async () => {
+    const { b, r } = await probar({ sep: entera(), stock: 3 });
+    expect(r.boAbsorbedTotal).toBe(3);
+    expect(r).not.toHaveProperty('_boRepetidas');
+    expect(b.registros('bo_absorbed')).toMatchObject([{ totalCubierto: 5, unidadesRepetidas: 2 }]);
+    const nada = await probar({ sep: entera(), stock: 0 });
+    expect(nada.r).toMatchObject({ boAbsorbedTotal: 0, absorptions: [] });
+  });
+
+  it.each([
+    [0, [0, 15]],
+    [3, [3, 12]],
+    [8, [5, 10]],
+  ])('con decisión y stock %i: queda lo elegido, sin repetir', async (stock, esperado) => {
+    // 2 devueltas y 10 nuevas: se elige dejar las 12 y no entregar nada nuevo. Con las
+    // 3 que siguen asignadas son las 15 pedidas.
+    const { final } = await probar({
+      sep: enParte(),
+      stock,
+      modo: 'exigir',
+      lines: [deAsignado(15, [ref(5)])],
+      boCarga: carga([dec(0, 12, 2)]),
+    });
+    expect(final).toEqual(esperado);
+  });
+
+  it.each([
+    [0, [0, 20]],
+    [5, [5, 15]],
+  ])(
+    'con baja elegida y stock %i: las 20 elegidas ya incluyen las devueltas',
+    async (stock, esperado) => {
+      const { final } = await probar({
+        sep: [...entera(), bo(30)],
+        stock,
+        modo: 'exigir',
+        lines: [deAsignado(15, [ref(5)])],
+        boCarga: carga([dec(0, 20, 35)]),
+      });
+      expect(final).toEqual(esperado);
+    }
+  );
+});
