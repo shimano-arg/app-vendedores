@@ -439,10 +439,11 @@ describe('Generar Backorder', () => {
 // ------------------------------------------------- index.html con el servidor real
 
 const HTML = readFileSync('index.html', 'utf8');
-function extraer(desde, hasta = '\n};') {
-  const i = HTML.indexOf(desde);
-  if (i < 0) throw new Error(`no está en index.html: ${desde}`);
-  return HTML.slice(i, HTML.indexOf(hasta, i) + hasta.length);
+const MODAL = readFileSync('src/domains/pedidos-modal.js', 'utf8');
+function extraer(desde, hasta = '\n};', texto = HTML) {
+  const i = texto.indexOf(desde);
+  if (i < 0) throw new Error(`no está en el código: ${desde}`);
+  return texto.slice(i, texto.indexOf(hasta, i) + hasta.length);
 }
 const CODIGO = [
   extraer('window._FALLBACK_LEGACY_NETWORK_CODES = ', ']);'),
@@ -454,6 +455,13 @@ const CODIGO = [
   extraer('window.doConfirmPedido = async function(){\n  try {'),
   extraer('window._doConfirmPedidoImpl = async function'),
   extraer('window._boEntryRenderInline = function'),
+  extraer('window._soltarPedidoHeredado = function'),
+  extraer('window._soltarOrdenEspera = function'),
+  extraer('window._waitlistPasarAPendientesContinuar = function'),
+  extraer('window.confirmExcelPedido = function'),
+  extraer('window.reviewDejarEnEspera = async function'),
+  extraer('window.enviarBorradorAListaEspera = async function'),
+  extraer('window.cancelPedido = function', '\n};', MODAL),
 ].join('\n');
 
 const bo = (qtyOpen, code = 'CANA1') => ({ code, state: 'BO', qty: qtyOpen, qtyOpen });
@@ -499,11 +507,15 @@ function app({
   const previos = Object.keys(estado.pedidos);
   const { fbDb } = makeDb(estado);
   const payloads = [];
-  const red = { perder: 0 };
+  const red = { perder: 0, cortar: 0 };
   const servidor = async (payload) => {
     // Como el SDK: undefined viaja como null.
     const p = JSON.parse(JSON.stringify(payload, (_k, v) => (v === undefined ? null : v)));
     payloads.push(p);
+    if (red.cortar > 0) {
+      red.cortar--;
+      throw Object.assign(new Error('internal'), { code: 'functions/internal' });
+    }
     const r = await commitPedidoCore(
       { fbDb, now: () => AHORA, callerRole: 'vendedor', callerUid: 'vde-1' },
       { ...p, ownerUid: 'vde-1', ownerEmail: 'vde@example.com' }
@@ -600,6 +612,18 @@ function app({
     _cpstFmt: (n) => `$${n}`,
     closeGenerarBackorderModal: vi.fn(),
     renderBackordersTab: vi.fn(),
+    // Armar, reemplazar o dejar el borrador
+    _pendingWaitlistDelete: null,
+    _excelPedidoParsed: null,
+    orderKey: () => CLAVE,
+    getDefaultPrice: () => 100,
+    closeWaitlistCardModal() {},
+    closeWaitlistModal() {},
+    closeExcelPedidoModal() {},
+    closeReviewDialog() {},
+    _revisionCanUse: () => true,
+    _saveDefaultDeliveryFromWaitlist() {},
+    _guardarCargaEspera: vi.fn(async () => ({ aviso: 'listo' })),
   };
   ctx.window = ctx;
   vm.runInNewContext(CODIGO, ctx);
@@ -918,4 +942,243 @@ describe('Generar Backorder desde una orden en espera', () => {
     expect(await correr(true)).toBe(0);
     expect(await correr(false)).toBe(1);
   });
+});
+
+describe('la orden en espera es del borrador que salió de ella', () => {
+  const REEL = { code: 'REEL1', desc: 'Otro', qty: 8 };
+  const CANA = { code: 'CANA1', desc: 'Producto', qty: 10, precio: 100 };
+  const orden = (items = [REEL]) => ({
+    clientName: 'CLIENTE DE EJEMPLO',
+    clientCardCode: 'C100',
+    ownerUid: 'vde-1',
+    stage: 'pending',
+    orderNumber: 700,
+    items,
+  });
+  /** La ORDEN 700 ya pasada a Pendientes, sin confirmar. */
+  const conOrden = (opts = {}) => {
+    const w1 = orden(opts.items);
+    const a = app({ decide: { e: 10, q: 35 }, ...opts, espera: { w1 } });
+    a.ctx._waitlistPasarAPendientesContinuar({ _id: 'w1', ...w1 });
+    a.ctx.openReviewDialog.mockClear();
+    a.w1 = () => a.estado.revision_waitlist.w1;
+    a.directo = (...lines) => {
+      a.ctx.currentOrderKey = CLAVE;
+      a.ctx.currentOrderClient = { name: 'CLIENTE DE EJEMPLO' };
+      a.ctx.orders[CLAVE] = lines;
+    };
+    a.intacta = () => {
+      expect(a.w1()).toMatchObject({ stage: 'pending', items: [REEL] });
+      expect(a.borrados).toEqual([]);
+    };
+    return a;
+  };
+
+  it('corte, y el borrador se cambia por otro del mismo cliente: la orden queda', async () => {
+    const a = conOrden();
+    a.red.cortar = 1;
+    await a.ctx.doConfirmPedido();
+    a.ctx.cancelPedido();
+    expect(a.ctx._pendingPedidoWaitlistId).toBeNull();
+    a.directo(CANA);
+    await a.ctx.doConfirmPedido();
+    expect(a.payloads.at(-1)).toMatchObject({ waitlistOrigenId: null, orderNumber: '801' });
+    a.intacta();
+    // El servidor no deja confirmar aparte con una orden abierta: pide unificar.
+    expect(a.nuevos()).toEqual([]);
+    expect(a.errores).toHaveBeenLastCalledWith(MENSAJES_VENDEDOR.CLIENT_HAS_OPEN_WAITLIST.texto);
+  });
+
+  it('corte, y se cambian todos los productos sin cancelar: no la usa y lo dice', async () => {
+    const a = conOrden();
+    a.directo(CANA);
+    await a.ctx.doConfirmPedido();
+    expect(a.payloads[0]).toMatchObject({ waitlistOrigenId: null, orderNumber: '801' });
+    expect(a.errores.mock.calls[0]).toEqual([T.ordenSigueEnEspera(700)]);
+    a.intacta();
+  });
+
+  it('el envío recordado tampoco la lleva si ya no tiene ninguno de sus productos', async () => {
+    const a = conOrden();
+    a.red.cortar = 1;
+    await a.ctx.doConfirmPedido();
+    // Confirmar otro cliente en el medio soltó lo heredado.
+    a.ctx._pendingPedidoWaitlistId = null;
+    a.ctx._pendingPedidoOrderNumber = null;
+    a.directo(CANA);
+    await a.ctx.doConfirmPedido();
+    expect(a.payloads.at(-1).waitlistOrigenId).toBeNull();
+    a.intacta();
+  });
+
+  it('volver de la pantalla y empezar un pedido directo: no la usa', async () => {
+    const a = conOrden({ items: [{ ...REEL }, { ...CANA }], decide: null });
+    await a.ctx.doConfirmPedido();
+    expect(a.ctx._pendingPedidoWaitlistId).toBe('w1');
+    a.ctx.cancelPedido();
+    a.directo({ ...CANA, qty: 2 });
+    await a.ctx.doConfirmPedido();
+    expect(a.payloads.at(-1).waitlistOrigenId).toBeNull();
+    expect(a.w1().stage).toBe('pending');
+    expect(a.borrados).toEqual([]);
+  });
+
+  it('un corte y repetir el mismo borrador: sigue siendo la misma orden', async () => {
+    const a = conOrden();
+    a.red.cortar = 1;
+    await a.ctx.doConfirmPedido();
+    expect(a.ctx._pendingPedidoWaitlistId).toBe('w1');
+    await a.ctx.doConfirmPedido();
+    expect(a.payloads.map((p) => [p.waitlistOrigenId, p.orderNumber])).toEqual([
+      ['w1', 700],
+      ['w1', 700],
+    ]);
+    expect(a.nuevos()).toEqual([[['REEL1', 'confirmed', 8]]]);
+    expect(a.w1().stage).toBe('consumed');
+  });
+
+  it('sacar solo una parte de los productos: se cierra como hoy', async () => {
+    const a = conOrden({ items: [{ ...REEL }, { ...CANA }] });
+    a.ctx.orders[CLAVE] = a.ctx.orders[CLAVE].filter((l) => l.code === 'REEL1');
+    await a.ctx.doConfirmPedido();
+    expect(a.nuevos()).toEqual([[['REEL1', 'confirmed', 8]]]);
+    expect(a.w1().stage).toBe('consumed');
+    expect(a.errores).not.toHaveBeenCalled();
+  });
+
+  it('se había guardado sin respuesta y se canceló: otro pedido avisa antes de cargar', async () => {
+    const a = conOrden();
+    a.red.perder = 1;
+    await a.ctx.doConfirmPedido();
+    a.ctx.cancelPedido();
+    a.directo(CANA);
+    await a.ctx.doConfirmPedido();
+    expect(a.errores).toHaveBeenLastCalledWith(T.confirmadoConCambios(700));
+    expect(a.nuevos()).toHaveLength(1);
+    expect(a.ctx.orders[CLAVE]).toHaveLength(1);
+    await a.ctx.doConfirmPedido();
+    expect(a.nuevos()).toEqual([[['REEL1', 'confirmed', 8]], [['CANA1', 'confirmed', 10]]]);
+  });
+
+  it('se había guardado sin respuesta y se vuelve a cargar lo mismo: no se duplica', async () => {
+    const a = conOrden();
+    a.red.perder = 1;
+    await a.ctx.doConfirmPedido();
+    a.ctx.cancelPedido();
+    a.directo({ ...REEL, precio: 100 });
+    await a.ctx.doConfirmPedido();
+    expect(a.nuevos()).toHaveLength(1);
+    expect(a.ctx.showSyncTag).toHaveBeenLastCalledWith(T.yaGuardada(700), 5000);
+    expect(a.ctx.orders).toEqual({});
+  });
+
+  it('cargar un Excel encima la suelta', () => {
+    const a = conOrden();
+    a.ctx._excelPedidoParsed = [{ code: 'CANA1', desc: 'Producto', qty: 10 }];
+    a.ctx.confirmExcelPedido();
+    expect(a.ctx.orders[CLAVE].map((l) => l.code)).toEqual(['CANA1']);
+    expect(a.ctx._pendingPedidoWaitlistId).toBeNull();
+    expect(a.ctx._pendingPedidoOrderNumber).toBeNull();
+  });
+
+  describe.each(['reviewDejarEnEspera', 'enviarBorradorAListaEspera'])('%s', (nombre) => {
+    it('la suelta', async () => {
+      const a = conOrden();
+      await a.ctx[nombre]();
+      expect(a.ctx._guardarCargaEspera).toHaveBeenCalledTimes(1);
+      expect(a.ctx._pendingPedidoWaitlistId).toBeNull();
+    });
+
+    it('si pudo haberse guardado como pedido, pregunta antes', async () => {
+      const a = conOrden();
+      a.red.perder = 1;
+      await a.ctx.doConfirmPedido();
+      a.ctx.confirm.mockReset().mockReturnValue(false);
+      await a.ctx[nombre]();
+      expect(a.ctx.confirm.mock.calls).toEqual([[T.FIJOS.esperaDudosa]]);
+      expect(a.ctx._guardarCargaEspera).not.toHaveBeenCalled();
+      expect(a.ctx.orders[CLAVE]).toHaveLength(1);
+    });
+  });
+
+  it('un intento frenado en otro cliente no la suelta; uno confirmado sí', async () => {
+    const a = conOrden();
+    const OTRA = 'C|P|L|OTRO';
+    a.ctx.orders[OTRA] = [CANA];
+    a.ctx.currentOrderKey = OTRA;
+    const pago = a.ctx.document.getElementById('rv-forma-pago');
+    pago.value = '';
+    await a.ctx.doConfirmPedido();
+    expect(a.ctx._pendingPedidoWaitlistId).toBe('w1');
+    pago.value = 'CONTADO';
+    a.ctx.confirm.mockReturnValueOnce(false);
+    await a.ctx.doConfirmPedido();
+    expect(a.ctx._pendingPedidoWaitlistId).toBe('w1');
+    expect(a.ctx._pendingPedidoOrderNumber).toBe(700);
+    expect(a.payloads).toEqual([]);
+    await a.ctx.doConfirmPedido();
+    expect(a.payloads[0].waitlistOrigenId).toBeNull();
+  });
+
+  it('cambiar de pedido mientras se reserva: no pisa el número del otro y avisa', async () => {
+    const a = app();
+    let soltar;
+    a.ctx.reserveNextOrderNumber = () => new Promise((r) => (soltar = r));
+    const primera = a.ctx.doConfirmPedido();
+    a.ctx.orderKey = () => 'C|P|L|OTRO';
+    a.ctx._waitlistPasarAPendientesContinuar({ _id: 'w1', ...orden() });
+    soltar('801');
+    await primera;
+    expect(a.ctx._pendingPedidoOrderNumber).toBe(700);
+    expect(a.payloads).toEqual([]);
+    expect(a.ctx.showSyncTag).toHaveBeenLastCalledWith(T.FIJOS.cambioDePedido, 5000);
+  });
+
+  it('apagado: nada de esto corre', async () => {
+    const a = conOrden({ activa: false });
+    a.ctx.cancelPedido();
+    expect(a.ctx._pendingPedidoWaitlistId).toBe('w1');
+    a.directo(CANA);
+    await a.ctx.doConfirmPedido();
+    expect(a.payloads[0]).toMatchObject({ waitlistOrigenId: 'w1', orderNumber: 700 });
+    expect(a.errores).not.toHaveBeenCalled();
+  });
+});
+
+describe('un intento anterior que llega tarde', () => {
+  it('se guardó después de una pregunta: avisa y conserva lo cambiado', async () => {
+    responder(null, rechazo('BO_DECISION_REQUIRED', DATOS), HIT);
+    await flujo.confirmar(pedido());
+    deps.mostrarError.mockClear();
+    const otro = pedido({ lines: [{ code: 'CANA1', qty: 12, precio: 100 }] });
+    expect((await flujo.confirmar(otro)).estado).toBe('cambios');
+    expect(deps.mostrarError.mock.calls).toEqual([[T.confirmadoConCambios('801')]]);
+  });
+
+  it('después de volver de la pantalla, uno cambiado sigue siendo el mismo envío', async () => {
+    deps.abrirPantalla.mockResolvedValueOnce(null);
+    responder(null, rechazo('BO_DECISION_REQUIRED', DATOS), HIT);
+    await flujo.confirmar(pedido());
+    await flujo.confirmar(pedido());
+    const otro = pedido({ lines: [{ code: 'CANA1', qty: 12, precio: 100 }] });
+    expect((await flujo.confirmar(otro)).estado).toBe('cambios');
+    expect(distintos()).toBe(1);
+  });
+});
+
+it('Generar Backorder ya guardado con otros productos: registra el guardado una vez', async () => {
+  const a = app({ stock: { CANA1: 4, REEL1: 0 }, decide: { e: 0, q: 52 } });
+  const decidir = a.pantalla.getMockImplementation();
+  a.pantalla.mockImplementationOnce(async (d) => {
+    a.red.perder = 1;
+    return decidir(d);
+  });
+  await a.ctx._gbConfirmar();
+  expect(a.ctx.logOp).not.toHaveBeenCalled();
+  a.ctx._gbState.lines = [{ sku: 'CANA1', qty: 12, precio: 100 }];
+  await a.ctx._gbConfirmar();
+  expect(a.errores).toHaveBeenLastCalledWith(T.confirmadoConCambios('801'));
+  expect(a.ctx.logOp).toHaveBeenCalledTimes(1);
+  expect(a.ctx.logOp.mock.calls[0][3]).toMatchObject({ unidades: 7, asigU: 4, boU: 3 });
+  expect(a.ctx.closeGenerarBackorderModal).not.toHaveBeenCalled();
 });

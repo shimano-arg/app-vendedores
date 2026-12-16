@@ -60,6 +60,9 @@ export const FIJOS = {
     'Este pedido ya se había guardado antes, con los datos de ese momento. Si después cambiaste precios, pago, entrega, mes u observaciones, corregilos en el pedido.',
   ajusteConCambios:
     'Esta carga ya se había guardado con los productos anteriores: el backorder se actualizó y no quedó nada para cargar. Lo que cambiaste después no entró y sigue acá: dejá solo lo que falta y volvé a confirmar.',
+  esperaDudosa:
+    'El último intento de confirmar este pedido quedó sin respuesta y puede haberse guardado. Fijate antes en Pedidos: si ya está y lo pasás a la lista de espera, queda cargado dos veces.\n\n¿Pasarlo igual?',
+  cambioDePedido: 'Cambiaste de pedido antes de terminar. El anterior no se confirmó.',
   noSeGuardo: 'No se pudo guardar el pedido. Tu carga sigue acá: volvé a intentar en un momento.',
 };
 
@@ -82,6 +85,10 @@ const entreParentesis = (orden) => (orden ? ` (ORDEN ${orden})` : '');
  */
 export const confirmadoConCambios = (orden) =>
   `Este pedido ya se había guardado${entreParentesis(orden)} con los productos anteriores. Lo que cambiaste después no entró y sigue acá: mirá el pedido guardado, dejá solo lo que falta y volvé a confirmar.`;
+
+/** @param {unknown} orden */
+export const ordenSigueEnEspera = (orden) =>
+  `Este pedido ya no tiene ningún producto de la ${orden ? `ORDEN ${orden}` : 'orden en espera'}. Esa orden queda en la lista de espera tal como estaba.`;
 
 /** Sin cantidades: puede guardarse menos de lo cargado. @param {unknown} orden @param {boolean} faltoStock */
 export const pedidoConfirmado = (orden, faltoStock) =>

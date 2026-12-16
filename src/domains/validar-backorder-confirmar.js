@@ -30,10 +30,13 @@ import { decidirYReenviar } from './validar-backorder-cargas.js';
  * }} Deps
  *
  * Un pedido que se intentó y no se sabe guardado. `dudoso`: algún intento quedó
- * sin respuesta. `productos` y `datos`: lo mandado en los intentos que pudieron
- * guardarse.
+ * sin respuesta, y todavía puede guardarse; `sinBuscar`: además, desde entonces
+ * el servidor no llegó a buscarlo. `numeros`: los que llevaban esos intentos.
+ * `productos` y `datos`: todo lo mandado. `deLaOrden`: productos de la orden en
+ * espera. `suelto`: el borrador ya no existe; queda solo para no cargar dos veces.
  * @typedef {{ draftId: string, orderNumber: unknown, waitlistOrigenId: string|null, source: unknown,
- *   huella: string, dudoso: boolean, productos: Set<string>, datos: Set<string> }} Envio
+ *   deLaOrden: string[]|undefined, huella: string, dudoso: boolean, sinBuscar: boolean, suelto: boolean,
+ *   numeros: Set<unknown>, productos: Set<string>, datos: Set<string> }} Envio
  *
  * `no`: no se guardó y ya se avisó. `version`: la app ya pidió actualizar.
  * `cambios`: se había guardado antes, con otros productos; el borrador se conserva.
@@ -51,8 +54,8 @@ const SIN_RESPUESTA = new Set([
   'CONTENTION_RETRY_EXHAUSTED',
 ]);
 /**
- * Rechazos posteriores a buscar el envío anterior: prueban que no se guardó. El
- * resto (validación, permisos, versión) puede cortar antes de buscarlo.
+ * Rechazos posteriores a buscar el envío anterior: hasta ahí no se había
+ * guardado. El resto (validación, permisos, versión) puede cortar antes.
  */
 const YA_BUSCO = new Set([
   'BO_DECISION_REQUIRED',
@@ -100,6 +103,17 @@ export function recortarArmadas(lineas, decisiones, { repetidos, puedeBajar }) {
   });
 }
 
+/**
+ * Si el borrador todavía tiene algo de la orden en espera de la que salió. Sin
+ * la lista de productos no se puede saber: vale que sí.
+ * @param {any[]} lineas @param {string[]|null|undefined} productos
+ */
+function tieneAlgoDe(lineas, productos) {
+  if (!productos) return true;
+  const suyos = new Set(productos.map(normSku));
+  return lineas.some((l) => Number(l.qty) > 0 && suyos.has(skuDe(l)));
+}
+
 /** @param {any} docData */
 const productosDe = ({ lines }) =>
   JSON.stringify(
@@ -144,7 +158,8 @@ export function crearConfirmacion(deps) {
 
   /**
    * El mismo pedido sigue siendo el mismo envío; también uno cambiado, si un
-   * intento anterior pudo haberse guardado.
+   * intento anterior pudo haberse guardado. La orden en espera y el número son
+   * del borrador: si se reemplazó, van los del nuevo.
    * @param {string} clave @param {any} docData @param {boolean} generar
    * @param {string} productos @param {string} datos
    */
@@ -160,12 +175,22 @@ export function crearConfirmacion(deps) {
         orderNumber: docData.orderNumber,
         waitlistOrigenId: orden,
         source: docData.source,
+        deLaOrden: docData._productosOrden,
         huella,
         dudoso: false,
+        sinBuscar: false,
+        suelto: false,
+        numeros: new Set(),
         productos: new Set(),
         datos: new Set(),
       };
       envios.set(clave, envio);
+    } else if (envio.suelto || !tieneAlgoDe(docData.lines, envio.deLaOrden)) {
+      envio.suelto = false;
+      envio.orderNumber = docData.orderNumber;
+      envio.waitlistOrigenId = orden;
+      envio.source = docData.source;
+      envio.deLaOrden = docData._productosOrden;
     }
     envio.huella = huella;
     envio.productos.add(productos);
@@ -196,9 +221,13 @@ export function crearConfirmacion(deps) {
   /** @param {any} r @param {Envio} envio @param {boolean} generar @returns {Resultado} */
   function terminar(r, envio, generar) {
     const sinPedido = r.sinPedido === true;
-    const orden = envio.orderNumber;
-    // Con un intento sin respuesta, esto puede ser lo que se guardó esa vez.
-    const deAntes = envio.dudoso && (r.idempotentHit === true || sinPedido);
+    const yaEstaba = r.idempotentHit === true;
+    // La recuperación tras un corte puede ser de este mismo intento.
+    const deAntes =
+      (yaEstaba && !r._postHocRecovery) || (envio.sinBuscar && (yaEstaba || sinPedido));
+    // Con varios números no se sabe cuál se guardó.
+    const [numero = envio.orderNumber, otro] = envio.numeros;
+    const orden = !deAntes ? envio.orderNumber : otro ? null : numero;
     const cambios = deAntes && envio.productos.size > 1;
     if (cambios) {
       deps.mostrarError(sinPedido ? T.FIJOS.ajusteConCambios : T.confirmadoConCambios(orden));
@@ -252,12 +281,11 @@ export function crearConfirmacion(deps) {
       } finally {
         deps.esperar(null);
       }
-      if (SIN_RESPUESTA.has(r.errorCode)) envio.dudoso = true;
-      else if (YA_BUSCO.has(r.errorCode)) {
-        envio.dudoso = false;
-        envio.productos = new Set([productos]);
-        envio.datos = new Set([datos]);
-      }
+      if (SIN_RESPUESTA.has(r.errorCode)) {
+        envio.dudoso = true;
+        envio.sinBuscar = true;
+        envio.numeros.add(envio.orderNumber);
+      } else if (YA_BUSCO.has(r.errorCode)) envio.sinBuscar = false;
       return r;
     };
 
@@ -292,6 +320,34 @@ export function crearConfirmacion(deps) {
     avisarFallo,
     /** Al cambiar de usuario. */
     olvidar: () => envios.clear(),
+    /**
+     * El borrador se borró, pasó a espera o se reemplazó. Si un intento pudo
+     * guardarse se recuerda el envío, sin la orden: el próximo pedido del
+     * cliente lo descubre en vez de cargarse dos veces.
+     * @param {string} key
+     */
+    soltar(key) {
+      const envio = envios.get(`pedido|${key}`);
+      if (envio?.dudoso) envio.suelto = true;
+      else envios.delete(`pedido|${key}`);
+    },
+    /**
+     * Antes de pasar a espera un borrador que pudo haberse guardado como pedido.
+     * @param {string} key
+     */
+    puedeIrAEspera(key) {
+      const envio = envios.get(`pedido|${key}`);
+      return !envio?.sinBuscar || envio.suelto || deps.confirmar(T.FIJOS.esperaDudosa);
+    },
+    tieneAlgoDe,
+    /**
+     * Con un intento sin respuesta no se sabe cómo quedó la orden: no se afirma nada.
+     * @param {string} key @param {unknown} orden
+     */
+    avisarOrdenSuelta(key, orden) {
+      if (!envios.get(`pedido|${key}`)?.sinBuscar) deps.mostrarError(T.ordenSigueEnEspera(orden));
+    },
+    avisarCambioDePedido: () => deps.avisar(T.FIJOS.cambioDePedido, AVISO_MS),
     /**
      * Cubre también lo previo al envío (preguntar, reservar el número). Corre
      * `fn` en el acto: quien llama depende de eso.

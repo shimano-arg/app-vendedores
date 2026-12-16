@@ -19614,7 +19614,6 @@ window._gbConfirmar = async function(){
     if (_cb) {
       // Con la validación: ya muestra los avisos; si no se guardó, todo queda como está.
       const _res = await _cb.confirmar(docData);
-      if (_res.estado !== 'guardado') return;
       if (_res.pedidoId) {
         // Lo que se guardó, que puede ser menos de lo cargado.
         const _precio = {};
@@ -19632,6 +19631,7 @@ window._gbConfirmar = async function(){
           });
         } catch (_e) {}
       }
+      if (_res.estado !== 'guardado') return;
       closeGenerarBackorderModal();
       try { renderBackordersTab(); } catch (_e) {}
       return;
@@ -28327,6 +28327,9 @@ window.reviewDejarEnEspera = async function(){
   if (!currentOrderClient || !currentOrderKey) { alert('No hay pedido activo.'); return; }
   const items = orders[currentOrderKey] || [];
   if (!items.length) { alert('El pedido no tiene productos.'); return; }
+  // Validar backorder: lo que pudo guardarse como pedido no pasa a espera sin avisar.
+  const _cb = window._confirmacionBackorder;
+  if (_cb && _cb.activa() && !_cb.puedeIrAEspera(currentOrderKey)) return;
   // Validar forma de entrega (mismo select del modal Revisar).
   const feSel = document.getElementById('rv-forma-entrega');
   const deliveryMethod = ((feSel && feSel.value) || '').trim();
@@ -28414,6 +28417,7 @@ window.reviewDejarEnEspera = async function(){
       : ('Pedido dejado en Espera (ORDEN ' + ordenNum + ')')), _uniRes.avisoMs);
     // Limpiar el borrador del pedido actual + cerrar review + volver al mapa.
     delete orders[_clave];
+    if (window._soltarOrdenEspera) window._soltarOrdenEspera(_clave);
     try { saveOrders(); } catch(e){}
     if (currentOrderKey !== _clave) return;
     currentOrderKey = null;
@@ -28787,6 +28791,23 @@ window.waitlistPasarAPendientes = async function(){
   window._waitlistPasarAPendientesContinuar(w);
 };
 
+window._soltarPedidoHeredado = function(){
+  window._pendingPedidoOrderNumber = null;
+  window._pendingPedidoWaitlistId = null;
+  window._pendingPedidoSource = null;
+  window._pendingPedidoOrigenes = null;
+  window._pendingPedidoProductos = null;
+  window._pendingBypassAsigGate = null;
+};
+// Validar backorder: la orden en espera es del borrador que salió de ella, no
+// del cliente. Se suelta cuando ese borrador se borra, pasa a espera o se reemplaza.
+window._soltarOrdenEspera = function(clave){
+  const cb = window._confirmacionBackorder;
+  if (!cb || !cb.activa()) return;
+  cb.soltar(clave);
+  if (window._pendingPedidoKey === clave) window._soltarPedidoHeredado();
+};
+
 // v701 (2026-08-28): cuerpo original de waitlistPasarAPendientes movido a
 // funcion aparte para que el gate ASIG pueda invocarlo tras resolver el modal.
 window._waitlistPasarAPendientesContinuar = function(w){
@@ -28883,6 +28904,7 @@ window._waitlistPasarAPendientesContinuar = function(w){
     };
   });
   orders[currentOrderKey] = outLines;
+  if (window._soltarOrdenEspera) window._soltarOrdenEspera(currentOrderKey);
   try { saveOrders(); } catch(e){}
   // v460: NO borrar el doc de espera todavia. Marcarlo como pendiente de borrar
   // para que _origDoConfirm (wrapper mas abajo) lo elimine SOLO si el pedido
@@ -28909,6 +28931,7 @@ window._waitlistPasarAPendientesContinuar = function(w){
   // fallback (defense in depth).
   window._pendingPedidoWaitlistId = w._id || null;
   window._pendingPedidoKey = currentOrderKey;
+  window._pendingPedidoProductos = outLines.map(l => l.code);
   // v1209 (2026-10-08): propagar el source del waitlist al pedido para que
   // las cards de Pendientes/Confirmados muestren el chip "STOCK ASIG" si vino
   // de "Crear Pedido - ST" (source='stock-asignado-batch'). Pedido Mariano:
@@ -29320,6 +29343,7 @@ window.confirmExcelPedido = function(){
     outLines.push(line);
   });
   orders[currentOrderKey] = outLines;
+  if (window._soltarOrdenEspera) window._soltarOrdenEspera(currentOrderKey);
   try { saveOrders(); } catch(e){}
   const priceMsg = priceExcelCount > 0 ? ' (' + priceExcelCount + ' con precio del Excel)' : '';
   const stockMsg = sinStockCount > 0 ? ' — ' + sinStockCount + ' SKU sin stock suficiente (marcado en rojo)' : '';
@@ -39294,18 +39318,6 @@ window._doConfirmPedidoImpl = async function(){
   if (!ord.length) return;
   const _cb = (window._confirmacionBackorder && window._confirmacionBackorder.activa()) ? window._confirmacionBackorder : null;
   const _clave = currentOrderKey;
-  const _soltarHeredado = () => {
-    window._pendingPedidoOrderNumber = null;
-    window._pendingPedidoWaitlistId = null;
-    window._pendingPedidoSource = null;
-    window._pendingPedidoOrigenes = null;
-    window._pendingBypassAsigGate = null;
-  };
-  if (_cb) {
-    // Lo heredado de otro pedido que no se terminó no vale para este.
-    if (window._pendingPedidoKey && window._pendingPedidoKey !== _clave) _soltarHeredado();
-    window._pendingPedidoKey = _clave;
-  }
   // Validar forma de pago: campo obligatorio que se elige en el modal de
   // "Revisa tu pedido" (no aca). Mapea al UDF U_TipoGasto del header SAP.
   // Si el vendedor llego hasta aca sin elegir forma de pago, es probable
@@ -39375,6 +39387,16 @@ window._doConfirmPedidoImpl = async function(){
   if (window._boSkipConfirmDialog !== true) {
     if (!confirm('Confirmar pedido de "' + currentOrderClient.name + '" para ' + monthLabel + '?\nForma de pago: ' + condicionVal + onBehalfBanner)) return;
   }
+  if (_cb) {
+    // Lo heredado de otro pedido que no se terminó no vale para este.
+    if (window._pendingPedidoKey && window._pendingPedidoKey !== _clave) window._soltarPedidoHeredado();
+    window._pendingPedidoKey = _clave;
+    // Sin ningún producto de la orden en espera, no se la puede cerrar.
+    if (window._pendingPedidoWaitlistId && !_cb.tieneAlgoDe(ord, window._pendingPedidoProductos)) {
+      _cb.avisarOrdenSuelta(_clave, window._pendingPedidoOrderNumber);
+      window._soltarOrdenEspera(_clave);
+    }
+  }
   // v942 (2026-09-16) HOTFIX: si el flow no viene de un waitlist (Crear
   // Pedido directo), reservar orderNumber ahora para que el pedido nunca
   // quede sin ORDEN en Confirmados. Antes solo _waitlistPasarAPendientesContinuar
@@ -39382,15 +39404,16 @@ window._doConfirmPedidoImpl = async function(){
   // Reserva post-confirm() gate para no gastar contador si el user cancela.
   if (!window._pendingPedidoOrderNumber) {
     try {
-      window._pendingPedidoOrderNumber = await reserveNextOrderNumber();
+      const _numero = await reserveNextOrderNumber();
+      // Se cambió de pedido mientras se reservaba: ese puede tener su propio número.
+      if (_cb && currentOrderKey !== _clave) { _cb.avisarCambioDePedido(); return; }
+      window._pendingPedidoOrderNumber = _numero;
     } catch (e) {
       console.error('reserveNextOrderNumber (doConfirmPedido fallback)', e);
       alert('No se pudo reservar el numero de orden. Refresca la pagina y reintenta.');
       return;
     }
   }
-  // Se cambió de pedido mientras se reservaba: no mezclar los productos de uno con el cliente del otro.
-  if (_cb && currentOrderKey !== _clave) return;
   const parts = currentOrderKey.split('|');
   const ownerUid = actingPartner ? actingPartner.uid : (currentUser ? currentUser.uid : null);
   const ownerEmail = actingPartner ? (actingPartner.email || '') : (currentUser ? currentUser.email : null);
@@ -39654,6 +39677,7 @@ window._doConfirmPedidoImpl = async function(){
       // Los renglones van como se pidieron: partidos por stock, los que tienen
       // unidades asignadas las contarían dos veces.
       docData.lines = ord.map(l => Object.assign({}, l, { qty: parseFloat(l.qty) || 0, precio: parseFloat(l.precio) || 0 }));
+      docData._productosOrden = window._pendingPedidoProductos;
       const _campos = ['rv-forma-pago', 'rv-forma-entrega', 'rv-transp-nombre', 'rv-transp-direccion', 'rv-cliente-direccion', 'rv-sucursal-direccion', 'rv-retiro-nombre', 'rv-retiro-apellido', 'rv-retiro-dni', 'rv-retiro-patente', 'rv-observaciones']
         .map(id => [id, (document.getElementById(id) || {}).value || '']);
       const _res = await _cb.confirmar(docData);
@@ -39669,7 +39693,7 @@ window._doConfirmPedidoImpl = async function(){
             console.warn('[§57] delete waitlist origen post-CF fallo (no bloquea):', _e && _e.message);
           });
         }
-        if (window._pendingPedidoKey === _clave) _soltarHeredado();
+        if (window._pendingPedidoKey === _clave) window._soltarPedidoHeredado();
         try { window._renderConfirmModalBoAbsorbed(_res.absorptions, _res.boAbsorbedTotal); } catch (_e) {}
         try { renderPedidosTab(); } catch (_e) {}
       }
@@ -40819,6 +40843,9 @@ window.enviarBorradorAListaEspera = async function(){
     };
   }).filter(it => it.qty > 0);
   if (!items.length) { alert('El pedido esta vacio. Agrega productos antes de moverlo a la lista de espera.'); return; }
+  // Validar backorder: lo que pudo guardarse como pedido no pasa a espera sin avisar.
+  const _cb = window._confirmacionBackorder;
+  if (_cb && _cb.activa() && !_cb.puedeIrAEspera(currentOrderKey)) return;
   const confirmMsg = 'Mover el pedido de "' + currentOrderClient.name + '" (' + items.length + ' items) a la lista de espera?\n\n'
     + 'Los items van a quedar en PEDIDOS EN ESPERA (compartido entre Mariano/Ioannis/Santi/Pablo).\n'
     + 'Se puede editar cantidades, agregar/quitar productos, y despues confirmarlo desde ahi.';
@@ -40886,6 +40913,7 @@ window.enviarBorradorAListaEspera = async function(){
   }
   // Limpiar el borrador local.
   delete orders[_clave];
+  if (window._soltarOrdenEspera) window._soltarOrdenEspera(_clave);
   saveOrders();
   showSyncTag(_uniRes.aviso || ('Borrador movido a lista de espera (ORDEN ' + ordenNum + ')'), _uniRes.avisoMs);
   if (currentOrderKey === _clave) closePedidoModal();

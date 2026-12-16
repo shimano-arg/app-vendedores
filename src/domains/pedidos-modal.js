@@ -155,6 +155,7 @@ window.cancelPedido = function () {
   const keyToDelete = currentOrderKey;
   // 1) Local: borrar la key del objeto en memoria + localStorage.
   delete orders[keyToDelete];
+  if (window._soltarOrdenEspera) window._soltarOrdenEspera(keyToDelete);
   try {
     localStorage.setItem(ORDERS_KEY, JSON.stringify(orders));
   } catch (_e) {}
