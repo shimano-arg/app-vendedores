@@ -29,12 +29,22 @@ def abiertas(lineas, estado, code='SKU-A'):
 
 
 class Corregir(unittest.TestCase):
-    def probar(self, lineas, *cantidades):
+    def probar(self, lineas, *cantidades, cancelar=False):
         antes = [dict(x) for x in lineas]
-        nuevas = corregir({'lines': lineas}, 'SKU-A', *cantidades, AHORA)
+        nuevas = corregir({'lines': lineas}, 'SKU-A', *cantidades, cancelar, AHORA)
         self.assertEqual(lineas, antes, 'no modifica el original')
-        for campo in ('qty', 'qtyOpen', 'qtyInvoiced'):
-            self.assertEqual(sum(x[campo] for x in nuevas), sum(x[campo] for x in antes), campo)
+        canceladas = cantidades[2] if cancelar else 0
+        for campo, cambio in (
+            ('qty', 0),
+            ('qtyInvoiced', 0),
+            ('qtyOpen', -canceladas),
+            ('qtyCancelled', canceladas),
+        ):
+            self.assertEqual(
+                sum(x[campo] for x in nuevas), sum(x[campo] for x in antes) + cambio, campo
+            )
+        for x in nuevas:
+            self.assertEqual(x['qty'], x['qtyOpen'] + x['qtyInvoiced'] + x['qtyCancelled'])
         self.assertEqual([x['code'] for x in nuevas[: len(antes)]], [x['code'] for x in antes])
         return nuevas
 
@@ -63,6 +73,21 @@ class Corregir(unittest.TestCase):
         self.assertEqual(n[0]['state'], 'invoiced')
         self.assertEqual(abiertas(n, 'BO'), [4])
 
+    def test_cancela_facturado_en_parte_y_renglon_entero(self):
+        n = self.probar(
+            [linea('confirmed', 45, 35, 10), linea('confirmed', 5), linea('BO', 2)],
+            *(40, 2, 40),
+            cancelar=True,
+        )
+        self.assertEqual([x['state'] for x in n], ['invoiced', 'cancelled', 'BO'])
+        self.assertEqual([x['qtyCancelled'] for x in n], [35, 5, 0])
+        self.assertEqual(n[1]['closedReason'], 'recorte_confirmado')
+        self.assertEqual(n[2], linea('BO', 2))
+
+    def test_cancela_solo_una_parte(self):
+        n = self.probar([linea('confirmed', 5)], 5, 0, 2, cancelar=True)
+        self.assertEqual((n[0]['state'], n[0]['qtyOpen'], len(n)), ('confirmed', 3, 1))
+
     def test_frena_si_el_pedido_cambio(self):
         casos = [
             ({'lines': [linea('confirmed', 1)]}, 2, 0, 1),
@@ -72,13 +97,14 @@ class Corregir(unittest.TestCase):
         ]
         for pedido, *cantidades in casos:
             with self.subTest(pedido), self.assertRaises(ValueError):
-                corregir(pedido, 'SKU-A', *cantidades, AHORA)
+                corregir(pedido, 'SKU-A', *cantidades, False, AHORA)
 
 
 class Leer(unittest.TestCase):
     def test_formato(self):
-        self.assertEqual(leer_correcciones('p1:sku-a:2:8:2, '), [('p1', 'SKU-A', 2, 8, 2)])
-        for malo in ('', 'p1:A:2:8', 'p1:A:2:8:3', 'p1:A:2:8:0', 'x/p1:A:2:8:1', 'p:A:2:0:1,p:a:2:0:1'):
+        self.assertEqual(leer_correcciones('p1:sku-a:2:8:2, '), [('p1', 'SKU-A', 2, 8, 2, False)])
+        self.assertEqual(leer_correcciones('p1:A:2:8:2:cancelar'), [('p1', 'A', 2, 8, 2, True)])
+        for malo in ('', 'p1:A:2:8', 'p1:A:2:8:3', 'p1:A:2:8:0', 'p1:A:2:8:1:otra', 'p1:A:2:8:cancelar', 'x/p1:A:2:8:1', 'p:A:2:0:1,p:a:2:0:1'):
             with self.subTest(malo), self.assertRaises(ValueError):
                 leer_correcciones(malo)
 
@@ -130,11 +156,17 @@ class Aplicar(unittest.TestCase):
         db, _, fallas, original = self.correr(True)
         self.assertEqual((fallas, len(db.escrituras)), (0, 1))
         cambios = db.escrituras[0][1]
-        self.assertEqual(set(cambios), {'lines', '_backfill.confirmado_a_backorder'})
+        self.assertEqual(set(cambios), {'lines', '_backfill.confirmado_corregido_20260101000000'})
         self.assertEqual(abiertas(cambios['lines'], 'BO'), [1])
         self.assertEqual(abiertas(cambios['lines'], 'BO', 'SKU-B'), [2])
-        previo = cambios['_backfill.confirmado_a_backorder']['previousValues']['lines']
+        previo = cambios['_backfill.confirmado_corregido_20260101000000']['previousValues']['lines']
         self.assertEqual(previo, original)
+
+    def test_mezcla_backorder_y_cancelar(self):
+        db, salida, _, _ = self.correr(True, 'p1:SKU-A:2:0:2,p1:SKU-B:2:0:2:cancelar')
+        lineas = db.escrituras[0][1]['lines']
+        self.assertEqual([x['state'] for x in lineas], ['BO', 'cancelled'])
+        self.assertIn('se cancelan 2', salida[1])
 
     def test_si_una_falla_no_escribe_ese_pedido(self):
         db, _, fallas, _ = self.correr(True, 'p1:SKU-A:2:0:1,p1:SKU-B:9:0:2')

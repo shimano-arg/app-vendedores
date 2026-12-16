@@ -1,9 +1,10 @@
-"""Devuelve a backorder unidades que quedaron confirmadas de más en un pedido.
+"""Devuelve a backorder, o cancela, unidades confirmadas de más en un pedido.
 
 Para pedidos que ya están en SAP, donde la app no deja editar renglones.
 Simula por defecto. No toca SAP ni crea o borra pedidos: solo cambia renglones.
 
 Cada corrección: pedido:producto:confirmadas:backorder:pasar, separadas por coma.
+Con ":cancelar" al final, esas unidades se cancelan en vez de ir a backorder.
 "confirmadas" y "backorder" son las unidades abiertas esperadas; si el pedido
 cambió y ya no coinciden, no se escribe nada.
 
@@ -26,12 +27,13 @@ def leer_correcciones(texto):
     salida = []
     for parte in filter(None, (p.strip() for p in (texto or '').split(','))):
         campos = [c.strip() for c in parte.split(':')]
-        if len(campos) != 5 or not campos[0] or not campos[1] or '/' in campos[0]:
-            raise ValueError('formato: pedido:producto:confirmadas:backorder:pasar')
-        conf, bo, pasar = (int(c) for c in campos[2:])
+        cancelar = campos[5:] == ['cancelar']
+        if len(campos) != 5 + cancelar or not campos[0] or not campos[1] or '/' in campos[0]:
+            raise ValueError('formato: pedido:producto:confirmadas:backorder:pasar[:cancelar]')
+        conf, bo, pasar = (int(c) for c in campos[2:5])
         if bo < 0 or not 0 < pasar <= conf:
             raise ValueError('cantidades inválidas')
-        salida.append((campos[0], campos[1].upper(), conf, bo, pasar))
+        salida.append((campos[0], campos[1].upper(), conf, bo, pasar, cancelar))
     if not salida:
         raise ValueError('no hay correcciones')
     if len({c[:2] for c in salida}) != len(salida):
@@ -44,7 +46,7 @@ def _abiertas(linea):
     return valor if valor is not None else (linea.get('qty') or 0)
 
 
-def corregir(pedido, sku, conf, bo, pasar, ahora):
+def corregir(pedido, sku, conf, bo, pasar, cancelar, ahora):
     """Devuelve los renglones corregidos. Lanza ValueError si algo no coincide.
 
     No mueve renglones de lugar: otros pedidos los referencian por posición.
@@ -74,6 +76,23 @@ def corregir(pedido, sku, conf, bo, pasar, ahora):
         if not falta:
             break
         abiertas = _abiertas(x)
+        if cancelar:
+            mover = min(abiertas, falta)
+            x.update(
+                qtyOpen=abiertas - mover,
+                qtyCancelled=(x.get('qtyCancelled') or 0) + mover,
+                cancelledAt=ahora,
+                cancelledBy='scripts/pasar_confirmado_a_backorder.py',
+            )
+            if not x['qtyOpen']:
+                # Con una parte facturada queda 'invoiced', como en la
+                # sincronización de facturas.
+                if x.get('qtyInvoiced'):
+                    x['state'] = 'invoiced'
+                else:
+                    x.update(state='cancelled', closedReason='recorte_confirmado')
+            falta -= mover
+            continue
         marca = {'backorderCorregidoAt': ahora}
         if abiertas <= falta and abiertas == x.get('qty'):
             # Renglón entero sin facturar: cambia de estado.
@@ -103,6 +122,8 @@ def corregir(pedido, sku, conf, bo, pasar, ahora):
 def aplicar(db, transaccional, correcciones, escribir, ahora, log):
     """Una transacción por pedido. Devuelve cuántas correcciones fallaron."""
     por_pedido = {}
+    # Una clave por corrida: el respaldo de una corrección no pisa el anterior.
+    respaldo = '_backfill.confirmado_corregido_' + ''.join(c for c in ahora[:19] if c.isdigit())
     for n, c in enumerate(correcciones, 1):
         por_pedido.setdefault(c[0], []).append((n, c))
     errores = 0
@@ -117,14 +138,14 @@ def aplicar(db, transaccional, correcciones, escribir, ahora, log):
                 raise ValueError('el pedido no existe')
             pedido = snap.to_dict()
             lineas = pedido.get('lines') or []
-            for _, (_, sku, conf, bo, pasar) in grupo:
-                lineas = corregir({**pedido, 'lines': lineas}, sku, conf, bo, pasar, ahora)
+            for _, (_, *datos) in grupo:
+                lineas = corregir({**pedido, 'lines': lineas}, *datos, ahora)
             if escribir:
                 tx.update(
                     ref,
                     {
                         'lines': lineas,
-                        '_backfill.confirmado_a_backorder': {
+                        respaldo: {
                             'at': ahora,
                             'by': 'scripts/pasar_confirmado_a_backorder.py',
                             'previousValues': {'lines': pedido['lines']},
@@ -138,8 +159,9 @@ def aplicar(db, transaccional, correcciones, escribir, ahora, log):
             errores += len(grupo)
             log(f'Corrección {", ".join(str(n) for n, _ in grupo)}: NO se puede, {e}')
             continue
-        for n, (_, _, conf, bo, pasar) in grupo:
-            log(f'Corrección {n}: confirmadas {conf} -> {conf - pasar}, backorder {bo} -> {bo + pasar}')
+        for n, (_, _, conf, bo, pasar, cancelar) in grupo:
+            destino = f'se cancelan {pasar}' if cancelar else f'backorder {bo} -> {bo + pasar}'
+            log(f'Corrección {n}: confirmadas {conf} -> {conf - pasar}, {destino}')
     return errores
 
 
