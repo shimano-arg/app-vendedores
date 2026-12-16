@@ -9,7 +9,7 @@ import { formatFechaCorta } from './l_bo_entry_texts.js';
 
 /**
  * @typedef {{
- *   x: number, e: number, q: number, desestimadas: number, entregaAnulada: number,
+ *   x: number, e: number, q: number, alGuardar: number, desestimadas: number, entregaAnulada: number,
  *   deEspera: number, dePedidos: { fecha: string|null, unidades: number }[]
  * }} Detalle
  */
@@ -34,6 +34,7 @@ export const FIJOS = {
     'Pide la misma cantidad que ya tenía. Puede ser el mismo pedido cargado dos veces.',
   filaCambio: 'Cambió mientras decidías. Mirá los números y volvé a decidir.',
   soloLectura: 'No podés cambiarlo.',
+  yaSoloLectura: 'Ya no podés cambiarlo: queda como estaba.',
   sacar: 'Sacar',
   volverCantidad: 'Volver',
   resto: 'Los productos del pedido que no están en backorder entran sin cambios.',
@@ -52,11 +53,27 @@ export function bajada(n) {
   return `El pedido nuevo repite ${n} ${plural(n, 'producto', 'productos')}. Decidí cuántas unidades quedan.`;
 }
 
-/** @param {number} x */
-export const botonDesestimar = (x) => `Desestimar nuevas (${plural(x, 'queda', 'quedan')} ${x})`;
+/** @param {{ e: number, q: number }} a */
+const efecto = ({ e, q }) =>
+  `(${e ? `${plural(e, 'se entrega', 'se entregan')} ${e}, ` : ''}${plural(q, 'queda', 'quedan')} ${q})`;
 
-/** @param {number} total */
-export const botonSumar = (total) => `Sumar (${plural(total, 'queda', 'quedan')} ${total})`;
+/** @param {{ e: number, q: number }} a */
+export const botonDesestimar = (a) => `Desestimar nuevas ${efecto(a)}`;
+
+/** @param {{ e: number, q: number }} a */
+export const botonSumar = (a) => `Sumar ${efecto(a)}`;
+
+/** @param {{ prevista: number, tope: number, libre: number }|null} a */
+export function entregaRecortada(a) {
+  if (!a) return '';
+  const motivo =
+    a.libre > a.tope
+      ? `ahora el máximo es ${a.tope}`
+      : a.libre > 0
+        ? `solo hay ${a.libre} en stock`
+        : 'ya no hay stock';
+  return `La orden en espera tenía ${a.prevista} para entregar, pero ${motivo}.`;
+}
 
 /** @param {number} libre */
 export const hayStock = (libre) => `Hay ${libre} en stock. Podés entregar una parte ahora.`;
@@ -104,9 +121,9 @@ export const botonGuardar = (faltan) =>
  */
 export function error(motivo, campo, { x, y, e, libre }) {
   if (motivo === 'NUMERO') return 'Escribí un número entero, sin signos ni decimales.';
-  if (motivo === 'STOCK') return `Solo hay ${libre} en stock.`;
+  if (campo === 'e') return `Como máximo podés entregar ${Math.min(libre, x + y)}.`;
   if (motivo === 'SIN_PERMISO') return `No podés bajar lo que ya tenía. El mínimo es ${x - e}.`;
-  return `El máximo es ${campo === 'e' ? x + y : x + y - e}.`;
+  return `El máximo es ${x + y - e}.`;
 }
 
 /** @param {string[]} partes */
@@ -122,19 +139,28 @@ const enumerar = (partes) =>
 export function resultado(d) {
   if (!d) return '';
   const frases = [];
-  if (d.e) frases.push(`${plural(d.e, 'Se entrega', 'Se entregan')} ${d.e} ahora.`);
-  if (d.q === d.x) frases.push(`El backorder queda en ${d.q}.`);
-  else {
-    const cuando = d.e ? ' cuando se confirme la entrega' : '';
-    frases.push(`El backorder pasa de ${d.x} a ${d.q}${cuando}.`);
-  }
   const sacan = d.dePedidos.map(({ fecha, unidades }) =>
     fecha
       ? `${unidades} del pedido del ${formatFechaCorta(fecha)}`
       : `${unidades} de un pedido sin fecha`
   );
   if (d.deEspera) sacan.unshift(`${d.deEspera} de la orden en espera`);
-  if (sacan.length) frases.push(`Se sacan ${enumerar(sacan)}.`);
+  if (d.e && d.alGuardar < d.x) {
+    // Dos momentos: lo que se saca baja al guardar; lo entregado, al confirmar.
+    frases.push(
+      `Al guardar, el backorder pasa de ${d.x} a ${d.alGuardar}: se sacan ${enumerar(sacan)}.`,
+      `Al confirmarse la entrega de ${d.e}, queda en ${d.q}.`
+    );
+  } else {
+    const cuando = d.e ? ' cuando se confirme la entrega' : '';
+    if (d.e) frases.push(`${plural(d.e, 'Se entrega', 'Se entregan')} ${d.e} ahora.`);
+    frases.push(
+      d.q === d.x
+        ? `El backorder queda en ${d.q}.`
+        : `El backorder pasa de ${d.x} a ${d.q}${cuando}.`
+    );
+    if (sacan.length) frases.push(`Se sacan ${enumerar(sacan)}.`);
+  }
   if (d.desestimadas) {
     const n = d.desestimadas;
     frases.push(

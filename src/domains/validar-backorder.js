@@ -24,7 +24,8 @@ import * as T from '../pure/backorder-carga-texts.js';
  * `e` y `q` son el texto del campo tal como se escribió. `manual`: `q` lo
  * escribió el usuario y la propuesta no lo pisa. `cambio`: los números son
  * otros desde la última vez y hay que volver a decidir.
- * @typedef {{ fila: Fila, otro: boolean, puede: boolean, tope: number,
+ * `entrega`: la pantalla ofrece entregar (no es "otro" ni Generar Backorder).
+ * @typedef {{ fila: Fila, otro: boolean, puede: boolean, entrega: boolean, tope: number,
  *   e: string, q: string, manual: boolean, cambio: boolean }} Renglon
  * @typedef {{ repetidos: Renglon[], otros: Renglon[], cambiaron: boolean }} Estado
  * @typedef {{ ok: true, e: number, q: number, r: { n: number, quitarDePedidos: number } }
@@ -47,6 +48,38 @@ function leer(texto) {
 /** @param {Renglon} r @param {number} e @param {number} q @param {boolean} [puede] */
 const probar = ({ fila, puede: propio }, e, q, puede = propio) =>
   resolver({ p: fila.p, w: fila.w, y: fila.y, e, q, libre: fila.libre, puedeBajar: puede });
+
+/**
+ * Lo que queda en backorder si solo se elige la entrega.
+ * @param {Fila} fila @param {number} e
+ */
+const proponer = (fila, e) => Math.max(0, fila.x - e);
+
+/**
+ * Valores de los botones "Desestimar nuevas" y "Sumar". Conservan la entrega ya
+ * decidida en la orden en espera, hasta donde alcance.
+ * @param {Renglon} r
+ */
+export function atajos({ fila, tope }) {
+  const { x, y, eInicial } = fila;
+  const e = Math.min(eInicial, tope);
+  // Desestimar deja lo que ya tenía, ni una unidad más.
+  const eSinNuevas = Math.min(e, x);
+  return {
+    desestimar: { e: eSinNuevas, q: x - eSinNuevas },
+    sumar: { e, q: x + y - e },
+  };
+}
+
+/**
+ * Entrega ya decidida en la orden en espera que hoy no se puede cumplir entera.
+ * @param {Renglon} r
+ * @returns {{ prevista: number, tope: number, libre: number }|null}
+ */
+export function recorte({ fila, entrega, tope }) {
+  if (!entrega || fila.eInicial <= tope) return null;
+  return { prevista: fila.eInicial, tope, libre: fila.libre };
+}
 
 /**
  * ¿Está decidido? Sin motivo: falta completar un campo.
@@ -85,30 +118,35 @@ export function estadoInicial(data, previas, { sinEntrega = false } = {}) {
 
   /** @param {Fila} fila @param {boolean} otro @returns {Renglon} */
   const renglon = (fila, otro) => {
-    const tope = otro || sinEntrega ? 0 : Math.min(fila.libre, fila.x + fila.y);
+    const entrega = !otro && !sinEntrega;
+    const tope = entrega ? Math.min(fila.libre, fila.x + fila.y) : 0;
     /** @type {Renglon} */
     const nuevo = {
       fila,
       otro,
       puede: data.puedeBajar?.[fila.sku] === true,
+      entrega,
       tope,
       e: String(Math.min(fila.eInicial, tope)),
       q: otro ? String(fila.x) : '',
       manual: false,
       cambio: false,
     };
-    if (otro) nuevo.e = '0';
     const sku = normSku(fila.sku);
     const previa = antes.get(sku);
     antes.delete(sku);
     if (!reabre || (otro && !previa)) return nuevo;
     const e = previa && 'e' in previa ? previa.e : 0;
     // Sin campo de entrega no se podría corregir: se vuelve a preguntar.
-    if (previa?.xVisto !== fila.x || (e > 0 && tope === 0)) {
+    // Un "otro" que pasó a solo lectura ya no se puede enviar.
+    const sinCampo = (e > 0 && tope === 0) || (otro && !nuevo.puede);
+    if (previa?.xVisto !== fila.x || sinCampo) {
       cambiaron = true;
       return { ...nuevo, cambio: true };
     }
-    const conservado = { ...nuevo, e: String(e), q: String(previa.q), manual: true };
+    // Si era la propuesta, tiene que seguir a la entrega cuando se corrija.
+    const manual = previa.q !== proponer(fila, e);
+    const conservado = { ...nuevo, e: String(e), q: String(previa.q), manual };
     if (!evaluar(conservado).ok) cambiaron = true;
     return conservado;
   };
@@ -140,7 +178,7 @@ export function cambiar(estado, sku, { e, q }) {
     } else if (n.e !== r.e && !r.manual) {
       const num = leer(n.e);
       const sirve = num !== null && probar(r, num, 0, true).ok;
-      n.q = sirve ? String(Math.max(0, r.fila.x - num)) : '';
+      n.q = sirve ? String(proponer(r.fila, num)) : '';
     }
     if (n.cambio && evaluar(n).ok) n.cambio = false;
     return n;
@@ -149,20 +187,17 @@ export function cambiar(estado, sku, { e, q }) {
 }
 
 /**
- * Deja cada repetido como estaba antes del pedido nuevo.
+ * Descarta lo nuevo de cada repetido; una entrega ya decidida se conserva.
  * @param {Estado} estado
  * @returns {Estado}
  */
 export function desestimarTodas(estado) {
   return {
     ...estado,
-    repetidos: estado.repetidos.map((r) => ({
-      ...r,
-      e: '0',
-      q: String(r.fila.x),
-      manual: false,
-      cambio: false,
-    })),
+    repetidos: estado.repetidos.map((r) => {
+      const { e, q } = atajos(r).desestimar;
+      return { ...r, e: String(e), q: String(q), manual: false, cambio: false };
+    }),
   };
 }
 
@@ -199,7 +234,7 @@ export function salida(estado) {
       xVisto: fila.x,
     })),
     otros: estado.otros
-      .filter((r) => Number(r.q) !== r.fila.x)
+      .filter((r) => r.puede && Number(r.q) !== r.fila.x)
       .map(({ fila, q }) => ({ sku: fila.sku, q: Number(q), xVisto: fila.x })),
   };
 }
@@ -224,9 +259,10 @@ export function detalle(renglon) {
     x,
     e: v.e,
     q: v.q,
-    // Con entrega y menos backorder, "desestimar" confundiría: algo se lleva.
-    desestimadas: v.e === 0 || v.q >= x ? Math.min(y, x + y - v.e - v.q) : 0,
+    // Con una entrega nueva y menos backorder, "desestimar" confundiría: algo se lleva.
+    desestimadas: v.e <= eInicial || v.q >= x ? Math.min(y, x + y - v.e - v.q) : 0,
     entregaAnulada: renglon.tope > 0 && v.e === 0 ? eInicial : 0,
+    alGuardar: Math.min(x, v.e + v.q),
     deEspera: Math.max(0, w - v.r.n),
     dePedidos,
   };
@@ -325,7 +361,8 @@ function pintarError(nodo, campos, r, salio) {
  * @param {AlSalir} alSalir
  * @returns {VistaFila}
  */
-function crearTarjeta({ fila, puede, tope }, id, alCambiar, alSalir) {
+function crearTarjeta(inicial, id, alCambiar, alSalir) {
+  const { fila, puede, tope } = inicial;
   const { sku, x, y } = fila;
   const nodo = crear('section', 'vb-fila');
   nodo.setAttribute('aria-labelledby', `${id}-sku`);
@@ -355,6 +392,8 @@ function crearTarjeta({ fila, puede, tope }, id, alCambiar, alSalir) {
   if (fila.p > 0 && fila.w > 0) nodo.append(crear('p', 'vb-info', T.desglose(fila.p, fila.w)));
   if (fila.asignadas > 0) nodo.append(crear('p', 'vb-info', T.asignadas(fila.asignadas)));
   if (tope > 0) nodo.append(crear('p', 'vb-info', T.hayStock(fila.libre)));
+  const falta = recorte(inicial);
+  if (falta) nodo.append(crear('p', 'vb-aviso', T.entregaRecortada(falta)));
   if (!puede) nodo.append(crear('p', 'vb-info', T.sinPermiso(x)));
 
   const controles = crear('div', 'vb-controles');
@@ -376,8 +415,11 @@ function crearTarjeta({ fila, puede, tope }, id, alCambiar, alSalir) {
   campoQ.placeholder = '?';
 
   const rapidos = crear('div', 'vb-rapidos');
-  const bDesestimar = boton('vb-btn', T.botonDesestimar(x), () => alCambiar(sku, { e: 0, q: x }));
-  const bSumar = boton('vb-btn', T.botonSumar(x + y), () => alCambiar(sku, { e: 0, q: x + y }));
+  const { desestimar, sumar } = atajos(inicial);
+  const bDesestimar = boton('vb-btn', T.botonDesestimar(desestimar), () =>
+    alCambiar(sku, desestimar)
+  );
+  const bSumar = boton('vb-btn', T.botonSumar(sumar), () => alCambiar(sku, sumar));
   rapidos.append(bDesestimar, bSumar);
   controles.append(campos, rapidos);
 
@@ -402,8 +444,11 @@ function crearTarjeta({ fila, puede, tope }, id, alCambiar, alSalir) {
           : T.FIJOS.faltaDecidir;
       cambio.hidden = !r.cambio;
       duplicado.hidden = v.ok || !fila.posibleDuplicado;
-      bDesestimar.setAttribute('aria-pressed', String(v.ok && v.e === 0 && v.q === x));
-      bSumar.setAttribute('aria-pressed', String(v.ok && v.e === 0 && v.q === x + y));
+      bDesestimar.setAttribute(
+        'aria-pressed',
+        String(v.ok && v.e === desestimar.e && v.q === desestimar.q)
+      );
+      bSumar.setAttribute('aria-pressed', String(v.ok && v.e === sumar.e && v.q === sumar.q));
       ponerTexto(explica, T.resultado(detalle(r)));
     },
   };
@@ -417,7 +462,7 @@ function crearTarjeta({ fila, puede, tope }, id, alCambiar, alSalir) {
  * @param {AlSalir} alSalir
  * @returns {VistaFila}
  */
-function crearOtro({ fila, puede }, id, alCambiar, alSalir) {
+function crearOtro({ fila, puede, cambio: cambioAntes }, id, alCambiar, alSalir) {
   const { sku, x } = fila;
   const nodo = crear('div', 'vb-otro');
   const nombre = crear('div', 'vb-nombre');
@@ -430,7 +475,9 @@ function crearOtro({ fila, puede }, id, alCambiar, alSalir) {
   );
   nodo.append(nombre);
   if (!puede) {
-    nombre.append(crear('div', 'vb-desc', T.FIJOS.soloLectura));
+    nombre.append(
+      crear('div', 'vb-desc', cambioAntes ? T.FIJOS.yaSoloLectura : T.FIJOS.soloLectura)
+    );
     nodo.append(crear('strong', 'vb-fija', String(x)));
     return { nodo, primero: null, pintar() {} };
   }

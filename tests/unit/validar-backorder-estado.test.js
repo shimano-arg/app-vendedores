@@ -4,15 +4,19 @@ import { describe, expect, it } from 'vitest';
 import { validarDecisiones } from '../../functions/core/backorder-carga-io.js';
 import {
   abrirValidarBackorder,
+  atajos,
   cambiar,
   desestimarTodas,
   detalle,
   estadoInicial,
   evaluar,
+  recorte,
   resumen,
   salida,
 } from '../../src/domains/validar-backorder.js';
-import { resultado } from '../../src/pure/backorder-carga-texts.js';
+import * as T from '../../src/pure/backorder-carga-texts.js';
+
+const { resultado } = T;
 
 /** @param {any} [extra] */
 const fila = (extra = {}) => {
@@ -188,6 +192,62 @@ describe('desestimar todas', () => {
   });
 });
 
+describe('entrega ya decidida en la orden en espera', () => {
+  const con = (/** @type {any} */ extra, /** @type {any} */ opts) =>
+    estadoInicial(datos([fila({ libre: 40, eInicial: 5, ...extra })]), undefined, opts);
+
+  it('desestimar y sumar la conservan', () => {
+    expect(atajos(ver(con({})))).toEqual({
+      desestimar: { e: 5, q: 40 },
+      sumar: { e: 5, q: 50 },
+    });
+    expect(salida(desestimarTodas(con({}))).decisiones).toEqual([
+      { sku: 'REEL-1', e: 5, q: 40, xVisto: 45 },
+    ]);
+  });
+
+  it('con tope en el stock, y 0 si no hay o si no se entrega', () => {
+    expect(atajos(ver(con({ libre: 3 })))).toEqual({
+      desestimar: { e: 3, q: 42 },
+      sumar: { e: 3, q: 52 },
+    });
+    const sinNada = { desestimar: { e: 0, q: 45 }, sumar: { e: 0, q: 55 } };
+    expect(atajos(ver(con({ libre: 0 })))).toEqual(sinNada);
+    expect(atajos(ver(con({}, { sinEntrega: true })))).toEqual(sinNada);
+    expect(atajos(ver(con({ eInicial: 0 })))).toEqual(sinNada);
+  });
+
+  it('desestimar nunca pasa de lo que ya tenía', () => {
+    expect(atajos(ver(con({ p: 3 })))).toEqual({
+      desestimar: { e: 3, q: 0 },
+      sumar: { e: 5, q: 8 },
+    });
+  });
+
+  it('los botones lo dicen solo si se entrega algo', () => {
+    expect(T.botonDesestimar({ e: 5, q: 40 })).toBe('Desestimar nuevas (se entregan 5, quedan 40)');
+    expect(T.botonSumar({ e: 1, q: 1 })).toBe('Sumar (se entrega 1, queda 1)');
+    expect(T.botonDesestimar({ e: 0, q: 45 })).toBe('Desestimar nuevas (quedan 45)');
+    expect(T.botonSumar({ e: 0, q: 55 })).toBe('Sumar (quedan 55)');
+  });
+
+  it('avisa si el stock la recorta', () => {
+    const aviso = (/** @type {any} */ extra, /** @type {any} */ opts) =>
+      T.entregaRecortada(recorte(ver(con(extra, opts))));
+    expect(aviso({ libre: 0 })).toBe(
+      'La orden en espera tenía 5 para entregar, pero ya no hay stock.'
+    );
+    expect(aviso({ libre: 3 })).toBe(
+      'La orden en espera tenía 5 para entregar, pero solo hay 3 en stock.'
+    );
+    expect(aviso({ p: 1, y: 2 })).toBe(
+      'La orden en espera tenía 5 para entregar, pero ahora el máximo es 3.'
+    );
+    expect(aviso({})).toBe('');
+    expect(aviso({ libre: 0 }, { sinEntrega: true })).toBe('');
+  });
+});
+
 describe('sin permiso para bajar', () => {
   const s = estadoInicial(datos([fila({ libre: 40 })], [otra()], {}));
 
@@ -277,6 +337,35 @@ describe('previas, después de un STALE', () => {
     expect(ver(s)).toMatchObject({ e: '0', q: '', cambio: true });
   });
 
+  it('una propuesta conservada sigue a la entrega al corregirla', () => {
+    const p = [{ sku: 'REEL-1', e: 10, q: 35, xVisto: 45 }];
+    const s = estadoInicial(datos([fila({ libre: 4 })]), p);
+    expect(ver(cambiar(s, 'REEL-1', { e: '4' }))).toMatchObject({ e: '4', q: '41' });
+  });
+
+  it('lo escrito a mano se conserva al corregir la entrega', () => {
+    const p = [{ sku: 'REEL-1', e: 10, q: 20, xVisto: 45 }];
+    const s = estadoInicial(datos([fila({ libre: 4 })]), p);
+    expect(ver(cambiar(s, 'REEL-1', { e: '4' }))).toMatchObject({ e: '4', q: '20' });
+  });
+
+  it('un otro que pasó a solo lectura vuelve a lo que tiene y no se envía', () => {
+    const s = estadoInicial(datos([fila()], [otra()], { 'REEL-1': true }), {
+      decisiones: [previas[0]],
+      otros: [{ sku: 'OTRO-1', q: 2, xVisto: 6 }],
+    });
+    expect(ver(s, 'OTRO-1')).toMatchObject({ q: '6', cambio: true });
+    expect(s.cambiaron).toBe(true);
+    expect(salida(s).otros).toEqual([]);
+    expect(resumen(s)).toMatchObject({ despues: 26, puedeGuardar: true });
+  });
+
+  it('salida no incluye nunca un otro sin permiso', () => {
+    const s = estadoInicial(datos([fila()], [otra()], {}));
+    const forzado = { ...s, otros: s.otros.map((r) => ({ ...r, q: '2' })) };
+    expect(salida(forzado).otros).toEqual([]);
+  });
+
   it('con todo igual no avisa cambios', () => {
     const s = estadoInicial(datos([fila()]), [previas[0]]);
     expect(s.cambiaron).toBe(false);
@@ -310,6 +399,48 @@ describe('acuerdo con el servidor', () => {
         }
       }
     }
+  });
+
+  it('también al reabrir con previas y con una entrega ya decidida', () => {
+    let guardables = 0;
+    let trabados = 0;
+    for (const libre of [0, 3, 40]) {
+      for (const eInicial of [0, 2, 5]) {
+        for (const puede of [true, false]) {
+          for (const p of [5, 4]) {
+            const f = fila({ p, w: 3, y: 4, libre, eInicial });
+            const otros = [otra()];
+            const permisos = { 'REEL-1': puede, 'OTRO-1': puede };
+            const servidor = (/** @type {any} */ s) =>
+              validarDecisiones({ filas: { repetidos: [f], otros }, ...salida(s), permisos });
+            for (let e = 0; e <= 12; e++) {
+              for (let q = 0; q + e <= 12; q++) {
+                const s = estadoInicial(datos([f], otros, permisos), {
+                  decisiones: [{ sku: 'REEL-1', e, q, xVisto: 8 }],
+                  otros: [{ sku: 'OTRO-1', q: 2, xVisto: 6 }],
+                });
+                const caso = `libre ${libre} eIni ${eInicial} ${puede} p ${p} e ${e} q ${q}`;
+                const { puedeGuardar } = resumen(s);
+                if (puedeGuardar) guardables++;
+                else trabados++;
+                // Un campo vacío no se envía nunca: ahí no hay qué comparar.
+                if (ver(s).q === '') expect(puedeGuardar, caso).toBe(false);
+                else expect(puedeGuardar, caso).toBe(servidor(s).ok);
+                const { desestimar, sumar } = atajos(ver(s));
+                for (const c of [desestimar, sumar]) {
+                  const t = cambiar(s, 'REEL-1', c);
+                  expect(resumen(t).puedeGuardar, caso).toBe(true);
+                  expect(servidor(t).ok, caso).toBe(true);
+                }
+                expect(servidor(desestimarTodas(s)).ok, caso).toBe(true);
+              }
+            }
+          }
+        }
+      }
+    }
+    expect(guardables).toBeGreaterThan(0);
+    expect(trabados).toBeGreaterThan(0);
   });
 });
 
@@ -345,6 +476,25 @@ describe('explicación del resultado', () => {
   it('sumar y desestimar', () => {
     expect(texto({}, { q: '55' })).toBe('El backorder pasa de 45 a 55.');
     expect(texto({ y: 1 }, { q: '45' })).toBe('El backorder queda en 45. Se desestima 1 nueva.');
+  });
+
+  it('separa lo que pasa al guardar de lo que pasa al confirmar', () => {
+    expect(texto({ libre: 40 }, { e: 5, q: 30 })).toBe(
+      'Al guardar, el backorder pasa de 45 a 35: se sacan 10 del pedido del 08/11. Al confirmarse la entrega de 5, queda en 30.'
+    );
+  });
+
+  it('con una entrega que ya estaba decidida dice cuántas nuevas se desestiman', () => {
+    expect(texto({ libre: 40, eInicial: 5 }, { e: 5, q: 40 })).toBe(
+      'Se entregan 5 ahora. El backorder pasa de 45 a 40 cuando se confirme la entrega. Se desestiman 10 nuevas.'
+    );
+  });
+
+  it('el máximo a entregar es uno solo: el menor entre stock y total', () => {
+    const d = { x: 45, y: 10, e: 60 };
+    expect(T.error('MAXIMO', 'e', { ...d, libre: 40 })).toBe('Como máximo podés entregar 40.');
+    expect(T.error('STOCK', 'e', { ...d, libre: 40 })).toBe('Como máximo podés entregar 40.');
+    expect(T.error('MAXIMO', 'e', { ...d, libre: 400 })).toBe('Como máximo podés entregar 55.');
   });
 
   it('avisa si se deja sin efecto una entrega ya prevista', () => {
