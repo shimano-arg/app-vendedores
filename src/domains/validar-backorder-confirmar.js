@@ -324,6 +324,15 @@ export function crearConfirmacion(deps) {
     return envio.suelto ? { ...resultado, suelto: true } : resultado;
   }
 
+  /**
+   * Si al borrador le quedan productos de una orden ya procesada, cuál.
+   * @param {string} key @param {any[]} lineas
+   */
+  function procesadaCon(key, lineas) {
+    const p = procesadas.get(key);
+    return p && tieneAlgoDe(lineas, p.productos) ? p : null;
+  }
+
   /** Error propio, no del servidor. @param {unknown} e */
   function avisarFallo(e) {
     deps.registrarFallo(e);
@@ -372,23 +381,24 @@ export function crearConfirmacion(deps) {
     },
     /** Antes de cargarlos como un pedido nuevo. @param {string} key @param {any[]} lineas */
     puedeConfirmarse(key, lineas) {
-      const p = procesadas.get(key);
-      if (!p || !tieneAlgoDe(lineas, p.productos)) return true;
-      return deps.confirmar(T.ordenYaProcesada(p.orden));
+      const p = procesadaCon(key, lineas);
+      return !p || deps.confirmar(T.ordenYaProcesada(p.orden));
     },
     /**
-     * Antes de pasar a espera un borrador que se está confirmando, o que pudo
-     * haberse guardado como pedido.
-     * @param {string} key
+     * Antes de pasar a espera un borrador que se está confirmando, que pudo
+     * haberse guardado como pedido, o cuya orden ya se procesó.
+     * @param {string} key @param {any[]} lineas
      */
-    puedeIrAEspera(key) {
+    puedeIrAEspera(key, lineas) {
       const envio = envios.get(`pedido|${key}`);
       const enviando = turno?.clave === key || (!!envio && envio === enCurso);
       if (enviando && !envio?.suelto) {
         deps.avisar(T.FIJOS.otraEnCurso, AVISO_MS);
         return false;
       }
-      return !envio?.sinBuscar || envio.suelto || deps.confirmar(T.FIJOS.esperaDudosa);
+      if (envio?.sinBuscar && !envio.suelto) return deps.confirmar(T.FIJOS.esperaDudosa);
+      const p = procesadaCon(key, lineas);
+      return !p || deps.confirmar(T.ordenYaProcesadaEspera(p.orden));
     },
     tieneAlgoDe,
     /**

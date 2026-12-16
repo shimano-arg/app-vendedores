@@ -1461,6 +1461,62 @@ describe('una orden en espera por borrador', () => {
     expect(a.ctx.confirm).not.toHaveBeenCalledWith(pregunta);
   });
 
+  describe.each(['reviewDejarEnEspera', 'enviarBorradorAListaEspera'])(
+    '%s con la orden ya procesada',
+    (nombre) => {
+      const pregunta = T.ordenYaProcesadaEspera(700);
+      async function rechazada(activa = true) {
+        const a = dos({ activa });
+        a.pasar('w1');
+        if (activa) a.estado.revision_waitlist.w1.stage = 'consumed';
+        if (activa) await a.revisar(A);
+        a.abrir(A);
+        a.ctx.confirm.mockReset().mockImplementation((t) => t !== pregunta);
+        return a;
+      }
+
+      it('pregunta antes; si no acepta, el borrador queda como estaba', async () => {
+        const a = await rechazada();
+        await a.ctx[nombre]();
+        expect(a.ctx.confirm.mock.calls).toEqual([[pregunta]]);
+        expect(a.ctx._guardarCargaEspera).not.toHaveBeenCalled();
+        expect(a.ctx.reserveNextOrderNumber).not.toHaveBeenCalled();
+        expect(a.ctx.orders[A]).toHaveLength(1);
+      });
+
+      it('si acepta, lo mueve y no vuelve a preguntar por otro del mismo cliente', async () => {
+        const a = await rechazada();
+        a.ctx.confirm.mockImplementation(() => true);
+        await a.ctx[nombre]();
+        expect(a.ctx.confirm).toHaveBeenCalledWith(pregunta);
+        expect(a.ctx._guardarCargaEspera).toHaveBeenCalledTimes(1);
+        expect(a.ctx.orders[A]).toBeUndefined();
+        a.ctx.confirm.mockClear();
+        a.ctx.orders[A] = [{ ...REEL, precio: 100 }];
+        a.abrir(A);
+        await a.ctx[nombre]();
+        expect(a.ctx.confirm).not.toHaveBeenCalledWith(pregunta);
+        expect(a.ctx._guardarCargaEspera).toHaveBeenCalledTimes(2);
+      });
+
+      it('sin ningún producto de esa orden no pregunta', async () => {
+        const a = await rechazada();
+        a.ctx.orders[A] = [CANA];
+        await a.ctx[nombre]();
+        expect(a.ctx.confirm).not.toHaveBeenCalledWith(pregunta);
+        expect(a.ctx._guardarCargaEspera).toHaveBeenCalledTimes(1);
+      });
+
+      it('apagado no pregunta', async () => {
+        const a = await rechazada(false);
+        a.ctx._confirmacionBackorder.recordarProcesada(A, { orderNumber: 700 });
+        await a.ctx[nombre]();
+        expect(a.ctx.confirm).not.toHaveBeenCalledWith(pregunta);
+        expect(a.ctx._guardarCargaEspera).toHaveBeenCalledTimes(1);
+      });
+    }
+  );
+
   it.each(['reviewDejarEnEspera', 'enviarBorradorAListaEspera'])(
     '%s mientras se confirma: avisa y no lo mueve',
     async (nombre) => {

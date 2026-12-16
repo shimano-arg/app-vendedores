@@ -96,6 +96,10 @@ export const ordenSigueEnEspera = (orden) =>
 export const ordenYaProcesada = (orden) =>
   `Estos productos eran de la ${orden ? `ORDEN ${orden}` : 'orden en espera'}, que ya se procesó. Si ya están en Pedidos, quedan cargados dos veces.\n\n¿Confirmarlos igual como un pedido nuevo?`;
 
+/** Lo mismo, al mandarlo a la lista de espera. @param {unknown} orden */
+export const ordenYaProcesadaEspera = (orden) =>
+  `Estos productos eran de la ${orden ? `ORDEN ${orden}` : 'orden en espera'}, que ya se procesó. Si ya están en Pedidos y los pasás a la lista de espera, quedan cargados dos veces.\n\n¿Pasarlos igual?`;
+
 /** Sin cantidades: puede guardarse menos de lo cargado. @param {unknown} orden @param {boolean} faltoStock */
 export const pedidoConfirmado = (orden, faltoStock) =>
   `Pedido confirmado${entreParentesis(orden)}${faltoStock ? '. Una parte no tenía stock y quedó en backorder' : ''}`;

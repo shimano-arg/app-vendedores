@@ -28330,7 +28330,7 @@ window.reviewDejarEnEspera = async function(){
   if (!items.length) { alert('El pedido no tiene productos.'); return; }
   // Validar backorder: lo que pudo guardarse como pedido no pasa a espera sin avisar.
   const _cb = window._confirmacionBackorder;
-  if (_cb && _cb.activa() && !_cb.puedeIrAEspera(currentOrderKey)) return;
+  if (_cb && _cb.activa() && !_cb.puedeIrAEspera(currentOrderKey, items)) return;
   // Validar forma de entrega (mismo select del modal Revisar).
   const feSel = document.getElementById('rv-forma-entrega');
   const deliveryMethod = ((feSel && feSel.value) || '').trim();
@@ -40891,7 +40891,7 @@ window.enviarBorradorAListaEspera = async function(){
   if (!items.length) { alert('El pedido esta vacio. Agrega productos antes de moverlo a la lista de espera.'); return; }
   // Validar backorder: lo que pudo guardarse como pedido no pasa a espera sin avisar.
   const _cb = window._confirmacionBackorder;
-  if (_cb && _cb.activa() && !_cb.puedeIrAEspera(currentOrderKey)) return;
+  if (_cb && _cb.activa() && !_cb.puedeIrAEspera(currentOrderKey, items)) return;
   const confirmMsg = 'Mover el pedido de "' + currentOrderClient.name + '" (' + items.length + ' items) a la lista de espera?\n\n'
     + 'Los items van a quedar en PEDIDOS EN ESPERA (compartido entre Mariano/Ioannis/Santi/Pablo).\n'
     + 'Se puede editar cantidades, agregar/quitar productos, y despues confirmarlo desde ahi.';
