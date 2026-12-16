@@ -2783,6 +2783,18 @@ body.can-revision .pm-back-to-waitlist{display:inline-flex}
   display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4;
   padding-bottom: 0; border-bottom: 6px solid #FFF6D6; overflow: hidden;
 }
+.planner-factura { margin-top: 4px; font-size: 12px; font-weight: 700; color: #1d4f91; }
+.planner-unir { margin-bottom: 16px; padding: 12px; border-radius: 10px; background: rgba(0,122,255,0.07); font-size: 13px; }
+.planner-unir-total { font-size: 15px; font-weight: 700; }
+.planner-unir-total + div { margin-top: 10px; }
+.planner-unir-opciones { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.planner-unir button, .planner-orden-titulo button {
+  padding: 6px 12px; border: 1px solid rgba(0,0,0,0.15); border-radius: 8px;
+  background: #fff; color: #1c1c1e; font: inherit; font-size: 13px; font-weight: 600; cursor: pointer;
+}
+.planner-unir button:disabled, .planner-orden-titulo button:disabled { opacity: 0.5; cursor: default; }
+.planner-orden + .planner-orden { margin-top: 24px; padding-top: 16px; border-top: 2px solid rgba(0,0,0,0.12); }
+.planner-orden-titulo { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 10px; font-size: 14px; }
 .planner-badge.planner-badge-sin-factura { background: #6B2FA0; color: #fff; font-weight: 700; }
 .planner-kanban-empty { padding: 48px; text-align: center; opacity: 0.55; font-size: 13px; }
 .planner-card-toggles {
@@ -6519,7 +6531,7 @@ _logT('script start');
 // Se loguea apenas arranca el script asi en F12 -> Console se ve clarito
 // que version esta corriendo. Tambien chequeamos contra la version del SW
 // para detectar desync (HTML nuevo + SW viejo o viceversa).
-const APP_VERSION = 'v1681';
+const APP_VERSION = 'v1682';
 window.APP_VERSION = APP_VERSION;
 
 // v1581 (2026-11-25): helper debounce global para buscadores pesados.
@@ -37472,19 +37484,30 @@ function onPlannerColDragLeave(ev) {
   ev.currentTarget.classList.remove('drop-target', 'drop-blocked');
 }
 
-// Única escritura de la etapa manual. `evento` es lo que queda en el historial.
-function _plannerGuardarEtapa(pedidoId, plannerStage, evento) {
+// Órdenes que van en la misma tarjeta que `id` (una factura puede llevar varias).
+function _plannerJuntas(id) {
+  const p = plannerPedidosCache.get(id);
+  return p ? window.plannerGrupos.miembros(p, plannerPedidosCache.values()) : [{ id }];
+}
+
+// Única escritura manual del tablero: todas las órdenes o ninguna. `evento` es
+// lo que queda en el historial.
+function _plannerGuardar(ids, cambios, evento) {
   const auth = firebase.auth().currentUser;
-  return fbDb.collection('pedidos').doc(pedidoId).update({
-    plannerStage,
-    plannerHistory: firebase.firestore.FieldValue.arrayUnion({
-      stage: evento,
-      movedAt: firebase.firestore.Timestamp.now(),
-      movedBy: auth?.uid || 'unknown',
-      movedByEmail: auth?.email || 'unknown',
-    }),
-    updatedAt: firebase.firestore.FieldValue.serverTimestamp(),
-  });
+  const batch = fbDb.batch();
+  for (const id of ids) {
+    batch.update(fbDb.collection('pedidos').doc(id), {
+      ...cambios,
+      plannerHistory: firebase.firestore.FieldValue.arrayUnion({
+        stage: evento,
+        movedAt: firebase.firestore.Timestamp.now(),
+        movedBy: auth?.uid || 'unknown',
+        movedByEmail: auth?.email || 'unknown',
+      }),
+      updatedAt: firebase.firestore.FieldValue.serverTimestamp(),
+    });
+  }
+  return batch.commit();
 }
 
 // Pendiente de facturar: el vendedor tilda los pedidos que ya se pueden
@@ -37496,6 +37519,8 @@ const PLANNER_EVENTOS = {
   [PLANNER_ENVIADO]: 'Enviado a facturar',
   no_enviado: 'Desmarcado: no se envió a facturar',
   no_facturar: 'Desmarcado: todavía no facturar',
+  factura_unida: 'Unida a otra orden para una sola factura',
+  factura_separada: 'Separada: se factura aparte',
 };
 
 async function plannerMarcarFacturacion(input, paso) {
@@ -37507,7 +37532,7 @@ async function plannerMarcarFacturacion(input, paso) {
   const evento = marcado ? paso : (paso === PLANNER_ENVIADO ? 'no_enviado' : 'no_facturar');
   input.disabled = true;
   try {
-    await _plannerGuardarEtapa(id, marcado ? paso : anterior, evento);
+    await _plannerGuardar(_plannerJuntas(id).map(p => p.id), { plannerStage: marcado ? paso : anterior }, evento);
   } catch (err) {
     console.error('[planner] marca de facturación:', err);
     input.checked = !marcado;
@@ -37538,8 +37563,98 @@ function _plannerFacturacionHtml(pedido) {
 }
 
 function _plannerObservacionesHtml(pedido) {
-  const texto = String(pedido.observaciones || '').trim();
-  return texto ? '<div class="planner-obs"><b>Obs.:</b> ' + escapeHtml(texto) + '</div>' : '';
+  return (pedido._juntas || [pedido]).map(p => {
+    const texto = String(p.observaciones || '').trim();
+    const titulo = pedido._juntas ? 'Obs. ' + (p.orderNumber || '') : 'Obs.';
+    return texto ? '<div class="planner-obs"><b>' + escapeHtml(titulo) + ':</b> ' + escapeHtml(texto) + '</div>' : '';
+  }).join('');
+}
+
+const _plannerArs = (n) =>
+  (Number(n) || 0).toLocaleString('es-AR', { style: 'currency', currency: 'ARS', maximumFractionDigits: 0 });
+const _plannerTotalJuntas = (juntas) =>
+  juntas.reduce((s, p) => s + (Number(_plannerComputeTotal(p)) || 0), 0);
+const _plannerNombreOrden = (p) =>
+  p.orderNumber ? 'ORDEN ' + p.orderNumber : 'SAP ' + (p.transferidoSAP?.orderDocNum || p.transferidoSAP?.docNum || '—');
+
+// Aviso en la tarjeta: cuántas órdenes lleva y cuáles del grupo no están acá.
+function _plannerFacturaHtml(pedido) {
+  const juntas = pedido._juntas || [pedido];
+  const afuera = window.plannerGrupos.afuera(pedido, plannerPedidosCache.values()).map(p => {
+    const col = PLANNER_COLUMNS.find(c => c.key === computeColumn(p));
+    return _plannerNombreOrden(p) + ' (está en ' + (col ? col.label : 'otra columna') + ')';
+  });
+  return (
+    (juntas.length > 1 ? '<div class="planner-factura">🔗 1 factura · ' + juntas.length + ' órdenes</div>' : '') +
+    (afuera.length ? '<div class="planner-factura">🔗 Iba junto con ' + escapeHtml(afuera.join(', ')) + '</div>' : '')
+  );
+}
+
+// Detalle de la tarjeta: una sección por orden, con su encabezado si son varias.
+function _plannerPorOrden(pedido, contenido) {
+  const juntas = _plannerJuntas(pedido.id);
+  if (juntas.length === 1) return contenido(pedido);
+  const enviado = window.plannerGrupos.etapa(juntas) === PLANNER_ENVIADO;
+  return juntas.map(p => {
+    const t = p.transferidoSAP || {};
+    const datos = [t.docNum && 'SAP ' + t.docNum, t.orderDocNum && 'SO ' + t.orderDocNum, _plannerArs(_plannerComputeTotal(p))];
+    return (
+      '<section class="planner-orden">' +
+        '<div class="planner-orden-titulo">' +
+          '<span><b>' + escapeHtml(_plannerNombreOrden(p)) + '</b> · ' + escapeHtml(datos.filter(Boolean).join(' · ')) + '</span>' +
+          (enviado ? '' : '<button type="button" onclick="plannerSepararOrden(this, \'' + escapeAttr(p.id) + '\')">Facturar aparte</button>') +
+        '</div>' +
+        contenido(p) +
+      '</section>'
+    );
+  }).join('');
+}
+
+function _plannerUnirHtml(pedido) {
+  if (computeColumn(pedido) !== 'ordenes') return '';
+  const juntas = _plannerJuntas(pedido.id);
+  const otras = window.plannerGrupos.candidatas(pedido, plannerPedidosCache.values());
+  const resumen = juntas.length > 1
+    ? '<div class="planner-unir-total">🔗 1 factura · ' + juntas.length + ' órdenes · ' + escapeHtml(_plannerArs(_plannerTotalJuntas(juntas))) + '</div>'
+    : '';
+  const botones = otras.map(o =>
+    '<button type="button" onclick="plannerUnirOrdenes(this, \'' + escapeAttr(pedido.id) + '\', \'' + escapeAttr(o[0].id) + '\')">+ ' +
+      escapeHtml(o.map(_plannerNombreOrden).join(' + ') + ' · ' + _plannerArs(_plannerTotalJuntas(o))) +
+    '</button>'
+  ).join('');
+  if (!resumen && !botones) return '';
+  return (
+    '<div class="planner-unir">' + resumen +
+      (botones ? '<div>Facturar junto con…</div><div class="planner-unir-opciones">' + botones + '</div>' : '') +
+    '</div>'
+  );
+}
+
+async function _plannerCambiarGrupo(boton, pedidos, plannerGrupo, evento) {
+  boton.disabled = true;
+  try {
+    await _plannerGuardar(pedidos.map(p => p.id), { plannerGrupo }, evento);
+    for (const p of pedidos) plannerPedidosCache.set(p.id, { ...p, plannerGrupo });
+    renderPlannerKanban();
+    renderPlannerModal();
+  } catch (err) {
+    console.error('[planner] órdenes de una factura:', err);
+    boton.disabled = false;
+    alert(err?.code === 'permission-denied'
+      ? 'No tenés permiso para cambiar alguna de estas órdenes.'
+      : 'No se pudo guardar. Probá de nuevo en un momento.');
+  }
+}
+
+function plannerUnirOrdenes(boton, id, otraId) {
+  const pedidos = [..._plannerJuntas(id), ..._plannerJuntas(otraId)];
+  const grupo = pedidos[0].plannerGrupo || fbDb.collection('pedidos').doc().id;
+  return _plannerCambiarGrupo(boton, pedidos, grupo, 'factura_unida');
+}
+
+function plannerSepararOrden(boton, id) {
+  const pedidos = window.plannerGrupos.alQuitar(plannerPedidosCache.get(id), plannerPedidosCache.values());
+  return _plannerCambiarGrupo(boton, pedidos, null, 'factura_separada');
 }
 
 async function onPlannerColDrop(ev) {
@@ -37561,7 +37676,7 @@ async function onPlannerColDrop(ev) {
   if (!plannerStage) return;
 
   try {
-    await _plannerGuardarEtapa(draggedId, plannerStage, plannerStage);
+    await _plannerGuardar(_plannerJuntas(draggedId).map(p => p.id), { plannerStage }, plannerStage);
 
     // Spring feedback on the moved card (best-effort — motion may not be loaded yet).
     requestAnimationFrame(() => {
@@ -37763,6 +37878,7 @@ function renderPlannerKanban() {
     if (!_plannerMatchesFilters(p)) continue;
     byCol[col].push(p);
   }
+  byCol.ordenes = window.plannerGrupos.completar(byCol.ordenes, plannerPedidosCache.values());
   for (const w of plannerWaitlistCache.values()) {
     // Waitlist entries tambien pasan por filtros (mismo shape: clientName + orderNumber).
     if (!_plannerMatchesFilters(w)) continue;
@@ -37801,8 +37917,9 @@ function renderPlannerKanban() {
     // Firestore (app_config/planner_responsables) y se ve/edita desde el
     // tab Config del modal. Nombre: `.planner-col-resp` queda unused pero
     // el CSS se deja por si vuelve.
-    const cardsHtml = byCol[col.key].length
-      ? byCol[col.key].map(p => renderPlannerCard(p, col.key)).join('')
+    const tarjetas = col.key === 'ordenes' ? window.plannerGrupos.tarjetas(byCol.ordenes) : byCol[col.key];
+    const cardsHtml = tarjetas.length
+      ? tarjetas.map(p => renderPlannerCard(p, col.key)).join('')
       : '<div class="planner-kanban-empty" style="padding:24px;">Sin pedidos</div>';
     // v1020 (2026-09-22): subtotal ARS de la columna = suma de totales de las
     // cards visibles. Usa el mismo _plannerComputeTotal que las cards para
@@ -37973,25 +38090,29 @@ function renderPlannerCard(pedido, column) {
   let totalNum;
   if (column === 'facturar') totalNum = _plannerComputeInvoicedTotal(pedido);
   else if (column === 'cobrado') totalNum = _plannerComputePaidTotal(pedido);
-  else totalNum = _plannerComputeTotal(pedido);
+  else totalNum = pedido._juntas ? _plannerTotalJuntas(pedido._juntas) : _plannerComputeTotal(pedido);
   const total = totalNum != null
     ? totalNum.toLocaleString('es-AR', { style: 'currency', currency: 'ARS', maximumFractionDigits: 0 })
     : '—';
   const badges = [];
+  const juntas = pedido._juntas || [pedido];
   // v1025 (2026-09-22): SAP:X y SO:Y primero (contexto del sistema contable);
   // ORDEN N al final con estilo destacado (rojo Ferrari #D40000) porque es el
   // ID del negocio que Mariano usa para trackear el pedido de un vistazo.
-  if (pedido.transferidoSAP && pedido.transferidoSAP.docNum) badges.push({ text: 'SAP:' + pedido.transferidoSAP.docNum, cls: 'planner-badge' });
-  // v1054: mostrar orderDocNum (numero visible en UI SAP). Fallback a
-  // orderDocEntry solo por seguridad — pedidos synced pre-v1054 se re-procesan
-  // en la proxima corrida del CF (filtro cambia a !orderDocNum).
-  if (pedido.transferidoSAP && (pedido.transferidoSAP.orderDocNum || pedido.transferidoSAP.orderDocEntry)) {
-    badges.push({ text: 'SO:' + (pedido.transferidoSAP.orderDocNum || pedido.transferidoSAP.orderDocEntry), cls: 'planner-badge' });
+  for (const p of juntas) {
+    if (p.transferidoSAP && p.transferidoSAP.docNum) badges.push({ text: 'SAP:' + p.transferidoSAP.docNum, cls: 'planner-badge' });
+    // v1054: mostrar orderDocNum (numero visible en UI SAP). Fallback a
+    // orderDocEntry solo por seguridad — pedidos synced pre-v1054 se re-procesan
+    // en la proxima corrida del CF (filtro cambia a !orderDocNum).
+    if (p.transferidoSAP && (p.transferidoSAP.orderDocNum || p.transferidoSAP.orderDocEntry)) {
+      badges.push({ text: 'SO:' + (p.transferidoSAP.orderDocNum || p.transferidoSAP.orderDocEntry), cls: 'planner-badge' });
+    }
   }
-  if (Array.isArray(pedido.plannerAttachments) && pedido.plannerAttachments.length) {
-    badges.push({ text: '📎' + pedido.plannerAttachments.length, cls: 'planner-badge' });
+  const adjuntos = juntas.reduce((n, p) => n + (Array.isArray(p.plannerAttachments) ? p.plannerAttachments.length : 0), 0);
+  if (adjuntos) badges.push({ text: '📎' + adjuntos, cls: 'planner-badge' });
+  for (const p of juntas) {
+    if (p.orderNumber) badges.push({ text: 'ORDEN ' + p.orderNumber, cls: 'planner-badge planner-badge-orden' });
   }
-  if (pedido.orderNumber) badges.push({ text: 'ORDEN ' + pedido.orderNumber, cls: 'planner-badge planner-badge-orden' });
   // v1084 → v1089 (2026-09-29): cards de pedidos cerrados solo visibles con
   // toggle "Mostrar cerrados". Badge minimal (candado sin texto) para no
   // confundir vendedores con jerga tecnica tipo "sap_manual_close" o
@@ -38061,6 +38182,7 @@ function renderPlannerCard(pedido, column) {
       ' draggable="true"' +
       ' onclick="openPlannerCardModal(\'' + escapeAttr(pedido.id) + '\')">' +
       '<div class="planner-card-cliente">' + cliente + '</div>' +
+      (column === 'ordenes' ? _plannerFacturaHtml(pedido) : '') +
       '<div class="planner-card-meta">' + vdi + ' · ' + escapeHtml(fecha) + '</div>' +
       _ageBadgeHtml +
       '<div class="planner-card-total">' + escapeHtml(total) + '</div>' +
@@ -38295,11 +38417,12 @@ function renderPlannerModal() {
   title.textContent = clienteLabel;
 
   if (_plannerModalTab === 'lineas') {
-    body.innerHTML = _plannerObservacionesHtml(pedido) + renderPlannerModalLineas(pedido);
+    body.innerHTML = _plannerUnirHtml(pedido) +
+      _plannerPorOrden(pedido, p => _plannerObservacionesHtml(p) + renderPlannerModalLineas(p));
   } else if (_plannerModalTab === 'adjuntos') {
-    body.innerHTML = renderPlannerModalAdjuntos(pedido);
+    body.innerHTML = _plannerPorOrden(pedido, renderPlannerModalAdjuntos);
   } else if (_plannerModalTab === 'historial') {
-    body.innerHTML = renderPlannerModalHistorial(pedido);
+    body.innerHTML = _plannerPorOrden(pedido, renderPlannerModalHistorial);
   }
 }
 
@@ -38505,15 +38628,15 @@ function renderPlannerModalLineas(pedido) {
   );
 }
 
-async function handlePlannerAttachmentUpload(files) {
+async function handlePlannerAttachmentUpload(files, pedidoId) {
   // Copiar antes de cualquier await: el selector se vacía apenas vuelve esta
   // llamada y `files` queda sin archivos.
   const filesArr = Array.from(files || []);
-  if (!_plannerModalPedidoId || !filesArr.length) return;
-  const boton = document.getElementById('planner-upload-texto');
+  if (!pedidoId || !filesArr.length) return;
+  const boton = document.getElementById('planner-upload-' + pedidoId);
   if (boton) boton.textContent = 'Subiendo…';
   try {
-    await _plannerSubirAdjuntos(_plannerModalPedidoId, filesArr);
+    await _plannerSubirAdjuntos(pedidoId, filesArr);
   } finally {
     if (boton) boton.textContent = 'Subir archivo';
   }
@@ -38588,10 +38711,9 @@ async function _plannerSubirAdjuntos(pedidoId, filesArr) {
   }
 }
 
-async function deletePlannerAttachment(idx) {
-  if (!_plannerModalPedidoId) return;
+async function deletePlannerAttachment(idx, pedidoId) {
+  if (!pedidoId) return;
   if (!confirm('¿Eliminar este adjunto? No se puede deshacer.')) return;
-  const pedidoId = _plannerModalPedidoId;
   const pedidoRef = fbDb.collection('pedidos').doc(pedidoId);
   let snap;
   try {
@@ -38646,7 +38768,7 @@ function renderPlannerModalAdjuntos(pedido) {
         '<a href="' + escapeHtml(a.url) + '" target="_blank" rel="noopener">' + preview + '</a>' +
         '<div style="font-size:11px;opacity:.75;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">' + escapeHtml(a.name || '') + '</div>' +
         '<div style="font-size:10px;opacity:.5;">' + _plannerFmtBytes(a.size) + '</div>' +
-        '<button onclick="deletePlannerAttachment(' + i + ')" style="font-size:11px;padding:4px 8px;background:rgba(255,59,48,0.1);color:#FF3B30;border:none;border-radius:6px;cursor:pointer;font-family:inherit;">Eliminar</button>' +
+        '<button onclick="deletePlannerAttachment(' + i + ', \'' + escapeAttr(pedido.id) + '\')" style="font-size:11px;padding:4px 8px;background:rgba(255,59,48,0.1);color:#FF3B30;border:none;border-radius:6px;cursor:pointer;font-family:inherit;">Eliminar</button>' +
       '</div>'
     );
   }).join('');
@@ -38654,10 +38776,10 @@ function renderPlannerModalAdjuntos(pedido) {
   const uploadDisabled = remaining <= 0;
   const uploadBtn =
     '<label style="background:' + (uploadDisabled ? 'rgba(0,0,0,0.1)' : '#007AFF') + ';color:' + (uploadDisabled ? '#999' : 'white') + ';padding:8px 14px;border-radius:8px;cursor:' + (uploadDisabled ? 'not-allowed' : 'pointer') + ';font-size:13px;font-weight:500;">' +
-      '<span id="planner-upload-texto" role="status">Subir archivo</span>' +
+      '<span id="planner-upload-' + escapeAttr(pedido.id) + '" role="status">Subir archivo</span>' +
       '<input type="file" multiple accept="application/pdf,image/jpeg,image/png"' +
         ' style="display:none;"' + (uploadDisabled ? ' disabled' : '') +
-        ' onchange="handlePlannerAttachmentUpload(this.files); this.value=null;">' +
+        ' onchange="handlePlannerAttachmentUpload(this.files, \'' + escapeAttr(pedido.id) + '\'); this.value=null;">' +
     '</label>';
 
   return (
@@ -38788,7 +38910,7 @@ function renderPlannerModalHistorial(pedido) {
 
   return (
     '<div style="margin-bottom:20px;">' +
-      '<button onclick="resendPlannerNotif(\'' + escapeAttr(currentCol) + '\')"' +
+      '<button onclick="resendPlannerNotif(\'' + escapeAttr(currentCol) + '\', \'' + escapeAttr(pedido.id) + '\')"' +
         ' style="background:#007AFF;color:white;padding:9px 16px;border-radius:8px;border:none;cursor:pointer;font-size:13px;font-weight:500;font-family:inherit;">' +
         escapeHtml(btnLabel) +
       '</button>' +
@@ -38801,20 +38923,20 @@ function renderPlannerModalHistorial(pedido) {
   );
 }
 
-async function resendPlannerNotif(column) {
-  if (!_plannerModalPedidoId) return;
+async function resendPlannerNotif(column, pedidoId) {
+  if (!pedidoId) return;
   if (!confirm('¿Reenviar notificación para la columna "' + column + '"? Se limpiará la marca sentAt y el trigger volverá a enviar el email al responsable.')) return;
   try {
     const callable = firebase.app().functions('southamerica-east1').httpsCallable('resendPlannerEmail');
-    const res = await callable({ pedidoId: _plannerModalPedidoId, column });
+    const res = await callable({ pedidoId, column });
     alert('Notificación reenviada: ' + ((res && res.data && res.data.result && res.data.result.sent && res.data.result.sent.to) || 'OK'));
     // Refresh cache — onSnapshot will also fire.
     // v1500 §102 (2026-10-27): política lectura server para `pedidos` (§99).
     const _frpOptsPl = (window.__phase0 && window.__phase0.pure
       && window.__phase0.pure.firestoreReadPolicy
       && window.__phase0.pure.firestoreReadPolicy.getReadOptionsForPath('pedidos')) || undefined;
-    const fresh = await fbDb.collection('pedidos').doc(_plannerModalPedidoId).get(_frpOptsPl);
-    plannerPedidosCache.set(_plannerModalPedidoId, { id: _plannerModalPedidoId, ...fresh.data() });
+    const fresh = await fbDb.collection('pedidos').doc(pedidoId).get(_frpOptsPl);
+    plannerPedidosCache.set(pedidoId, { id: pedidoId, ...fresh.data() });
     renderPlannerModal();
   } catch (err) {
     console.error('[planner] resend notif failed:', err);

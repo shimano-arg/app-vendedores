@@ -427,7 +427,8 @@ service cloud.firestore {
             // orderNumber: decision Mariano 2026-09-14 (Sprint 1 Q2)
             'orderNumber',
             // Planner Kanban
-            'plannerStage', 'plannerHistory', 'plannerEmails',
+            // plannerGrupo: órdenes que van en una misma factura.
+            'plannerStage', 'plannerHistory', 'plannerEmails', 'plannerGrupo',
             'plannerAttachments', 'paidStatus', 'paidAmount', 'paidToDate',
             // Sync SAP payments escribe desde CF syncSapPaymentsToApp
             'invoicedAmount', 'paidSyncedAt',
@@ -462,7 +463,8 @@ service cloud.firestore {
             'observaciones', 'notes', 'clientNotes', 'updatedAt', 'updatedBy',
             'month', 'monthIdx', 'year',
             'repartoHistory', 'lastRepartoAt', 'lastRepartoBy',
-            'plannerStage', 'plannerHistory', 'plannerEmails', 'plannerAttachments'
+            'plannerStage', 'plannerHistory', 'plannerEmails', 'plannerAttachments',
+            'plannerGrupo'
           ])
           // H3 revision: mover la tarjeta a una columna de cobro equivale a
           // marcar cobro; eso no entra en "modificar" para la pareja.
@@ -505,7 +507,8 @@ service cloud.firestore {
             'orderNumber',
             // Planner Kanban (Task 2, 2026-09-22): etapa kanban + historial +
             // emails notif + adjuntos + estado/monto/fecha de pago.
-            'plannerStage', 'plannerHistory', 'plannerEmails',
+            // plannerGrupo: órdenes que van en una misma factura.
+            'plannerStage', 'plannerHistory', 'plannerEmails', 'plannerGrupo',
             'plannerAttachments', 'paidStatus', 'paidAmount', 'paidToDate',
             // Fase 2 v1035 (2026-09-22): sync SAP payments escribe estos
             // fields desde el CF syncSapPaymentsToApp cada 15min.
@@ -541,7 +544,8 @@ service cloud.firestore {
             'observaciones', 'notes', 'clientNotes', 'updatedAt', 'updatedBy',
             'month', 'monthIdx', 'year',
             'orderNumber',
-            'plannerStage', 'plannerHistory', 'plannerEmails',
+            // plannerGrupo: órdenes que van en una misma factura.
+            'plannerStage', 'plannerHistory', 'plannerEmails', 'plannerGrupo',
             'plannerAttachments',
             // NOTA v1585: paidStatus/paidAmount/paidToDate/invoicedAmount/paidSyncedAt
             // EXCLUIDOS para pedido ajeno. Ver §108.

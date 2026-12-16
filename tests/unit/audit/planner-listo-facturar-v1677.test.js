@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { computeColumn } from '../../../src/domains/planner/compute-column.js';
+import * as plannerGrupos from '../../../src/domains/planner/grupos.js';
 
 const html = readFileSync(resolve(__dirname, '../../../index.html'), 'utf8');
 const tramo = (a, b) => {
@@ -11,12 +12,19 @@ const tramo = (a, b) => {
 };
 const codigo =
   tramo('function _plannerVendedor(', 'function _plannerVendedorClave(') +
-  tramo('function _plannerGuardarEtapa(', 'async function onPlannerColDrop(') +
+  tramo('function _plannerJuntas(', 'async function onPlannerColDrop(') +
   tramo('function renderPlannerCard(', 'async function togglePlannerWaitlistState(');
 
-function armar(update = async () => {}, userRole = 'gerente') {
+function armar(update = async () => {}, userRole = 'gerente', pedidos = []) {
   const alert = vi.fn();
-  const doc = vi.fn(() => ({ update }));
+  const doc = vi.fn((id) => id);
+  const batch = () => {
+    const cambios = [];
+    return {
+      update: (id, d) => cambios.push([d, id]),
+      commit: () => Promise.all(cambios.map((c) => update(...c))),
+    };
+  };
   const firestore = {
     FieldValue: { arrayUnion: (x) => [x], serverTimestamp: () => 'ahora' },
     Timestamp: { now: () => 'ahora' },
@@ -35,20 +43,26 @@ function armar(update = async () => {}, userRole = 'gerente') {
     '_plannerComputeTotal',
     '_plannerComputeInvoicedTotal',
     '_plannerComputePaidTotal',
+    'computeColumn',
+    'plannerPedidosCache',
+    'PLANNER_COLUMNS',
     `${codigo}; return { renderPlannerCard, plannerMarcarFacturacion };`
   )(
-    { collection: () => ({ doc }) },
+    { collection: () => ({ doc }), batch },
     { auth: () => ({ currentUser: { uid: 'u1', email: 'u1@test' } }), firestore },
     alert,
-    {},
+    { plannerGrupos },
     userRole,
     { error() {} },
     esc,
     esc,
     () => '1/1',
+    (p) => p.total || 1,
     () => 1,
     () => 1,
-    () => 1
+    computeColumn,
+    new Map(pedidos.map((p) => [p.id, p])),
+    [{ key: 'facturar', label: 'Facturado' }]
   );
   return { ...fns, alert, doc };
 }
@@ -143,5 +157,61 @@ describe('planner: observaciones', () => {
     expect(renderPlannerCard({ ...pedido, observaciones: '  ' }, 'ordenes')).not.toContain(
       'planner-obs'
     );
+  });
+});
+
+describe('planner: una factura con varias órdenes', () => {
+  const orden = (n, mas = {}) => ({
+    id: `p${n}`,
+    orderNumber: n,
+    clientName: 'Cliente',
+    ownerVendor: 'V',
+    plannerGrupo: 'g1',
+    total: n,
+    transferidoSAP: { docNum: n + 10, orderDocNum: n + 20, orderDocEntry: n },
+    lines: [],
+    ...mas,
+  });
+
+  it('muestra una tarjeta con las dos órdenes, el total sumado y cada observación', () => {
+    const pedidos = [
+      orden(200, { observaciones: 'Segunda' }),
+      orden(100, { observaciones: 'Primera' }),
+    ];
+    const { renderPlannerCard } = armar(undefined, 'gerente', pedidos);
+    const [tarjeta, ...mas] = plannerGrupos.tarjetas(pedidos);
+    expect(mas).toEqual([]);
+    const html = renderPlannerCard(tarjeta, 'ordenes');
+    for (const t of [
+      '1 factura · 2 órdenes',
+      'ORDEN 100',
+      'ORDEN 200',
+      'SO:120',
+      'SO:220',
+      '300',
+    ]) {
+      expect(html).toContain(t);
+    }
+    expect(html).toMatch(/Obs\. 100:<\/b> Primera.*Obs\. 200:<\/b> Segunda/);
+  });
+
+  it('los tildes se guardan en todas las órdenes de la tarjeta', async () => {
+    const update = vi.fn(async () => {});
+    const { plannerMarcarFacturacion } = armar(update, 'gerente', [
+      orden(1),
+      orden(2),
+      orden(3, { plannerGrupo: 'otro' }),
+      orden(4, { lines: [{ qtyInvoiced: 1 }] }),
+    ]);
+    await plannerMarcarFacturacion(casilla(true), 'enviado_facturar');
+    expect(update.mock.calls.map(([, id]) => id)).toEqual(['p1', 'p2']);
+  });
+
+  it('si una ya se facturó, la otra avisa con quién iba', () => {
+    const pedidos = [orden(1), orden(2, { lines: [{ qtyInvoiced: 1 }] })];
+    const { renderPlannerCard } = armar(undefined, 'gerente', pedidos);
+    const html = renderPlannerCard(plannerGrupos.tarjetas([pedidos[0]])[0], 'ordenes');
+    expect(html).toContain('Iba junto con ORDEN 2 (está en Facturado)');
+    expect(html).not.toContain('1 factura');
   });
 });

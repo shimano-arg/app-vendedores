@@ -17,7 +17,6 @@ it('sube el archivo aunque el selector se vacíe después de elegirlo', async ()
   };
   const boton = { textContent: 'Subir archivo' };
   const subir = new Function(
-    '_plannerModalPedidoId',
     'plannerPedidosCache',
     'fbDb',
     'firebase',
@@ -26,7 +25,6 @@ it('sube el archivo aunque el selector se vacíe después de elegirlo', async ()
     'renderPlannerModal',
     `${codigo}; return handlePlannerAttachmentUpload;`
   )(
-    'p1',
     new Map(),
     { collection: () => ({ doc: () => ref }) },
     { storage: () => ({ ref: () => ({ put }) }), auth: () => ({ currentUser: null }), firestore },
@@ -35,7 +33,7 @@ it('sube el archivo aunque el selector se vacíe después de elegirlo', async ()
     vi.fn()
   );
   const files = [{ name: 'prueba.pdf', type: 'application/pdf', size: 10 }];
-  const fin = subir(files);
+  const fin = subir(files, 'p1');
   files.length = 0; // lo que hace el navegador con `this.value = null`
   expect(boton.textContent).toBe('Subiendo…');
   await fin;
