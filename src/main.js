@@ -21,6 +21,7 @@ import {
   getStockCacheStats,
   STOCK_CACHE_TTL_MS,
 } from './domains/stock-cache.js';
+import { abrirValidarBackorder } from './domains/validar-backorder.js';
 // E3 (e2b-perf 2026-07-28): loader para chunks lazy.
 import { installChunkStubs } from './loader.js';
 // §J (v1455 2026-10-25) — Absorción de BO al confirmar. Pure + espejo en functions/core.
@@ -969,6 +970,9 @@ if (typeof window !== 'undefined') {
   // v1346: motor sugerencias expuesto al inline (modal Sugerencias).
   // @ts-expect-error — augmentation runtime-only
   window.suggestForSku = suggestForSku;
+  // Pantalla "validar backorder al cargar": la abren las cargas del inline.
+  // @ts-expect-error — augmentation runtime-only
+  window.abrirValidarBackorder = abrirValidarBackorder;
   // v1435 §58: textos autoexplicativos (leyenda, tooltips, etiqueta por fila)
   // expuestos a los handlers inline del modal Sugerencias.
   // @ts-expect-error — augmentation runtime-only

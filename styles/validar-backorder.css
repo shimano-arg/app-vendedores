@@ -1,0 +1,173 @@
+/* validar-backorder.css: pantalla "validar backorder al cargar"
+   (src/domains/validar-backorder.js). Usa la paleta de apple-global.css.
+   No usa .modal-overlay: sus reglas con !important pisan campos y botones. */
+
+/* Encima de las ventanas de carga; debajo de sesión y versión vencida (999999). */
+.vb-capa {
+  position: fixed;
+  inset: 0;
+  z-index: 100001;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: rgba(0, 0, 0, 0.35);
+  font: 15px/1.4 var(--ap-font);
+  font-variant-numeric: tabular-nums;
+  color: var(--text-primary);
+}
+.vb-capa *, .vb-capa { box-sizing: border-box; }
+.vb-capa [hidden] { display: none; }
+.vb-capa :is(h2, h3, p) { margin: 0; }
+.vb-panel {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  max-width: 860px;
+  max-height: 100%;
+  overflow: hidden;
+  background: var(--bg-secondary);
+  border-radius: 16px;
+  box-shadow: 0 24px 48px rgba(0, 0, 0, 0.18);
+  outline: none;
+}
+.vb-cabeza {
+  flex: none;
+  padding: 18px 22px 14px;
+  background: #fff;
+  border-bottom: 1px solid var(--border-subtle);
+}
+.vb-titulo { font-size: 21px; font-weight: 700; line-height: 1.25; letter-spacing: -0.01em; overflow-wrap: anywhere; }
+.vb-capa .vb-bajada { margin-top: 3px; font-size: 14px; color: var(--text-muted); }
+.vb-cuerpo {
+  flex: 1;
+  min-height: 0;
+  padding: 18px 22px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+}
+.vb-capa .vb-cambiaron {
+  margin-bottom: 14px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: var(--color-warning-bg);
+  color: var(--color-warning);
+}
+.vb-seccion { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 10px; }
+.vb-seccion h3 { font-size: 16px; font-weight: 700; }
+
+.vb-btn {
+  min-height: 44px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 10px;
+  background: var(--ap-gray-tint);
+  color: var(--text-primary);
+  font: inherit;
+  cursor: pointer;
+}
+.vb-btn[aria-pressed='true'] { background: var(--ap-accent-tint); color: var(--ap-accent-text); font-weight: 600; }
+.vb-enlace { padding: 0 4px; background: none; color: var(--ap-accent-text); font-weight: 600; }
+.vb-capa :is(button, input, summary):focus-visible { outline: 2px solid var(--ap-fill); outline-offset: 2px; }
+
+/* Tarjeta de un producto repetido */
+.vb-fila {
+  margin-bottom: 12px;
+  padding: 16px;
+  background: #fff;
+  border: 1.5px solid var(--color-warning);
+  border-radius: 14px;
+}
+.vb-fila.vb-lista { border-color: transparent; }
+.vb-arriba { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
+.vb-nombre { min-width: 0; overflow-wrap: anywhere; }
+.vb-sku { font-size: 15px; font-weight: 650; }
+.vb-desc { font-size: 14px; color: var(--text-muted); }
+.vb-estado {
+  flex: none;
+  padding: 3px 10px;
+  border-radius: 99px;
+  background: var(--color-warning-bg);
+  color: var(--color-warning);
+  font-size: 13px;
+  white-space: nowrap;
+}
+.vb-lista .vb-estado { background: var(--color-success-bg); color: var(--color-success); }
+.vb-cuenta { display: flex; gap: 8px; margin: 12px 0; }
+.vb-n { flex: 1; min-width: 0; padding: 8px 10px; border-radius: 10px; background: var(--bg-secondary); }
+.vb-n span { display: block; font-size: 13px; color: var(--text-muted); }
+.vb-n strong { font-size: 20px; }
+.vb-capa :is(.vb-info, .vb-aviso, .vb-explica, .vb-error) { margin-top: 10px; font-size: 14px; }
+.vb-capa :is(.vb-info, .vb-explica) { color: var(--text-secondary); }
+.vb-capa .vb-aviso { color: var(--color-warning); }
+.vb-capa .vb-error { color: var(--color-danger-strong); }
+.vb-controles { display: grid; grid-template-columns: auto 1fr; gap: 14px; align-items: end; margin-top: 12px; }
+.vb-campos { display: flex; gap: 12px; }
+.vb-caja label { display: block; margin-bottom: 5px; font-size: 13px; color: var(--text-secondary); }
+.vb-campo {
+  width: 118px;
+  height: 48px;
+  padding: 0 6px;
+  border: 1.5px solid var(--border-strong);
+  border-radius: 10px;
+  background: #fff;
+  color: var(--text-primary);
+  font: 650 22px/1 var(--ap-font);
+  text-align: center;
+}
+.vb-campo[aria-invalid='true'] { border-color: var(--color-danger-strong); }
+.vb-rapidos { display: flex; flex-wrap: wrap; gap: 8px; }
+
+/* Otros productos en backorder */
+.vb-otros { margin-bottom: 12px; background: #fff; border-radius: 14px; }
+.vb-otros summary { min-height: 48px; padding: 14px 16px; font-weight: 600; cursor: pointer; }
+.vb-otros summary small { font-size: 14px; font-weight: 400; color: var(--text-muted); }
+.vb-otro {
+  display: grid;
+  grid-template-columns: 1fr auto auto;
+  gap: 4px 10px;
+  align-items: center;
+  padding: 8px 16px;
+  border-top: 1px solid var(--border-subtle);
+}
+.vb-otro .vb-campo { width: 74px; height: 44px; font-size: 16px; }
+.vb-otro :is(.vb-aviso, .vb-error) { grid-column: 1 / -1; margin: 0; }
+.vb-sacar { min-width: 68px; padding: 0 8px; background: none; color: var(--color-danger-strong); }
+.vb-cero .vb-sku { text-decoration: line-through; color: var(--text-muted); }
+.vb-cero .vb-sacar { color: var(--ap-accent-text); }
+.vb-fija { grid-column: 2 / -1; min-width: 44px; text-align: center; }
+
+.vb-pie {
+  flex: none;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 14px;
+  padding: 14px 22px;
+  background: #fff;
+  border-top: 1px solid var(--border-subtle);
+}
+.vb-suma { font-size: 14px; color: var(--text-secondary); }
+.vb-suma strong { display: block; font-size: 17px; color: var(--text-primary); }
+.vb-botones { display: flex; gap: 8px; }
+.vb-guardar { padding: 0 20px; background: var(--ap-fill); color: #fff; font-weight: 600; }
+.vb-guardar:disabled { background: var(--border-default); color: var(--text-secondary); cursor: not-allowed; }
+
+@media (max-width: 640px) {
+  .vb-capa { padding: 0; align-items: stretch; }
+  .vb-panel { max-width: none; border-radius: 0; }
+  .vb-cabeza { padding: calc(14px + env(safe-area-inset-top, 0px)) 16px 12px; }
+  .vb-titulo { font-size: 19px; }
+  .vb-cuerpo { padding: 16px; }
+  .vb-seccion { flex-direction: column; align-items: flex-start; gap: 2px; }
+  .vb-enlace { padding: 0; }
+  .vb-cuenta { gap: 6px; }
+  .vb-n { padding: 8px; }
+  .vb-controles { grid-template-columns: 1fr; }
+  .vb-caja { flex: 1; min-width: 0; }
+  .vb-caja .vb-campo { width: 100%; }
+  .vb-rapidos .vb-btn { flex: 1 1 100%; }
+  .vb-pie { flex-direction: column; align-items: stretch; gap: 10px; padding: 12px 16px calc(12px + env(safe-area-inset-bottom, 0px)); }
+  .vb-guardar { flex: 1; }
+}

@@ -42,6 +42,7 @@ const STATIC_ASSETS = [
   './styles/apple-design.css',
   './styles/apple-global.css',
   './styles/mobile.css',
+  './styles/validar-backorder.css',
   // v333+ (E3 code splitting): chunks lazy cargados on-demand por
   // window.loadChunk(name). Cachearlos aquí garantiza offline funcional
   // para exports + admin panel después de la primera apertura online.

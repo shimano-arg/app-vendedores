@@ -428,12 +428,15 @@ function alTocar(e) {
 function botonCerrarVentana() {
   const abiertas = [
     ...document.querySelectorAll(
-      '.modal-overlay, .planner-modal-backdrop, #planner-col-detail-overlay, #cargar-sheet, #pedido-cliente-picker'
+      '.modal-overlay, .planner-modal-backdrop, #planner-col-detail-overlay, #cargar-sheet, #pedido-cliente-picker, .vb-capa'
     ),
   ].filter((v) => getComputedStyle(v).display !== 'none');
   const capa = (/** @type {Element} */ v) => Number(getComputedStyle(v).zIndex) || 0;
   const arriba = abiertas.sort((a, b) => capa(a) - capa(b)).pop();
-  return arriba?.querySelector('.modal-close, [onclick^="close"], [onclick$=".remove()"]') || null;
+  return (
+    arriba?.querySelector('.modal-close, .vb-volver, [onclick^="close"], [onclick$=".remove()"]') ||
+    null
+  );
 }
 
 /** @param {PopStateEvent} e */

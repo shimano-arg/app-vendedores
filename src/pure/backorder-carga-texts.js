@@ -1,0 +1,151 @@
+// @ts-check
+/**
+ * Textos de la pantalla "validar backorder al cargar". Todo lo que se lee en
+ * ella sale de acá: cambiar una frase no toca lógica.
+ *
+ * Puro: devuelve strings, sin efectos.
+ */
+import { formatFechaCorta } from './l_bo_entry_texts.js';
+
+/**
+ * @typedef {{
+ *   x: number, e: number, q: number, desestimadas: number, entregaAnulada: number,
+ *   deEspera: number, dePedidos: { fecha: string|null, unidades: number }[]
+ * }} Detalle
+ */
+
+/** @param {number} n @param {string} uno @param {string} varios */
+const plural = (n, uno, varios) => (n === 1 ? uno : varios);
+
+export const FIJOS = {
+  repetidos: 'Productos repetidos',
+  desestimarTodas: 'Desestimar todas las nuevas',
+  cambiaron:
+    'Los números cambiaron mientras decidías. Revisá lo que quedó sin decidir antes de guardar.',
+  decidido: 'Decidido',
+  faltaDecidir: 'Falta decidir',
+  paraCorregir: 'Para corregir',
+  yaTiene: 'Ya tiene',
+  pideAhora: 'Pide ahora',
+  quedaria: 'Quedaría',
+  entregar: 'Entregar ahora',
+  dejar: 'Dejar en backorder',
+  posibleDuplicado:
+    'Pide la misma cantidad que ya tenía. Puede ser el mismo pedido cargado dos veces.',
+  filaCambio: 'Cambió mientras decidías. Mirá los números y volvé a decidir.',
+  soloLectura: 'No podés cambiarlo.',
+  sacar: 'Sacar',
+  volverCantidad: 'Volver',
+  resto: 'Los productos del pedido que no están en backorder entran sin cambios.',
+  total: 'Backorder total del cliente',
+  volver: 'Volver al pedido',
+  guardar: 'Guardar',
+};
+
+/** @param {string} cliente */
+export const titulo = (cliente) =>
+  `${String(cliente || '').trim() || 'El cliente'} ya tiene productos en backorder`;
+
+/** @param {number} n */
+export function bajada(n) {
+  if (n === 0) return 'El pedido nuevo no repite productos. Podés guardar.';
+  return `El pedido nuevo repite ${n} ${plural(n, 'producto', 'productos')}. Decidí cuántas unidades quedan.`;
+}
+
+/** @param {number} x */
+export const botonDesestimar = (x) => `Desestimar nuevas (${plural(x, 'queda', 'quedan')} ${x})`;
+
+/** @param {number} total */
+export const botonSumar = (total) => `Sumar (${plural(total, 'queda', 'quedan')} ${total})`;
+
+/** @param {number} libre */
+export const hayStock = (libre) => `Hay ${libre} en stock. Podés entregar una parte ahora.`;
+
+/** @param {number} p @param {number} w */
+export const desglose = (p, w) => `Ya tiene ${p} en pedidos y ${w} en la orden en espera.`;
+
+/** @param {number} n */
+export const asignadas = (n) =>
+  `Además tiene ${n} ya ${plural(n, 'asignada', 'asignadas')}. No ${plural(n, 'se toca', 'se tocan')}.`;
+
+/** @param {number} x */
+export const sinPermiso = (x) =>
+  `Podés sumar o desestimar lo nuevo, pero no bajar ${plural(x, 'la que ya tenía', `las ${x} que ya tenía`)}.`;
+
+/** @param {number} n */
+export const otrosTitulo = (n) =>
+  plural(n, 'Otro producto en backorder', `Otros ${n} productos en backorder`);
+
+/** @param {boolean} editable @param {number} errores */
+export function otrosAyuda(editable, errores) {
+  if (errores > 0) return `· ${errores} para corregir`;
+  return editable ? '· tocá para revisar o bajar' : '· tocá para ver';
+}
+
+/** @param {number} x @param {string|null} fecha la más vieja; null: solo espera en la orden */
+export function otroTiene(x, fecha) {
+  return fecha
+    ? `Tiene ${x} desde el ${formatFechaCorta(fecha)}`
+    : `Tiene ${x} ${plural(x, 'pendiente', 'pendientes')}`;
+}
+
+/** @param {number} antes @param {number} despues */
+export const totales = (antes, despues) =>
+  `${antes} → ${despues} ${plural(despues, 'unidad', 'unidades')}`;
+
+/** @param {number} faltan */
+export const botonGuardar = (faltan) =>
+  faltan > 0 ? `${plural(faltan, 'Falta', 'Faltan')} ${faltan} por decidir` : FIJOS.guardar;
+
+/**
+ * @param {'NUMERO'|'MAXIMO'|'STOCK'|'SIN_PERMISO'} motivo
+ * @param {'e'|'q'} campo
+ * @param {{ x: number, y: number, e: number, libre: number }} d
+ */
+export function error(motivo, campo, { x, y, e, libre }) {
+  if (motivo === 'NUMERO') return 'Escribí un número entero, sin signos ni decimales.';
+  if (motivo === 'STOCK') return `Solo hay ${libre} en stock.`;
+  if (motivo === 'SIN_PERMISO') return `No podés bajar lo que ya tenía. El mínimo es ${x - e}.`;
+  return `El máximo es ${campo === 'e' ? x + y : x + y - e}.`;
+}
+
+/** @param {string[]} partes */
+const enumerar = (partes) =>
+  partes.length < 2
+    ? partes.join('')
+    : `${partes.slice(0, -1).join(', ')} y ${partes[partes.length - 1]}`;
+
+/**
+ * Explica qué pasa con las unidades de un producto ya decidido.
+ * @param {Detalle|null} d
+ */
+export function resultado(d) {
+  if (!d) return '';
+  const frases = [];
+  if (d.e) frases.push(`${plural(d.e, 'Se entrega', 'Se entregan')} ${d.e} ahora.`);
+  if (d.q === d.x) frases.push(`El backorder queda en ${d.q}.`);
+  else {
+    const cuando = d.e ? ' cuando se confirme la entrega' : '';
+    frases.push(`El backorder pasa de ${d.x} a ${d.q}${cuando}.`);
+  }
+  const sacan = d.dePedidos.map(({ fecha, unidades }) =>
+    fecha
+      ? `${unidades} del pedido del ${formatFechaCorta(fecha)}`
+      : `${unidades} de un pedido sin fecha`
+  );
+  if (d.deEspera) sacan.unshift(`${d.deEspera} de la orden en espera`);
+  if (sacan.length) frases.push(`Se sacan ${enumerar(sacan)}.`);
+  if (d.desestimadas) {
+    const n = d.desestimadas;
+    frases.push(
+      `${plural(n, 'Se desestima', 'Se desestiman')} ${n} ${plural(n, 'nueva', 'nuevas')}.`
+    );
+  }
+  if (d.entregaAnulada) {
+    const n = d.entregaAnulada;
+    frases.push(
+      plural(n, 'Ya no se entrega la prevista.', `Ya no se entregan las ${n} previstas.`)
+    );
+  }
+  return frases.join(' ');
+}

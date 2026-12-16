@@ -123,6 +123,7 @@ export const REQUIRED_FILES = Object.freeze([
   'styles/apple-design.css',
   'styles/apple-global.css',
   'styles/mobile.css',
+  'styles/validar-backorder.css',
   // Datos estáticos que la app lee
   'geo.json',
   'stock.json', // también lo lee un Google Sheet externo ("Inventario-Bot")
