@@ -84,6 +84,7 @@ import { fetchStockLiveCore } from './core/fetch-stock-live-core.js';
 // manual (reparto-core.js + reparto-migration-core.js). Historia:
 // v1277 dual mode → v1278 FIFO disabled → v1279 FIFO deleted.
 import { runGeminiOcr, toClientOcrError } from './core/gemini-ocr-core.js';
+import { guardarCargaEsperaCore } from './core/guardar-carga-espera-core.js';
 import { makeGetRoleDoc } from './core/interno-scope.js';
 import { syncSapInvoices } from './core/invoice-sync-core.js';
 // v1564+ (HARDENING6 line-inflation observer): shadow mode 4 semanas
@@ -4939,6 +4940,36 @@ export const adjustBackorderCF = onCall(
     } catch (e) {
       console.error('[adjustBackorderCF:general]', e);
       throw new HttpsError('internal', 'error inesperado al ajustar backorder');
+    }
+  }
+);
+
+// Guarda una carga en lista de espera con la decisión sobre el backorder repetido.
+export const guardarCargaEsperaCF = onCall(
+  {
+    region: REGION,
+    cors: true,
+    enforceAppCheck: false,
+    memory: '512MiB',
+    timeoutSeconds: 60,
+  },
+  async (req) => {
+    const auth = req.auth;
+    if (!auth || !auth.uid) {
+      throw new HttpsError('unauthenticated', 'login requerido');
+    }
+    const email = String(auth.token?.email || '').toLowerCase();
+    const db = getFirestore();
+    const role = await _requireApprovedRole(db, auth, 'guardar_carga_espera');
+    try {
+      return await guardarCargaEsperaCore({ fbDb: db }, req.data || {}, {
+        uid: auth.uid,
+        email,
+        role,
+      });
+    } catch (e) {
+      console.error('[guardarCargaEsperaCF:general]', e);
+      throw new HttpsError('internal', 'error inesperado al guardar en lista de espera');
     }
   }
 );

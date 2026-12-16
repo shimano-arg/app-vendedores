@@ -1,0 +1,744 @@
+// Guardar una carga en lista de espera decidiendo el backorder, en una transacción.
+import { beforeEach, describe, expect, it } from 'vitest';
+import { PACHI_UIDS } from '../../functions/core/caller-role-gate.js';
+import { guardarCargaEsperaCore } from '../../functions/core/guardar-carga-espera-core.js';
+
+const AHORA = new Date('2026-12-15T12:00:00.000Z');
+const AT = AHORA.toISOString();
+const VDE = { uid: 'vde-1', email: 'vde@example.com', role: 'vendedor' };
+const REQ = 'req-00000001';
+
+/** Como Firestore: undefined en cualquier nivel rechaza la escritura. */
+function exigirSinUndefined(v, ruta = '') {
+  if (v === undefined) throw new Error(`undefined en ${ruta}`);
+  if (v && typeof v === 'object' && !(v instanceof Date)) {
+    for (const [k, x] of Object.entries(v)) exigirSinUndefined(x, `${ruta}.${k}`);
+  }
+}
+
+/**
+ * Firestore falso: lecturas clonadas, escrituras aplicadas solo si la
+ * transacción termina bien, y error si se lee después de escribir.
+ */
+function makeDb(estado) {
+  const ops = [];
+  const consultas = [];
+  let autoId = 0;
+  let transacciones = 0;
+  const leer = (col, id) => {
+    const d = estado[col]?.[id];
+    const copia = d === undefined ? undefined : structuredClone(d);
+    return { id, exists: d !== undefined, data: () => copia, ref: refDe(col, id) };
+  };
+  const refDe = (col, id) => ({ id, col, get: async () => leer(col, id) });
+  const fbDb = {
+    collection: (col) => ({
+      doc: (id) => refDe(col, id ?? `auto-${++autoId}`),
+      where: (campo, _op, valor) => ({ col, campo, valor }),
+    }),
+    async runTransaction(fn) {
+      transacciones++;
+      const pendientes = [];
+      const escribir = (tipo) => (ref, data) => {
+        exigirSinUndefined(data, `${ref.col}/${ref.id}`);
+        if (tipo === 'update' && !estado[ref.col]?.[ref.id]) throw new Error('NOT_FOUND');
+        pendientes.push({ tipo, col: ref.col, id: ref.id, data: structuredClone(data) });
+      };
+      const r = await fn({
+        get: async (x) => {
+          if (pendientes.length) throw new Error('lectura después de escribir');
+          if (x.campo) {
+            consultas.push(x);
+            const docs = Object.keys(estado[x.col] || {})
+              .filter((id) => estado[x.col][id][x.campo] === x.valor)
+              .map((id) => leer(x.col, id));
+            return { docs };
+          }
+          consultas.push({ col: x.col, id: x.id });
+          return leer(x.col, x.id);
+        },
+        set: escribir('set'),
+        update: escribir('update'),
+      });
+      for (const p of pendientes) {
+        estado[p.col] ||= {};
+        estado[p.col][p.id] = p.tipo === 'set' ? p.data : { ...estado[p.col][p.id], ...p.data };
+      }
+      ops.push(...pendientes);
+      return r;
+    },
+  };
+  return { fbDb, ops, consultas, transacciones: () => transacciones };
+}
+
+const bo = (code, qtyOpen, extra = {}) => ({ code, state: 'BO', qty: qtyOpen, qtyOpen, ...extra });
+const ref = (pedidoId, qtyAsignada, sku = 'CANA1', lineIndex = 0) => ({
+  pedidoId,
+  lineIndex,
+  sku,
+  qtyAsignada,
+});
+const pedido = (mes, lines, extra = {}) => ({
+  clientCardCode: 'C100',
+  assignedVendorUid: 'vde-1',
+  createdAt: `2026-${mes}-01T00:00:00.000Z`,
+  lines,
+  ...extra,
+});
+
+/** 45 de CANA1: 30 en septiembre y 15 en noviembre. 50 libres. */
+function base({ modo = 'pantalla', espera = {}, pedidos, libre = { CANA1: 50 } } = {}) {
+  return {
+    app_config: {
+      ...(modo && { backorder_carga: { modo } }),
+      stock_snapshot: {
+        warehouseBreakdown: JSON.stringify(
+          Object.fromEntries(Object.entries(libre).map(([k, v]) => [k, { 11: v }]))
+        ),
+      },
+    },
+    pedidos: pedidos || {
+      sep: pedido('09', [bo('CANA1', 30)]),
+      nov: pedido('11', [bo('CANA1', 15)]),
+    },
+    revision_waitlist: espera,
+  };
+}
+
+const enEspera = (items, extra = {}) => ({
+  clientCardCode: 'C100',
+  clientName: 'CLIENTE DE EJEMPLO',
+  orderNumber: 700,
+  ownerUid: 'otro',
+  ownerEmail: 'otro@example.com',
+  assignedVendorUid: 'vde-9',
+  vendorAssigned: 'VENDEDOR NUEVE',
+  createdAt: '2026-12-01T00:00:00.000Z',
+  items,
+  ...extra,
+});
+const marca = (e, n, q, qty) => ({ v: 1, e, n, q, qty, requestId: 'req-anterior' });
+
+let estado;
+let db;
+const preparar = (opts) => {
+  estado = base(opts);
+  db = makeDb(estado);
+};
+const orden = (items, extra = {}) => ({
+  clientName: 'CLIENTE DE EJEMPLO',
+  clientCardCode: 'C100',
+  orderNumber: 801,
+  items,
+  ...extra,
+});
+const item = (code, qty, extra = {}) => ({ code, desc: 'Producto', qty, ...extra });
+const dec = (e, q, xVisto = 45, sku = 'CANA1') => ({ sku, e, q, xVisto });
+const guardar = (payload, auth = VDE, deps = {}) =>
+  guardarCargaEsperaCore(
+    { fbDb: db.fbDb, now: () => AHORA, ...deps },
+    {
+      requestId: REQ,
+      orden: orden([item('CANA1', 10)]),
+      sourceLabel: 'creacion_manual',
+      ...payload,
+    },
+    auth
+  );
+/** Órdenes en espera abiertas, con su id. */
+const abiertas = () =>
+  Object.entries(estado.revision_waitlist)
+    .filter(([, w]) => !w.closedAt && w.stage !== 'consumed')
+    .map(([id, w]) => ({ id, ...w }));
+const lineas = (id) => estado.pedidos[id].lines.map((l) => [l.state, l.qtyOpen]);
+const registros = () => Object.values(estado.operations_log || {});
+
+/** Comprueba el rechazo y que el estado quedó idéntico. */
+async function rechaza(payload, errorCode, auth, deps) {
+  const antes = structuredClone(estado);
+  const r = await guardar(payload, auth, deps);
+  expect(r).toMatchObject({ ok: false, errorCode });
+  expect(db.ops).toEqual([]);
+  expect(estado).toEqual(antes);
+  return r;
+}
+
+beforeEach(() => preparar());
+
+describe('crear sin decisiones', () => {
+  it('sin repetidos crea la orden como hoy, sin marca, y apunta el cierre', async () => {
+    const r = await guardar({
+      orden: orden([item('REEL1', 3, { firstStockTotal: 5, firstBackorder: 0 })], {
+        deliveryMethod: 'SUCURSAL',
+        deliveryDetails: { sucursalDireccion: 'Calle 1', raro: { a: 1 } },
+        observaciones: 'Frágil',
+        source: 'crear-manual',
+        assignedVendorUid: 'vde-1',
+        vendorAssigned: 'VENDEDOR UNO',
+      }),
+    });
+    const [w] = abiertas();
+    expect(r).toEqual({
+      ok: true,
+      waitlistId: w.id,
+      unified: false,
+      absorbedOrderNumbers: [],
+      sinOrden: false,
+    });
+    expect(estado.revision_waitlist[w.id]).toEqual({
+      clientName: 'CLIENTE DE EJEMPLO',
+      clientCardCode: 'C100',
+      orderNumber: 801,
+      deliveryMethod: 'SUCURSAL',
+      deliveryDetails: { sucursalDireccion: 'Calle 1' },
+      observaciones: 'Frágil',
+      source: 'crear-manual',
+      assignedVendorUid: 'vde-1',
+      vendorAssigned: 'VENDEDOR UNO',
+      ownerUid: 'vde-1',
+      ownerEmail: 'vde@example.com',
+      cargadoPorUid: 'vde-1',
+      cargadoPorEmail: 'vde@example.com',
+      createdAt: AHORA,
+      updatedAt: AHORA,
+      items: [item('REEL1', 3, { firstStockTotal: 5, firstBackorder: 0 })],
+    });
+    expect(estado.revision_waitlist_locks.C100).toEqual({
+      cardCode: 'C100',
+      waitlistId: w.id,
+      updatedAt: AT,
+      updatedBy: 'vde-1',
+      lastOperation: 'create',
+      _version: 1,
+    });
+    expect(lineas('sep')).toEqual([['BO', 30]]);
+    expect(registros()).toEqual([]);
+  });
+
+  it('dueño y fechas salen del servidor; lo que no está previsto se descarta', async () => {
+    await guardar({
+      orden: orden([item('REEL1', 3, { boCarga: marca(1, 1, 1, 3), otro: 1 })], {
+        ownerUid: 'ajeno',
+        ownerEmail: 'ajeno@example.com',
+        cargadoPorUid: 'ajeno',
+        createdAt: 'x',
+        expiresAt: '2026-12-20',
+        stage: 'consumed',
+        closedAt: 'x',
+        pedidosOrigenes: [ref('sep', 1)],
+      }),
+    });
+    const [w] = abiertas();
+    expect(w).toMatchObject({
+      ownerUid: 'vde-1',
+      ownerEmail: 'vde@example.com',
+      cargadoPorUid: 'vde-1',
+      createdAt: AHORA,
+    });
+    for (const k of ['expiresAt', 'stage', 'closedAt', 'pedidosOrigenes']) {
+      expect(w).not.toHaveProperty(k);
+    }
+    expect(w.items).toEqual([item('REEL1', 3)]);
+  });
+
+  it('cliente sin código: crea sin preguntar ni leer pedidos', async () => {
+    const r = await guardar({ orden: orden([item('CANA1', 10)], { clientCardCode: ' ' }) });
+    expect(r).toMatchObject({ ok: true, unified: false, sinOrden: false });
+    expect(abiertas()[0].items).toEqual([item('CANA1', 10)]);
+    expect(estado.revision_waitlist_locks).toBeUndefined();
+    expect(db.consultas.map((c) => c.col)).toEqual(['pedido_draft_locks']);
+  });
+
+  it('modo apagado o sin configurar: crea y unifica sin preguntar', async () => {
+    for (const modo of ['apagado', null]) {
+      preparar({ modo });
+      expect(await guardar({})).toMatchObject({ ok: true, unified: false });
+      expect(lineas('nov')).toEqual([['BO', 15]]);
+      expect(db.consultas.some((c) => c.col === 'pedidos')).toBe(false);
+    }
+    preparar({ modo: 'apagado', espera: { w1: enEspera([item('CANA1', 4)]) } });
+    await rechaza({}, 'UNIFICAR_REQUERIDO');
+    expect(await guardar({ unificarCon: 'w1' })).toMatchObject({ ok: true, unified: true });
+    expect(estado.revision_waitlist.w1.items).toEqual([
+      item('CANA1', 14, { importedFromOrder: 0, mergedFrom: [{ orden: 0, qty: 10 }] }),
+    ]);
+  });
+
+  it('renglones repetidos dentro de la carga quedan en uno', async () => {
+    await guardar({ orden: orden([item('REEL1', 3), item(' reel1 ', 2)]) });
+    expect(abiertas()[0].items).toEqual([item('REEL1', 5)]);
+  });
+});
+
+describe('decisiones', () => {
+  it('repetido sin decidir: avisa con las filas y no escribe nada', async () => {
+    for (const modo of ['pantalla', 'exigir']) {
+      preparar({ modo });
+      const r = await rechaza(
+        { orden: orden([item(' cana1 ', 10), item('REEL1', 1)]) },
+        'BO_DECISION_REQUIRED'
+      );
+      expect(r.data).toMatchObject({
+        clientName: 'CLIENTE DE EJEMPLO',
+        otros: [],
+        puedeBajar: { CANA1: true },
+        skus: ['CANA1'],
+      });
+      expect(r.data.repetidos).toHaveLength(1);
+      const fila = { sku: 'CANA1', p: 45, w: 0, x: 45, y: 10, libre: 50 };
+      expect(r.data.repetidos[0]).toMatchObject(fila);
+    }
+  });
+
+  it('45+10 dejando 20: baja del más nuevo, no crea orden y deja un registro', async () => {
+    const r = await guardar({ decisiones: [dec(0, 20)] });
+    expect(r).toEqual({
+      ok: true,
+      waitlistId: null,
+      unified: false,
+      absorbedOrderNumbers: [],
+      sinOrden: true,
+    });
+    expect(estado.pedidos.nov.lines[0]).toMatchObject({
+      state: 'cancelled',
+      qtyOpen: 0,
+      qtyCancelled: 15,
+      cancelReason: 'ajuste-backorder-carga',
+    });
+    expect(lineas('sep')).toEqual([['BO', 20]]);
+    expect(estado.pedidos.sep).toMatchObject({ lastRepartoAt: AT, lastRepartoBy: VDE.email });
+    expect(estado.pedidos.sep.repartoHistory).toEqual([
+      {
+        sku: 'CANA1',
+        delta: -10,
+        baselineBefore: 30,
+        newQty: 20,
+        type: 'bo-carga',
+        at: AT,
+        by: VDE.email,
+        requestId: REQ,
+      },
+    ]);
+    expect(estado.revision_waitlist).toEqual({});
+    expect(estado.revision_waitlist_locks).toBeUndefined();
+    const quitado = [
+      { pedidoId: 'nov', unidades: 15 },
+      { pedidoId: 'sep', unidades: 10 },
+    ];
+    expect(registros()).toEqual([
+      {
+        type: 'backorder_carga',
+        userUid: 'vde-1',
+        cardCode: 'C100',
+        via: 'lista_espera',
+        requestId: REQ,
+        timestamp: AHORA,
+        waitlistId: null,
+        orderNumber: null,
+        cambios: [{ sku: 'CANA1', x: 45, y: 10, e: 0, q: 20, quitado }],
+      },
+    ]);
+  });
+
+  it('entregar 10 y dejar 35: pedidos intactos y renglón marcado', async () => {
+    const r = await guardar({ decisiones: [dec(10, 35)] });
+    expect(r).toMatchObject({ ok: true, sinOrden: false, unified: false });
+    expect([lineas('sep'), lineas('nov')]).toEqual([[['BO', 30]], [['BO', 15]]]);
+    expect(abiertas()[0].items).toEqual([
+      item('CANA1', 10, { boCarga: { v: 1, e: 10, n: 0, q: 35, qty: 10, requestId: REQ } }),
+    ]);
+    expect(registros()).toHaveLength(1);
+    expect(registros()[0]).toMatchObject({ waitlistId: r.waitlistId, orderNumber: 801 });
+  });
+
+  it('un repetido desestimado sale de la orden y el resto queda', async () => {
+    await guardar({
+      orden: orden([item('CANA1', 10), item('REEL1', 2)]),
+      decisiones: [dec(0, 45)],
+    });
+    expect(abiertas()[0].items).toEqual([item('REEL1', 2)]);
+  });
+
+  it('unidades asignadas en la carga: se conservan y se decide solo sobre las sueltas', async () => {
+    const asigRefs = [ref('ped-a', 4, 'CANA1', 2)];
+    const carga = orden([item('CANA1', 10, { origen: 'stock-asignado', asigRefs })]);
+    const r = await rechaza({ orden: carga }, 'BO_DECISION_REQUIRED');
+    expect(r.data.repetidos[0].y).toBe(6);
+    await guardar({ orden: carga, decisiones: [dec(0, 47)] });
+    expect(abiertas()[0].items[0]).toMatchObject({
+      qty: 6,
+      asigRefs,
+      origen: 'stock-asignado',
+      boCarga: { e: 0, n: 2, q: 47, qty: 2 },
+    });
+  });
+
+  it('otros: baja un SKU que no está en la carga', async () => {
+    preparar({ pedidos: { sep: pedido('09', [bo('CANA1', 30), bo('LINEA1', 8)]) } });
+    await guardar({
+      orden: orden([item('REEL1', 2)]),
+      otros: [{ sku: 'linea1', q: 3, xVisto: 8 }],
+    });
+    expect(lineas('sep')).toEqual([
+      ['BO', 30],
+      ['BO', 3],
+    ]);
+    expect(abiertas()[0].items).toEqual([item('REEL1', 2)]);
+    expect(registros()[0].cambios).toEqual([
+      { sku: 'LINEA1', x: 8, y: 0, e: 0, q: 3, quitado: [{ pedidoId: 'sep', unidades: 5 }] },
+    ]);
+  });
+
+  it('cambió el backorder o no alcanza el stock: STALE con las filas nuevas', async () => {
+    const r = await rechaza({ decisiones: [dec(0, 20, 40)] }, 'BO_DECISION_STALE');
+    expect(r.data).toMatchObject({ skus: ['CANA1'], repetidos: [{ x: 45 }] });
+    preparar({ libre: { CANA1: 3 } });
+    await rechaza({ decisiones: [dec(10, 35)] }, 'BO_DECISION_STALE');
+  });
+
+  it('sin permiso para bajar: INVALID; sumar sí puede', async () => {
+    const ajeno = { ...VDE, uid: 'vde-2' };
+    const restringido = { ...VDE, uid: PACHI_UIDS[0] };
+    for (const auth of [ajeno, restringido]) {
+      preparar();
+      const r = await rechaza({ decisiones: [dec(0, 20)] }, 'BO_DECISION_INVALID', auth);
+      expect(r.data).toMatchObject({ puedeBajar: { CANA1: false }, skus: ['CANA1'] });
+      expect(await guardar({ decisiones: [dec(0, 55)] }, auth)).toMatchObject({ ok: true });
+      expect(abiertas()[0].items[0]).toMatchObject({ qty: 10, boCarga: { e: 0, n: 10, q: 55 } });
+    }
+  });
+
+  it('excluirPedidoId: ese pedido no cuenta ni baja', async () => {
+    const r = await rechaza({ excluirPedidoId: 'nov' }, 'BO_DECISION_REQUIRED');
+    expect(r.data.repetidos[0].x).toBe(30);
+    await guardar({ excluirPedidoId: 'nov', decisiones: [dec(0, 20, 30)] });
+    expect([lineas('sep'), lineas('nov')]).toEqual([[['BO', 20]], [['BO', 15]]]);
+  });
+
+  it('150 repetidos en 40 pedidos: una transacción y una escritura por pedido', async () => {
+    const skus = Array.from({ length: 150 }, (_, i) => `SKU${i}`);
+    const pedidos = {};
+    for (let i = 0; i < 40; i++) {
+      pedidos[`p${i}`] = pedido(
+        String((i % 12) + 1).padStart(2, '0'),
+        skus.map((s) => bo(s, 1))
+      );
+    }
+    preparar({ pedidos });
+    const r = await guardar({
+      orden: orden(skus.map((s) => item(s, 2))),
+      decisiones: skus.map((s) => dec(0, 0, 40, s)),
+    });
+    expect(r).toMatchObject({ ok: true, sinOrden: true });
+    expect(db.transacciones()).toBe(1);
+    expect(db.ops.filter((o) => o.col === 'pedidos')).toHaveLength(40);
+    expect(new Set(db.ops.map((o) => `${o.col}/${o.id}`)).size).toBe(db.ops.length);
+    for (const p of Object.values(estado.pedidos)) {
+      expect(p.lines.every((l) => l.state === 'cancelled')).toBe(true);
+      expect(p.repartoHistory).toHaveLength(150);
+    }
+  });
+});
+
+describe('unificar con la orden abierta', () => {
+  const asigRefs = [ref('ped-a', 5)];
+  const conEspera = () =>
+    preparar({
+      espera: {
+        w1: enEspera(
+          [
+            item('CANA1', 8, { origen: 'stock-asignado', asigRefs, precio: 100 }),
+            item('REEL1', 3, { boCarga: marca(1, 2, 4, 3) }),
+          ],
+          { pedidosOrigenes: asigRefs }
+        ),
+        w0: enEspera([item('CANA1', 2), item('NYLON1', 6)], {
+          orderNumber: 650,
+          createdAt: '2026-11-20T00:00:00.000Z',
+        }),
+        vieja: enEspera([item('CANA1', 99)], { closedAt: '2026-01-01', stage: 'consumed' }),
+        ajena: enEspera([item('CANA1', 99)], { clientCardCode: 'C200' }),
+      },
+    });
+
+  it('primero pide unificar, antes que decidir', async () => {
+    conEspera();
+    const r = await rechaza({}, 'UNIFICAR_REQUERIDO');
+    expect(r.data).toEqual({ waitlistId: 'w1', orderNumber: 700, otras: 1 });
+    await rechaza({ unificarCon: 'w0' }, 'UNIFICAR_REQUERIDO');
+    const r2 = await rechaza({ unificarCon: 'w1' }, 'BO_DECISION_REQUIRED');
+    // espera: 3 sueltas de w1 + 2 de w0
+    expect(r2.data.repetidos[0]).toMatchObject({ p: 45, w: 5, x: 50, y: 10 });
+  });
+
+  it('un renglón por SKU, conserva la orden y consume las sobrantes', async () => {
+    conEspera();
+    const r = await guardar({ unificarCon: 'w1', decisiones: [dec(4, 48, 50)] });
+    expect(r).toEqual({
+      ok: true,
+      waitlistId: 'w1',
+      unified: true,
+      targetOrderNumber: 700,
+      absorbedOrderNumbers: [650],
+      sinOrden: false,
+    });
+    const w = estado.revision_waitlist.w1;
+    expect(w).toMatchObject({
+      orderNumber: 700,
+      ownerUid: 'otro',
+      assignedVendorUid: 'vde-9',
+      vendorAssigned: 'VENDEDOR NUEVE',
+      createdAt: '2026-12-01T00:00:00.000Z',
+      updatedAt: AHORA,
+      pedidosOrigenes: asigRefs,
+      source: 'stock-asignado-batch',
+      unifiedFrom: [
+        { orderNumber: 801, source: 'creacion_manual', timestamp: AT, by: VDE.email },
+        { orderNumber: 650, source: 'unificacion_absorbida', timestamp: AT, by: VDE.email },
+      ],
+    });
+    expect(w.items.map((i) => [i.code, i.qty])).toEqual([
+      ['CANA1', 12], // 5 asignadas + max(4, 7)
+      ['REEL1', 3],
+      ['NYLON1', 6],
+    ]);
+    expect(w.items[0]).toMatchObject({
+      precio: 100,
+      origen: 'stock-asignado',
+      asigRefs,
+      importedFromOrder: 0,
+      mergedFrom: [
+        { orden: 0, qty: 10 },
+        { orden: 650, qty: 2 },
+      ],
+      boCarga: { v: 1, e: 4, n: 7, q: 48, qty: 7, requestId: REQ },
+    });
+    expect(w.items[1]).toEqual(item('REEL1', 3, { boCarga: marca(1, 2, 4, 3) }));
+    expect(estado.revision_waitlist.w0).toMatchObject({
+      stage: 'consumed',
+      closedAt: AT,
+      closedReason: 'unified_into_v42',
+      unifiedInto: 'w1',
+      unifiedIntoOrderNumber: 700,
+    });
+    expect(estado.revision_waitlist_locks.C100).toMatchObject({ waitlistId: 'w1', updatedAt: AT });
+    expect(abiertas().map((x) => x.id)).toEqual(['w1', 'ajena']);
+  });
+
+  it('si la orden a unificar ya no está abierta, crea una nueva', async () => {
+    preparar({ espera: { w1: enEspera([item('REEL1', 1)], { closedAt: 'x' }) } });
+    estado.revision_waitlist_locks = { C100: { waitlistId: 'w1', updatedAt: 'antes' } };
+    const r = await guardar({ unificarCon: 'w1', decisiones: [dec(10, 35)] });
+    expect(r).toMatchObject({ ok: true, unified: false });
+    expect(r.waitlistId).not.toBe('w1');
+    expect(estado.revision_waitlist_locks.C100.waitlistId).toBe(r.waitlistId);
+  });
+
+  it('la orden abierta queda vacía: se cierra y el cierre deja de apuntarla', async () => {
+    preparar({ espera: { w1: enEspera([item('CANA1', 4)]) } });
+    estado.revision_waitlist_locks = { C100: { waitlistId: 'w1', updatedAt: 'antes' } };
+    const r = await guardar({ unificarCon: 'w1', decisiones: [dec(0, 45, 49)] });
+    // T=45 alcanza con los pedidos: lo que esperaba y lo nuevo se van
+    expect(r).toMatchObject({ ok: true, waitlistId: null, unified: false, sinOrden: true });
+    expect(estado.revision_waitlist.w1).toMatchObject({
+      stage: 'consumed',
+      closedAt: AT,
+      closedReason: 'ajuste-backorder-carga',
+    });
+    expect(estado.revision_waitlist_locks.C100).toMatchObject({ waitlistId: null, updatedAt: AT });
+    expect([lineas('sep'), lineas('nov')]).toEqual([[['BO', 30]], [['BO', 15]]]);
+  });
+
+  it('se desestima lo nuevo pero la orden conserva renglones: sigue abierta', async () => {
+    preparar({ espera: { w1: enEspera([item('REEL1', 1)]) } });
+    const r = await guardar({ unificarCon: 'w1', decisiones: [dec(0, 45)] });
+    expect(r).toMatchObject({ waitlistId: 'w1', unified: true, sinOrden: false });
+    expect(estado.revision_waitlist.w1.items).toEqual([item('REEL1', 1)]);
+  });
+
+  it('el renglón asignado que se había achicado a mano no vuelve a crecer', async () => {
+    const achicado = item('CANA1', 3, { origen: 'stock-asignado', asigRefs: [ref('a', 5)] });
+    preparar({ espera: { w1: enEspera([achicado]) } });
+    await guardar({ unificarCon: 'w1', decisiones: [dec(0, 49)] });
+    expect(estado.revision_waitlist.w1.items[0]).toMatchObject({
+      qty: 7,
+      asigRefs: [ref('a', 3)],
+      boCarga: { n: 4, qty: 4 },
+    });
+  });
+
+  it('asignadas que solo figuran en pedidosOrigenes no cuentan como sueltas', async () => {
+    preparar({
+      espera: { w1: enEspera([item('CANA1', 5)], { pedidosOrigenes: [ref('a', 5)] }) },
+    });
+    const r = await rechaza({ unificarCon: 'w1' }, 'BO_DECISION_REQUIRED');
+    expect(r.data.repetidos[0]).toMatchObject({ w: 0, x: 45 });
+    await guardar({ unificarCon: 'w1', decisiones: [dec(0, 45)] });
+    expect(estado.revision_waitlist.w1.items[0]).toMatchObject({ qty: 5, asigRefs: [ref('a', 5)] });
+  });
+
+  it('marca vencida que volvería a coincidir al sumar: se descarta', async () => {
+    preparar({
+      modo: 'apagado',
+      espera: { w1: enEspera([item('CANA1', 4, { qtyOpen: 4, boCarga: marca(10, 0, 35, 10) })]) },
+    });
+    await guardar({ unificarCon: 'w1', orden: orden([item('CANA1', 6)]) });
+    const [fila] = estado.revision_waitlist.w1.items;
+    expect(fila).toMatchObject({ qty: 10, qtyOpen: 10 });
+    expect(fila).not.toHaveProperty('boCarga');
+  });
+
+  it('orden vieja sin vendedor: toma el del cliente que trae la carga', async () => {
+    preparar({
+      espera: { w1: enEspera([item('REEL1', 1)], { assignedVendorUid: '', vendorAssigned: '' }) },
+    });
+    await guardar({
+      unificarCon: 'w1',
+      orden: orden([item('NYLON1', 1)], {
+        vendorAssigned: 'VENDEDOR UNO',
+        ownerVendor: 'VENDEDOR UNO',
+        assignedVendorUid: 'vde-1',
+        assignedVendorEmail: 'vde@example.com',
+      }),
+    });
+    expect(estado.revision_waitlist.w1).toMatchObject({
+      vendorAssigned: 'VENDEDOR UNO',
+      ownerVendor: 'VENDEDOR UNO',
+      assignedVendorUid: 'vde-1',
+      ownerUid: 'otro',
+    });
+  });
+});
+
+describe('otros que esperan en la orden abierta', () => {
+  const conMarca = (m, qty, extra = {}) =>
+    preparar({
+      espera: { w1: enEspera([item('CANA1', qty, { ...(m && { boCarga: m }), ...extra })]) },
+    });
+  const bajar = (q, xVisto) =>
+    guardar({
+      unificarCon: 'w1',
+      orden: orden([item('REEL1', 1)]),
+      otros: [{ sku: 'CANA1', q, xVisto }],
+    });
+  const fila = () => estado.revision_waitlist.w1.items.find((i) => i.code === 'CANA1');
+
+  it('conserva la entrega ya decidida', async () => {
+    conMarca(marca(10, 0, 35, 10), 10);
+    await bajar(20, 45);
+    expect([lineas('sep'), lineas('nov')]).toEqual([[['BO', 20]], [['cancelled', 0]]]);
+    expect(fila()).toMatchObject({
+      qty: 10,
+      boCarga: { v: 1, e: 10, n: 0, q: 10, qty: 10, requestId: REQ },
+    });
+    expect(registros()[0].cambios[0]).toMatchObject({ x: 45, y: 0, e: 10, q: 10 });
+  });
+  it('la entrega no puede superar lo que queda', async () => {
+    conMarca(marca(10, 0, 35, 10), 10);
+    await bajar(6, 45);
+    expect(fila()).toMatchObject({ qty: 6, boCarga: { e: 6, n: 0, q: 0, qty: 6 } });
+  });
+  it('saca primero de la espera y deja las asignadas', async () => {
+    conMarca(null, 12, { origen: 'stock-asignado', asigRefs: [ref('a', 5)] });
+    await bajar(47, 52);
+    expect(fila()).toMatchObject({ qty: 7, boCarga: { e: 0, n: 2, q: 47, qty: 2 } });
+    expect(lineas('nov')).toEqual([['BO', 15]]);
+  });
+  it('si solo espera con asignadas, baja los pedidos y el renglón queda intacto', async () => {
+    const asignado = { origen: 'stock-asignado', asigRefs: [ref('a', 5)] };
+    conMarca(null, 5, asignado);
+    await bajar(30, 45);
+    expect(fila()).toEqual(item('CANA1', 5, asignado));
+    expect([lineas('sep'), lineas('nov')]).toEqual([[['BO', 30]], [['cancelled', 0]]]);
+  });
+  it('en cero el renglón sale de la orden', async () => {
+    conMarca(null, 4);
+    await bajar(0, 49);
+    expect(fila()).toBeUndefined();
+    expect([lineas('sep'), lineas('nov')]).toEqual([[['cancelled', 0]], [['cancelled', 0]]]);
+  });
+  it('sin decidir queda intacto, con su marca', async () => {
+    conMarca(marca(10, 0, 35, 10), 10);
+    await guardar({ unificarCon: 'w1', orden: orden([item('REEL1', 1)]) });
+    expect(fila()).toEqual(item('CANA1', 10, { boCarga: marca(10, 0, 35, 10) }));
+  });
+});
+
+describe('reintentos', () => {
+  it('el mismo requestId devuelve lo mismo y ajusta una sola vez', async () => {
+    const payload = { decisiones: [dec(5, 20)] };
+    const r1 = await guardar(payload);
+    const despues = structuredClone(estado);
+    expect(await guardar(payload)).toEqual(r1);
+    expect(estado).toEqual(despues);
+    expect(estado.pedido_draft_locks[`espera_${REQ}`]).toMatchObject({
+      uid: 'vde-1',
+      respuesta: r1,
+    });
+  });
+  it('otro usuario no puede reusarlo', async () => {
+    await guardar({ decisiones: [dec(5, 20)] });
+    const despues = structuredClone(estado);
+    const r = await guardar({ decisiones: [dec(5, 20)] }, { ...VDE, uid: 'vde-2' });
+    expect(r).toMatchObject({ ok: false, errorCode: 'PERMISSION_DENIED' });
+    expect(estado).toEqual(despues);
+  });
+  it('un rechazo no queda guardado: se reenvía con el mismo requestId', async () => {
+    await rechaza({}, 'BO_DECISION_REQUIRED');
+    expect(await guardar({ decisiones: [dec(0, 45)] })).toMatchObject({ ok: true });
+  });
+});
+
+describe('alcance del interno', () => {
+  const INT = { uid: 'int-1', email: 'int@example.com', role: 'interno' };
+  const roles = { 'vde-9': { role: 'vendedor', internalPartnerUid: 'int-1' } };
+  const getRoleDoc = async (uid) => roles[uid] || null;
+  const espera = (extra) => ({ w1: enEspera([item('REEL1', 1)], extra) });
+  const payload = { unificarCon: 'w1', orden: orden([item('NYLON1', 1)]) };
+
+  it('no modifica órdenes de otra pareja, tampoco las absorbidas', async () => {
+    preparar({ espera: espera({ assignedVendorUid: 'vde-3' }) });
+    await rechaza(payload, 'INTERNO_FUERA_DE_PAREJA', INT, { getRoleDoc });
+    preparar({
+      espera: {
+        ...espera(),
+        w0: enEspera([item('REEL1', 1)], { assignedVendorUid: 'vde-3', createdAt: '2026-01-01' }),
+      },
+    });
+    const r = await rechaza(payload, 'INTERNO_FUERA_DE_PAREJA', INT, { getRoleDoc });
+    expect(r.data).toEqual({ waitlistFueraDeAlcance: 'w0' });
+  });
+  it('sí las de su pareja, leyendo el rol de la base si no se inyecta', async () => {
+    preparar({ espera: espera() });
+    estado.roles = roles;
+    expect(await guardar(payload, INT)).toMatchObject({ ok: true, unified: true });
+  });
+});
+
+describe('validación de la entrada', () => {
+  it('rechaza sin leer ni escribir', async () => {
+    const malos = [
+      { requestId: 'corto' },
+      { requestId: 'con/barra-123' },
+      { requestId: undefined },
+      { orden: undefined },
+      { orden: orden([]) },
+      { orden: orden('x') },
+      { orden: orden(Array.from({ length: 501 }, (_, i) => item(`S${i}`, 1))) },
+      { orden: orden([item('', 1)]) },
+      { orden: orden([null]) },
+      { orden: orden([item('A', 0)]) },
+      { orden: orden([item('A', 1.5)]) },
+      { orden: orden([item('A', '2')]) },
+      { orden: orden([item('A', 1)], { clientCardCode: 'C/1' }) },
+    ];
+    for (const m of malos) {
+      const r = await rechaza(m, 'VALIDATION_ERROR');
+      expect(r.message).toMatch(/\S/);
+    }
+    expect(db.consultas).toEqual([]);
+    expect(await guardarCargaEsperaCore({ fbDb: db.fbDb }, undefined, VDE)).toMatchObject({
+      errorCode: 'VALIDATION_ERROR',
+    });
+  });
+});

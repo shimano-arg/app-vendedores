@@ -1,6 +1,7 @@
 // Validar backorder al cargar: lecturas, permisos y registro del servidor.
 import { describe, expect, it } from 'vitest';
 import {
+  aplicarBajas,
   armarRegistro,
   leerLibre,
   leerModo,
@@ -72,6 +73,12 @@ describe('leerPedidosCliente', () => {
     expect(r[0].ref).toEqual({ path: 'pedidos/a' });
     expect(r[0].clientCardCode).toBe('C100');
   });
+  it('un campo id o ref guardado en el documento no pisa los reales', async () => {
+    const { db } = fakeDb();
+    const docs = [{ id: 'real', ref: 'REF', data: () => ({ id: 'falso', ref: 'x', lines: [] }) }];
+    const r = await leerPedidosCliente({ get: async () => ({ docs }) }, db, 'C100');
+    expect(r).toEqual([{ id: 'real', ref: 'REF', lines: [] }]);
+  });
   it('sin cardCode no lee', async () => {
     const { db, tx } = fakeDb({ pedidos });
     expect(await leerPedidosCliente(tx, db, '  ')).toEqual([]);
@@ -95,6 +102,14 @@ describe('leerLibre', () => {
     const { db, tx } = fakeDb({ docs: base });
     const r = await leerLibre(tx, db, ['fx4000fc ', 'ABC1', 'Z9', 'NOEXISTE']);
     expect(r).toEqual({ FX4000FC: 6, ABC1: 0, Z9: 1, NOEXISTE: 0 });
+  });
+  it('suma lo asignado bajo claves que son el mismo SKU', async () => {
+    const docs = {
+      ...base,
+      'app_config/stock_snapshot_app': { asigBySkuApp: { FX4000FC: 4, 'fx4000fc ': 3 } },
+    };
+    const { db, tx } = fakeDb({ docs });
+    expect((await leerLibre(tx, db, ['FX4000FC'])).FX4000FC).toBe(3);
   });
   it('acepta warehouseBreakdown como objeto', async () => {
     const docs = {
@@ -152,6 +167,14 @@ describe('puedeBajar', () => {
     );
     expect(await llamar(i, [ped({ ownerUid: 'int-1' }), ped({ ownerUid: 'otro' })])).toBe(false);
     expect(await llamar(i, [])).toBe(true);
+  });
+  it('sin uid válido nadie puede, ni admin', async () => {
+    for (const uid of [undefined, null, '', '  ', 7]) {
+      expect(await llamar({ uid, role: 'admin' }, [])).toBe(false);
+      expect(await llamar({ uid, role: 'vendedor' }, [ped({ assignedVendorUid: uid })])).toBe(
+        false
+      );
+    }
   });
   it('rol desconocido no puede', async () => {
     expect(await llamar({ uid: 'u', role: 'lector' }, [])).toBe(false);
@@ -307,5 +330,100 @@ describe('armarRegistro', () => {
   it('omite campos ausentes en vez de dejar undefined', () => {
     const r = armarRegistro({ userUid: 'u1', cardCode: 'C1', cambios: [] });
     expect(Object.keys(r).sort()).toEqual(['cambios', 'cardCode', 'type', 'userUid']);
+  });
+  it('nunca deja undefined, tampoco anidado', () => {
+    const r = armarRegistro({
+      userUid: undefined,
+      cardCode: 'C1',
+      cambios: [{ sku: 'A1', x: 5, quitado: [{ pedidoId: 'p1', unidades: undefined }] }],
+    });
+    expect(r).toStrictEqual({
+      type: 'backorder_carga',
+      cardCode: 'C1',
+      cambios: [{ sku: 'A1', x: 5, quitado: [{ pedidoId: 'p1' }] }],
+    });
+  });
+});
+
+describe('aplicarBajas', () => {
+  const meta = { at: '2026-12-15T10:00:00.000Z', by: 'v@example.com', requestId: 'req-00001' };
+  const bo = (code, qtyOpen, extra = {}) => ({
+    code,
+    state: 'BO',
+    qty: qtyOpen,
+    qtyOpen,
+    ...extra,
+  });
+  const pedidos = () => [
+    {
+      id: 'sep',
+      ref: 'ref-sep',
+      createdAt: '2026-09-01T00:00:00Z',
+      repartoHistory: [{ sku: 'VIEJO' }],
+      lines: [bo('A1', 30), bo('B2', 4)],
+    },
+    {
+      id: 'nov',
+      ref: 'ref-nov',
+      createdAt: '2026-11-01T00:00:00Z',
+      lines: [bo('a1 ', 10), bo('A1', 5), bo('B2', 2), { ...bo('A1', 9), state: 'ASIG' }],
+    },
+  ];
+
+  it('compone varios SKUs sobre el mismo pedido, con historial por SKU', () => {
+    const entrada = pedidos();
+    const r = aplicarBajas({
+      pedidos: entrada,
+      bajas: [
+        { sku: 'A1', quitar: 25 },
+        { sku: 'b2', quitar: 2 },
+      ],
+      meta,
+    });
+    expect(r.ok).toBe(true);
+    expect([...r.porPedido.keys()].sort()).toEqual(['nov', 'sep']);
+    const nov = r.porPedido.get('nov');
+    expect(nov.ref).toBe('ref-nov');
+    expect(nov.lines.map((l) => [l.state, l.qtyOpen])).toEqual([
+      ['cancelled', 0],
+      ['cancelled', 0],
+      ['cancelled', 0],
+      ['ASIG', 9],
+    ]);
+    const comun = { type: 'bo-carga', ...meta };
+    expect(nov.historial).toEqual([
+      { sku: 'A1', delta: -15, baselineBefore: 15, newQty: 0, ...comun },
+      { sku: 'B2', delta: -2, baselineBefore: 2, newQty: 0, ...comun },
+    ]);
+    const sep = r.porPedido.get('sep');
+    expect(sep.lines.map((l) => l.qtyOpen)).toEqual([20, 4]);
+    expect(sep.historial).toEqual([
+      { sku: 'VIEJO' },
+      { sku: 'A1', delta: -10, baselineBefore: 30, newQty: 20, ...comun },
+    ]);
+    expect(r.quitado).toEqual({
+      A1: [
+        { pedidoId: 'nov', unidades: 15 },
+        { pedidoId: 'sep', unidades: 10 },
+      ],
+      B2: [{ pedidoId: 'nov', unidades: 2 }],
+    });
+    expect(entrada).toEqual(pedidos()); // no muta
+  });
+  it('si no se pueden quitar todas las unidades, no devuelve cambios', () => {
+    const bajas = [
+      { sku: 'A1', quitar: 46 },
+      { sku: 'B2', quitar: 1 },
+      { sku: 'ZZ', quitar: 1 },
+    ];
+    expect(aplicarBajas({ pedidos: pedidos(), bajas, meta })).toEqual({
+      ok: false,
+      skus: ['A1', 'ZZ'],
+    });
+  });
+  it('quitar 0 no toca nada', () => {
+    const r = aplicarBajas({ pedidos: pedidos(), bajas: [{ sku: 'A1', quitar: 0 }], meta });
+    expect(r.ok && r.porPedido.size).toBe(0);
+    expect(r.quitado).toEqual({});
   });
 });

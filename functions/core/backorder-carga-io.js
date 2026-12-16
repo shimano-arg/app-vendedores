@@ -6,7 +6,7 @@
  * `tx` para correr dentro de la transacción de quien las llama (todas las
  * lecturas antes que las escrituras).
  */
-import { normSku, resolver } from './backorder-carga.js';
+import { abiertas, bajarLineas, normSku, resolver, skuDe } from './backorder-carga.js';
 import { PACHI_UIDS } from './caller-role-gate.js';
 import { evaluatePedidoScopeInterno } from './interno-scope.js';
 import { whsDeSku } from './stock-sku-lookup.js';
@@ -14,6 +14,22 @@ import { whsDeSku } from './stock-sku-lookup.js';
 /** @typedef {import('./backorder-carga.js').Fila} Fila */
 
 const MODOS = new Set(['apagado', 'pantalla', 'exigir']);
+
+/**
+ * Copia sin undefined en ningún nivel: Firestore rechaza la escritura si hay
+ * uno. Fechas, Timestamps y referencias pasan tal cual.
+ * @param {any} v
+ * @returns {any}
+ */
+export function sinUndefined(v) {
+  if (Array.isArray(v)) return v.filter((x) => x !== undefined).map(sinUndefined);
+  if (!v || typeof v !== 'object' || Object.getPrototypeOf(v) !== Object.prototype) return v;
+  return Object.fromEntries(
+    Object.entries(v)
+      .filter(([, x]) => x !== undefined)
+      .map(([k, x]) => [k, sinUndefined(x)])
+  );
+}
 
 /**
  * Interruptor `app_config/backorder_carga.modo`. Ausente, inválido o con error
@@ -43,7 +59,7 @@ export async function leerPedidosCliente(tx, fbDb, cardCode) {
   if (!card) return [];
   const snap = await tx.get(fbDb.collection('pedidos').where('clientCardCode', '==', card));
   return snap.docs
-    .map((/** @type {any} */ d) => ({ id: d.id, ref: d.ref, ...d.data() }))
+    .map((/** @type {any} */ d) => ({ ...d.data(), id: d.id, ref: d.ref }))
     .filter((/** @type {any} */ p) => !p.closedAt);
 }
 
@@ -75,7 +91,11 @@ export async function leerLibre(tx, fbDb, skus) {
     }
   }
   const asigRaw = (appSnap?.exists && appSnap.data()?.asigBySkuApp) || {};
-  const asig = new Map(Object.entries(asigRaw).map(([k, v]) => [normSku(k), Number(v) || 0]));
+  /** @type {Map<string, number>} */
+  const asig = new Map();
+  for (const [k, v] of Object.entries(asigRaw)) {
+    asig.set(normSku(k), (asig.get(normSku(k)) ?? 0) + (Number(v) || 0));
+  }
   for (const sku of lista) {
     const fisico = Number(whsDeSku(breakdown, sku)?.['11']) || 0;
     out[sku] = Math.max(0, fisico - (asig.get(sku) ?? 0));
@@ -90,7 +110,7 @@ export async function leerLibre(tx, fbDb, skus) {
  */
 export async function puedeBajar({ auth, pedidos, getRoleDoc }) {
   const { uid, role } = auth;
-  if (PACHI_UIDS.includes(uid)) return false;
+  if (typeof uid !== 'string' || !uid.trim() || PACHI_UIDS.includes(uid)) return false;
   if (role === 'admin' || role === 'gerente') return true;
   if (role === 'vendedor') return pedidos.every((p) => p?.assignedVendorUid === uid);
   if (role === 'interno') {
@@ -224,6 +244,60 @@ export function validarDecisiones({ filas, decisiones, otros, permisos }) {
 }
 
 /**
+ * Unidades abiertas en backorder de un SKU dentro de un pedido.
+ * @param {any[]} lines
+ * @param {string} sku normalizado
+ * @returns {number}
+ */
+function boAbierto(lines, sku) {
+  return (Array.isArray(lines) ? lines : []).reduce(
+    (s, l) => (l?.state === 'BO' && skuDe(l) === sku ? s + abiertas(l) : s),
+    0
+  );
+}
+
+/**
+ * Baja varios SKUs y junta el resultado por pedido, para escribir cada uno una
+ * sola vez. No muta la entrada. Si no alcanza para algún SKU, no devuelve cambios.
+ * @param {{ pedidos: any[], bajas: { sku: string, quitar: number }[],
+ *   meta: { at: string, by: string, requestId: string } }} a
+ * @returns {{ ok: true, porPedido: Map<string, { ref: any, lines: any[], historial: any[] }>,
+ *     quitado: Record<string, { pedidoId: string, unidades: number }[]> }
+ *   | { ok: false, skus: string[] }}
+ */
+export function aplicarBajas({ pedidos, bajas, meta }) {
+  let actuales = pedidos || [];
+  /** @type {Map<string, { ref: any, lines: any[], historial: any[] }>} */
+  const porPedido = new Map();
+  /** @type {Record<string, { pedidoId: string, unidades: number }[]>} */
+  const quitado = {};
+  /** @type {string[]} */
+  const faltan = [];
+  for (const { sku: crudo, quitar } of bajas || []) {
+    if (!(quitar > 0)) continue;
+    const sku = normSku(crudo);
+    const cambios = bajarLineas(actuales, sku, quitar, meta);
+    let resto = quitar;
+    for (const [pedidoId, lines] of cambios) {
+      const ped = actuales.find((p) => p.id === pedidoId);
+      const baselineBefore = boAbierto(ped.lines, sku);
+      const newQty = boAbierto(lines, sku);
+      const unidades = baselineBefore - newQty;
+      resto -= unidades;
+      quitado[sku] = [...(quitado[sku] || []), { pedidoId, unidades }];
+      const previo =
+        porPedido.get(pedidoId)?.historial ??
+        (Array.isArray(ped.repartoHistory) ? ped.repartoHistory : []);
+      const entrada = { sku, delta: -unidades, baselineBefore, newQty, type: 'bo-carga', ...meta };
+      porPedido.set(pedidoId, { ref: ped.ref, lines, historial: [...previo, entrada] });
+    }
+    if (resto !== 0) faltan.push(sku);
+    actuales = actuales.map((p) => (cambios.has(p.id) ? { ...p, lines: cambios.get(p.id) } : p));
+  }
+  return faltan.length ? { ok: false, skus: faltan } : { ok: true, porPedido, quitado };
+}
+
+/**
  * Documento de `operations_log` de un ajuste. Sin undefined; sin nombres ni
  * correos de clientes.
  * @param {{ userUid: string, cardCode: string, via?: string, requestId?: string, timestamp?: any,
@@ -231,11 +305,13 @@ export function validarDecisiones({ filas, decisiones, otros, permisos }) {
  * @returns {Record<string, any>}
  */
 export function armarRegistro({ userUid, cardCode, via, requestId, timestamp, cambios }) {
-  /** @type {Record<string, any>} */
-  const doc = {
+  return sinUndefined({
     type: 'backorder_carga',
     userUid,
     cardCode: String(cardCode == null ? '' : cardCode).trim(),
+    via,
+    requestId,
+    timestamp,
     cambios: (cambios || []).flatMap((/** @type {any} */ c) =>
       c?.sku
         ? [
@@ -253,9 +329,5 @@ export function armarRegistro({ userUid, cardCode, via, requestId, timestamp, ca
           ]
         : []
     ),
-  };
-  if (via !== undefined) doc.via = via;
-  if (requestId !== undefined) doc.requestId = requestId;
-  if (timestamp !== undefined) doc.timestamp = timestamp;
-  return doc;
+  });
 }

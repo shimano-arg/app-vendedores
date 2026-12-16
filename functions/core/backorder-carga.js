@@ -64,7 +64,7 @@ function toMillis(ts) {
  * @param {any} line
  * @returns {string}
  */
-function skuDe(line) {
+export function skuDe(line) {
   return normSku(line?.code || line?.sku);
 }
 
@@ -72,7 +72,7 @@ function skuDe(line) {
  * @param {any} line
  * @returns {number}
  */
-function abiertas(line) {
+export function abiertas(line) {
   return line?.qtyOpen == null ? num(line?.qty) : num(line.qtyOpen);
 }
 
