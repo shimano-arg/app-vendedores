@@ -6504,7 +6504,7 @@ _logT('script start');
 // Se loguea apenas arranca el script asi en F12 -> Console se ve clarito
 // que version esta corriendo. Tambien chequeamos contra la version del SW
 // para detectar desync (HTML nuevo + SW viejo o viceversa).
-const APP_VERSION = 'v1678';
+const APP_VERSION = 'v1679';
 window.APP_VERSION = APP_VERSION;
 
 // v1581 (2026-11-25): helper debounce global para buscadores pesados.
@@ -38439,8 +38439,20 @@ function renderPlannerModalLineas(pedido) {
 }
 
 async function handlePlannerAttachmentUpload(files) {
-  if (!_plannerModalPedidoId) return;
-  const pedidoId = _plannerModalPedidoId;
+  // Copiar antes de cualquier await: el selector se vacía apenas vuelve esta
+  // llamada y `files` queda sin archivos.
+  const filesArr = Array.from(files || []);
+  if (!_plannerModalPedidoId || !filesArr.length) return;
+  const boton = document.getElementById('planner-upload-texto');
+  if (boton) boton.textContent = 'Subiendo…';
+  try {
+    await _plannerSubirAdjuntos(_plannerModalPedidoId, filesArr);
+  } finally {
+    if (boton) boton.textContent = 'Subir archivo';
+  }
+}
+
+async function _plannerSubirAdjuntos(pedidoId, filesArr) {
   const pedidoRef = fbDb.collection('pedidos').doc(pedidoId);
 
   let snap;
@@ -38453,7 +38465,6 @@ async function handlePlannerAttachmentUpload(files) {
   const current = Array.isArray(snap.data()?.plannerAttachments)
     ? snap.data().plannerAttachments : [];
 
-  const filesArr = Array.from(files || []);
   if (current.length + filesArr.length > 10) {
     alert('Máximo 10 archivos por card. Actualmente hay ' + current.length + '.');
     return;
@@ -38576,7 +38587,7 @@ function renderPlannerModalAdjuntos(pedido) {
   const uploadDisabled = remaining <= 0;
   const uploadBtn =
     '<label style="background:' + (uploadDisabled ? 'rgba(0,0,0,0.1)' : '#007AFF') + ';color:' + (uploadDisabled ? '#999' : 'white') + ';padding:8px 14px;border-radius:8px;cursor:' + (uploadDisabled ? 'not-allowed' : 'pointer') + ';font-size:13px;font-weight:500;">' +
-      'Subir archivo' +
+      '<span id="planner-upload-texto" role="status">Subir archivo</span>' +
       '<input type="file" multiple accept="application/pdf,image/jpeg,image/png"' +
         ' style="display:none;"' + (uploadDisabled ? ' disabled' : '') +
         ' onchange="handlePlannerAttachmentUpload(this.files); this.value=null;">' +
