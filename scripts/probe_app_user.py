@@ -1,6 +1,7 @@
 """Ver MaxDiscount especifico del user APP_VENDEDORES que usa la app."""
 import json, sys
 import requests
+from registro_publico import priv  # noqa: E402
 
 sys.path.insert(0, 'scripts')
 from sync_sap_to_bigquery import get_sl_config, init_firestore, log, parse_sa_json, sl_login  # noqa: E402
@@ -23,7 +24,7 @@ def main():
             log('=== USER APP_VENDEDORES ===')
             for k, v in u.items():
                 if v not in (None, '', 0) and 'odata' not in k.lower() and k != 'UserPermission':
-                    log(f'  {k}: {v}')
+                    log(f'  {k}: {priv(v)}')
     else:
         log(f'Error: {resp.text[:400]}')
 

@@ -25,6 +25,7 @@ import json
 import os
 import sys
 from datetime import datetime
+from registro_publico import priv  # noqa: E402
 
 try:
     import firebase_admin
@@ -83,13 +84,13 @@ def main():
     lines = data.get('lines') or []
 
     log(f'[READ] pedidos/{PEDIDO_ID}:')
-    log(f'  clientName:     {client_name}')
-    log(f'  clientCardCode: {client_card_code or "(vacio)"}')
-    log(f'  provincia/loc:  {client_province} / {client_locality}')
+    log(f'  clientName:     {priv(client_name)}')
+    log(f'  clientCardCode: {priv(client_card_code or "(vacio)")}')
+    log(f'  provincia/loc:  {client_province} / {priv(client_locality)}')
     log(f'  stage:          {stage}')
     log(f'  month:          {month}')
     log(f'  orderNumber:    {order_number}')
-    log(f'  owner:          {owner_email} (vendor={owner_vendor})')
+    log(f'  owner:          {priv(owner_email)} (vendor={priv(owner_vendor)})')
     log(f'  lines count:    {len(lines)}')
 
     # 2) Mapear lines → items (shape que espera revision_waitlist).
@@ -122,7 +123,7 @@ def main():
     if not items:
         raise SystemExit(f'[ERROR] pedidos/{PEDIDO_ID} no tiene lines validas (qty > 0). Nada para mover.')
 
-    log(f'  items validos:  {len(items)} ({total_qty:,.0f} unidades, ${total_ars:,.0f})')
+    log(f'  items validos:  {len(items)} ({total_qty:,.0f} unidades, ${priv(format(total_ars, ",.0f"))})')
 
     # 3) Construir payload para revision_waitlist.
     payload = {
@@ -153,8 +154,8 @@ def main():
 
     log(f'\n[PAYLOAD waitlist]')
     log(f'  (preview — campos clave):')
-    log(f'    clientName:     {payload["clientName"]}')
-    log(f'    clientCardCode: {payload["clientCardCode"]}')
+    log(f'    clientName:     {priv(payload["clientName"])}')
+    log(f'    clientCardCode: {priv(payload["clientCardCode"])}')
     log(f'    vendorAssigned: {payload["vendorAssigned"]}')
     log(f'    orderNumber:    {payload["orderNumber"]}')
     log(f'    items:          {len(payload["items"])}')

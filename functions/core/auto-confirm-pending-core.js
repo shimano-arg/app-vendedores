@@ -240,11 +240,16 @@ export async function autoConfirmPendingPedidos({
         const stockShortfalls = [];
         /** @type {Record<string, number>} */
         const availBySku = {};
+        // Sumar por SKU: dos renglones de 3 contra 3 libres son 6 pedidas.
+        /** @type {Record<string, number>} */
+        const wantedBySku = {};
         for (const l of confirmedLines) {
           const wanted = Number(l.qtyOpen || l.qty || 0);
           if (wanted <= 0) continue;
           const sku = String(l.code || '').toUpperCase();
           if (!sku) continue;
+          wantedBySku[sku] = (wantedBySku[sku] || 0) + wanted;
+          if (sku in availBySku) continue;
           const available = _computeAvailableWhs11(
             sku,
             warehouseBreakdown || {},
@@ -253,6 +258,9 @@ export async function autoConfirmPendingPedidos({
             nowMs
           );
           availBySku[sku] = available;
+        }
+        for (const [sku, wanted] of Object.entries(wantedBySku)) {
+          const available = availBySku[sku];
           if (wanted > available) {
             stockShortfalls.push({ sku, wanted, available });
           }

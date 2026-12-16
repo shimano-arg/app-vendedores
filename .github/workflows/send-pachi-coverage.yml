@@ -64,10 +64,10 @@ jobs:
           DRY_RUN: ${{ inputs.dry_run }}
         run: python scripts/send_pachi_coverage_report.py
 
-      - name: Upload dry-run HTML artifact
+      - name: Mandar los archivos por mail
         if: ${{ inputs.dry_run == true }}
-        uses: actions/upload-artifact@v4
-        with:
-          name: dryrun-pachi-coverage-html
-          path: _dryrun_pachi_coverage.html
-          retention-days: 3
+        env:
+          GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
+          MAIL_FROM: bot.shimano.pesca@gmail.com
+          MAIL_TO: mariano.erbino@shimano.com.ar
+        run: python scripts/mandar_archivos.py "Prueba del informe de cobertura" "_dryrun_pachi_coverage.html"

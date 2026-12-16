@@ -51,6 +51,7 @@ from datetime import datetime, timezone
 
 import requests
 from urllib3.exceptions import InsecureRequestWarning
+from registro_publico import priv  # noqa: E402
 
 # Helper TLS verify (SL_CA_BUNDLE / SL_INSECURE). Aislado para que los tests
 # unit NO dependan de firebase-admin (ver scripts/sl_ca_bundle.py).
@@ -1141,8 +1142,8 @@ def find_match(bp: dict, existing_apps: list, log_fuzzy: bool = True):
                     best_field = field
         if best is not None and best_score >= FUZZY_THRESHOLD:
             if log_fuzzy:
-                log(f'[bp/fuzzy] MATCH bp={bp_cardcode!r} bp_name={bp_name_norm!r} '
-                    f'-> lead={best.get("__id")!r} lead_{best_field}={_norm_name(best.get(best_field))!r} '
+                log(f'[bp/fuzzy] MATCH bp={priv(bp_cardcode)!r} bp_name={priv(bp_name_norm)!r} '
+                    f'-> lead={best.get("__id")!r} lead_{best_field}={priv(_norm_name(best.get(best_field)))!r} '
                     f'score={best_score:.3f} prov={bp_prov!r}')
             # Mark en el match para que upsert loguee auditoría enriquecida.
             best['__fuzzy_matched'] = True
@@ -1152,7 +1153,7 @@ def find_match(bp: dict, existing_apps: list, log_fuzzy: bool = True):
         elif best is not None and log_fuzzy:
             # Log de "casi match" (60-90%) para diagnostico. NO merge.
             if best_score >= 0.60:
-                log(f'[bp/fuzzy] casi-match (no auto-merge) bp={bp_cardcode!r} bp_name={bp_name_norm!r} '
+                log(f'[bp/fuzzy] casi-match (no auto-merge) bp={priv(bp_cardcode)!r} bp_name={priv(bp_name_norm)!r} '
                     f'-> lead={best.get("__id")!r} score={best_score:.3f} (umbral {FUZZY_THRESHOLD})')
     return None
 
@@ -1193,7 +1194,7 @@ def upsert_bp_pesca_to_firestore(db: firestore.Client,
     if bps:
         sample = bps[0]
         udf_keys_found = [k for k in sample.keys() if k.startswith('U_')]
-        log(f'[bp] sample BP CardCode={sample.get("CardCode")}, UDFs detectados: {udf_keys_found}')
+        log(f'[bp] sample BP CardCode={priv(sample.get("CardCode"))}, UDFs detectados: {udf_keys_found}')
         for i, bp_diag in enumerate(bps[:5]):
             div_val = None
             for k in UDF_DIVISION_KEYS:
@@ -1211,7 +1212,7 @@ def upsert_bp_pesca_to_firestore(db: firestore.Client,
                 if p2:
                     prov_addr = p2
                     break
-            log(f'[bp] diag #{i+1} CardCode={bp_diag.get("CardCode")} CardType={bp_diag.get("CardType")} '
+            log(f'[bp] diag #{i+1} CardCode={priv(bp_diag.get("CardCode"))} CardType={bp_diag.get("CardType")} '
                 f'DIVISION={div_val or "(none)"} U_SH_PCIA={prov_pcia!r} Province={prov_std!r} BPAddr.State={prov_addr!r}')
     for bp in bps:
         cardcode = (bp.get('CardCode') or '').strip()
@@ -1366,7 +1367,7 @@ def upsert_bp_pesca_to_firestore(db: firestore.Client,
             )
             if has_manual_fantasia:
                 base_payload.pop('fantasia', None)
-                log(f'[bp] preserva fantasia manual: {cardcode} keep={existing_fant!r} (sap dice {cardname!r})')
+                log(f'[bp] preserva fantasia manual: {priv(cardcode)} keep={priv(existing_fant)!r} (sap dice {priv(cardname)!r})')
 
             # v300+ (2026-07-14): tambien preservar provincia + localidad si
             # fueron corregidas manualmente (marca provinciaLocSource) o
@@ -1377,7 +1378,7 @@ def upsert_bp_pesca_to_firestore(db: firestore.Client,
             prov_locked_marker = (match.get('provinciaLocSource') or '').strip()
             if prov_locked_marker and prov_locked_marker != 'sap_sync':
                 if 'provincia' in base_payload:
-                    log(f'[bp] preserva provincia manual: {cardcode} keep={match.get("provincia")!r} source={prov_locked_marker!r} (sap dice {base_payload["provincia"]!r})')
+                    log(f'[bp] preserva provincia manual: {priv(cardcode)} keep={priv(match.get("provincia"))!r} source={prov_locked_marker!r} (sap dice {priv(base_payload["provincia"])!r})')
                     base_payload.pop('provincia', None)
                 if 'localidad' in base_payload:
                     base_payload.pop('localidad', None)
@@ -1391,11 +1392,11 @@ def upsert_bp_pesca_to_firestore(db: firestore.Client,
             base_payload['ownerEmail'] = ''
             base_payload['ownerName'] = ''
             if dry_run:
-                log(f'[DRY_RUN/bp] CREATE {cardcode} ({cardname}) sin vendedor asignado')
+                log(f'[DRY_RUN/bp] CREATE {priv(cardcode)} ({priv(cardname)}) sin vendedor asignado')
             else:
                 db.collection('client_applications').add(base_payload)
             stats['created'] += 1
-            log(f'[bp] CREATED {cardcode} ({cardname}) - admin debe asignar vendedor+zona en la app')
+            log(f'[bp] CREATED {priv(cardcode)} ({priv(cardname)}) - admin debe asignar vendedor+zona en la app')
             continue
 
         was_provisorio = bool(match.get('manualSapPending')) or (not match.get('cardCodeSap'))
@@ -1412,7 +1413,7 @@ def upsert_bp_pesca_to_firestore(db: firestore.Client,
                 base_payload['mergedFuzzyScore'] = float(match.get('__fuzzy_score') or 0)
                 base_payload['mergedFuzzyField'] = str(match.get('__fuzzy_field') or '')
             if dry_run:
-                log(f'[DRY_RUN/bp] PROV->CONF {match["__id"]} ({cardname}) -> cardCodeSap={cardcode}'
+                log(f'[DRY_RUN/bp] PROV->CONF {match["__id"]} ({priv(cardname)}) -> cardCodeSap={priv(cardcode)}'
                     + (f' [FUZZY score={match.get("__fuzzy_score"):.3f}]' if was_fuzzy else ''))
             else:
                 match['__ref'].set(base_payload, merge=True)
@@ -1437,17 +1438,17 @@ def upsert_bp_pesca_to_firestore(db: firestore.Client,
                     except Exception as e:
                         log(f'[WARN/bp] audit lead_merge_log fallo (no bloqueante): {e}')
             stats['updated_prov_to_conf'] += 1
-            log(f'[bp] PROV->CONF {match["__id"]} ({cardname}) cardCodeSap={cardcode}'
+            log(f'[bp] PROV->CONF {match["__id"]} ({priv(cardname)}) cardCodeSap={priv(cardcode)}'
                 + (f' [AUTO-FUZZY {match.get("__fuzzy_score"):.3f}]' if was_fuzzy else ''))
         else:
             # CASO 2: ya estaba habilitado - solo actualizar datos SAP.
             # No tocamos createdAt ni approvals ni assignedVendor.
             if dry_run:
-                log(f'[DRY_RUN/bp] UPDATE {match["__id"]} ({cardname})')
+                log(f'[DRY_RUN/bp] UPDATE {match["__id"]} ({priv(cardname)})')
             else:
                 match['__ref'].set(base_payload, merge=True)
             stats['updated_existing'] += 1
-            log(f'[bp] UPDATED {match["__id"]} ({cardname}) cardCodeSap={cardcode}')
+            log(f'[bp] UPDATED {match["__id"]} ({priv(cardname)}) cardCodeSap={priv(cardcode)}')
 
     return stats
 

@@ -1477,6 +1477,11 @@ async function commitInTransaction(deps, tx, payload, now, nowIso, cargaBo) {
       );
     }
   } else {
+    // El mismo SKU puede venir en varios renglones (el navegador ya parte
+    // "10 con 3 libres" en 3 + 7). Lo que toma un renglón no está disponible
+    // para el siguiente: sin esto, cada uno se medía contra el stock completo.
+    /** @type {Map<string, {libre: number, propio: number}>} */
+    const tomadoPorSku = new Map();
     for (const payloadLine of payload.lines) {
       const sku = String(payloadLine.sku || '').toUpperCase();
       // Con decisión, se confirma como máximo lo asignado más lo elegido.
@@ -1509,12 +1514,13 @@ async function commitInTransaction(deps, tx, payload, now, nowIso, cargaBo) {
         payloadLine.origenLinea === 'stock-asignado' &&
         Array.isArray(payloadLine.asigRefs) &&
         payloadLine.asigRefs.length > 0;
-      const utilizableSku = esStockAsignado
-        ? breakdown.utilizablePara(payload.cardCode)
-        : breakdown.libre;
-      // Con decisión, otro renglón del mismo SKU puede haber tomado parte.
-      const tomadas = plan ? decisionBo?.decididas.get(plan.sku)?.d || 0 : 0;
-      const utilizableLegacy = plan ? Math.max(0, utilizableSku - tomadas) : utilizableSku;
+      const tomado = tomadoPorSku.get(sku) || { libre: 0, propio: 0 };
+      const libreRestante = Math.max(0, breakdown.libre - tomado.libre);
+      // Reserva propia del cliente: solo la usan los renglones stock-asignado.
+      const propioRestante = esStockAsignado
+        ? Math.max(0, breakdown.utilizablePara(payload.cardCode) - breakdown.libre - tomado.propio)
+        : 0;
+      const utilizableLegacy = libreRestante + propioRestante;
       // CPST replaces an ASIG already counted in the same ledger.  Its refs
       // are validated later in this transaction; here they are only a
       // provisional credit so ASIG -> confirmed does not consume capacity
@@ -1533,6 +1539,11 @@ async function commitInTransaction(deps, tx, payload, now, nowIso, cargaBo) {
       const faltante = cantidad - qtyConfirmed;
       const qtyBO = decisionBo && plan ? anotarEntrega(decisionBo, plan, qtyConfirmed) : faltante;
       confirmadaPorLinea.set(payloadLine, qtyConfirmed);
+      const tomaPropio = Math.min(qtyConfirmed, propioRestante);
+      tomadoPorSku.set(sku, {
+        libre: tomado.libre + (qtyConfirmed - tomaPropio),
+        propio: tomado.propio + tomaPropio,
+      });
 
       let reason = 'ok';
       if (faltante > 0 && qtyConfirmed === 0) reason = 'stock_no_disponible';

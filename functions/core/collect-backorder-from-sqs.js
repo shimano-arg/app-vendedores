@@ -255,7 +255,8 @@ export async function fetchOpenSqsFromServiceLayer(deps) {
     let resp;
     try {
       resp = await fetchFn(url, {
-        headers: { Cookie: `B1SESSION=${deps.cookie}` },
+        // Sin esto SAP responde de a 20 documentos.
+        headers: { Cookie: `B1SESSION=${deps.cookie}`, Prefer: 'odata.maxpagesize=500' },
       });
     } catch (e) {
       errorMsg = (e && /** @type {any} */ (e).message) || String(e);

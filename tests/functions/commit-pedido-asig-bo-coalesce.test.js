@@ -703,6 +703,7 @@ describe('§J no descuenta del backorder lo que sale de Stock Asignado', () => {
     otro,
     cantidad = 10,
     sueltas = 0,
+    sueltasPrimero = false,
     stock = { 11: 100 },
     fallarLectura = null,
   }) {
@@ -710,6 +711,14 @@ describe('§J no descuenta del backorder lo que sale de Stock Asignado', () => {
     state.app_config.stock_snapshot.warehouseBreakdown = JSON.stringify({ [SKU]: stock });
     state.pedidos.origen_pid.lines = origen;
     if (otro) state.pedidos.otro_pid = { ...state.pedidos.origen_pid, lines: otro };
+    const asignado = {
+      sku: SKU,
+      cantidad,
+      precio: 100,
+      origenLinea: 'stock-asignado',
+      asigRefs: [{ pedidoId: 'origen_pid', lineIndex: 0, sku: SKU, qtyAsignada: 10 }],
+    };
+    const suelto = sueltas ? [{ sku: SKU, cantidad: sueltas, precio: 100 }] : [];
     const { fbDb, _state } = makeMockDb(state);
     if (fallarLectura) fallarUnaVez(fbDb, fallarLectura);
     const r = await commitPedidoCore(
@@ -720,16 +729,7 @@ describe('§J no descuenta del backorder lo que sale de Stock Asignado', () => {
         cardCode: 'C001',
         clientName: 'T',
         origen: 'cpst',
-        lines: [
-          {
-            sku: SKU,
-            cantidad,
-            precio: 100,
-            origenLinea: 'stock-asignado',
-            asigRefs: [{ pedidoId: 'origen_pid', lineIndex: 0, sku: SKU, qtyAsignada: 10 }],
-          },
-          ...(sueltas ? [{ sku: SKU, cantidad: sueltas, precio: 100 }] : []),
-        ],
+        lines: sueltasPrimero ? [...suelto, asignado] : [asignado, ...suelto],
         clientVersion: 'v1600',
         ownerUid: 'U1',
         ownerEmail: 'u1@test.com',
@@ -781,15 +781,40 @@ describe('§J no descuenta del backorder lo que sale de Stock Asignado', () => {
     expect(boAbierto).toBe(30);
   });
 
-  it('asignación en tránsito entregada a medias + 5 sueltas: descuenta las 5 sueltas', async () => {
-    const { r } = await confirmar({
+  it('asignación en tránsito con 6 físicas + 5 sueltas: confirma 6 y no descuenta nada', async () => {
+    const { r, boAbierto, _state } = await confirmar({
       origen: [{ ...linea('ASIG', 10), enTransito: true }, linea('BO', 35)],
       sueltas: 5,
       stock: { 11: 6, 12: 10 },
     });
     expect(r.ok).toBe(true);
-    expect(r.lines.map((l) => l.qtyConfirmed)).toEqual([6, 5]);
+    // Lo que tomó el primer renglón no está para el segundo (#1755).
+    expect(r.lines.map((l) => [l.qtyConfirmed, l.qtyBO])).toEqual([
+      [6, 4],
+      [0, 5],
+    ]);
+    // Las 6 salen de lo asignado, que ya había dejado el backorder: el viejo no baja.
+    expect(r.boAbsorbedTotal).toBe(0);
+    const [asig, bo] = _state.pedidos.origen_pid.lines;
+    expect([asig.state, asig.qtyOpen, bo.state, bo.qtyOpen]).toEqual(['cancelled', 0, 'BO', 35]);
+    expect(boAbierto).toBe(35 + 9);
+  });
+
+  it('5 sueltas + asignación en tránsito entregada a medias: descuenta las 5 una vez', async () => {
+    const { r, boAbierto, _state } = await confirmar({
+      origen: [{ ...linea('ASIG', 10), enTransito: true }, linea('BO', 35)],
+      sueltas: 5,
+      sueltasPrimero: true,
+      stock: { 11: 11, 12: 10 },
+    });
+    expect(r.ok).toBe(true);
+    expect(r.lines.map((l) => [l.qtyConfirmed, l.qtyBO])).toEqual([
+      [5, 0],
+      [6, 4],
+    ]);
     expect(r.boAbsorbedTotal).toBe(5);
+    expect(_state.pedidos.origen_pid.lines[1].qtyOpen).toBe(30);
+    expect(boAbierto).toBe(30 + 4);
   });
 
   it('el registro de refs corregidas sobrevive a un reintento de la transacción', async () => {

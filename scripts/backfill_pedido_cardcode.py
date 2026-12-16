@@ -42,6 +42,7 @@ import re
 import sys
 from datetime import datetime
 from pathlib import Path
+from registro_publico import priv  # noqa: E402
 
 try:
     import firebase_admin
@@ -305,11 +306,11 @@ def backfill(
     # Mostrar sample de 10 resueltos y 10 no-resueltos.
     log('\n[SAMPLE RESUELTOS] (hasta 10):')
     for r in resolved[:10]:
-        log(f'  {r[0][:12]}  "{r[1][:40]}"  →  {r[2]}  (via {r[3]}, matched "{r[4][:40]}")')
+        log(f'  {r[0][:12]}  "{priv(r[1][:40])}"  →  {priv(r[2])}  (via {r[3]}, matched "{priv(r[4][:40])}")')
 
     log('\n[SAMPLE NO_RESUELTOS] (hasta 10):')
     for u in unresolved[:10]:
-        log(f'  {u[0][:12]}  "{u[1][:60]}"  (ORDEN {u[2]})')
+        log(f'  {u[0][:12]}  "{priv(u[1][:60])}"  (ORDEN {u[2]})')
 
     # Write a CSV los no-resueltos para review manual.
     if unresolved:

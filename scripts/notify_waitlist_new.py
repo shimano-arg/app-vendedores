@@ -38,6 +38,7 @@ from zoneinfo import ZoneInfo
 
 import firebase_admin
 from firebase_admin import credentials, firestore, storage
+from registro_publico import priv  # noqa: E402
 
 # ============================================================
 # Config
@@ -258,8 +259,8 @@ def process(db) -> None:
             excel_name = (data.get("sourceExcelName") or "pedido.xlsx").strip()
         try:
             send_email(subject, to_list, plain, html, excel_bytes=excel_bytes, excel_name=excel_name)
-            attach_note = f" attach={excel_name}({len(excel_bytes)}b)" if excel_bytes else ""
-            print(f"[notify_waitlist] OK doc={d.id} vde={owner_email} cliente={cliente} -> {to_list}{attach_note}")
+            attach_note = f" attach={priv(excel_name)}({len(excel_bytes)}b)" if excel_bytes else ""
+            print(f"[notify_waitlist] OK doc={d.id} vde={priv(owner_email)} cliente={priv(cliente)} -> {priv(to_list)}{attach_note}")
             d.reference.update(
                 {
                     "notifiedEmailAt": firestore.SERVER_TIMESTAMP,

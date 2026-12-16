@@ -56,6 +56,7 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 import requests
+from registro_publico import priv  # noqa: E402
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 # Nucleo puro (constantes + builders de SQL) - aislado para que los
@@ -374,7 +375,7 @@ def main():
     """
     rp = list(c.query(q_check).result())[0]
     print(f'[check] rows={rp["n"]} items_unique={rp["items"]} '
-          f'avg={rp["avg"]} min={rp["mn"]} max={rp["mx"]}')
+          f'avg={priv(rp["avg"])} min={priv(rp["mn"])} max={priv(rp["mx"])}')
 
 
 if __name__ == '__main__':

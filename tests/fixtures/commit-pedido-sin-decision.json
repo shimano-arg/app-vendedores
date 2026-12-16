@@ -1550,7 +1550,7 @@
      "qtyBO": 0,
      "reason": "ok",
      "libre": 47,
-     "utilizablePara": 47,
+     "utilizablePara": 42,
      "breakdown": {
       "sku": "CANA1",
       "fisicoDep11": 50,

@@ -881,6 +881,132 @@ describe('orden en espera ya cerrada', () => {
   );
 });
 
+describe('el mismo producto en varios renglones', () => {
+  const enBo = (b) =>
+    b
+      .nuevos()
+      .flatMap((p) => p.lines)
+      .filter((l) => l.state === 'BO')
+      .reduce((s, l) => s + l.qty, 0);
+
+  it.each([
+    ['3 + 7, como los parte el navegador', [3, 7], 3, 3, 52],
+    ['dos iguales con stock para los dos', [5, 5], 50, 10, 45],
+    ['todo en el primero', [8, 2], 8, 8, 47],
+    ['no entregar nada', [4, 6], 50, 0, 55],
+  ])('%s: confirma lo elegido una sola vez', async (_q, qtys, libre, e, q) => {
+    const b = armar({ stock: { CANA1: libre } });
+    const r = await b.confirmar({
+      lines: qtys.map((n) => cana(n)),
+      boCarga: carga([dec(e, q)]),
+    });
+    expect(r.ok).toBe(true);
+    expect(confirmadas(b)).toBe(e);
+    expect(b.enBackorder()).toBe(q);
+  });
+
+  it('si el stock ya no alcanza, entre los dos no pasan de lo libre y nada se pierde', async () => {
+    // 8 físicas, 3 en un pedido confirmado de otro cliente: quedan 5.
+    const ajeno = pedido('12', [linea('CANA1', 'confirmed', 3)], {
+      clientCardCode: 'C200',
+      confirmedAt: AT,
+    });
+    for (const qtys of [
+      [5, 5],
+      [8, 2],
+      [2, 8],
+    ]) {
+      const b = armar({ pedidos: { ...cuarentaYCinco(), ajeno }, stock: { CANA1: 8 } });
+      const payload = { lines: qtys.map((n) => cana(n)), boCarga: carga([dec(8, 47)]) };
+      expect(await b.confirmar(payload)).toMatchObject({ ok: false, errorCode: 'STOCK_CHANGED' });
+      expect((await b.confirmar({ ...payload, autoAcceptStockChange: true })).ok).toBe(true);
+      expect(confirmadas(b)).toBe(5);
+      expect(b.enBackorder()).toBe(50); // 55 en total menos las 5 entregadas
+    }
+  });
+
+  // 8 físicas: 5 asignadas a este cliente y 3 libres.
+  const conAsignado = (lines, e, q) => {
+    const b = armar({
+      pedidos: { sep: pedido('09', [asig(5), bo(30)]), nov: pedido('11', [bo(15)]) },
+      espera: { w1: enEspera([{ code: 'CANA1', qty: 15, asigRefs: [ref(5)] }]) },
+      stock: { CANA1: 8 },
+    });
+    const payload = {
+      origen: 'cpst',
+      waitlistOrigenId: 'w1',
+      lines,
+      boCarga: carga([dec(e, q)]),
+    };
+    return { b, payload };
+  };
+  it.each([
+    ['primero lo asignado', [deAsignado(5, [ref(5)]), cana(10)]],
+    ['primero lo suelto', [cana(10), deAsignado(5, [ref(5)])]],
+    ['lo asignado con sueltas, y más sueltas', [deAsignado(9, [ref(5)]), cana(6)]],
+    ['sueltas, y lo asignado con sueltas', [cana(6), deAsignado(9, [ref(5)])]],
+    ['sueltas repartidas en tres', [cana(2), deAsignado(5, [ref(5)]), cana(8)]],
+  ])('asignado y suelto, %s: 5 asignadas + 3 elegidas', async (_q, lines) => {
+    const { b, payload } = conAsignado(structuredClone(lines), 3, 52);
+    expect(await b.confirmar(payload)).toMatchObject({ ok: true, boAbsorbedTotal: 0 });
+    expect(confirmadas(b)).toBe(8);
+    expect(b.enBackorder()).toBe(52);
+    expect(b.lineas('sep')[0]).toEqual(['cancelled', 0]);
+  });
+
+  it('bajar lo viejo y entregar: el descuento se hace una sola vez', async () => {
+    const { b, payload } = conAsignado([deAsignado(5, [ref(5)]), cana(4), cana(6)], 3, 20);
+    expect((await b.confirmar(payload)).ok).toBe(true);
+    expect(confirmadas(b)).toBe(8);
+    expect(b.enBackorder()).toBe(20);
+    expect(enBo(b)).toBe(0);
+    expect(b.escriturasDe('sep')).toHaveLength(1);
+  });
+
+  it('la pantalla y la confirmación usan el mismo libre, una vez por producto', async () => {
+    const b = armar({
+      pedidos: { ...cuarentaYCinco(), ajeno: pedido('08', [asig(4)], { clientCardCode: 'C200' }) },
+      stock: { CANA1: 10 },
+      config: { stock_snapshot_app: { asigBySkuApp: { CANA1: 4 } } },
+    });
+    const lines = [cana(4), cana(6)];
+    const r = await b.confirmar({ lines, boCarga: carga() });
+    expect(r.data.repetidos).toMatchObject([{ sku: 'CANA1', y: 10, libre: 6 }]);
+    const pasado = await b.confirmar({ lines, boCarga: carga([dec(7, 48)]) });
+    expect(pasado.errorCode).toBe('BO_DECISION_STALE');
+    expect((await b.confirmar({ lines, boCarga: carga([dec(6, 49)]) })).ok).toBe(true);
+    expect(confirmadas(b)).toBe(6);
+  });
+
+  it.each([
+    ['sueltas', { waitlistOrigenId: 'w1', lines: [cana(3), cana(7)] }],
+    [
+      'con asignado',
+      {
+        origen: 'cpst',
+        waitlistOrigenId: 'w1',
+        autoAcceptStockChange: true,
+        lines: [deAsignado(5, [ref(5)]), cana(10)],
+      },
+    ],
+  ])('apagado, %s: igual con o sin boCarga, sin pasar del stock', async (_q, payload) => {
+    const resultados = [];
+    for (const boCarga of [undefined, carga()]) {
+      const { b } = conAsignado([], 0, 0);
+      b.estado.app_config.backorder_carga.modo = 'apagado';
+      const r = await b.confirmar({
+        autoAcceptStockChange: true,
+        ...structuredClone(payload),
+        boCarga,
+      });
+      expect(r.ok).toBe(true);
+      resultados.push([confirmadas(b), b.enBackorder(), b.lineas('sep'), b.lineas('nov')]);
+    }
+    expect(resultados[1]).toEqual(resultados[0]);
+    expect(resultados[0][0]).toBe(payload.origen === 'cpst' ? 8 : 3);
+  });
+});
+
 describe('reintentos', () => {
   it('si otro intento terminó sin pedido mientras este reintentaba, lo dice', async () => {
     const b = armar();

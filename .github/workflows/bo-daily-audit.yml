@@ -37,7 +37,7 @@ jobs:
       - name: Install deps
         # Mismas pins que send-rendiciones-email.yml para evitar la breakage
         # de google-cloud-firestore 2.29.0 (URL-encodes (default) -> error).
-        run: pip install firebase-admin "google-cloud-firestore<2.29" "google-cloud-core<2.7" "google-api-core<2.35"
+        run: pip install firebase-admin "google-cloud-firestore<2.29" "google-cloud-core<2.7" "google-api-core<2.35" requests google-cloud-bigquery
 
       - name: Run bo_daily_audit
         env:
