@@ -906,6 +906,84 @@ function _renderOpsLogSection() {
   return html;
 }
 
+// Escucha el estado solo mientras el panel está abierto: hay una sincronización
+// por minuto y no tiene sentido leerla con el panel cerrado.
+let _unsubSyncStatus = null;
+
+function _escucharSyncStatus() {
+  if (_unsubSyncStatus || typeof fbDb === 'undefined' || !fbDb) return;
+  _unsubSyncStatus = fbDb
+    .collection('app_config')
+    .doc('sync_status')
+    .onSnapshot(
+      (snap) => {
+        window.SYNC_STATUS = snap.exists ? snap.data() : null;
+        const el = document.getElementById('pc-sync-status');
+        if (el) el.innerHTML = _renderSyncStatus();
+      },
+      (err) => {
+        console.warn('sync_status listener', err);
+        _unsubSyncStatus = null;
+      }
+    );
+}
+
+function _renderSyncStatus() {
+  const p = _pure();
+  if (!p.resumirSincronizaciones) return '';
+  const { filas, conProblemas } = p.resumirSincronizaciones(window.SYNC_STATUS, Date.now());
+  const th = (t) =>
+    '<th style="text-align:left;padding:6px 8px;font-weight:700;color:var(--text-secondary)">' +
+    t +
+    '</th>';
+  const td = (t, extra) =>
+    '<td style="padding:5px 8px;color:var(--text-muted);' + (extra || '') + '">' + t + '</td>';
+  const cuerpo = filas
+    .map((f) => {
+      const fecha = f.ultimaOk
+        ? new Date(f.ultimaOk).toLocaleString('es-AR', {
+            day: '2-digit',
+            month: '2-digit',
+            hour: '2-digit',
+            minute: '2-digit',
+            hour12: false,
+          }) +
+          ' (' +
+          p.formatAgeLabel(f.ultimaOk) +
+          ')'
+        : '-';
+      const color = HEALTH_COLORS[f.salud];
+      return (
+        '<tr style="border-top:1px solid var(--border-subtle)">' +
+        td(_escHtml(f.nombre), 'color:var(--text-primary);font-weight:600') +
+        td(_escHtml(f.ruta), 'white-space:nowrap') +
+        td(_escHtml(f.texto), 'white-space:nowrap;font-weight:800;color:' + color) +
+        td(_escHtml(fecha), 'white-space:nowrap') +
+        td(_escHtml(f.frecuencia), 'white-space:nowrap') +
+        td(f.duracionMs == null ? '-' : (f.duracionMs / 1000).toFixed(1) + ' s') +
+        td(_escHtml(f.detalle)) +
+        '</tr>'
+      );
+    })
+    .join('');
+  return (
+    '<h3 style="margin:0 0 12px 0;font-size:14px;color:var(--text-primary);font-weight:800;text-transform:uppercase;letter-spacing:.5px">Sincronizaciones' +
+    (conProblemas
+      ? ' <span style="color:' + HEALTH_COLORS.red + '">· ' + conProblemas + ' con problemas</span>'
+      : '') +
+    '</h3>' +
+    '<div style="border:1px solid var(--border-subtle);border-radius:6px;overflow-x:auto">' +
+    '<table style="width:100%;border-collapse:collapse;font-size:11px">' +
+    '<thead><tr style="background:var(--bg-muted)">' +
+    ['Qué', 'Recorrido', 'Estado', 'Última correcta', 'Frecuencia', 'Duración', 'Detalle']
+      .map(th)
+      .join('') +
+    '</tr></thead><tbody>' +
+    cuerpo +
+    '</tbody></table></div>'
+  );
+}
+
 window.openPanelControl = function () {
   const p = _pure();
   const canView =
@@ -918,17 +996,24 @@ window.openPanelControl = function () {
   if (!modal) return;
   modal.classList.add('open');
   window.renderPanelControl();
+  _escucharSyncStatus();
 };
 
 window.closePanelControl = function () {
   const modal = document.getElementById('panel-control-modal');
   if (modal) modal.classList.remove('open');
+  if (_unsubSyncStatus) _unsubSyncStatus();
+  _unsubSyncStatus = null;
 };
 
 window.renderPanelControl = function () {
   const body = document.getElementById('panel-control-body');
   if (!body) return;
   let html = '<div style="padding:16px 20px">';
+  html +=
+    '<div id="pc-sync-status" class="pc-section" style="margin-bottom:24px">' +
+    _renderSyncStatus() +
+    '</div>';
   html += _renderInfraSection();
   html += _renderGhActionsDetail();
   html += _renderSentryDetail();

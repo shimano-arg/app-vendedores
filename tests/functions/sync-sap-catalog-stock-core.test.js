@@ -205,6 +205,39 @@ describe('§63 Capa 1 — sync-sap-catalog-stock-core', () => {
     expect(meta.totalItems).toBe(0);
   });
 
+  it('pide páginas de 500 a SAP', async () => {
+    const { fbDb } = makeFirestore();
+    const fetchFn = makeFetchMock({ value: [{ ItemCode: 'SKU1', ItemName: 'ITEM 1' }] });
+    await syncSapCatalogStockCore({ fbDb, sapConfig: { ...SAP_CFG, fetch: fetchFn } });
+    const items = fetchFn.mock.calls.find(([u]) => String(u).includes('/Items?'));
+    expect(items[1].headers.Prefer).toBe('odata.maxpagesize=500');
+  });
+
+  it('no reescribe catálogo ni precios si no cambiaron, pero sí el stock', async () => {
+    const { fbDb, _written } = makeFirestore();
+    const items = (Price) => ({
+      value: [{ ItemCode: 'SKU1', ItemName: 'ITEM 1', ItemPrices: [{ PriceList: 12, Price }] }],
+    });
+    const correr = (precio) =>
+      syncSapCatalogStockCore({
+        fbDb,
+        sapConfig: { ...SAP_CFG, fetch: makeFetchMock(items(precio)) },
+      });
+    const rutas = () => _written.splice(0).map((w) => w.path);
+    await correr(100);
+    expect(rutas()).toEqual(
+      expect.arrayContaining(['product_catalog/chunk_0', 'app_config/price_list'])
+    );
+    await correr(100);
+    const segunda = rutas();
+    expect(segunda).toContain('app_config/stock_snapshot');
+    expect(segunda).not.toContain('product_catalog/chunk_0');
+    expect(segunda).not.toContain('app_config/product_catalog_meta');
+    expect(segunda).not.toContain('app_config/price_list');
+    await correr(120);
+    expect(rutas()).toContain('app_config/price_list');
+  });
+
   it('T4 — items con whs 05/06 (NON_SALES) → se excluyen del cálculo', async () => {
     const { fbDb, _state } = makeFirestore();
     const fetchFn = makeFetchMock({
