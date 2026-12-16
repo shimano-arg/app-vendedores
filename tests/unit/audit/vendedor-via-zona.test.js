@@ -182,7 +182,7 @@ describe('v1408 §46 — card Planner NO renderiza "Cargado por"', () => {
 
   it('renderPlannerCard sigue teniendo línea del vendor + fecha', () => {
     const start = INDEX_HTML.indexOf('function renderPlannerCard');
-    const chunk = INDEX_HTML.slice(start, start + 8000);
+    const chunk = INDEX_HTML.slice(start, INDEX_HTML.indexOf('\nfunction ', start + 1));
     expect(chunk).toMatch(/planner-card-meta/);
     expect(chunk).toMatch(/escapeHtml\(fecha\)/);
   });
