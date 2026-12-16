@@ -43,9 +43,11 @@ export const FIJOS = {
   guardar: 'Guardar',
   revisarNumeros: 'Los números cambiaron mientras decidías. Revisalos y volvé a guardar.',
   sinRespuesta:
-    'No pudimos confirmar si el pedido se guardó. Tu carga sigue acá: revisá la conexión y volvé a guardarla. No se va a duplicar.',
+    'No pudimos confirmar si el pedido se guardó. Tu carga sigue acá: revisá la conexión y volvé a guardarla ahora. Si ya pasó un rato, fijate antes si está en la lista de espera.',
   pedidoSinBorrar:
-    'La lista de espera ya se actualizó, pero no se pudo borrar el pedido de Pendientes. Borralo desde ahí: si lo movés de nuevo, se carga dos veces.',
+    'La lista de espera ya se actualizó, pero no se pudo borrar el pedido de Pendientes. Volvé a moverlo ahora para terminar, o borralo desde ahí. Si recargaste la página, no lo muevas: borralo.',
+  movidaSinOrdenConCambios:
+    'Este pedido ya se había movido con los productos anteriores: el backorder se actualizó y no quedó nada para cargar. Lo que cambiaste después no entró y el pedido sigue en Pendientes: cargá los cambios en un pedido nuevo y después borralo desde ahí.',
   sinAcceso:
     'No se guardó: tu sesión venció o no tenés permiso. Volvé a entrar o pedile ayuda a un administrador. Tu carga sigue acá.',
   otraEnCurso: 'Todavía se está guardando otro pedido. Esperá unos segundos.',
@@ -62,7 +64,7 @@ export const fusionadas = (n) => `Se fusionaron ${n} línea(s) con el mismo SKU`
  * @param {unknown} orden
  */
 export const movidaConCambios = (orden) =>
-  `El pedido ya se había movido${orden ? ` a la ORDEN ${orden}` : ''}. Lo que cambiaste después no entró: corregilo en la orden`;
+  `Este pedido ya se había movido a la ${orden ? `ORDEN ${orden}` : 'lista de espera'} con los productos anteriores. Lo que cambiaste después no entró y el pedido sigue en Pendientes: pasá los cambios a la orden y después borralo desde ahí.`;
 
 /** @param {unknown} orden */
 export const yaGuardada = (orden) =>

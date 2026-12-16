@@ -214,7 +214,9 @@ export function crearCargaEspera(deps) {
     preparar(payload);
     const envio = envioDe(clave, payload, !excluirPedidoId);
     envio.entregas.add(entregaDe(payload));
-    envio.productos.add(productosDe(payload));
+    const productos = productosDe(payload);
+    const cambiados = !envio.productos.has(productos);
+    envio.productos.add(productos);
     const base = {
       requestId: envio.requestId,
       sourceLabel,
@@ -225,6 +227,8 @@ export function crearCargaEspera(deps) {
       },
     };
 
+    /** Un intento anterior sin respuesta, o ya guardado, no se olvida. */
+    const previoVale = () => envio.dudoso || envio.guardado;
     /** @param {Record<string, any>} extra */
     const enviar = async (extra) => {
       envio.enviado = deps.ahora();
@@ -239,8 +243,7 @@ export function crearCargaEspera(deps) {
       deps.registrarFallo(e, sourceLabel);
       const codigo = String(/** @type {any} */ (e)?.code || '').replace('functions/', '');
       if (SIN_ACCESO.has(codigo)) {
-        // Un intento anterior sin respuesta, o ya guardado, sigue valiendo.
-        if (!envio.dudoso && !envio.guardado) envios.delete(clave);
+        if (!previoVale()) envios.delete(clave);
         deps.mostrarError(T.FIJOS.sinAcceso);
       } else {
         // Pudo haberse guardado: al repetir va el mismo envío y no se duplica.
@@ -250,7 +253,8 @@ export function crearCargaEspera(deps) {
       return cancelada();
     }
     if (r?.ok && excluirPedidoId) envio.guardado = true;
-    else envios.delete(clave);
+    // La validación corta antes de buscar el envío anterior.
+    else if (r?.errorCode !== 'VALIDATION_ERROR' || !previoVale()) envios.delete(clave);
     if (!r) return cancelada();
     if (!r.ok) {
       deps.mostrarError((CON_MENSAJE.has(r.errorCode) && r.message) || T.FIJOS.noSeGuardo);
@@ -261,12 +265,18 @@ export function crearCargaEspera(deps) {
     const entregaDistinta = repetida && !r.sinOrden && envio.entregas.size > 1;
     if (entregaDistinta) deps.mostrarError(T.FIJOS.entregaAnterior);
     const orden = r.unified ? r.targetOrderNumber : envio.orderNumber;
-    let aviso = T.cargaGuardada({ ...r, orderNumber: envio.orderNumber });
-    if (repetida && !r.sinOrden) {
-      // Al volver a espera, repetir solo termina el movimiento.
-      if (!excluirPedidoId) aviso = T.yaGuardada(orden);
-      else if (envio.productos.size > 1) aviso = T.movidaConCambios(orden);
+    if (excluirPedidoId && repetida && envio.productos.size > 1) {
+      // El pedido tiene la única copia de los cambios: no se puede borrar.
+      deps.mostrarError(r.sinOrden ? T.FIJOS.movidaSinOrdenConCambios : T.movidaConCambios(orden));
+      // Estos seguro no se guardaron: si vuelve a los de antes, se completa.
+      if (cambiados) envio.productos.delete(productos);
+      return cancelada();
     }
+    // Al volver a espera, repetir solo termina el movimiento.
+    const aviso =
+      repetida && !r.sinOrden && !excluirPedidoId
+        ? T.yaGuardada(orden)
+        : T.cargaGuardada({ ...r, orderNumber: envio.orderNumber });
     return {
       docRef: r.waitlistId ? deps.refDe(r.waitlistId) : null,
       unified: r.unified,

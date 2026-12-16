@@ -498,21 +498,41 @@ describe('volver a espera', () => {
   const otros = { items: [{ code: 'CANA1', qty: 7 }] };
   const REPETIDA = { ...GUARDADA, repetida: true };
 
-  it.each([
-    ['iguales', {}],
-    ['cambiados', otros],
-  ])('repetir después de guardar, con productos %s, es el mismo envío', async (_que, extra) => {
+  it('repetir con los mismos productos es el mismo envío y completa el movimiento', async () => {
     const flujo = await conModo('pantalla');
     responder(GUARDADA, REPETIDA);
     await flujo.guardar(carga(), 'x', opts);
     reloj = 60 * 60_000;
-    const r = await flujo.guardar(carga({ orderNumber: '802', ...extra }), 'x', opts);
+    const r = await flujo.guardar(carga({ orderNumber: '802' }), 'x', opts);
     expect(enviado(1).requestId).toBe(enviado(0).requestId);
     expect(r).toMatchObject({ repetida: true, cancelled: false });
-    expect(r.aviso).toBe(
-      extra.items ? T.movidaConCambios('801') : 'Pedido guardado en lista de espera (ORDEN 801)'
-    );
+    expect(r.aviso).toBe('Pedido guardado en lista de espera (ORDEN 801)');
     expect(deps.mostrarError).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['creada', {}, 'a la ORDEN 801 con'],
+    ['unificada', { unified: true, targetOrderNumber: 700 }, 'a la ORDEN 700 con'],
+    ['sin orden', { waitlistId: null, sinOrden: true }, 'no quedó nada para cargar'],
+  ])('con productos cambiados (%s) avisa y conserva el pedido', async (_que, extra, texto) => {
+    const flujo = await conModo('pantalla');
+    responder(...[GUARDADA, REPETIDA, REPETIDA].map((r) => ({ ...r, ...extra })));
+    await flujo.guardar(carga(), 'x', opts);
+    const r = await flujo.guardar(carga(otros), 'x', opts);
+    expect(r).toMatchObject({ cancelled: true, docRef: null });
+    expect(deps.mostrarError).toHaveBeenCalledTimes(1);
+    expect(deps.mostrarError.mock.calls[0][0]).toContain(texto);
+    expect(deps.mostrarError.mock.calls[0][0]).toContain('el pedido sigue en Pendientes');
+    // Con los productos de antes ya no hay nada que perder: termina de moverse.
+    expect((await flujo.guardar(carga(), 'x', opts)).cancelled).toBe(false);
+    expect(enviado(2).requestId).toBe(enviado(0).requestId);
+  });
+
+  it('también si el primer intento quedó sin respuesta', async () => {
+    const flujo = await conModo('pantalla');
+    responder(caida(), REPETIDA);
+    await flujo.guardar(carga(), 'x', opts);
+    expect((await flujo.guardar(carga(otros), 'x', opts)).cancelled).toBe(true);
   });
 
   it('cancelar lo libera', async () => {
@@ -544,6 +564,37 @@ describe('sin permiso o sin sesión', () => {
     responder(caida(), negado, GUARDADA);
     for (let i = 0; i < 3; i++) await flujo.guardar(carga(), 'x');
     expect(enviado(2).requestId).toBe(enviado(0).requestId);
+  });
+});
+
+describe('cantidad inválida al repetir', () => {
+  const invalida = { ...rechazo('VALIDATION_ERROR'), message: 'Revisá la cantidad de CANA1.' };
+  /** Ids usados al mandar lo mismo una vez por respuesta. */
+  async function idsDe(...respuestas) {
+    const flujo = await conModo('pantalla');
+    responder(...respuestas);
+    for (const _ of respuestas) {
+      await flujo.guardar(carga(), 'x', { excluirPedidoId: 'ped-1' });
+    }
+    return new Set(deps.llamar.mock.calls.map(([e]) => e.requestId)).size;
+  }
+
+  it('no olvida un envío anterior sin respuesta o ya guardado', async () => {
+    expect(await idsDe(caida(), invalida, GUARDADA)).toBe(1);
+    deps.llamar.mockClear();
+    expect(await idsDe(GUARDADA, invalida, GUARDADA)).toBe(1);
+  });
+
+  it('sin intento anterior, la corregida es otro envío', async () => {
+    expect(await idsDe(invalida, GUARDADA)).toBe(2);
+  });
+});
+
+describe('textos', () => {
+  it('no prometen lo que no se puede cumplir', () => {
+    expect(T.FIJOS.sinRespuesta).not.toContain('No se va a duplicar');
+    expect(T.FIJOS.sinRespuesta).toContain('lista de espera');
+    expect(T.FIJOS.pedidoSinBorrar).not.toContain('se carga dos veces');
   });
 });
 
@@ -638,20 +689,21 @@ describe('con la función real', () => {
     expect(quedan()).toBe(20);
   });
 
-  it.each([10, 4])(
-    'volver a espera dos veces (segunda con %s) deja una sola orden',
-    async (qty) => {
-      const flujo = await conModo('pantalla');
-      const opts = { excluirPedidoId: 'devuelto' };
-      const reel = (n) => carga({ items: [{ code: 'REEL1', desc: 'Otro', qty: n }] });
-      const a = await flujo.guardar(reel(10), 'creacion_manual', opts);
-      const b = await flujo.guardar(reel(qty), 'creacion_manual', opts);
-      expect(b.docRef.id).toBe(a.docRef.id);
-      const ordenes = Object.values(estado.revision_waitlist);
-      expect(ordenes).toHaveLength(1);
-      expect(ordenes[0].items.map((i) => i.qty)).toEqual([10]);
-    }
-  );
+  it.each([
+    [10, false],
+    [4, true],
+  ])('volver a espera dos veces (segunda con %s) deja una sola orden', async (qty, cancelled) => {
+    const flujo = await conModo('pantalla');
+    const opts = { excluirPedidoId: 'devuelto' };
+    const reel = (n) => carga({ items: [{ code: 'REEL1', desc: 'Otro', qty: n }] });
+    const a = await flujo.guardar(reel(10), 'creacion_manual', opts);
+    const b = await flujo.guardar(reel(qty), 'creacion_manual', opts);
+    expect(b.cancelled).toBe(cancelled);
+    expect(b.docRef?.id).toBe(cancelled ? undefined : a.docRef.id);
+    const ordenes = Object.values(estado.revision_waitlist);
+    expect(ordenes).toHaveLength(1);
+    expect(ordenes[0].items.map((i) => i.qty)).toEqual([10]);
+  });
 });
 
 describe('index.html', () => {
@@ -825,6 +877,15 @@ describe('cargas de index.html en ejecución', () => {
       soltar({ cancelled: false });
       await fin;
       expect(ctx.pending[KEY].map((p) => p._fsId)).toEqual(['nuevo']);
+    });
+
+    it('cancelada no borra ni saca el pedido', async () => {
+      const { ctx, borrar } = abrir([ped('a')], {
+        _guardarCargaEspera: async () => ({ cancelled: true }),
+      });
+      await ctx.volverAListaEspera();
+      expect(borrar).not.toHaveBeenCalled();
+      expect(ctx.pending[KEY]).toHaveLength(1);
     });
 
     it('sin _fsId sigue sacando por posición', async () => {
