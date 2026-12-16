@@ -27804,6 +27804,8 @@ window._wcardDeleteChoiceClose = function(){
 // humano de mensajes-vendedor (§68); si no, null. Fallback inline por si el
 // bundle viene stale (SW sirviendo una versión previa).
 window._SERVER_ERROR_FALLBACK_TEXTS = {
+  BO_DECISION_REQUIRED: 'El cliente ya tiene productos de este pedido esperando stock. Actualizá la app y volvé a cargar el pedido para elegir cuánto queda.',
+  BO_DECISION_STALE: 'Cambió lo que el cliente tiene esperando stock. Actualizá la app y volvé a cargar el pedido.',
   ROLE_REQUIRED: 'Tu usuario todavía no tiene permiso para esta acción. Pedile a Mariano que te asigne un rol.',
   ROLE_CHECK_UNAVAILABLE: 'No pudimos verificar tu permiso en este momento. Volvé a intentar en un minuto; si sigue, avisale a Mariano.',
   INTERNO_FUERA_DE_PAREJA: 'Este pedido es de otro vendedor y no lo podés modificar. Si tenés que cambiarlo, pedíselo a su vendedor o a Mariano.',
@@ -28808,6 +28810,21 @@ window._soltarOrdenEspera = function(clave){
   cb.soltar(clave);
   if (window._pendingPedidoKey === clave) window._soltarPedidoHeredado();
   else if (window._pendingPedidoGuardados) delete window._pendingPedidoGuardados[clave];
+};
+// El servidor no dejó nada para cargar: no hay pedido, solo se ajustó el backorder.
+window._cerrarSinPedido = function(clave, waitlistId){
+  delete orders[clave];
+  saveOrders();
+  try { renderPedidosTab(); } catch (_e) { /* la actualiza el listener */ }
+  if (waitlistId) {
+    fbDb.collection('revision_waitlist').doc(waitlistId).delete().catch((_e) => {
+      console.warn('[§57] delete waitlist origen sin pedido fallo (no bloquea):', _e && _e.message);
+    });
+  }
+  window._soltarPedidoHeredado();
+  closeConfirmDialog();
+  closePedidoModal();
+  showSyncTag('No quedó nada nuevo para cargar. El backorder se actualizó', 5000);
 };
 // Los _pendingPedido* son de un borrador a la vez: al pasar a otro se guardan los
 // del anterior y se cargan los suyos.
@@ -39803,6 +39820,7 @@ window._doConfirmPedidoImpl = async function(){
       try { const _st = document.getElementById('sync-tag'); if (_st) _st.classList.remove('show'); } catch (_eTag) {}
     }
     if (_commitCfResult && _commitCfResult.ok === true) {
+      if (_commitCfResult.sinPedido) { window._cerrarSinPedido(_clave, docData.waitlistOrigenId); return; }
       // CF OK: usar pedidoId del server, saltear `pedidos.add` y continuar en el then()
       // con un ref simulado.
       const _refSim = { id: _commitCfResult.pedidoId, _fromCommitCF: true, _diffVsClient: _commitCfResult.diffVsClient || null };
@@ -39887,7 +39905,9 @@ window._doConfirmPedidoImpl = async function(){
           docData._autoAcceptStockChange = true;
           try {
             const _retry = await window._tryCommitPedidoCF(docData);
-            if (_retry && _retry.ok) {
+            if (_retry && _retry.ok && _retry.sinPedido) {
+              window._cerrarSinPedido(_clave, docData.waitlistOrigenId);
+            } else if (_retry && _retry.ok) {
               if (!pending[currentOrderKey]) pending[currentOrderKey] = [];
               pending[currentOrderKey].push({ _fsId: _retry.pedidoId, month: monthLabel, monthIdx: mesIdx, year: parseInt(anio), confirmedAt: docData.confirmedAt, lines: docData.lines, observaciones: docData.observaciones || '' });
               savePending();

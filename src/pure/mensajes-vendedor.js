@@ -99,6 +99,15 @@ export const MENSAJES_VENDEDOR = Object.freeze({
     texto:
       'Este cliente ya tiene otra orden abierta esperando. Primero cerrá o unificá esa orden y después volvé.',
   },
+  // Validar backorder: la app vieja no tiene la pantalla para decidir.
+  BO_DECISION_REQUIRED: {
+    texto:
+      'El cliente ya tiene productos de este pedido esperando stock. Actualizá la app y volvé a cargar el pedido para elegir cuánto queda.',
+  },
+  BO_DECISION_STALE: {
+    texto:
+      'Cambió lo que el cliente tiene esperando stock. Actualizá la app y volvé a cargar el pedido.',
+  },
   WAITLIST_YA_CERRADA: {
     texto:
       'Esta orden en espera ya se procesó, quizás desde otro lado. Fijate en Pedidos antes de volver a cargarla.',

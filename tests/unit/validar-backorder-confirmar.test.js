@@ -8,7 +8,11 @@ import {
   recortarArmadas,
 } from '../../src/domains/validar-backorder-confirmar.js';
 import * as T from '../../src/pure/backorder-carga-texts.js';
-import { MENSAJES_VENDEDOR } from '../../src/pure/mensajes-vendedor.js';
+import {
+  formatMensajeConCodigo,
+  getMensajeParaErrorCode,
+  MENSAJES_VENDEDOR,
+} from '../../src/pure/mensajes-vendedor.js';
 import * as openWaitlists from '../../src/pure/open-waitlists.js';
 import { splitPedidoLine } from '../../src/pure/pedido-split.js';
 import * as reviewGuardUnify from '../../src/pure/review-guard-unify.js';
@@ -465,6 +469,7 @@ const CODIGO = [
   extraer('window.enviarBorradorAListaEspera = async function'),
   extraer('window.cancelPedido = function', '\n};', MODAL),
   extraer('window._usarBorrador = function'),
+  extraer('window._cerrarSinPedido = function'),
   extraer('window.validateReviewAndPasarAPendientes = async function', '\n};', MODAL),
 ].join('\n');
 
@@ -1712,3 +1717,71 @@ it.each([
     expect(envios[1]._boCarga).toEqual(VACIA);
   }
 );
+
+describe('camino anterior (validación apagada en la app)', () => {
+  const W = {
+    clientCardCode: 'C100',
+    clientName: 'CLIENTE DE EJEMPLO',
+    orderNumber: 700,
+    ownerUid: 'vde-1',
+    assignedVendorUid: 'vde-1',
+    closedAt: null,
+    items: [{ code: 'CANA1', qty: 10 }],
+  };
+  const AVISO = 'No quedó nada nuevo para cargar. El backorder se actualizó';
+  const apagada = () => {
+    const a = app({ activa: false, espera: { w1: structuredClone(W) } });
+    a.ctx.__phase0.pure.mensajesVendedor = {
+      MENSAJES_VENDEDOR,
+      getMensajeParaErrorCode,
+      formatMensajeConCodigo,
+    };
+    a.ctx._pendingPedidoWaitlistId = 'w1';
+    a.ctx._pendingPedidoOrderNumber = 700;
+    return a;
+  };
+
+  it.each([
+    ['a la primera', [SIN_PEDIDO]],
+    ['después de aceptar el stock', [rechazo('STOCK_CHANGED', {}), SIN_PEDIDO]],
+  ])('sin pedido %s: no agrega uno vacío y cierra todo como al guardar', async (_q, rs) => {
+    const a = apagada();
+    const cola = [...rs];
+    a.ctx._tryCommitPedidoCF = async () => cola.shift();
+    await a.ctx.doConfirmPedido();
+    expect(cola).toEqual([]);
+    expect(a.ctx.pending).toEqual({});
+    expect(a.ctx.savePending).not.toHaveBeenCalled();
+    expect(a.ctx.orders).toEqual({});
+    expect(a.ctx.saveOrders).toHaveBeenCalled();
+    expect(a.borrados).toEqual(['revision_waitlist/w1']);
+    expect(a.ctx._pendingPedidoWaitlistId).toBeNull();
+    expect(a.ctx._pendingPedidoOrderNumber).toBeNull();
+    expect(a.ctx.closeConfirmDialog).toHaveBeenCalled();
+    expect(a.ctx.closePedidoModal).toHaveBeenCalled();
+    expect(a.ctx.setPedidoView).not.toHaveBeenCalled();
+    expect(a.ctx.showSyncTag).toHaveBeenLastCalledWith(AVISO, 5000);
+    expect(a.ctx.alert).not.toHaveBeenCalled();
+  });
+
+  it('con pedido, lo agrega a Pendientes como siempre', async () => {
+    const a = apagada();
+    a.ctx._tryCommitPedidoCF = async () => GUARDADO;
+    await a.ctx.doConfirmPedido();
+    expect(a.ctx.pending[CLAVE]).toMatchObject([{ _fsId: 'p1' }]);
+    expect(a.ctx.showSyncTag).not.toHaveBeenCalledWith(AVISO, 5000);
+  });
+
+  it.each(['BO_DECISION_REQUIRED', 'BO_DECISION_STALE'])(
+    '%s: pide actualizar la app y volver a cargar',
+    async (codigo) => {
+      const a = apagada();
+      a.ctx._tryCommitPedidoCF = async () => rechazo(codigo, DATOS);
+      await a.ctx.doConfirmPedido();
+      const [[texto]] = a.ctx.alert.mock.calls;
+      expect(texto).toMatch(/Actualizá la app y volvé a cargar/);
+      expect(texto).toContain(`Código técnico: ${codigo}`);
+      expect(a.ctx.orders[CLAVE]).toHaveLength(1);
+    }
+  );
+});
