@@ -133,13 +133,31 @@ export function resolveCardCode(clientName, maps) {
 }
 
 /**
+ * @param {ResolveDeps & {completo?: boolean}} deps
+ * @returns {Promise<any[]>}
+ */
+async function leerPedidos(deps) {
+  const abiertos = deps.fbDb.collection('pedidos').where('closedAt', '==', null);
+  const snaps = deps.completo
+    ? [await abiertos.get()]
+    : await Promise.all([
+        abiertos.where('clientCardCode', '==', '').get(),
+        abiertos.where('clientCardCode', '==', null).get(),
+      ]);
+  /** @type {Map<string, any>} */
+  const out = new Map();
+  for (const snap of snaps) snap.forEach((/** @type {any} */ d) => out.set(d.id, d));
+  return [...out.values()];
+}
+
+/**
  * Main handler. Query pedidos sin cardCode → resuelve → update o marca flag.
  *
- * Design: NO query con where('clientCardCode', '==', '') + where('closedAt',
- * '==', null) por limite composite index. Scan completo filtrado client-side.
- * Pedidos abiertos en Shimano son <2k docs — scan rapido.
+ * Pide solo los abiertos con el código vacío o nulo. Una búsqueda no encuentra
+ * pedidos a los que les falta el campo, así que con `completo` (una vez por día)
+ * revisa todos.
  *
- * @param {ResolveDeps} deps
+ * @param {ResolveDeps & {completo?: boolean}} deps
  * @returns {Promise<{
  *   totalScanned: number,
  *   missingCardCode: number,
@@ -154,21 +172,25 @@ export async function handleResolvePedidoCardCode(deps) {
   const log = deps.log || ((/** @type {string} */ _m) => {});
   const now = deps.now ? deps.now() : new Date();
 
-  // Cargar 2 fuentes Firestore (prioridad: sap_clients, client_applications).
-  const [sapClientsMap, altasMap] = await Promise.all([
-    loadSapClientsMap(deps),
-    loadClientApplicationsMap(deps),
-  ]);
-  log('[resolve-cardcode] fuentes cargadas', {
-    sapClients: sapClientsMap.size,
-    altas: altasMap.size,
+  const pedidos = await leerPedidos(deps);
+  const faltantes = pedidos.filter((d) => {
+    const data = d.data() || {};
+    return !String(data.clientCardCode || '').trim() && String(data.clientName || '').trim();
   });
-  const maps = [sapClientsMap, altasMap];
 
-  // Scan pedidos abiertos (closedAt == null).
-  const snap = await deps.fbDb.collection('pedidos').where('closedAt', '==', null).get();
+  // Las fichas de clientes solo hacen falta si hay algo para resolver.
+  /** @type {Array<Map<string, {cardCode: string, source: string, nameRaw: string}>>} */
+  let maps = [];
+  if (faltantes.length) {
+    maps = await Promise.all([loadSapClientsMap(deps), loadClientApplicationsMap(deps)]);
+    log('[resolve-cardcode] fuentes cargadas', {
+      sapClients: maps[0].size,
+      altas: maps[1].size,
+    });
+  }
+
   const stats = {
-    totalScanned: 0,
+    totalScanned: pedidos.length,
     missingCardCode: 0,
     resolvedSapClients: 0,
     resolvedClientApplications: 0,
@@ -180,13 +202,9 @@ export async function handleResolvePedidoCardCode(deps) {
   /** @type {Array<{ref: any, update: Record<string, any>}>} */
   const writes = [];
 
-  snap.forEach((/** @type {any} */ doc) => {
-    stats.totalScanned += 1;
+  faltantes.forEach((/** @type {any} */ doc) => {
     const data = doc.data() || {};
-    const cardCode = String(data.clientCardCode || '').trim();
-    if (cardCode) return;
     const name = String(data.clientName || '').trim();
-    if (!name) return;
     stats.missingCardCode += 1;
 
     const hit = resolveCardCode(name, maps);

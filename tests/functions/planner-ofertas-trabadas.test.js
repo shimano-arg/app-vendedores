@@ -33,6 +33,9 @@ function preparar({ ordenes = [], lista, hora = '2026-12-15T15:00:00Z', cerrado,
         doc,
         collection: () => ({
           where: (campo) => ({
+            where() {
+              return this;
+            },
             get: async () => ({
               forEach: (f) =>
                 (campo === 'closedAt') === !cerrado &&

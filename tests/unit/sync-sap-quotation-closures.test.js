@@ -20,6 +20,10 @@ function makeFbDb(docs = {}) {
       // para el one-shot recheck de race victims.
       if (field === 'closedAt' && op === '==' && val === null) {
         return {
+          // Segundo filtro (docEntry > 0): el core vuelve a filtrar en memoria.
+          where() {
+            return this;
+          },
           async get() {
             const arr = [];
             for (const [id, data] of Object.entries(store)) {

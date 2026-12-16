@@ -336,6 +336,42 @@ async function writeCatalogChunks(fbDb, catalogItems, existingCat, syncBatchId, 
 }
 
 /**
+ * Momento del último cambio en reservas, que anota onPedidoWriteRecalcSnapshot.
+ * Sin ese dato (modo de prueba o error) se leen los pedidos como siempre.
+ * @param {any} fbDb
+ * @returns {Promise<string | null>}
+ */
+async function leerMarcaReservas(fbDb) {
+  try {
+    const config = fbDb.collection('app_config');
+    const modo = (await config.doc('sap_sync_state').get()).data();
+    if (modo?.mode !== 'active') return null;
+    return (await config.doc('stock_snapshot_app').get()).data()?.updatedAtApp || null;
+  } catch (_e) {
+    return null;
+  }
+}
+
+// Las reservas también vencen con el tiempo y un aviso se puede perder.
+const AGREGADOS_VIGENCIA_MS = 30 * 60 * 1000;
+
+/**
+ * @param {any} fbDb
+ * @param {string | null} marca
+ * @param {number} nowMs
+ */
+async function agregadosVigentes(fbDb, marca, nowMs) {
+  if (!marca) return false;
+  try {
+    const d = (await fbDb.collection('app_config').doc('stock_snapshot').get()).data();
+    const edad = nowMs - Date.parse(d?._agregadosLeidosAt);
+    return d?._version === 9 && d._agregadosMarca === marca && edad < AGREGADOS_VIGENCIA_MS;
+  } catch (_e) {
+    return false;
+  }
+}
+
+/**
  * Entry point del core sync. Llamable desde CF scheduled o test.
  * @param {SyncDeps} deps
  * @returns {Promise<SyncResult>}
@@ -360,7 +396,14 @@ export async function syncSapCatalogStockCore(deps) {
     sess = await acquireSession(deps.sapConfig);
     const pescaCode = await resolvePescaGroupCode(deps.sapConfig, sess.cookie);
     log(`[sync] PESCA group code = ${pescaCode}`);
-    const fetched = await fetchAllPescaItems(deps.sapConfig, sess.cookie, pescaCode, log);
+    // Artículos y ofertas a la vez: son las dos consultas largas. Se espera a
+    // las dos aunque una falle, porque comparten la sesión.
+    const [articulos, ofertas] = await Promise.allSettled([
+      fetchAllPescaItems(deps.sapConfig, sess.cookie, pescaCode, log),
+      fetchOpenSqsFromServiceLayer({ sapConfig: deps.sapConfig, cookie: sess.cookie, log }),
+    ]);
+    if (articulos.status === 'rejected') throw articulos.reason;
+    const fetched = articulos.value;
     slRequests = fetched.slRequests + 2; // +login +resolvePescaGroup
     const maps = computeMapsFromItems(fetched.items);
     itemsSynced = maps.catalogItems.length;
@@ -396,11 +439,8 @@ export async function syncSapCatalogStockCore(deps) {
     let backorderComputedByCF = false;
     let backorderSlRequests = 0;
     try {
-      const sqsResult = await fetchOpenSqsFromServiceLayer({
-        sapConfig: deps.sapConfig,
-        cookie: sess.cookie,
-        log,
-      });
+      if (ofertas.status === 'rejected') throw ofertas.reason;
+      const sqsResult = ofertas.value;
       backorderSlRequests = sqsResult.slRequests;
       slRequests += backorderSlRequests;
       if (sqsResult.error) {
@@ -509,30 +549,35 @@ export async function syncSapCatalogStockCore(deps) {
     let asignadasBySkuMap = {};
     /** @type {Record<string, number>} */
     let confirmadasBySkuMap = {};
+    const marca = await leerMarcaReservas(deps.fbDb);
+    const reutiliza = await agregadosVigentes(deps.fbDb, marca, now);
+    if (reutiliza) log('[sync] agregados §39 v9: sin cambios en pedidos, se mantienen');
     try {
-      const pedidosOpenSnap = await deps.fbDb
-        .collection('pedidos')
-        .where('closedAt', '==', null)
-        .get();
-      /** @type {Array<any>} */
-      const pedidosOpen = [];
-      pedidosOpenSnap.forEach(
-        /** @param {any} doc */
-        (doc) => {
-          const data = doc.data() || {};
-          pedidosOpen.push({ _fsId: doc.id, ...data });
-        }
-      );
-      const result = collectAsignadasConfirmadasFromPedidos(pedidosOpen, Date.now());
-      asignadasBySkuMap = result.asignadasBySku;
-      confirmadasBySkuMap = result.confirmadasBySku;
-      agregadosComputed = true;
-      log(
-        '[sync] agregados §39 v9: ' +
-          `asig ${result.totalesStats.asignadasSkuCount} SKUs (${result.totalesStats.asignadasQty}u),` +
-          ` conf ${result.totalesStats.confirmadasSkuCount} SKUs (${result.totalesStats.confirmadasQty}u),` +
-          ` ${result.totalesStats.pedidosScanned} pedidos`
-      );
+      if (!reutiliza) {
+        const pedidosOpenSnap = await deps.fbDb
+          .collection('pedidos')
+          .where('closedAt', '==', null)
+          .get();
+        /** @type {Array<any>} */
+        const pedidosOpen = [];
+        pedidosOpenSnap.forEach(
+          /** @param {any} doc */
+          (doc) => {
+            const data = doc.data() || {};
+            pedidosOpen.push({ _fsId: doc.id, ...data });
+          }
+        );
+        const result = collectAsignadasConfirmadasFromPedidos(pedidosOpen, Date.now());
+        asignadasBySkuMap = result.asignadasBySku;
+        confirmadasBySkuMap = result.confirmadasBySku;
+        agregadosComputed = true;
+        log(
+          '[sync] agregados §39 v9: ' +
+            `asig ${result.totalesStats.asignadasSkuCount} SKUs (${result.totalesStats.asignadasQty}u),` +
+            ` conf ${result.totalesStats.confirmadasSkuCount} SKUs (${result.totalesStats.confirmadasQty}u),` +
+            ` ${result.totalesStats.pedidosScanned} pedidos`
+        );
+      }
     } catch (e) {
       const errMsg = (e && /** @type {any} */ (e).message) || String(e);
       errors.push('agregados-s39: ' + errMsg);
@@ -543,6 +588,12 @@ export async function syncSapCatalogStockCore(deps) {
       snapshot.asignadasBySku = JSON.stringify(asignadasBySkuMap);
       snapshot.confirmadasBySku = JSON.stringify(confirmadasBySkuMap);
       snapshot._agregadosSource = source;
+      snapshot._agregadosUpdatedAt = new Date();
+      snapshot._agregadosMarca = marca;
+      snapshot._agregadosLeidosAt = startedAt;
+      snapshot._version = 9;
+    } else if (reutiliza) {
+      // merge:true conserva los mapas; se renueva la fecha porque siguen vigentes.
       snapshot._agregadosUpdatedAt = new Date();
       snapshot._version = 9;
     } else {

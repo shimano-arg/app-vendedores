@@ -100,7 +100,13 @@ import { movePedidoToWaitlistCore } from './core/move-pedido-to-waitlist-core.js
 // v774 (2026-09-02): notif email al enviar oferta a SAP (pedido Mariano).
 import { buildEmailContent, sendEmail, shouldNotify } from './core/notify-quotation-sent-core.js';
 import { notifyWaitlistCreated } from './core/notify-waitlist-created-core.js';
-import { extractAffectedSkus, recalcSnapshotForSkus } from './core/pedido-snapshot-core.js';
+import {
+  cambianReservas,
+  extractAffectedSkus,
+  recalcSnapshotForSkus,
+  recalcularVigentes,
+} from './core/pedido-snapshot-core.js';
+import { unaSolaLectura } from './core/pedidos-abiertos-core.js';
 import { pedidosDelMesCore } from './core/pedidos-del-mes-core.js';
 import { plannerFastSync } from './core/planner-fast-sync-core.js';
 import { resolverSugerencia } from './core/planner-ordenes-sueltas-core.js';
@@ -1042,6 +1048,7 @@ export const onPedidoWriteRecalcSnapshot = onDocumentWritten(
     const afterData = event.data?.after?.data() ?? null;
     const affectedSkus = extractAffectedSkus(beforeData, afterData);
     if (!affectedSkus.size) return; // pedido sin lines app-source relevantes
+    if (!cambianReservas(beforeData, afterData)) return;
     const db = getFirestore();
     const r = await recalcSnapshotForSkus(
       { fbDb: db, FieldValue, log: (msg, extra) => console.log(msg, extra || {}) },
@@ -1552,6 +1559,8 @@ export const onDep11IncreaseCreateReparto = onDocumentWritten(
       fbDb: db,
       /** @param {string} msg @param {Record<string, unknown>} [extra] */
       log: (msg, extra) => console.log(msg, extra || {}),
+      // Los pasos de abajo miran los mismos pedidos: se leen una sola vez.
+      pedidosAbiertos: unaSolaLectura(db),
     };
     const r = await createIngresosRepartoFromDelta(deps, before, after);
     // v1384 (2026-10-21): segunda pasada — reconciliación retrospectiva.
@@ -1575,6 +1584,8 @@ export const onDep11IncreaseCreateReparto = onDocumentWritten(
     let r5 = { migradas: [], skipped: [], errors: [] };
     if (dep12Enabled) {
       r4 = await scanCancelledTransito(deps, before, after);
+      // Ese paso modificó pedidos: el siguiente necesita leerlos de nuevo.
+      if (r4.revertidas.length) deps.pedidosAbiertos = unaSolaLectura(db);
       r5 = await scanDep12ToDep11Transitions(deps, after);
     }
     console.log('onDep11IncreaseCreateReparto done', {
@@ -2786,7 +2797,7 @@ export const expireAsigLinesTTLCF = onSchedule(
     schedule: '0 3 * * *',
     timeZone: 'America/Argentina/Buenos_Aires',
     retryCount: 1,
-    memory: '256MiB',
+    memory: '512MiB',
     timeoutSeconds: 300,
   },
   async () => {
@@ -2801,6 +2812,17 @@ export const expireAsigLinesTTLCF = onSchedule(
       pedidosClosed: r.pedidosClosed,
       errors: r.errors.length,
     });
+    // Las reservas que vencieron por fecha no generan ningún guardado.
+    try {
+      const v = await recalcularVigentes({
+        fbDb: db,
+        FieldValue,
+        log: (msg, extra) => console.log(msg, extra || {}),
+      });
+      console.log('recalcularVigentes summary', { skus: v.skusRecalculated });
+    } catch (e) {
+      console.error('recalcularVigentes error', e);
+    }
   }
 );
 
@@ -3109,19 +3131,23 @@ export const resolvePedidoCardCodeCF = onSchedule(
     memory: '512MiB',
     timeoutSeconds: 300,
   },
-  async () => {
-    const db = getFirestore();
-    try {
-      const r = await handleResolvePedidoCardCode({
-        fbDb: db,
-        now: () => new Date(),
-        log: (msg, extra) => console.log(msg, extra || {}),
-      });
-      console.log('resolvePedidoCardCodeCF summary', r);
-    } catch (e) {
-      console.error('resolvePedidoCardCodeCF unexpected error', e);
-    }
-  }
+  conEstado('codigosCliente', async () => {
+    const ahora = new Date();
+    const r = await handleResolvePedidoCardCode({
+      fbDb: getFirestore(),
+      now: () => ahora,
+      // Una vez por día (3 de la mañana) revisa todos los abiertos.
+      completo: ahora.getUTCHours() === 6 && ahora.getUTCMinutes() < 15,
+      log: (msg, extra) => console.log(msg, extra || {}),
+    });
+    console.log('resolvePedidoCardCodeCF summary', r);
+    return {
+      errores: r.writeErrors,
+      detalle: r.missingCardCode
+        ? `${r.missingCardCode - r.unresolved} completados, ${r.unresolved} sin resolver`
+        : 'ninguno pendiente',
+    };
+  })
 );
 
 // (incidente Federico 2026-11-20, v1568+): reconcile pedidos app_only con

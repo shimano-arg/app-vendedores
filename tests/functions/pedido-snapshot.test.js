@@ -5,6 +5,7 @@ import {
   lineReservesStock,
   readSyncMode,
   recalcSnapshotForSkus,
+  recalcularVigentes,
 } from '../../functions/core/pedido-snapshot-core.js';
 
 function makeFakeFbDb(initialState = {}) {
@@ -546,6 +547,31 @@ describe('recalcSnapshotForSkus — shadow', () => {
     const updateWrite = fbDb._writes.find((w) => w.type === 'update');
     expect(updateWrite.data['backorderBySkuApp.A']).toBe(2);
     expect(updateWrite.data['asigBySkuApp.B']).toBe(3);
+  });
+});
+
+describe('recalcularVigentes', () => {
+  it('baja a cero una reserva que venció sin que nadie guarde el pedido', async () => {
+    const haceDias = (d) => new Date(Date.now() - d * 24 * 60 * 60 * 1000).toISOString();
+    const linea = (code, dias) => ({ code, qtyOpen: 3, state: 'ASIG', asigAt: haceDias(dias) });
+    const data = {
+      clientCardCode: 'C001',
+      closedAt: null,
+      transferidoSAP: { via: 'service_layer_auto' },
+      lines: [linea('VENCIDA', 8), linea('VIGENTE', 2)],
+    };
+    const fbDb = makeFakeFbDb({
+      syncState: { mode: 'active' },
+      pedidos: [{ id: 'P1', data }],
+    });
+    fbDb._store.snapshots['app_config/stock_snapshot_app'] = {
+      asigBySkuApp: { VENCIDA: 3, VIGENTE: 3, SIN_RESERVA: 0, 'RARO/1': 2 },
+    };
+    const r = await recalcularVigentes({ fbDb, log: vi.fn() });
+    expect(r.skusRecalculated).toBe(2);
+    const { data: escrito } = fbDb._writes.find((w) => w.type === 'update');
+    expect(escrito['asigBySkuApp.VENCIDA']).toBe(0);
+    expect(escrito['asigBySkuApp.VIGENTE']).toBe(3);
   });
 });
 

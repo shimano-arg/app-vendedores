@@ -122,6 +122,10 @@ function buildLedgerSourceByKey(snapshot) {
  * @returns {Promise<Array<{id:string, data:any}>>}
  */
 async function loadOpenPedidos(deps) {
+  if (deps.pedidosAbiertos) {
+    const docs = await deps.pedidosAbiertos();
+    return docs.map((/** @type {any} */ d) => ({ id: d.id, data: d.data() || {} }));
+  }
   const snap = await deps.fbDb.collection('pedidos').where('closedAt', '==', null).get();
   /** @type {Array<{id:string, data:any}>} */
   const out = [];
