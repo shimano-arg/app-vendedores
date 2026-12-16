@@ -894,8 +894,8 @@ describe('orden en espera ya cerrada', () => {
       const r = await b.confirmar({ draftId, boCarga: carga([dec(10, 35)]) });
       expect(r).toMatchObject({ errorCode: 'VALIDATION_ERROR', data: { field: 'draftId' } });
       expect(foto(b)).toBe(antes);
-      // Sin boCarga, como hoy.
-      expect(await b.confirmar({ draftId })).toMatchObject({ ok: true, sinPedido: true });
+      // Tampoco sin boCarga: ninguna app arma esos ids.
+      expect((await b.confirmar({ draftId })).errorCode).toBe('VALIDATION_ERROR');
     }
   );
 });
@@ -1720,4 +1720,32 @@ describe('qué filas se muestran', () => {
       expect(r.data.otros).toMatchObject([{ sku: 'REEL1', x: 8 }]);
     }
   });
+});
+
+describe('ids que no se aceptan', () => {
+  it.each(['orden_w1', 'espera_req-00000001'])(
+    'borrador %s: se rechaza siempre, es de las marcas del servidor',
+    async (draftId) => {
+      for (const extra of [{}, { boCarga: carga() }]) {
+        const b = armar({ modo: 'apagado' });
+        const antes = foto(b);
+        const r = await b.confirmar({ draftId, ...extra });
+        expect(r).toMatchObject({ errorCode: 'VALIDATION_ERROR', data: { field: 'draftId' } });
+        expect(foto(b)).toBe(antes);
+      }
+    }
+  );
+
+  it.each(['.', '..', 'C/100', ' ', '__C100__'])(
+    'cliente "%s": se rechaza solo si la app manda boCarga',
+    async (cardCode) => {
+      const b = armar({ modo: 'apagado' });
+      const antes = foto(b);
+      const r = await b.confirmar({ cardCode, boCarga: carga() });
+      expect(r).toMatchObject({ errorCode: 'VALIDATION_ERROR', data: { field: 'cardCode' } });
+      expect(r.message).toBe('El código del cliente no es válido.');
+      expect(foto(b)).toBe(antes);
+      expect((await b.confirmar({ cardCode })).ok).toBe(true);
+    }
+  );
 });

@@ -22,6 +22,17 @@ import {
 const MAX_ITEMS = 500;
 const REQUEST_ID = /^[A-Za-z0-9_-]{8,80}$/;
 
+export const CLIENTE_INVALIDO = 'El código del cliente no es válido.';
+/**
+ * ¿Sirve como id de documento? Firestore no acepta `/`, `.`, `..` ni `__x__`.
+ * @param {unknown} codigo
+ */
+export const codigoClienteValido = (codigo) =>
+  typeof codigo === 'string' &&
+  codigo.trim() !== '' &&
+  !codigo.includes('/') &&
+  !/^(\.\.?|__.*__)$/.test(codigo.trim());
+
 /** Campos simples (texto o número) que arman las cargas de la app. */
 const CAMPOS_ORDEN = [
   'clientName',
@@ -120,8 +131,12 @@ export function leerEntrada(payload) {
       `Revisá la cantidad de ${mala.code.trim()}: tiene que ser un número entero mayor a 0.`
     );
   }
-  const cardCode = typeof cruda.clientCardCode === 'string' ? cruda.clientCardCode.trim() : '';
-  if (cardCode.includes('/')) return mal('El código del cliente no es válido.');
+  // Vacío es un cliente todavía sin alta: se guarda, y no se usa como id.
+  const crudo = cruda.clientCardCode ?? '';
+  const cardCode = typeof crudo === 'string' ? crudo.trim() : null;
+  if (cardCode === null || (cardCode && !codigoClienteValido(cardCode))) {
+    return mal(CLIENTE_INVALIDO);
+  }
 
   const orden = tomar(cruda, CAMPOS_ORDEN, esSimple);
   orden.clientCardCode = cardCode;

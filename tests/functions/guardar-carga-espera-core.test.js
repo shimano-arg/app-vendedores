@@ -1019,3 +1019,22 @@ describe('qué filas se muestran', () => {
     }
   });
 });
+
+describe('código de cliente', () => {
+  it.each(['.', ' .. ', 'C/100', '__C100__', 100, {}])('%j: se rechaza', async (clientCardCode) => {
+    const r = await rechaza(
+      { orden: orden([item('REEL1', 1)], { clientCardCode }) },
+      'VALIDATION_ERROR'
+    );
+    expect(r.message).toBe('El código del cliente no es válido.');
+  });
+
+  it.each(['', '  ', null, undefined])(
+    '%j: es un cliente sin alta, se guarda',
+    async (clientCardCode) => {
+      const r = await guardar({ orden: orden([item('REEL1', 1)], { clientCardCode }) });
+      expect(r.ok).toBe(true);
+      expect(estado.revision_waitlist_locks).toBeUndefined();
+    }
+  );
+});

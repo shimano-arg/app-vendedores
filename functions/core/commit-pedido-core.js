@@ -86,6 +86,7 @@ import { normSku } from './backorder-carga.js';
 // eslint-disable-next-line no-unused-vars
 // biome-ignore lint/correctness/noUnusedImports: preservación intencional — sync con el espejo cliente (ver comentario arriba)
 import { computeBoEntryRows as _syncBoEntryRows } from './bo_entry_logic.js';
+import { CLIENTE_INVALIDO, codigoClienteValido } from './carga-espera-items.js';
 import {
   ajustarDescuentos,
   anotarEntrega,
@@ -2859,11 +2860,14 @@ function validatePayload(payload) {
     return { ok: false, message: 'draftId requerido', data: { field: 'draftId' } };
   }
   // Esos ids son de las marcas que escribe el servidor en la misma colección.
-  if (payload.boCarga && /^(orden|espera)_/.test(payload.draftId)) {
+  if (/^(orden|espera)_/.test(payload.draftId)) {
     return { ok: false, message: 'draftId inválido', data: { field: 'draftId' } };
   }
   if (!payload.cardCode || typeof payload.cardCode !== 'string') {
     return { ok: false, message: 'cardCode requerido', data: { field: 'cardCode' } };
+  }
+  if (payload.boCarga && !codigoClienteValido(payload.cardCode)) {
+    return { ok: false, message: CLIENTE_INVALIDO, data: { field: 'cardCode' } };
   }
   if (!VALID_ORIGENS.has(payload.origen)) {
     return {
