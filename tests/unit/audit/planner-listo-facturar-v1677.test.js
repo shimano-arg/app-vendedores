@@ -10,6 +10,7 @@ const tramo = (a, b) => {
   return html.slice(i, html.indexOf(b, i));
 };
 const codigo =
+  tramo('function _plannerVendedor(', 'function _plannerVendedorClave(') +
   tramo('function _plannerGuardarEtapa(', 'async function onPlannerColDrop(') +
   tramo('function renderPlannerCard(', 'async function togglePlannerWaitlistState(');
 

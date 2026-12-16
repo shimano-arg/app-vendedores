@@ -2828,7 +2828,8 @@ body.can-revision .pm-back-to-waitlist{display:inline-flex}
    blanco → opciones invisibles. Fix: forzar color/background negro-sobre-blanco
    SOLO en las options del dropdown abierto. El select cerrado mantiene su
    contraste blanco contra el header oscuro. */
-#planner-month-filter option {
+#planner-vendor-label { display: flex; }
+#planner-month-filter option, #planner-vendor-filter option {
   color: #000 !important;
   background: #fff !important;
 }
@@ -3367,6 +3368,12 @@ body.can-revision .pm-back-to-waitlist{display:inline-flex}
         Mes:
         <select id="planner-month-filter" onchange="setPlannerMonthFilter(this.value)" style="background:rgba(255,255,255,.16);color:#fff;border:none;padding:5px 8px;border-radius:5px;font-size:11px;font-weight:700;cursor:pointer">
           <!-- opciones se rellenan en renderPlannerMonthFilterOptions() -->
+        </select>
+      </label>
+      <!-- Oculto para el vendedor: solo ve sus propios clientes. -->
+      <label id="planner-vendor-label">
+        <select id="planner-vendor-filter" aria-label="Vendedor" onchange="setPlannerVendorFilter(this.value)" style="background:rgba(255,255,255,.16);color:#fff;border:none;padding:5px 8px;border-radius:5px;font-size:11px;font-weight:700;cursor:pointer;max-width:170px">
+          <option value="">Todos los vendedores</option>
         </select>
       </label>
       <!-- v1023 (2026-09-22): filtros de busqueda por cliente + orderNumber.
@@ -6504,7 +6511,7 @@ _logT('script start');
 // Se loguea apenas arranca el script asi en F12 -> Console se ve clarito
 // que version esta corriendo. Tambien chequeamos contra la version del SW
 // para detectar desync (HTML nuevo + SW viejo o viceversa).
-const APP_VERSION = 'v1679';
+const APP_VERSION = 'v1680';
 window.APP_VERSION = APP_VERSION;
 
 // v1581 (2026-11-25): helper debounce global para buscadores pesados.
@@ -14645,7 +14652,42 @@ function setPlannerMonthFilter(value) {
 // en cada tecla (el kanban tiene 250+ cards y renderiza sync).
 var plannerClientFilter = '';
 var plannerOrderFilter = '';
+var plannerVendorFilter = '';
 var _plannerFilterDebounceT = null;
+
+const PLANNER_SIN_VENDEDOR = '(sin vendedor)';
+
+// Vendedor del cliente: el mismo que muestra la tarjeta.
+function _plannerVendedor(pedido) {
+  return String(
+    pedido.vendorAssigned || pedido.assignedVendorKey || pedido.ownerVendor || pedido.vendorKey || ''
+  ).trim();
+}
+
+function _plannerVendedorClave(pedido) {
+  return _canonVendor(_plannerVendedor(pedido)) || PLANNER_SIN_VENDEDOR;
+}
+
+function setPlannerVendorFilter(value) {
+  plannerVendorFilter = value || '';
+  renderPlannerKanban();
+}
+
+function renderPlannerVendorFilterOptions() {
+  const sel = document.getElementById('planner-vendor-filter');
+  if (!sel) return;
+  document.getElementById('planner-vendor-label').style.display = userRole === 'vendedor' ? 'none' : '';
+  const claves = new Set(
+    [...plannerPedidosCache.values(), ...plannerWaitlistCache.values()].map(_plannerVendedorClave)
+  );
+  if (plannerVendorFilter) claves.add(plannerVendorFilter);
+  const lista = [...claves].sort((a, b) => a.localeCompare(b, 'es'));
+  // Rearmar solo si cambió: si no, se cerraría la lista abierta en cada actualización.
+  if (sel.dataset.lista === lista.join('|')) return;
+  sel.dataset.lista = lista.join('|');
+  sel.replaceChildren(new Option('Todos los vendedores', ''), ...lista.map(v => new Option(v, v)));
+  sel.value = plannerVendorFilter;
+}
 
 function _plannerScheduleRender() {
   if (_plannerFilterDebounceT) clearTimeout(_plannerFilterDebounceT);
@@ -14669,6 +14711,7 @@ function setPlannerOrderFilter(value) {
 // Match check para filtros de busqueda. Se aplica a pedidos + waitlist entries
 // (ambos tienen clientName y orderNumber en el mismo lugar).
 function _plannerMatchesFilters(pedido) {
+  if (plannerVendorFilter && _plannerVendedorClave(pedido) !== plannerVendorFilter) return false;
   if (plannerClientFilter) {
     var name = String(
       pedido.clientName || pedido.cardName || pedido.clientCardCode || pedido.cardCode || ''
@@ -37667,6 +37710,7 @@ function renderPlannerKanban() {
 
   // v1014: refrescar options del filtro de mes (idempotente; incluye el mes actual).
   try { renderPlannerMonthFilterOptions(); } catch (e) { /* swallow */ }
+  renderPlannerVendorFilterOptions();
 
   const byCol = { lista_espera: [], oferta: [], ordenes: [], confirmado: [], facturar: [], cobrado: [] };
   for (const p of plannerPedidosCache.values()) {
@@ -37860,9 +37904,7 @@ function renderPlannerCard(pedido, column) {
   // (vendorAssigned|assignedVendorKey|ownerVendor). Si no hay vendedor del
   // cliente master -> "sin vendedor: <motivo>" rojo. Quien cargo la orden se
   // ve en el MODAL de detalle del pedido (no en la card por pedido Mariano).
-  const _vendorKeyRaw = String(
-    pedido.vendorAssigned || pedido.assignedVendorKey || pedido.ownerVendor || pedido.vendorKey || ''
-  ).trim();
+  const _vendorKeyRaw = _plannerVendedor(pedido);
   const _reasonFmt = (window.__phase0 && window.__phase0.pure && window.__phase0.pure.formatAssignedVendorReason) || null;
   const _motivo = _reasonFmt && pedido.assignedVendorReason
     ? _reasonFmt(pedido.assignedVendorReason)
