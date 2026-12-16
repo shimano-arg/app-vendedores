@@ -158,6 +158,7 @@ import { codigosConMinusculas } from './core/stock-sku-lookup.js';
 import { checkStockSyncStale } from './core/stock-sync-alert-core.js';
 // §63 Fase 3 Capa 1 (2026-10-23 v1444): sync stock scheduled nativo
 // (Cloud Scheduler via onSchedule, confiable vs GHA cron que saltea).
+import { syncClientesAuto } from './core/sync-clientes-auto-core.js';
 import { syncClientesSapCore } from './core/sync-clientes-sap-core.js';
 import { syncInvoicesBqIncrementalCore } from './core/sync-invoices-bq-incremental-core.js';
 import { syncSapCatalogStockCore } from './core/sync-sap-catalog-stock-core.js';
@@ -166,6 +167,7 @@ import { syncSapOrders } from './core/sync-sap-orders-core.js';
 import { handleSyncSapPayments } from './core/sync-sap-payments-core.js';
 // v1053 (2026-09-24): detección SQs cerradas manualmente en SAP (Close Document).
 import { syncSapQuotationClosures } from './core/sync-sap-quotation-closures-core.js';
+import { registrarCorrida } from './core/sync-status-core.js';
 import { handleTriggerRendicionesEmailManual } from './core/trigger-rendiciones-email-core.js';
 // R01 Fase 2 (v1557-dev 2026-11-18): CF callable para unificar waitlists
 // cross-vendor server-side (D12.2 Q4). Reemplaza waitlistUnificarOrden
@@ -307,6 +309,15 @@ export const sapProxy = onCall(
  * Alerta: configurar log-based metric sobre "dailyFirestoreBackup failed".
  */
 /**
+ * Envuelve una función programada para que deje su estado en el Panel de Control.
+ * @param {string} nombre clave en SINCRONIZACIONES (src/pure/sync-status.js)
+ * @param {() => Promise<import('./core/sync-status-core.js').ResultadoSync | void>} correr
+ */
+const conEstado = (nombre, correr) => async () => {
+  await registrarCorrida({ db: getFirestore(), nombre }, correr);
+};
+
+/**
  * syncSapInvoicesToApp — scheduled cada 15 min (E2 del plan BO/ASIG).
  * En SHADOW MODE (default): lee Invoices SAP, resuelve lineage Invoice->SO->SQ,
  * matchea con pedidos-app por transferidoSAP.docEntry. NO modifica pedidos.
@@ -325,14 +336,14 @@ export const syncSapInvoicesToApp = onSchedule(
     timeoutSeconds: 300,
     secrets: [SAP_SL_PASSWORD],
   },
-  async () => {
+  conEstado('facturasPlanner', async () => {
     const db = getFirestore();
     const sapCfgSnap = await db.doc('app_config/sap_integration').get();
     const sapCfg = sapCfgSnap.data() || {};
     const sl = sapCfg.serviceLayer || {};
     if (!sl.url || !sl.companyDB) {
       console.warn('syncSapInvoicesToApp: sap_integration.serviceLayer incompleto, skip');
-      return;
+      return { ok: false, error: 'sin configurar' };
     }
     const result = await syncSapInvoices({
       fetch: globalThis.fetch,
@@ -362,7 +373,8 @@ export const syncSapInvoicesToApp = onSchedule(
       orphans: result.orphans.length,
       errors: result.errors.length,
     });
-  }
+    return { errores: result.errors.length, detalle: `${result.invoicesRead} facturas nuevas` };
+  })
 );
 
 /**
@@ -380,12 +392,12 @@ export const plannerFastSyncToApp = onSchedule(
     timeoutSeconds: 55,
     secrets: [SAP_SL_PASSWORD],
   },
-  async () => {
+  conEstado('plannerRapido', async () => {
     const db = getFirestore();
     const sl = ((await db.doc('app_config/sap_integration').get()).data() || {}).serviceLayer || {};
     if (!sl.url || !sl.companyDB) {
       console.warn('plannerFastSyncToApp: sap_integration.serviceLayer incompleto, skip');
-      return;
+      return { ok: false, error: 'sin configurar' };
     }
     const r = await plannerFastSync({
       fetch: globalThis.fetch,
@@ -417,7 +429,11 @@ export const plannerFastSyncToApp = onSchedule(
         errores: r.errores,
       });
     }
-  }
+    return {
+      errores: r.errores.length,
+      detalle: `${r.ordenes || 0} órdenes, ${leidas} facturas, ${r.cobros || 0} cobros`,
+    };
+  })
 );
 
 /**
@@ -447,14 +463,14 @@ export const syncSapOrdersToApp = onSchedule(
     timeoutSeconds: 300,
     secrets: [SAP_SL_PASSWORD],
   },
-  async () => {
+  conEstado('ordenes', async () => {
     const db = getFirestore();
     const sapCfgSnap = await db.doc('app_config/sap_integration').get();
     const sapCfg = sapCfgSnap.data() || {};
     const sl = sapCfg.serviceLayer || {};
     if (!sl.url || !sl.companyDB) {
       console.warn('syncSapOrdersToApp: sap_integration.serviceLayer incompleto, skip');
-      return;
+      return { ok: false, error: 'sin configurar' };
     }
     const result = await syncSapOrders({
       fetch: globalThis.fetch,
@@ -468,7 +484,8 @@ export const syncSapOrdersToApp = onSchedule(
       log: (msg, extra) => console.log(msg, extra || {}),
     });
     console.log('syncSapOrdersToApp summary', result);
-  }
+    return { errores: result.errors, detalle: `${result.hits} vinculadas de ${result.checked}` };
+  })
 );
 
 /**
@@ -500,14 +517,14 @@ export const syncSapPaymentsToApp = onSchedule(
     timeoutSeconds: 300,
     secrets: [SAP_SL_PASSWORD],
   },
-  async () => {
+  conEstado('cobros', async () => {
     const db = getFirestore();
     const sapCfgSnap = await db.doc('app_config/sap_integration').get();
     const sapCfg = sapCfgSnap.data() || {};
     const sl = sapCfg.serviceLayer || {};
     if (!sl.url || !sl.companyDB) {
       console.warn('syncSapPaymentsToApp: sap_integration.serviceLayer incompleto, skip');
-      return;
+      return { ok: false, error: 'sin configurar' };
     }
     const result = await handleSyncSapPayments({
       fetch: globalThis.fetch,
@@ -521,7 +538,11 @@ export const syncSapPaymentsToApp = onSchedule(
       log: (msg, extra) => console.log(msg, extra || {}),
     });
     console.log('syncSapPaymentsToApp summary', result);
-  }
+    return {
+      errores: result.errors,
+      detalle: `${result.pedidosUpdated} actualizados de ${result.pedidosChecked}`,
+    };
+  })
 );
 
 /**
@@ -537,7 +558,7 @@ export const syncCarteraVendorScheduled = onSchedule(
     memory: '512MiB',
     timeoutSeconds: 300,
   },
-  async () => {
+  conEstado('cartera', async () => {
     const { BigQuery } = await import('@google-cloud/bigquery');
     const bqClient = new BigQuery({ projectId: 'app-vendedores-shimano' });
     const fbDb = getFirestore();
@@ -548,7 +569,7 @@ export const syncCarteraVendorScheduled = onSchedule(
       console.error('syncCarteraVendorScheduled failed', e);
       throw e;
     }
-  }
+  })
 );
 
 /**
@@ -607,18 +628,18 @@ export const syncSapCatalogStockCF = onSchedule(
     timeoutSeconds: 300,
     secrets: [SAP_SL_PASSWORD, GMAIL_APP_PASSWORD],
   },
-  async () => {
+  conEstado('stock', async () => {
     const db = getFirestore();
     const sapCfgSnap = await db.doc('app_config/sap_integration').get();
     const sapCfg = sapCfgSnap.data() || {};
     const sl = sapCfg.serviceLayer || {};
     if (!sl.enabled) {
       console.warn('syncSapCatalogStockCF: serviceLayer.enabled=false, skip');
-      return;
+      return { ok: false, error: 'sin configurar' };
     }
     if (!sl.url || !sl.companyDB) {
       console.warn('syncSapCatalogStockCF: sap_integration.serviceLayer incompleto, skip');
-      return;
+      return { ok: false, error: 'sin configurar' };
     }
     const sapConfig = {
       url: sl.url,
@@ -674,7 +695,13 @@ export const syncSapCatalogStockCF = onSchedule(
     } catch (e) {
       console.warn('syncSapCatalogStockCF alert check fallo', (e && e.message) || e);
     }
-  }
+    return {
+      ok: result.ok,
+      error: result.errors[0],
+      errores: result.errors.length,
+      detalle: `${result.itemsSynced} artículos, ${result.withStock} con stock`,
+    };
+  })
 );
 
 /**
@@ -703,18 +730,18 @@ export const syncInvoicesBqIncrementalCF = onSchedule(
     timeoutSeconds: 240,
     secrets: [SAP_SL_PASSWORD],
   },
-  async () => {
+  conEstado('facturasBq', async () => {
     const db = getFirestore();
     const flagsSnap = await db.doc('app_config/feature_flags').get();
     if ((flagsSnap.data() || {}).invoices_bq_incremental_disabled === true) {
       console.log('syncInvoicesBqIncrementalCF: interruptor apagado, skip');
-      return;
+      return { ok: false, error: 'apagada a mano' };
     }
     const sapCfgSnap = await db.doc('app_config/sap_integration').get();
     const sl = (sapCfgSnap.data() || {}).serviceLayer || {};
     if (!sl.enabled || !sl.url || !sl.companyDB) {
       console.warn('syncInvoicesBqIncrementalCF: serviceLayer deshabilitado o incompleto, skip');
-      return;
+      return { ok: false, error: 'sin configurar' };
     }
     const { BigQuery } = await import('@google-cloud/bigquery');
     const fs = await import('node:fs/promises');
@@ -777,7 +804,9 @@ export const syncInvoicesBqIncrementalCF = onSchedule(
       // Que la corrida figure como fallida en Cloud Logging/Scheduler.
       throw new Error(`syncInvoicesBqIncrementalCF errores: ${result.errors.join(' | ')}`);
     }
-  }
+    const filas = Object.values(result.perEntity || {}).reduce((n, e) => n + (e.merged || 0), 0);
+    return { detalle: `${filas} documentos` };
+  })
 );
 
 /**
@@ -847,6 +876,50 @@ export const syncClientesSapCF = onCall(
   }
 );
 
+/**
+ * Clientes de SAP → app, cada 15 minutos. Trae solo los que SAP modificó desde
+ * ayer; si no hay cambios no lee fichas de clientes. Ver sync-clientes-auto-core.js.
+ */
+export const syncClientesSapScheduled = onSchedule(
+  {
+    region: REGION,
+    schedule: 'every 15 minutes',
+    timeZone: 'America/Argentina/Buenos_Aires',
+    retryCount: 0,
+    maxInstances: 1,
+    memory: '512MiB',
+    timeoutSeconds: 300,
+    secrets: [SAP_SL_PASSWORD],
+  },
+  conEstado('clientes', async () => {
+    const db = getFirestore();
+    const sl = ((await db.doc('app_config/sap_integration').get()).data() || {}).serviceLayer || {};
+    if (!sl.enabled || !sl.url || !sl.companyDB) {
+      return { ok: false, error: 'sin configurar' };
+    }
+    const r = await syncClientesAuto({
+      fbDb: db,
+      FieldValue,
+      sapConfig: {
+        url: sl.url,
+        companyDB: sl.companyDB,
+        userName: sl.username || sl.userName,
+        password: SAP_SL_PASSWORD.value(),
+        fetch: globalThis.fetch,
+      },
+      log: (msg, extra) => console.log(msg, extra || {}),
+    });
+    console.log('syncClientesSapScheduled summary', r);
+    return {
+      ok: r.ok,
+      error: r.error,
+      detalle: r.omitida
+        ? 'salteada: había otra en curso'
+        : `${r.nuevos} nuevos, ${r.confirmados + r.actualizados} actualizados`,
+    };
+  })
+);
+
 export const syncSapDocTotalsToApp = onSchedule(
   {
     region: REGION,
@@ -857,14 +930,14 @@ export const syncSapDocTotalsToApp = onSchedule(
     timeoutSeconds: 300,
     secrets: [SAP_SL_PASSWORD],
   },
-  async () => {
+  conEstado('importes', async () => {
     const db = getFirestore();
     const sapCfgSnap = await db.doc('app_config/sap_integration').get();
     const sapCfg = sapCfgSnap.data() || {};
     const sl = sapCfg.serviceLayer || {};
     if (!sl.url || !sl.companyDB) {
       console.warn('syncSapDocTotalsToApp: sap_integration.serviceLayer incompleto, skip');
-      return;
+      return { ok: false, error: 'sin configurar' };
     }
     const result = await handleSyncSapDocTotals({
       fetch: globalThis.fetch,
@@ -878,7 +951,11 @@ export const syncSapDocTotalsToApp = onSchedule(
       log: (msg, extra) => console.log(msg, extra || {}),
     });
     console.log('syncSapDocTotalsToApp summary', result);
-  }
+    return {
+      errores: result.errors,
+      detalle: `${result.pedidosUpdated} actualizados de ${result.pedidosChecked}`,
+    };
+  })
 );
 
 /**
@@ -908,14 +985,14 @@ export const syncSapQuotationClosuresToApp = onSchedule(
     timeoutSeconds: 300,
     secrets: [SAP_SL_PASSWORD],
   },
-  async () => {
+  conEstado('ofertasCerradas', async () => {
     const db = getFirestore();
     const sapCfgSnap = await db.doc('app_config/sap_integration').get();
     const sapCfg = sapCfgSnap.data() || {};
     const sl = sapCfg.serviceLayer || {};
     if (!sl.url || !sl.companyDB) {
       console.warn('syncSapQuotationClosuresToApp: sap_integration.serviceLayer incompleto, skip');
-      return;
+      return { ok: false, error: 'sin configurar' };
     }
     const result = await syncSapQuotationClosures({
       fetch: globalThis.fetch,
@@ -931,7 +1008,11 @@ export const syncSapQuotationClosuresToApp = onSchedule(
       log: (msg, extra) => console.log(msg, extra || {}),
     });
     console.log('syncSapQuotationClosuresToApp summary', result);
-  }
+    return {
+      errores: result.errors,
+      detalle: `${result.closedInApp} cerradas de ${result.checked}`,
+    };
+  })
 );
 
 /**
@@ -3145,7 +3226,7 @@ export const dailyFirestoreBackup = onSchedule(
     memory: '256MiB',
     timeoutSeconds: 540,
   },
-  async () => {
+  conEstado('respaldo', async () => {
     // Dynamic import (CJS interop): puede venir como .default o directo.
     const firestorePkg = await import('@google-cloud/firestore');
     const v1 = (firestorePkg.default || firestorePkg).v1;
@@ -3160,7 +3241,8 @@ export const dailyFirestoreBackup = onSchedule(
       },
       log: (msg, extra) => console.log(msg, extra || {}),
     });
-  }
+    return { detalle: 'respaldo iniciado' };
+  })
 );
 
 /**
@@ -4616,7 +4698,7 @@ export const recomputeClientBuyerStats = onSchedule(
     memory: '1GiB',
     timeoutSeconds: 540,
   },
-  async () => {
+  conEstado('estadisticas', async () => {
     const startMs = Date.now();
     const db = getFirestore();
     const { BigQuery } = await import('@google-cloud/bigquery');
@@ -4672,7 +4754,8 @@ export const recomputeClientBuyerStats = onSchedule(
       Math.round(durationMs / 1000),
       's'
     );
-  }
+    return { detalle: `${written} clientes` };
+  })
 );
 
 // v1350: trigger manual (callable) — admin/gerente only. Util para el first compute

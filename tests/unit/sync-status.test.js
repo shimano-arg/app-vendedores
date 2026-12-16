@@ -1,0 +1,72 @@
+import { readFileSync } from 'node:fs';
+import { describe, expect, it } from 'vitest';
+import {
+  evaluarSync,
+  resumirSincronizaciones,
+  SINCRONIZACIONES,
+  textoFrecuencia,
+} from '../../src/pure/sync-status.js';
+
+const AHORA = Date.parse('2026-01-05T12:00:00Z');
+const hace = (min) => new Date(AHORA - min * 60000).toISOString();
+const entrada = (min, extra) => ({
+  ultimaCorrida: hace(min),
+  ultimaOk: hace(min),
+  ok: true,
+  errores: 0,
+  ...extra,
+});
+
+describe('evaluarSync', () => {
+  it.each([
+    ['al día', entrada(6), 5, 'green'],
+    ['errores parciales', entrada(6, { errores: 2 }), 5, 'yellow'],
+    ['falló la última, hay una buena reciente', entrada(8, { ok: false }), 5, 'yellow'],
+    ['dejó de correr', entrada(40), 5, 'red'],
+    ['nunca salió bien', { ultimaCorrida: hace(1), ok: false }, 5, 'red'],
+    ['diaria, corrió ayer', entrada(24 * 60), 1440, 'green'],
+    ['diaria, se salteó un día', entrada(30 * 60), 1440, 'red'],
+    ['la de cada minuto tolera un corte corto', entrada(9), 1, 'green'],
+    ['sin datos', null, 5, 'unknown'],
+  ])('%s', (_n, e, cada, salud) => {
+    expect(evaluarSync(e, cada, AHORA).salud).toBe(salud);
+  });
+});
+
+describe('resumirSincronizaciones', () => {
+  it('muestra todas aunque no haya datos', () => {
+    const r = resumirSincronizaciones(null, AHORA);
+    expect(r.filas).toHaveLength(SINCRONIZACIONES.length);
+    expect(r.conProblemas).toBe(0);
+  });
+
+  it('si falla muestra el error en lugar del resumen', () => {
+    const doc = { syncs: { stock: entrada(60, { ok: false, error: 'HTTP 401', detalle: 'x' }) } };
+    const r = resumirSincronizaciones(doc, AHORA);
+    expect(r.conProblemas).toBe(1);
+    expect(r.filas.find((f) => f.clave === 'stock')).toMatchObject({ detalle: 'HTTP 401' });
+  });
+
+  it('las claves y frecuencias coinciden con las funciones publicadas', () => {
+    const src = readFileSync('functions/index.js', 'utf8');
+    const a = Object.fromEntries(
+      src
+        .split('export const ')
+        .filter((f) => /^\w+ = onSchedule\(/.test(f) && f.includes("conEstado('"))
+        .map((f) => [
+          /conEstado\('(\w+)'/.exec(f)[1],
+          Number(/schedule: 'every (\d+) minutes'/.exec(f)?.[1]) || 1440,
+        ])
+    );
+    expect(a).toEqual(Object.fromEntries(SINCRONIZACIONES.map((s) => [s.clave, s.cadaMin])));
+  });
+});
+
+it('textoFrecuencia', () => {
+  expect([5, 60, 120, 1440].map(textoFrecuencia)).toEqual([
+    'cada 5 min',
+    'cada hora',
+    'cada 2 h',
+    '1 vez por día',
+  ]);
+});

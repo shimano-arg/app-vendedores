@@ -25,7 +25,6 @@
  *   El último que escribe gana (rollout paralelo 2 días hábiles).
  */
 
-import { acquireBpSyncLock, releaseBpSyncLock } from './bp-sync-lock.js';
 // §39 FIX v9 (2026-11-24): agregados asignadasBySku/confirmadasBySku para
 // cerrar la divergencia §39 cliente↔server. Ver
 // INCIDENTE_PEDIDOS_17_FIX_S39_IMPL_2026-11-24.md.
@@ -40,11 +39,6 @@ import {
 // fetch → 24 errores idénticos "fetch failed" sin detalle de errno.
 import { formatFetchError } from './fetch-error-format.js';
 import { acquireSession, releaseSession } from './sap-sl-session.js';
-// v1502 (2026-10-28) §60 fix durable: port del sync BPs pesca de Python a Node.
-// Se hookea aquí tras el stock-snapshot write. Feature flag
-// `app_config/sap_integration.bpSyncByCF`: default false → dryRun (Python manual
-// sigue como fuente de verdad). Mariano flips a true cuando confirma paridad.
-import { syncBpPesca } from './sync-bp-pesca-core.js';
 
 const NON_SALES_WHS = new Set(['05', '06']);
 const PESCA_PRICE_LIST_NUM = 12;
@@ -131,7 +125,8 @@ async function fetchAllPescaItems(cfg, cookie, pescaGroupCode, log) {
   while (path) {
     const url = path.startsWith('http') ? path : base + path;
     const r = await fetchFn(url, {
-      headers: { Cookie: `B1SESSION=${cookie}` },
+      // Sin esto SAP responde de a 20 artículos (95 pedidos por corrida).
+      headers: { Cookie: `B1SESSION=${cookie}`, Prefer: 'odata.maxpagesize=500' },
     });
     slRequests++;
     if (!r.ok) {
@@ -253,10 +248,13 @@ function computeMapsFromItems(items) {
 async function loadExistingCategorization(fbDb) {
   /** @type {Record<string, Record<string, any>>} */
   const map = {};
+  /** @type {Record<string, any[]>} */
+  const chunks = {};
   const snap = await fbDb.collection('product_catalog').get();
   snap.forEach((/** @type {any} */ d) => {
     const data = d.data() || {};
     const list = (data && data.items) || [];
+    if (String(d.id).startsWith('chunk_')) chunks[d.id] = list;
     for (const it of list) {
       if (!it || !it.code) continue;
       const preserve = {};
@@ -267,7 +265,34 @@ async function loadExistingCategorization(fbDb) {
       if (Object.keys(preserve).length > 0) map[it.code] = preserve;
     }
   });
-  return map;
+  return { map, chunks };
+}
+
+/**
+ * Texto comparable de un valor: Firestore no garantiza el orden de las claves.
+ * @param {any} v
+ * @returns {string}
+ */
+function canonico(v) {
+  return JSON.stringify(v, (_k, x) =>
+    x && typeof x === 'object' && !Array.isArray(x)
+      ? Object.fromEntries(Object.entries(x).sort(([a], [b]) => (a < b ? -1 : 1)))
+      : x
+  );
+}
+
+/**
+ * Cada escritura del catálogo hace que todas las pantallas abiertas lo
+ * descarguen entero de nuevo: si nada cambió, no se escribe.
+ * @param {any[][]} chunks
+ * @param {Record<string, any[]>} existentes
+ */
+function catalogoIgual(chunks, existentes) {
+  return (
+    chunks.length > 0 &&
+    Object.keys(existentes).length === chunks.length &&
+    chunks.every((c, i) => canonico(c) === canonico(existentes[`chunk_${i}`]))
+  );
 }
 
 /**
@@ -276,8 +301,9 @@ async function loadExistingCategorization(fbDb) {
  * @param {Array<{code: string, desc: string}>} catalogItems
  * @param {Record<string, any>} existingCat
  * @param {string} syncBatchId
+ * @param {Record<string, any[]>} existingChunks
  */
-async function writeCatalogChunks(fbDb, catalogItems, existingCat, syncBatchId) {
+async function writeCatalogChunks(fbDb, catalogItems, existingCat, syncBatchId, existingChunks) {
   const merged = catalogItems.map((it) => {
     const prev = existingCat[it.code] || {};
     return Object.assign({ code: it.code, desc: it.desc }, prev);
@@ -286,6 +312,7 @@ async function writeCatalogChunks(fbDb, catalogItems, existingCat, syncBatchId) 
   for (let i = 0; i < merged.length; i += CHUNK_SIZE) {
     chunks.push(merged.slice(i, i + CHUNK_SIZE));
   }
+  if (catalogoIgual(chunks, existingChunks)) return { chunks: chunks.length, cambio: false };
   for (let i = 0; i < chunks.length; i++) {
     await fbDb.collection('product_catalog').doc(`chunk_${i}`).set({
       items: chunks[i],
@@ -305,7 +332,7 @@ async function writeCatalogChunks(fbDb, catalogItems, existingCat, syncBatchId) 
       await fbDb.collection('product_catalog').doc(id).delete();
     }
   }
-  return chunks.length;
+  return { chunks: chunks.length, cambio: true };
 }
 
 /**
@@ -341,13 +368,17 @@ export async function syncSapCatalogStockCore(deps) {
     withPrice = maps.withPrice;
     withPreLanzamiento = maps.withPreLanzamiento;
 
-    const existingCat = await loadExistingCategorization(deps.fbDb);
-    const chunksCount = await writeCatalogChunks(
+    const { map: existingCat, chunks: existingChunks } = await loadExistingCategorization(
+      deps.fbDb
+    );
+    const catalogo = await writeCatalogChunks(
       deps.fbDb,
       maps.catalogItems,
       existingCat,
-      syncBatchId
+      syncBatchId,
+      existingChunks
     );
+    const chunksCount = catalogo.chunks;
 
     // sec.65 v1451 — compute backorder desde SQs abiertas IN-PROCESS. El workflow
     // Python histórico (sl_fetch_backorder_by_sku) escribe backorderBySku cada
@@ -540,10 +571,11 @@ export async function syncSapCatalogStockCore(deps) {
     // semántica del Python (reemplazo total: SKUs que se sacan de SAP o
     // caen a Price=0 desaparecen de `prices`). TEMPORAL_PRICE_LIST_MAP
     // vive en otro doc (app_config/price_list_temporal) → no se toca.
-    await deps.fbDb
-      .collection('app_config')
-      .doc('price_list')
-      .set({
+    const priceRef = deps.fbDb.collection('app_config').doc('price_list');
+    const priceSnap = await priceRef.get();
+    const precios = priceSnap.exists ? priceSnap.data() || {} : {};
+    if (precios.source !== source || canonico(precios.prices) !== canonico(maps.priceMap)) {
+      await priceRef.set({
         prices: maps.priceMap,
         currency: 'ARS',
         source,
@@ -554,67 +586,21 @@ export async function syncSapCatalogStockCore(deps) {
         priceListNum: PESCA_PRICE_LIST_NUM,
         syncBatchId,
       });
+    }
     // Alineado byte-a-byte con Python write_catalog_chunks:
     // totalItems/totalChunks/syncBatchId/updatedAt/updatedBy + source added.
-    await deps.fbDb.collection('app_config').doc('product_catalog_meta').set(
-      {
-        totalItems: itemsSynced,
-        totalChunks: chunksCount,
-        syncBatchId,
-        updatedAt: new Date(),
-        updatedBy: 'cloud-function/syncSapCatalogStockCF',
-        source,
-      },
-      { merge: true }
-    );
-    // v1502 (2026-10-28) §60 fix durable: sync BPs pesca al final.
-    // Reusa la session SL + fbDb. Feature flag `app_config/sap_integration.bpSyncByCF`:
-    // default false → dryRun. El workflow Python manual sigue como fuente de verdad
-    // hasta que Mariano confirme paridad y flip the flag.
-    /** @type {{ok: boolean, stats?: any, error?: string, slRequests: number, bpSyncByCFFlag: boolean, dryRun: boolean}} */
-    let bpSyncResult = { ok: false, slRequests: 0, bpSyncByCFFlag: false, dryRun: true };
-    // v1535 (APP-02): mismo lock que el boton manual "Sincronizar con SAP"
-    // (syncClientesSapCF). Dos syncs de clientes a la vez pueden crear el mismo
-    // cliente dos veces. Si el lock esta tomado (o no se pudo leer), se saltea
-    // SOLO el sync de clientes de este ciclo; el resto del sync sigue igual.
-    /** @type {string|null} */
-    let bpSyncSkipped = null;
-    /** @type {string|null} */
-    let bpLockId = null;
-    try {
-      const lock = await acquireBpSyncLock(deps.fbDb, { owner: 'cf-scheduled', nowMs: Date.now() });
-      if (lock.acquired) bpLockId = lock.lockId || null;
-      else bpSyncSkipped = 'lock_held';
-    } catch (e) {
-      bpSyncSkipped = 'lock_error';
-      log('[sync] BP lock error (salteo sync clientes): ' + ((e && e.message) || String(e)));
-    }
-    if (bpSyncSkipped) {
-      log('[sync] BP sync salteado este ciclo: ' + bpSyncSkipped);
-    } else {
-      try {
-        bpSyncResult = await syncBpPesca({
-          fbDb: deps.fbDb,
-          FieldValue: deps.FieldValue,
-          sapConfig: deps.sapConfig,
-          cookie: sess.cookie,
-          log,
-        });
-        slRequests += bpSyncResult.slRequests;
-        if (!bpSyncResult.ok && bpSyncResult.error) {
-          errors.push('bp-sync: ' + bpSyncResult.error);
-        }
-      } catch (e) {
-        const bpErr = (e && /** @type {any} */ (e).message) || String(e);
-        errors.push('bp-sync-wrapper: ' + bpErr);
-        log('[sync] BP sync wrapper error (no bloqueante): ' + bpErr);
-      } finally {
-        try {
-          await releaseBpSyncLock(deps.fbDb, /** @type {string} */ (bpLockId));
-        } catch (_e) {
-          // El TTL del lock (10 min) lo libera solo.
-        }
-      }
+    if (catalogo.cambio) {
+      await deps.fbDb.collection('app_config').doc('product_catalog_meta').set(
+        {
+          totalItems: itemsSynced,
+          totalChunks: chunksCount,
+          syncBatchId,
+          updatedAt: new Date(),
+          updatedBy: 'cloud-function/syncSapCatalogStockCF',
+          source,
+        },
+        { merge: true }
+      );
     }
     // operations_log entry
     try {
@@ -634,15 +620,6 @@ export async function syncSapCatalogStockCore(deps) {
         backorderComputedByCF,
         backorderSkuCount: Object.keys(backorderBySkuMap).length,
         backorderSlRequests,
-        bpSync: {
-          ok: bpSyncResult.ok,
-          bpSyncByCFFlag: bpSyncResult.bpSyncByCFFlag,
-          dryRun: bpSyncResult.dryRun,
-          stats: bpSyncResult.stats || null,
-          slRequests: bpSyncResult.slRequests,
-          error: bpSyncResult.error || null,
-          skipped: bpSyncSkipped,
-        },
         errors: errors.slice(),
         ok: true,
         timestamp: new Date(),
