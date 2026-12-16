@@ -2,74 +2,12 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { PACHI_UIDS } from '../../functions/core/caller-role-gate.js';
 import { guardarCargaEsperaCore } from '../../functions/core/guardar-carga-espera-core.js';
+import { makeDb } from '../fixtures/firestore-falso.js';
 
 const AHORA = new Date('2026-12-15T12:00:00.000Z');
 const AT = AHORA.toISOString();
 const VDE = { uid: 'vde-1', email: 'vde@example.com', role: 'vendedor' };
 const REQ = 'req-00000001';
-
-/** Como Firestore: undefined en cualquier nivel rechaza la escritura. */
-function exigirSinUndefined(v, ruta = '') {
-  if (v === undefined) throw new Error(`undefined en ${ruta}`);
-  if (v && typeof v === 'object' && !(v instanceof Date)) {
-    for (const [k, x] of Object.entries(v)) exigirSinUndefined(x, `${ruta}.${k}`);
-  }
-}
-
-/**
- * Firestore falso: lecturas clonadas, escrituras aplicadas solo si la
- * transacción termina bien, y error si se lee después de escribir.
- */
-function makeDb(estado) {
-  const ops = [];
-  const consultas = [];
-  let autoId = 0;
-  let transacciones = 0;
-  const leer = (col, id) => {
-    const d = estado[col]?.[id];
-    const copia = d === undefined ? undefined : structuredClone(d);
-    return { id, exists: d !== undefined, data: () => copia, ref: refDe(col, id) };
-  };
-  const refDe = (col, id) => ({ id, col, get: async () => leer(col, id) });
-  const fbDb = {
-    collection: (col) => ({
-      doc: (id) => refDe(col, id ?? `auto-${++autoId}`),
-      where: (campo, _op, valor) => ({ col, campo, valor }),
-    }),
-    async runTransaction(fn) {
-      transacciones++;
-      const pendientes = [];
-      const escribir = (tipo) => (ref, data) => {
-        exigirSinUndefined(data, `${ref.col}/${ref.id}`);
-        if (tipo === 'update' && !estado[ref.col]?.[ref.id]) throw new Error('NOT_FOUND');
-        pendientes.push({ tipo, col: ref.col, id: ref.id, data: structuredClone(data) });
-      };
-      const r = await fn({
-        get: async (x) => {
-          if (pendientes.length) throw new Error('lectura después de escribir');
-          if (x.campo) {
-            consultas.push(x);
-            const docs = Object.keys(estado[x.col] || {})
-              .filter((id) => estado[x.col][id][x.campo] === x.valor)
-              .map((id) => leer(x.col, id));
-            return { docs };
-          }
-          consultas.push({ col: x.col, id: x.id });
-          return leer(x.col, x.id);
-        },
-        set: escribir('set'),
-        update: escribir('update'),
-      });
-      for (const p of pendientes) {
-        estado[p.col] ||= {};
-        estado[p.col][p.id] = p.tipo === 'set' ? p.data : { ...estado[p.col][p.id], ...p.data };
-      }
-      ops.push(...pendientes);
-      return r;
-    },
-  };
-  return { fbDb, ops, consultas, transacciones: () => transacciones };
-}
 
 const bo = (code, qtyOpen, extra = {}) => ({ code, state: 'BO', qty: qtyOpen, qtyOpen, ...extra });
 const ref = (pedidoId, qtyAsignada, sku = 'CANA1', lineIndex = 0) => ({

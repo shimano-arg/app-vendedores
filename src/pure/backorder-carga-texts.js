@@ -41,7 +41,29 @@ export const FIJOS = {
   total: 'Backorder total del cliente',
   volver: 'Volver al pedido',
   guardar: 'Guardar',
+  revisarNumeros: 'Los números cambiaron mientras decidías. Revisalos y volvé a guardar.',
+  sinRespuesta:
+    'No pudimos confirmar si el pedido se guardó. Tu carga sigue acá: revisá la conexión y volvé a guardarla. No se va a duplicar.',
+  pedidoSinBorrar:
+    'La lista de espera ya se actualizó, pero no se pudo borrar el pedido de Pendientes. Borralo desde ahí: si lo movés de nuevo, se carga dos veces.',
+  noSeGuardo: 'No se pudo guardar el pedido. Tu carga sigue acá: volvé a intentar en un momento.',
 };
+
+/** @param {number} n */
+export const fusionadas = (n) => `Se fusionaron ${n} línea(s) con el mismo SKU`;
+
+/**
+ * Aviso al terminar. Sin cantidades: la orden puede llevar menos de lo cargado.
+ * @param {{ sinOrden: boolean, unified: boolean, orderNumber?: unknown, targetOrderNumber?: unknown }} r
+ */
+export function cargaGuardada({ sinOrden, unified, orderNumber, targetOrderNumber }) {
+  if (sinOrden) return 'No quedó nada nuevo para cargar. El backorder se actualizó';
+  if (!unified)
+    return `Pedido guardado en lista de espera${orderNumber ? ` (ORDEN ${orderNumber})` : ''}`;
+  return targetOrderNumber
+    ? `Se actualizó la ORDEN ${targetOrderNumber} en lista de espera`
+    : 'Se actualizó la orden que ya estaba en lista de espera';
+}
 
 /** @param {string} cliente */
 export const titulo = (cliente) =>

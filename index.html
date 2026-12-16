@@ -18409,6 +18409,18 @@ window._enrichPayloadWithClientVendor = function(payload){
   return enrich(payload, resolution, cargadoPor);
 };
 
+// Pregunta de unificación: la usan este camino y el del servidor (src/main.js).
+window._textoUnificarEspera = function(targetDesc, otras){
+  let msg = 'Este cliente ya tiene la ' + targetDesc + ' en lista de espera.\n\n';
+  msg += '¿Unificar con esa?\n\n';
+  msg += 'OK = Unificar (las líneas nuevas se agregan a esa orden; la orden conserva su número, vendedor y fecha original).\n';
+  msg += 'Cancelar = no crear nada.';
+  if (otras > 0) {
+    msg += '\n\nNota: existen ' + otras + ' orden(es) abierta(s) adicional(es) del mismo cliente (datos pre-§42). Se absorberán en la unificación.';
+  }
+  return msg;
+};
+
 window._createOrUnifyWaitlistPayload = async function(payload, sourceLabel, opts){
   const externalBatch = opts && opts.batch;
   const cardCode = String((payload && payload.clientCardCode) || '').trim();
@@ -18488,14 +18500,7 @@ window._createOrUnifyWaitlistPayload = async function(payload, sourceLabel, opts
   const target = openList[0];
   const others = openList.slice(1);
   const targetDesc = fmt ? fmt(target) : ('ORDEN ' + (target.orderNumber || '?'));
-  let msg = 'Este cliente ya tiene la ' + targetDesc + ' en lista de espera.\n\n';
-  msg += '¿Unificar con esa?\n\n';
-  msg += 'OK = Unificar (las líneas nuevas se agregan a esa orden; la orden conserva su número, vendedor y fecha original).\n';
-  msg += 'Cancelar = no crear nada.';
-  if (others.length > 0) {
-    msg += '\n\nNota: existen ' + others.length + ' orden(es) abierta(s) adicional(es) del mismo cliente (datos pre-§42). Se absorberán en la unificación.';
-  }
-  if (!confirm(msg)) {
+  if (!confirm(window._textoUnificarEspera(targetDesc, others.length))) {
     return { docRef: null, unified: false, cancelled: true, absorbedOrderNumbers: [] };
   }
   // UNIFICAR. mergeLinesFromOrders reusa el pattern v1382.
@@ -23683,9 +23688,14 @@ window.revisionDejarRecalculando = async function(){
   // v913 (2026-09-13): reservar numero de orden atomicamente via counters/orderNumber.
   // Reemplaza el max(revisionWaitlist)+1 que colisionaba (ORDEN 131 y 144 dup en prod).
   let ordenNum;
+  // Doble toque: en el camino del servidor el botón se traba desde acá.
+  const _btnTurno = (window._cargaEsperaActiva && window._cargaEsperaActiva())
+    ? document.getElementById('revision-wait-btn') : null;
+  if (_btnTurno) _btnTurno.disabled = true;
   try {
     ordenNum = await reserveNextOrderNumber();
   } catch (e) {
+    if (_btnTurno) _btnTurno.disabled = false;
     console.error('reserveNextOrderNumber (Revision Excel)', e);
     alert('No se pudo reservar el numero de orden. Refresca la pagina y reintentá.');
     return;
@@ -23711,6 +23721,7 @@ window.revisionDejarRecalculando = async function(){
         });
         if (choice === 'cancelar') {
           // No cargar nada. Reseteamos cualquier estado + salimos.
+          if (_btnTurno) _btnTurno.disabled = false;
           return;
         }
         // 'cargar' → seguir con el flow (las filas rojas aparecen igual al abrir el modal review).
@@ -23750,10 +23761,15 @@ window.revisionDejarRecalculando = async function(){
     };
     // v1404 §42: delegamos al helper. Si el cliente ya tiene una orden abierta,
     // confirm abre modal; si cancela, abortamos sin crear nada.
-    const _uniRes = await window._createOrUnifyWaitlistPayload(payload, 'creacion_excel');
+    const _uniRes = await (window._guardarCargaEspera || window._createOrUnifyWaitlistPayload)(payload, 'creacion_excel');
     if (_uniRes.cancelled) {
       btn.disabled = false;
       btn.textContent = originalTxt;
+      return;
+    }
+    if (_uniRes.sinOrden) {
+      showSyncTag(_uniRes.aviso, _uniRes.avisoMs);
+      closeRevisionModal();
       return;
     }
     const docRef = _uniRes.docRef;
@@ -23788,7 +23804,9 @@ window.revisionDejarRecalculando = async function(){
     // y forzamos re-render de todas las vistas. El listener despues sobreescribe
     // con la version server-authoritative (idempotente por _id).
     try {
-      const optimistic = Object.assign({}, payload, {
+      // El servidor pudo guardar otras cantidades: se muestra lo guardado.
+      const _guardada = _uniRes.viaServidor ? (await docRef.get()).data() : null;
+      const optimistic = _guardada ? Object.assign({}, _guardada, { _id: docRef.id }) : Object.assign({}, payload, {
         _id: docRef.id,
         // Firestore Timestamp shim: renderers hacen .toDate() en createdAt.
         createdAt: { toDate: () => new Date() },
@@ -23796,6 +23814,7 @@ window.revisionDejarRecalculando = async function(){
       });
       const existsIdx = revisionWaitlist.findIndex(w => w._id === docRef.id);
       if (existsIdx < 0) revisionWaitlist.push(optimistic);
+      else if (_guardada) revisionWaitlist[existsIdx] = optimistic;
       _updateWaitlistBadge();
       if (typeof _renderWaitlistSidebar === 'function') _renderWaitlistSidebar();
       if (typeof _renderWaitlistRows === 'function') {
@@ -23809,7 +23828,7 @@ window.revisionDejarRecalculando = async function(){
     // para que el proximo pedido/waitlist venga precargado (pedido Mariano).
     // Fire-and-forget, no bloquea el flow.
     _saveDefaultDeliveryFromWaitlist(cli.provincia, cli.localidad, cli.nombre, deliveryMethod, deliveryDetails);
-    showSyncTag('Pedido guardado en espera: ' + cli.nombre + ' (Orden ' + ordenNum + ')');
+    showSyncTag(_uniRes.aviso || ('Pedido guardado en espera: ' + cli.nombre + ' (Orden ' + ordenNum + ')'), _uniRes.avisoMs);
     closeRevisionModal();
   } catch(e) {
     // v1471 §68: mensaje humanizado desde pure.
@@ -28342,18 +28361,21 @@ window.reviewDejarEnEspera = async function(){
   };
   try {
     // v1404 §42: helper decide create vs unify. Cancel aborta.
-    const _uniRes = await window._createOrUnifyWaitlistPayload(payload, 'creacion_manual');
+    // Mientras se guarda se puede cerrar o cambiar de pedido: se limpia el que se cargó.
+    const _clave = currentOrderKey, _cli = currentOrderClient;
+    const _uniRes = await (window._guardarCargaEspera || window._createOrUnifyWaitlistPayload)(payload, 'creacion_manual');
     if (_uniRes.cancelled) return;
     // v785 (2026-09-04): persistir datos de entrega como default del cliente
     // igual que en el flow Revision Excel — asi el proximo pedido/waitlist
     // viene precargado sin importar cual de los 2 paths se uso.
-    _saveDefaultDeliveryFromWaitlist(currentOrderClient.province, currentOrderClient.locName, currentOrderClient.name, deliveryMethod, deliveryDetails);
-    showSyncTag(_uniRes.unified
+    if (!_uniRes.sinOrden) _saveDefaultDeliveryFromWaitlist(_cli.province, _cli.locName, _cli.name, deliveryMethod, deliveryDetails);
+    showSyncTag(_uniRes.aviso || (_uniRes.unified
       ? ('Unificado con ORDEN ' + _uniRes.targetOrderNumber)
-      : ('Pedido dejado en Espera (ORDEN ' + ordenNum + ')'));
+      : ('Pedido dejado en Espera (ORDEN ' + ordenNum + ')')), _uniRes.avisoMs);
     // Limpiar el borrador del pedido actual + cerrar review + volver al mapa.
-    delete orders[currentOrderKey];
+    delete orders[_clave];
     try { saveOrders(); } catch(e){}
+    if (currentOrderKey !== _clave) return;
     currentOrderKey = null;
     currentOrderClient = null;
     if (typeof closeReviewDialog === 'function') closeReviewDialog();
@@ -31997,6 +32019,7 @@ fbAuth.onAuthStateChanged(async user => {
   } catch (_e) {}
   currentUser = user;
   _authStateInitialized = true;
+  if (window._iniciarCargaEspera) window._iniciarCargaEspera(!!user);
   if (user) {
     // E10 Fase 1+3 §stock-servidor-atomico (v1434): check version_minima
     // post-login. Si el bundle local es menor al mínimo, bloquear la app
@@ -40622,8 +40645,9 @@ window.volverAListaEspera = async function(){
     updatedAt: firebase.firestore.FieldValue.serverTimestamp(),
   };
   // 1) Crear doc en revision_waitlist (v1404 §42: unificar si existe orden abierta).
+  let _uniRes;
   try {
-    const _uniRes = await window._createOrUnifyWaitlistPayload(payload, 'creacion_manual');
+    _uniRes = await (window._guardarCargaEspera || window._createOrUnifyWaitlistPayload)(payload, 'creacion_manual', { excluirPedidoId: entry._fsId });
     if (_uniRes.cancelled) return;
   } catch(e) {
     console.error('volverAListaEspera add waitlist', e);
@@ -40636,7 +40660,7 @@ window.volverAListaEspera = async function(){
       await fbDb.collection('pedidos').doc(entry._fsId).delete();
     } catch(e) {
       console.error('volverAListaEspera Firestore delete pedido', e);
-      alert('AVISO: se creo el waitlist pero NO se pudo borrar el pedido pendiente: ' + (e.message || e) + '\n\nRevisá manual - podés tener el pedido en 2 lados.');
+      alert(_uniRes.avisoSinBorrar || ('AVISO: se creo el waitlist pero NO se pudo borrar el pedido pendiente: ' + (e.message || e) + '\n\nRevisá manual - podés tener el pedido en 2 lados.'));
       return;
     }
   }
@@ -40644,7 +40668,7 @@ window.volverAListaEspera = async function(){
   pending[key] = list.filter((_, i) => i !== idx);
   if (!pending[key].length) delete pending[key];
   savePending();
-  showSyncTag('Pedido movido a lista de espera');
+  showSyncTag(_uniRes.aviso || 'Pedido movido a lista de espera', _uniRes.avisoMs);
   closePedidoModal();
 };
 
@@ -40725,9 +40749,12 @@ window.enviarBorradorAListaEspera = async function(){
     createdAt: firebase.firestore.FieldValue.serverTimestamp(),
     updatedAt: firebase.firestore.FieldValue.serverTimestamp(),
   };
+  // Mientras se guarda se puede cerrar o cambiar de pedido: se limpia el que se cargó.
+  const _clave = currentOrderKey;
+  let _uniRes;
   try {
     // v1404 §42: unificar si existe orden abierta.
-    const _uniRes = await window._createOrUnifyWaitlistPayload(payload, 'creacion_manual');
+    _uniRes = await (window._guardarCargaEspera || window._createOrUnifyWaitlistPayload)(payload, 'creacion_manual');
     if (_uniRes.cancelled) return;
   } catch(e) {
     console.error('enviarBorradorAListaEspera add waitlist', e);
@@ -40735,10 +40762,10 @@ window.enviarBorradorAListaEspera = async function(){
     return;
   }
   // Limpiar el borrador local.
-  delete orders[currentOrderKey];
+  delete orders[_clave];
   saveOrders();
-  showSyncTag('Borrador movido a lista de espera (ORDEN ' + ordenNum + ')');
-  closePedidoModal();
+  showSyncTag(_uniRes.aviso || ('Borrador movido a lista de espera (ORDEN ' + ordenNum + ')'), _uniRes.avisoMs);
+  if (currentOrderKey === _clave) closePedidoModal();
 };
 
 // v283+: revierte un pedido de CONFIRMADO a PENDIENTES. Solo admin/gerente.
