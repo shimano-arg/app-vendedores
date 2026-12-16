@@ -1,11 +1,14 @@
 name: Sync SAP to BigQuery
+# El reloj distingue las dos corridas por este título.
+run-name: Sync SAP to BigQuery (${{ inputs.modo }})
 
 # Owner: Mariano
 # SLA: ver schedule — tolerar 1 fallo
 # Criticality: critical
 # On failure: 3 fallos seguidos → email a Owner
 
-# Corre 3 veces por día. Complementa al sync-sap-catalog-stock.yml (que va a
+# Una recarga completa por noche y, en días hábiles, varias corridas de
+# novedades (scripts/bq_incremental.py). Complementa al sync-sap-catalog-stock.yml (que va a
 # Firestore para el frontend). Este va directo a BigQuery para el pipeline
 # Power BI:
 #
@@ -24,6 +27,12 @@ on:
   # El horario lo lleva relojGithubCF (functions/core/reloj-github-core.js).
   workflow_dispatch:
     inputs:
+      modo:
+        description: 'completa = 12 meses; novedades = solo lo que pudo cambiar'
+        type: choice
+        options: [completa, novedades]
+        required: false
+        default: completa
       dry_run:
         description: 'Modo dry-run (no escribe a BigQuery, solo loguea)'
         type: boolean
@@ -39,9 +48,9 @@ on:
         required: false
         default: '0'
       history_months:
-        description: 'Meses de historial de Invoices/Quotations (default 24)'
+        description: 'Meses de historial de Invoices/Quotations'
         required: false
-        default: '24'
+        default: '12'
 
 permissions:
   contents: read
@@ -87,6 +96,7 @@ jobs:
         env:
           FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
           SAP_SL_PASSWORD: ${{ secrets.SAP_SL_PASSWORD }}
+          MODO: ${{ inputs.modo }}
           DRY_RUN: ${{ inputs.dry_run }}
           SL_INSECURE: ${{ inputs.sl_insecure }}
           SL_MAX_DOCS: ${{ inputs.max_docs }}

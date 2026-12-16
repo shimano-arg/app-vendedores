@@ -54,8 +54,15 @@ export const SINCRONIZACIONES = Object.freeze([
     clave: 'ghBigQuery',
     nombre: 'Recarga completa para Power BI',
     ruta: 'SAP → BigQuery → App',
-    cadaMin: 600,
-    frecuencia: '5:30, 12:30 y 22:30',
+    cadaMin: 1440,
+    frecuencia: 'todos los días 22:30',
+  },
+  {
+    clave: 'ghBigQueryNovedades',
+    nombre: 'Novedades para Power BI',
+    ruta: 'SAP → BigQuery → App',
+    cadaMin: 3780,
+    frecuencia: 'lun a vie 7:30, 10:30, 13:30 y 16:30',
   },
   {
     clave: 'ghPlanVentas',

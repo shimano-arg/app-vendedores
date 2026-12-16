@@ -33,7 +33,9 @@ const REFRESCO_MS = 30 * MIN;
 /**
  * @typedef {{cada: number, desfase?: number} | {horas: string[], dias?: number[]}} Horario
  *   `cada`: minutos. `horas`: "HH:MM" de Argentina. `dias`: 0 = domingo.
- * @typedef {{clave: string, workflow: string, horario: Horario, inputs?: Record<string, string>}} Trabajo
+ * @typedef {{clave: string, workflow: string, horario: Horario, inputs?: Record<string, string>,
+ *   titulo?: string}} Trabajo
+ *   `titulo`: run-name de la corrida, cuando dos trabajos comparten workflow.
  */
 
 const HABILES = [1, 2, 3, 4, 5];
@@ -45,9 +47,17 @@ export const TRABAJOS = Object.freeze([
     workflow: 'sync-sap-to-bigquery.yml',
     // La de 22:30 termina después de las 23, cuando se guarda la foto diaria
     // del back order.
-    horario: { horas: ['05:30', '12:30', '22:30'] },
-    // Sin esto GitHub usa el valor por defecto del formulario (24 meses).
-    inputs: { history_months: '12' },
+    horario: { horas: ['22:30'] },
+    inputs: { modo: 'completa', history_months: '12' },
+    titulo: 'Sync SAP to BigQuery (completa)',
+  },
+  {
+    clave: 'ghBigQueryNovedades',
+    workflow: 'sync-sap-to-bigquery.yml',
+    // La de 16:30 termina antes del correo del tablero (17:00).
+    horario: { horas: ['07:30', '10:30', '13:30', '16:30'], dias: HABILES },
+    inputs: { modo: 'novedades', history_months: '12' },
+    titulo: 'Sync SAP to BigQuery (novedades)',
   },
   {
     clave: 'ghPlanVentas',
@@ -206,9 +216,12 @@ export function estadosNuevos(runs, vistas) {
   const syncs = {};
   /** @type {Record<string, number>} */
   const ids = {};
-  for (const { clave, workflow } of TRABAJOS) {
+  for (const { clave, workflow, titulo } of TRABAJOS) {
     const propias = runs.filter(
-      (r) => String(r.path || '').includes(`/${workflow}`) && r.status === 'completed'
+      (r) =>
+        String(r.path || '').includes(`/${workflow}`) &&
+        r.status === 'completed' &&
+        (!titulo || r.display_title === titulo)
     );
     const ultima = propias[0];
     if (!ultima || vistas[clave] === ultima.id) continue;
