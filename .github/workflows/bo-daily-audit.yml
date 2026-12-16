@@ -18,8 +18,7 @@ name: BO Daily Audit
 #   GMAIL_APP_PASSWORD        App password 16 chars de bot.shimano.pesca@gmail.com.
 
 on:
-  schedule:
-    - cron: '0 10 * * *'  # 10 UTC diario = 7 AM AR nominal (+delay GH)
+  # El horario lo lleva relojGithubCF (functions/core/reloj-github-core.js).
   workflow_dispatch:       # boton "Run workflow" para forzar manual
 
 jobs:

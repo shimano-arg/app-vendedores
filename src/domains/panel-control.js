@@ -111,8 +111,8 @@ function _renderInfraSection() {
   const stockLabel = p.formatAgeLabel ? p.formatAgeLabel(stockUpd) : 'sin datos';
 
   // v612 iter 2: card GitHub Actions status. Lee de window.GH_ACTIONS_STATUS
-  // (populado por listener en index.html). Doc escrito cada 5 min por
-  // scripts/sync_gh_actions_status.py via workflow sync-gh-actions-status.yml.
+  // (populado por listener en index.html). Lo escribe
+  // relojGithubCF (functions/core/reloj-github-core.js).
   const ghDoc = window.GH_ACTIONS_STATUS || null;
   const gh = p.summarizeGhActionsStatus
     ? p.summarizeGhActionsStatus(ghDoc)

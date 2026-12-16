@@ -7,6 +7,7 @@ import {
   fetchDeltaDocs,
   flattenSapDoc,
   nextLinkToPath,
+  REPASO_MS,
   syncInvoicesBqIncrementalCore,
 } from '../../functions/core/sync-invoices-bq-incremental-core.js';
 
@@ -319,6 +320,56 @@ describe('syncInvoicesBqIncrementalCore', () => {
 
   it('cubre exactamente facturas y notas de crédito', () => {
     expect(ENTITIES.map((e) => e.table)).toEqual(['sap_invoices_raw', 'sap_credit_notes_raw']);
+  });
+});
+
+describe('no reescribir lo que ya está', () => {
+  // La versión de la tabla cambia con cada escritura, como en BigQuery.
+  function tabla() {
+    let v = 1;
+    const bq = makeBq();
+    bq.getVersion = vi.fn(async () => String(v));
+    bq.query = vi.fn(async () => {
+      v++;
+    });
+    return { bq, otroEscribe: () => v++ };
+  }
+  const correr = (bq, docs, memoria, now = NOW) => {
+    const { deps } = makeDeps({ responses: [['/Invoices', jsonResponse({ value: docs })]], bq });
+    return syncInvoicesBqIncrementalCore({ ...deps, memoria, now: () => now });
+  };
+
+  it('segunda corrida igual: no toca BigQuery; si cambia un documento, carga solo ese', async () => {
+    const { bq } = tabla();
+    const r1 = await correr(bq, [sapDoc(1), sapDoc(2)]);
+    expect(r1.perEntity.INVOICES.merged).toBe(2);
+    const r2 = await correr(bq, [sapDoc(1), sapDoc(2)], r1.memoria, NOW + 300000);
+    expect(r2.perEntity.INVOICES.merged).toBe(0);
+    expect(bq.query).toHaveBeenCalledTimes(1);
+    const r3 = await correr(bq, [sapDoc(1), sapDoc(2, { PaidToDate: 5 }), sapDoc(3)], r2.memoria);
+    expect(bq.loadTruncate.mock.calls[1][2].map((x) => x.doc_entry)).toEqual([2, 3]);
+    const r4 = await correr(bq, [sapDoc(1), sapDoc(2, { PaidToDate: 5 }), sapDoc(3)], r3.memoria);
+    expect(r4.perEntity.INVOICES.merged).toBe(0);
+  });
+
+  it('recarga todo si otro proceso tocó la tabla o pasaron 6 horas', async () => {
+    const { bq, otroEscribe } = tabla();
+    const r1 = await correr(bq, [sapDoc(1)]);
+    otroEscribe();
+    const r2 = await correr(bq, [sapDoc(1)], r1.memoria);
+    expect(r2.perEntity.INVOICES.merged).toBe(1);
+    const r3 = await correr(bq, [sapDoc(1)], r2.memoria, NOW + REPASO_MS);
+    expect(r3.perEntity.INVOICES.merged).toBe(1);
+  });
+
+  it('si la escritura falla, la próxima corrida recarga todo', async () => {
+    const { bq } = tabla();
+    const r1 = await correr(bq, [sapDoc(1)]);
+    bq.query.mockRejectedValueOnce(new Error('aborted'));
+    const r2 = await correr(bq, [sapDoc(1), sapDoc(2)], r1.memoria);
+    expect(r2.memoria.INVOICES).toBeUndefined();
+    const r3 = await correr(bq, [sapDoc(1), sapDoc(2)], r2.memoria);
+    expect(r3.perEntity.INVOICES.merged).toBe(2);
   });
 });
 

@@ -21,8 +21,7 @@ name: Send Stock Snapshot Email
 #   GMAIL_APP_PASSWORD        App password 16 chars de bot.shimano.pesca@gmail.com.
 
 on:
-  schedule:
-    - cron: '0 19 * * 1-5'     # Lun-Vie 19 UTC = 16:00 hora Argentina
+  # El horario lo lleva relojGithubCF (functions/core/reloj-github-core.js).
   workflow_dispatch:
     inputs:
       mail_to:

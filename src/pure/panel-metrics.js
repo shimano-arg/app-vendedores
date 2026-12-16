@@ -204,7 +204,7 @@ export function filterOpsLogRecent(opsLogCache, limit = 20) {
 
 /**
  * Resume estado de GitHub Actions doc (`app_config/gh_actions_status`).
- * Vino escrito por scripts/sync_gh_actions_status.py cada 5 min.
+ * Lo escribe relojGithubCF.
  *
  * @param {any} ghDoc doc completo o null si listener aun no llegó
  * @returns {{

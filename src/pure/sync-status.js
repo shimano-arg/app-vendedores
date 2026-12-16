@@ -5,8 +5,10 @@
  */
 
 /**
- * `cadaMin`: cada cuánto debería correr.
- * @type {ReadonlyArray<{clave: string, nombre: string, ruta: string, cadaMin: number}>}
+ * `cadaMin`: lo máximo que debería pasar entre dos corridas. `frecuencia`: texto
+ * a mostrar cuando el horario no es parejo. Las claves `gh...` son trabajos de
+ * GitHub; sus horarios están en functions/core/reloj-github-core.js.
+ * @type {ReadonlyArray<{clave: string, nombre: string, ruta: string, cadaMin: number, frecuencia?: string}>}
  */
 export const SINCRONIZACIONES = Object.freeze([
   {
@@ -47,6 +49,74 @@ export const SINCRONIZACIONES = Object.freeze([
   },
   { clave: 'cartera', nombre: 'Cartera por vendedor', ruta: 'BigQuery → App', cadaMin: 1440 },
   { clave: 'respaldo', nombre: 'Respaldo de la base', ruta: 'App → Cloud Storage', cadaMin: 1440 },
+  { clave: 'relojGithub', nombre: 'Reloj de los trabajos de GitHub', ruta: 'GitHub', cadaMin: 5 },
+  {
+    clave: 'ghBigQuery',
+    nombre: 'Recarga completa para Power BI',
+    ruta: 'SAP → BigQuery → App',
+    cadaMin: 600,
+    frecuencia: '5:30, 12:30 y 22:30',
+  },
+  {
+    clave: 'ghPlanVentas',
+    nombre: 'Plan de ventas',
+    ruta: 'App → BigQuery',
+    cadaMin: 1440,
+  },
+  { clave: 'ghTiposCambio', nombre: 'Tipos de cambio', ruta: 'SAP → BigQuery', cadaMin: 1440 },
+  {
+    clave: 'ghPrecioPromedio',
+    nombre: 'Precio promedio',
+    ruta: 'SAP → BigQuery',
+    cadaMin: 10080,
+    frecuencia: 'lunes',
+  },
+  { clave: 'ghFunciones', nombre: 'Salud de las funciones', ruta: 'Firebase → Panel', cadaMin: 60 },
+  { clave: 'ghCuota', nombre: 'Uso de la base', ruta: 'Firebase → Panel', cadaMin: 60 },
+  { clave: 'ghErrores', nombre: 'Errores de la app', ruta: 'Sentry → Panel', cadaMin: 60 },
+  {
+    clave: 'ghColecciones',
+    nombre: 'Crecimiento de la base',
+    ruta: 'Firebase → Panel',
+    cadaMin: 1440,
+  },
+  { clave: 'ghArchivos', nombre: 'Uso de archivos', ruta: 'Firebase → Panel', cadaMin: 1440 },
+  { clave: 'ghControlZonas', nombre: 'Control de zonas', ruta: 'Control', cadaMin: 1440 },
+  { clave: 'ghControlBackorder', nombre: 'Control de backorder', ruta: 'Control', cadaMin: 1440 },
+  {
+    clave: 'ghControlAsignacion',
+    nombre: 'Control de sobreasignación',
+    ruta: 'Control',
+    cadaMin: 1440,
+  },
+  {
+    clave: 'ghCorreoStock',
+    nombre: 'Correo de stock',
+    ruta: 'Correo',
+    cadaMin: 4320,
+    frecuencia: 'lun a vie 16:00',
+  },
+  {
+    clave: 'ghCorreoTablero',
+    nombre: 'Correo del tablero SAR',
+    ruta: 'Correo',
+    cadaMin: 4320,
+    frecuencia: 'lun a vie 17:00',
+  },
+  {
+    clave: 'ghCorreoCobertura',
+    nombre: 'Correo de cobertura',
+    ruta: 'Correo',
+    cadaMin: 10080,
+    frecuencia: 'lunes 9:00',
+  },
+  {
+    clave: 'ghCorreoRendiciones',
+    nombre: 'Correo de rendiciones',
+    ruta: 'Correo',
+    cadaMin: 7200,
+    frecuencia: 'lun y mié 9:00',
+  },
 ]);
 
 /** @param {number} min */
@@ -89,9 +159,9 @@ export function resumirSincronizaciones(doc, ahoraMs) {
     return {
       ...s,
       ...evaluarSync(e, s.cadaMin, ahoraMs),
-      frecuencia: textoFrecuencia(s.cadaMin),
+      frecuencia: s.frecuencia || textoFrecuencia(s.cadaMin),
       ultimaOk: (e && e.ultimaOk) || null,
-      duracionMs: e ? Number(e.duracionMs) || 0 : null,
+      duracionMs: e && e.duracionMs != null ? Number(e.duracionMs) || 0 : null,
       detalle: e ? String((e.ok === false && e.error) || e.detalle || '') : '',
     };
   });

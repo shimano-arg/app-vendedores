@@ -28,10 +28,6 @@ import { onDocumentCreated, onDocumentWritten } from 'firebase-functions/v2/fire
 import { HttpsError, onCall } from 'firebase-functions/v2/https';
 import { onSchedule } from 'firebase-functions/v2/scheduler';
 import nodemailer from 'nodemailer';
-// @google-cloud/firestore es pesado (~50 MB con gRPC/protobuf) y solo se
-// usa dentro de dailyFirestoreBackup para instanciar FirestoreAdminClient.
-// Cargarlo top-level exhausta el timeout de 10s del "backend spec analysis"
-// del deploy de Firebase Functions. Lazy dynamic import inside la function.
 import { adjustBackorderCore } from './core/adjust-backorder-core.js';
 import { updateAsigLineState } from './core/asig-recycle-core.js';
 // v750 (2026-08-31): tracking de transiciones ASIG para analytics mes-a-mes.
@@ -130,6 +126,11 @@ import { reconcileAppOnlyCore } from './core/reconcile-app-only-core.js';
 // §63 (2026-10-23) v1442: endpoint único cross-vendor para los 2 flows que
 // §61 (v1440) destrabó con rule abierta. Cierra el parche.
 import { releaseAsigCore } from './core/release-asig-core.js';
+// @google-cloud/firestore es pesado (~50 MB con gRPC/protobuf) y solo se
+// usa dentro de dailyFirestoreBackup para instanciar FirestoreAdminClient.
+// Cargarlo top-level exhausta el timeout de 10s del "backend spec analysis"
+// del deploy de Firebase Functions. Lazy dynamic import inside la function.
+import { relojGithubCore } from './core/reloj-github-core.js';
 import { checkNewRendicionDuplicate } from './core/rendicion-duplicate-core.js';
 // v1277 (2026-10-14): reparto manual por Pablo. Reemplaza progresivamente al
 // FIFO automatico (que queda en paralelo durante Fase 1 para safety net).
@@ -763,6 +764,11 @@ export const syncInvoicesBqIncrementalCF = onSchedule(
         const [meta] = await dataset.table(table).getMetadata();
         return (meta.schema && meta.schema.fields) || [];
       },
+      /** @param {string} table */
+      async getVersion(table) {
+        const [meta] = await dataset.table(table).getMetadata();
+        return String(meta.lastModifiedTime || '');
+      },
       /** @param {string} table @param {any[]} schema @param {any[]} rows */
       async loadTruncate(table, schema, rows) {
         const file = path.join(os.tmpdir(), `${table}-${Date.now()}.ndjson`);
@@ -784,7 +790,9 @@ export const syncInvoicesBqIncrementalCF = onSchedule(
         await bqClient.query({ query: sql, location: BQ_LOCATION });
       },
     };
-    const result = await syncInvoicesBqIncrementalCore({
+    const estadoRef = db.doc('app_config/invoices_bq_sync');
+    const { memoria, ...result } = await syncInvoicesBqIncrementalCore({
+      memoria: ((await estadoRef.get()).data() || {}).memoria,
       sapConfig: {
         url: sl.url,
         companyDB: sl.companyDB,
@@ -798,21 +806,56 @@ export const syncInvoicesBqIncrementalCF = onSchedule(
       log: (msg, extra) => console.log(msg, extra || {}),
     });
     const nowIso = new Date().toISOString();
-    await db.doc('app_config/invoices_bq_sync').set(
-      {
-        lastRunAt: nowIso,
-        ...(result.ok ? { lastOkAt: nowIso } : {}),
-        lastResult: result,
-      },
-      { merge: true }
-    );
+    const estado = {
+      lastRunAt: nowIso,
+      ...(result.ok ? { lastOkAt: nowIso } : {}),
+      lastResult: result,
+      memoria,
+    };
+    // mergeFields reemplaza cada campo entero; con merge, las huellas viejas
+    // se acumularían para siempre.
+    await estadoRef.set(estado, { mergeFields: Object.keys(estado) });
     console.log('syncInvoicesBqIncrementalCF summary', result);
     if (!result.ok) {
       // Que la corrida figure como fallida en Cloud Logging/Scheduler.
       throw new Error(`syncInvoicesBqIncrementalCF errores: ${result.errors.join(' | ')}`);
     }
     const filas = Object.values(result.perEntity || {}).reduce((n, e) => n + (e.merged || 0), 0);
-    return { detalle: `${filas} documentos` };
+    return { detalle: `${filas} documentos escritos` };
+  })
+);
+
+/**
+ * relojGithubCF — pone la hora de los trabajos que corren en GitHub Actions
+ * (recarga de BigQuery, controles diarios y correos) y anota cómo salieron.
+ * Los horarios están en core/reloj-github-core.js.
+ *
+ * Interruptor: app_config/feature_flags.reloj_github_disabled=true.
+ * Rollback: apagar el interruptor y devolver el `schedule` a los workflows.
+ */
+export const relojGithubCF = onSchedule(
+  {
+    region: REGION,
+    schedule: 'every 5 minutes',
+    timeZone: 'America/Argentina/Buenos_Aires',
+    retryCount: 0,
+    maxInstances: 1,
+    memory: '256MiB',
+    timeoutSeconds: 240,
+    secrets: [GITHUB_DISPATCH_TOKEN],
+  },
+  conEstado('relojGithub', async () => {
+    const db = getFirestore();
+    const flags = (await db.doc('app_config/feature_flags').get()).data() || {};
+    if (flags.reloj_github_disabled === true) return { ok: false, error: 'apagado a mano' };
+    const r = await relojGithubCore({
+      db,
+      fetch: globalThis.fetch,
+      githubToken: GITHUB_DISPATCH_TOKEN.value(),
+      log: (msg, extra) => console.log(msg, extra || {}),
+    });
+    if (r.arrancados.length || r.errores) console.log('relojGithubCF', r);
+    return r;
   })
 );
 

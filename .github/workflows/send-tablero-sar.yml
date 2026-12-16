@@ -23,8 +23,7 @@ name: Send Tablero SAR Email
 #                             Default: https://app.powerbi.com/
 
 on:
-  schedule:
-    - cron: '0 20 * * 1-5'     # Lun-Vie 20 UTC = 17:00 hora Argentina
+  # El horario lo lleva relojGithubCF (functions/core/reloj-github-core.js).
   workflow_dispatch:           # boton "Run workflow" para forzar manualmente
     inputs:
       mail_to:

@@ -18,8 +18,7 @@ name: Send Pachi Coverage Report
 #   GMAIL_APP_PASSWORD         bot.shimano.pesca@gmail.com
 
 on:
-  schedule:
-    - cron: '0 12 * * 1'   # Lunes 12 UTC = 09:00 Argentina
+  # El horario lo lleva relojGithubCF (functions/core/reloj-github-core.js).
   workflow_dispatch:
     inputs:
       mail_to:

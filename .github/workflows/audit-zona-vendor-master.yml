@@ -26,8 +26,7 @@ name: Audit Zona vs Vendor Master (CLAUDE.md §102)
 # habilitarse hasta que Mariano lo apruebe explícitamente.
 
 on:
-  schedule:
-    - cron: '0 8 * * *'          # 05:00 ART (08:00 UTC) diario
+  # El horario lo lleva relojGithubCF (functions/core/reloj-github-core.js).
   workflow_dispatch:              # "Run workflow" manual para testear
 
 permissions:

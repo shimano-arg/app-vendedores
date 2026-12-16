@@ -15,8 +15,7 @@ name: Audit sobre-asignación diaria (CLAUDE.md §56/§40.8)
 # Secrets: FIREBASE_SERVICE_ACCOUNT (Firestore y BigQuery), GMAIL_APP_PASSWORD.
 
 on:
-  schedule:
-    - cron: '0 11 * * *'          # 08:00 ART (11:00 UTC) diario, post sync 5min
+  # El horario lo lleva relojGithubCF (functions/core/reloj-github-core.js).
   workflow_dispatch:                # Run manual para testear
 
 permissions:

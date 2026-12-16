@@ -13,8 +13,7 @@ name: Sync GitHub Actions Status
 # (secret existente). No requiere secretos nuevos.
 
 on:
-  schedule:
-    - cron: '*/5 * * * *'  # cada 5 min
+  # Lo reemplaza relojGithubCF; queda para correrlo a mano.
   workflow_dispatch:
 
 permissions:
