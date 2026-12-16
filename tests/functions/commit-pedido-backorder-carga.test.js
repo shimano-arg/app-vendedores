@@ -458,6 +458,49 @@ describe('pedido directo', () => {
     expect(b.lineas('viejo')).toEqual([['BO', 35]]);
   });
 
+  it('una línea vieja sin qtyOpen se descuenta igual; si nadie decidió, queda como hoy', async () => {
+    const vieja = (code) => ({ code, state: 'BO', qty: 45 });
+    const pedidos = () => ({ sep: pedido('09', [vieja('CANA1'), vieja('REEL1')]) });
+    const stock = { CANA1: 50, REEL1: 50 };
+    const b = armar({ modo: 'apagado', pedidos: pedidos(), stock });
+    const lines = [cana(10), reel(10)];
+    const r = await b.confirmar({ lines, boCarga: carga([dec(10, 35)]) });
+    expect(r).toMatchObject({ ok: true, boAbsorbedTotal: 10 });
+    expect(b.estado.pedidos.sep.lines[0]).toMatchObject({
+      state: 'BO',
+      qty: 45,
+      qtyOpen: 35,
+      qtyCancelled: 10,
+    });
+    expect(b.estado.pedidos.sep.lines[1]).toEqual(vieja('REEL1'));
+    expect(b.escriturasDe('sep')).toHaveLength(1);
+
+    const sinDecidir = armar({ modo: 'apagado', pedidos: pedidos(), stock });
+    await sinDecidir.confirmar({ lines });
+    expect(sinDecidir.estado.pedidos).toMatchObject(pedidos());
+    expect(sinDecidir.escriturasDe('sep')).toHaveLength(0);
+  });
+
+  it.each([
+    [30, 25, 35], // 5 asignadas + 30 elegidas
+    [3, 52, 15], // lo pedido es más
+  ])('entregar %i: pide el stock en vivo por la cantidad mayor', async (e, q, pedida) => {
+    const b = armar({
+      pedidos: { sep: pedido('09', [asig(5), bo(45)]) },
+      espera: { w1: enEspera([{ code: 'CANA1', qty: 15, asigRefs: [ref(5)] }]) },
+    });
+    const consultas = [];
+    const fetchStockLive = async (c) => {
+      consultas.push(c.qtyPedida);
+      return { ok: true, skusLive: [], fisicoDep11: {} };
+    };
+    const lines = [deAsignado(15, [ref(5)])];
+    const boCarga = carga([dec(e, q)]);
+    const payload = { origen: 'cpst', waitlistOrigenId: 'w1', lines, boCarga };
+    expect((await b.confirmar(payload, { fetchStockLive })).ok).toBe(true);
+    expect(consultas).toEqual([{ CANA1: pedida }]);
+  });
+
   it('la entrega descuenta de lo que quedó después de bajar', async () => {
     // Sin fecha: la baja lo toma como el más viejo y la entrega lo deja para el final.
     const sinFecha = pedido('09', [bo(30)], { createdAt: null });
@@ -598,6 +641,55 @@ describe('permisos', () => {
   });
 });
 
+describe('orden en espera ajena', () => {
+  const ajena = { ownerUid: 'x', assignedVendorUid: 'vde-2' };
+  const interno = { callerRole: 'interno', callerUid: 'vdi-1' };
+  const conEspera = (opts) =>
+    armar({ espera: { w1: enEspera([{ code: 'CANA1', qty: 10 }], ajena) }, ...opts });
+
+  it.each([
+    ['vendedor', 'exigir', undefined, {}, 'VENDEDOR_WAITLIST_FUERA_CLIENTE'],
+    ['vendedor', 'pantalla', carga(), {}, 'VENDEDOR_WAITLIST_FUERA_CLIENTE'],
+    ['vendedor', 'apagado', carga([dec(0, 20, 1)]), {}, 'VENDEDOR_WAITLIST_FUERA_CLIENTE'],
+    ['interno', 'exigir', undefined, interno, 'INTERNO_FUERA_DE_PAREJA'],
+    ['interno', 'pantalla', carga(), interno, 'INTERNO_FUERA_DE_PAREJA'],
+  ])('%s, %s: se rechaza sin mostrar el backorder', async (_r, modo, boCarga, deps, errorCode) => {
+    const b = conEspera({ modo });
+    const antes = foto(b);
+    const r = await b.confirmar({ waitlistOrigenId: 'w1', boCarga }, deps);
+    expect(r).toMatchObject({ ok: false, errorCode, data: {} });
+    expect(r.data).toEqual({});
+    expect(foto(b)).toBe(antes);
+  });
+
+  it.each([
+    ['vendedor', 'apagado', {}],
+    ['vendedor', 'pantalla', {}],
+    ['interno', 'apagado', interno],
+  ])(
+    '%s, %s sin decisiones: si además falta stock avisa eso primero, como hoy',
+    async (_r, modo, deps) => {
+      const b = conEspera({ modo, stock: { CANA1: 3 } });
+      const r = await b.confirmar({ waitlistOrigenId: 'w1' }, deps);
+      expect(r.errorCode).toBe('STOCK_CHANGED');
+    }
+  );
+});
+
+it('repetir un envío sin pedido responde igual aunque haya otra orden en espera', async () => {
+  const b = armar();
+  const payload = { boCarga: carga([dec(0, 20)]) };
+  const r = await b.confirmar(payload);
+  expect(r).toMatchObject({ ok: true, sinPedido: true });
+  b.estado.revision_waitlist.w2 = enEspera([{ code: 'REEL1', qty: 1 }]);
+  const despues = foto(b);
+  expect(await b.confirmar(payload)).toEqual(r);
+  expect(foto(b)).toBe(despues);
+  expect((await b.confirmar({ ...payload, draftId: 'borrador-2' })).errorCode).toBe(
+    'CLIENT_HAS_OPEN_WAITLIST'
+  );
+});
+
 it('sin pedido: guarda el ajuste, cierra la espera y repetirlo no cambia nada', async () => {
   const b = armar({ espera: { w1: enEspera([{ code: 'CANA1', qty: 10 }]) } });
   const payload = { waitlistOrigenId: 'w1', boCarga: carga([dec(0, 20)]) };
@@ -673,6 +765,46 @@ describe('reintentos', () => {
       expect(b.registros('asig_ref_healed')).toMatchObject([{ totalHealed: 1 }]);
     }
   );
+});
+
+describe('registro de refs corregidas', () => {
+  const revertida = { asigRevertidaReason: 'asig_sin_stock_revertida_a_bo' };
+  const deReel = { pedidoId: 'sep', lineIndex: 1, sku: 'REEL1', qtyAsignada: 5 };
+  const dosCorregidas = () => ({
+    b: armar({
+      modo: 'apagado',
+      pedidos: { sep: pedido('09', [bo(5, revertida), bo(5, revertida, 'REEL1')]) },
+      espera: { w1: enEspera([]) },
+      stock: { CANA1: 50, REEL1: 50 },
+    }),
+    payload: {
+      origen: 'cpst',
+      waitlistOrigenId: 'w1',
+      lines: [deAsignado(8, [ref(5)]), { ...deAsignado(5, [deReel]), sku: 'REEL1' }],
+      boCarga: carga([dec(3, 2, 5)]),
+    },
+  });
+
+  it.each([0, 1, 2])('%i fallas: una entrada por ref, decidida o no', async (fallas) => {
+    const { b, payload } = dosCorregidas();
+    b.contencion.fallas = fallas;
+    expect((await b.confirmar(payload)).ok).toBe(true);
+    const registros = b.registros('asig_ref_healed');
+    expect(registros).toHaveLength(1);
+    expect(registros[0].totalHealed).toBe(2);
+    expect(registros[0].events.map((e) => e.sku).sort()).toEqual(['CANA1', 'REEL1']);
+  });
+
+  it('si al reintentar la ref decidida volvió a valer, no queda como corregida', async () => {
+    const { b, payload } = dosCorregidas();
+    b.contencion.fallas = 1;
+    b.contencion.alFallar = () => {
+      b.estado.pedidos.sep.lines[0] = asig(5);
+      b.estado.pedidos.nov = pedido('11', [bo(5)]);
+    };
+    expect((await b.confirmar(payload)).ok).toBe(true);
+    expect(b.registros('asig_ref_healed')[0].events.map((e) => e.sku)).toEqual(['REEL1']);
+  });
 });
 
 it('una ref a una línea en backorder se sigue rechazando aunque la decisión la cierre', async () => {

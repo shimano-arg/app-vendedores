@@ -9,6 +9,7 @@
  * cada intento. Un SKU sin decisión ni marca sigue el camino de siempre.
  */
 import {
+  abiertas,
   calcularFilas,
   marcaVigente,
   normSku,
@@ -88,6 +89,71 @@ export async function prepararCarga(deps, payload) {
 }
 
 /**
+ * ¿Este borrador ya terminó sin pedido? Si no se puede leer, sigue el camino
+ * normal: la transacción lo vuelve a mirar.
+ * @param {any} fbDb
+ * @param {string} draftId
+ * @returns {Promise<boolean>}
+ */
+export async function envioSinPedido(fbDb, draftId) {
+  try {
+    const snap = await fbDb.collection('pedido_draft_locks').doc(draftId).get();
+    return snap.exists && snap.data()?.sinPedido === true;
+  } catch {
+    return false;
+  }
+}
+
+/** @param {Carga} carga */
+const pregunta = ({ modo, sabePreguntar }) =>
+  modo === 'exigir' || (modo === 'pantalla' && sabePreguntar);
+/** @param {Carga} carga */
+const decidio = ({ decisiones, otros }) => decisiones.length > 0 || otros.length > 0;
+
+/**
+ * ¿La respuesta puede traer el backorder del cliente?
+ * @param {Carga} carga
+ */
+export const puedeMostrarFilas = (carga) => pregunta(carga) || decidio(carga);
+
+/**
+ * Para elegir qué stock consultar en vivo: lo asignado más lo elegido, si supera
+ * a lo pedido. Una marca nunca lo supera: su cantidad es max(e, n). Modifica
+ * `porSku`.
+ * @param {Carga} carga
+ * @param {Record<string, number>} porSku
+ */
+export function sumarEntregaElegida({ decisiones, renglones }, porSku) {
+  const elegidas = new Map(decisiones.map((d) => [normSku(d?.sku), d?.e]));
+  for (const k of Object.keys(porSku)) {
+    const e = elegidas.get(normSku(k));
+    if (!Number.isInteger(e)) continue;
+    const propios = renglones.filter((r) => r.sku === normSku(k));
+    const asignadas = propios.reduce((s, r) => s + r.asignadas, 0);
+    porSku[k] = Math.max(porSku[k], asignadas + e);
+  }
+}
+
+/**
+ * Correcciones de refs de todos los intentos, una por renglón y ref. Los
+ * renglones decididos parten siempre de las refs recibidas: de ellos valen solo
+ * las del último intento.
+ * @param {any[]|undefined} previas
+ * @param {any[]} nuevas
+ * @param {(renglon: number) => boolean} decidido
+ * @returns {any[]}
+ */
+export function unirCorrecciones(previas, nuevas, decidido) {
+  /** @param {any} ev */
+  const clave = (ev) => `${ev.payloadLineIdx}|${ev.pedidoOrigenId}|${ev.lineIndex}`;
+  const claves = new Set(nuevas.map(clave));
+  return [
+    ...lista(previas).filter((ev) => !decidido(ev.payloadLineIdx) && !claves.has(clave(ev))),
+    ...nuevas,
+  ];
+}
+
+/**
  * Lo ya decidido al guardar en espera. Vale si la cantidad suelta del pedido es
  * la que se decidió.
  * @param {any} orden orden de origen leída en la transacción
@@ -163,6 +229,7 @@ function armadasSuman(payload, sku, n) {
  */
 export async function decidirBackorder(tx, { deps, payload, carga, orden, nowIso }) {
   const { cardCode, modo, sabePreguntar, decisiones, otros, renglones } = carga;
+  const pregunto = pregunta(carga);
   if (!cardCode) return null;
   const esGenerar = payload.origen === 'manual_backorder';
 
@@ -170,8 +237,7 @@ export async function decidirBackorder(tx, { deps, payload, carga, orden, nowIso
   const sueltas = new Map();
   for (const r of renglones) sueltas.set(r.sku, (sueltas.get(r.sku) || 0) + r.sueltas);
   const marcas = esGenerar ? new Map() : leerMarcas(orden, sueltas);
-  const decidio = decisiones.length > 0 || otros.length > 0;
-  if (modo === 'apagado' && !decidio && marcas.size === 0) return null;
+  if (modo === 'apagado' && !decidio(carga) && marcas.size === 0) return null;
 
   // ---- Lecturas ----
   const pedidos = await leerPedidosCliente(tx, deps.fbDb, cardCode);
@@ -180,13 +246,12 @@ export async function decidirBackorder(tx, { deps, payload, carga, orden, nowIso
   const enviados = new Set(decisiones.map((d) => normSku(d?.sku)));
   /** @param {{ repetidos: any[] }} f */
   const sinMarcadas = (f) => f.repetidos.filter((r) => enviados.has(r.sku) || !marcas.has(r.sku));
-  const pregunta = modo === 'exigir' || (modo === 'pantalla' && sabePreguntar);
 
   /** @type {{ repetidos: any[], otros: any[] }} */
   let resueltas = { repetidos: [], otros: [] };
   /** @type {Extract<ReturnType<typeof aplicarBajas>, { ok: true }>} */
   let bajas = { ok: true, porPedido: new Map(), quitado: {} };
-  if (decidio || (pregunta && sinMarcadas(filas).length > 0)) {
+  if (decidio(carga) || (pregunto && sinMarcadas(filas).length > 0)) {
     const lineas = pedidos.flatMap((p) => lista(p.lines));
     const skus = [...sueltas.keys(), ...lineas.map(skuDe)];
     const libre = await leerLibre(tx, deps.fbDb, skus);
@@ -228,7 +293,7 @@ export async function decidirBackorder(tx, { deps, payload, carga, orden, nowIso
     }
     const r = validarDecisiones({
       filas: {
-        repetidos: pregunta ? repetidos : repetidos.filter((f) => enviados.has(f.sku)),
+        repetidos: pregunto ? repetidos : repetidos.filter((f) => enviados.has(f.sku)),
         otros: filas.otros,
       },
       decisiones,
@@ -260,15 +325,22 @@ export async function decidirBackorder(tx, { deps, payload, carga, orden, nowIso
   for (const [sku, { e, n }] of marcas) decididas.set(sku, { e, n, d: 0 });
   for (const { sku, e, n } of resueltas.repetidos) decididas.set(sku, { e, n, d: 0 });
   const { quitado, porPedido } = bajas;
+  const tocados = new Set([...decididas.keys(), ...resueltas.otros.map((o) => o.sku)]);
+  // Las líneas viejas sin qtyOpen cuentan en X; la absorción las leería como 0.
+  /** @param {any} l */
+  const conAbiertas = (l) =>
+    l?.state === 'BO' && l.qtyOpen == null && tocados.has(skuDe(l))
+      ? { ...l, qtyOpen: abiertas(l) }
+      : l;
   return {
     decididas,
     planes: new Map([...decididas].flatMap(([sku, { e }]) => planear(renglones, sku, e))),
-    tocados: new Set([...decididas.keys(), ...resueltas.otros.map((o) => o.sku)]),
+    tocados,
     // Con las bajas ya hechas: la entrega descuenta de lo que quedó.
     pedidos: pedidos.map((p) => ({
       ...p,
       _fsId: p.id,
-      lines: porPedido.get(p.id)?.lines ?? p.lines,
+      lines: lista(porPedido.get(p.id)?.lines ?? p.lines).map(conAbiertas),
     })),
     bajas: pedidos.flatMap((original) => {
       const b = porPedido.get(original.id);

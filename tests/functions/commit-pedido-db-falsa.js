@@ -27,7 +27,7 @@ export function makeDb(estado) {
   const lecturas = [];
   let autoId = 0;
   /** Confirmaciones que fallan por contención, después de correr la función. */
-  const contencion = { fallas: 0 };
+  const contencion = { fallas: 0, alFallar: () => {} };
 
   const aplicar = ({ tipo, col, id, data }) => {
     estado[col] ||= {};
@@ -84,6 +84,7 @@ export function makeDb(estado) {
       });
       if (contencion.fallas > 0) {
         contencion.fallas--;
+        contencion.alFallar();
         throw new Error('contención simulada');
       }
       pendientes.forEach(aplicar);

@@ -89,8 +89,12 @@ import {
   ajustarDescuentos,
   anotarEntrega,
   decidirBackorder,
+  envioSinPedido,
   prepararCarga,
+  puedeMostrarFilas,
   registrarDecision,
+  sumarEntregaElegida,
+  unirCorrecciones,
 } from './commit-backorder-carga.js';
 // §Decisión-1 v<N> (2026-11-25) P0-B: shape canónico VDE→interno.
 // Query inversa: dado internoUid, devuelve set de VDEs que lo tienen como pareja.
@@ -272,6 +276,19 @@ export async function commitPedidoCore(deps, payload) {
       servidorNowMs: now,
       commitAtIso: nowIso,
       idempotentHit: true,
+    };
+  }
+  // Un envío que terminó sin pedido no está en `pedidos`: responde lo mismo
+  // antes de mirar si entretanto se abrió otra orden en espera.
+  if (await envioSinPedido(deps.fbDb, payload.draftId)) {
+    markPhase(_timers, 'idempotent_hit');
+    emitPhaseTimers(deps, payload, _timers, 'ok_idempotent');
+    return {
+      ok: true,
+      pedidoId: null,
+      sinPedido: true,
+      servidorNowMs: now,
+      commitAtIso: nowIso,
     };
   }
   markPhase(_timers, 'idempotent_check');
@@ -1123,6 +1140,7 @@ async function commitInTransaction(deps, tx, payload, now, nowIso, cargaBo) {
         libreSnapshotMap[s] = Number(warehouseBreakdown[s]?.['11'] || 0);
         qtyPedidaMap[s] = (qtyPedidaMap[s] || 0) + (Number(l.cantidad) || 0);
       }
+      sumarEntregaElegida(cargaBo, qtyPedidaMap);
       try {
         liveStockResult = await deps.fetchStockLive({
           skus: skusUnicos,
@@ -1300,6 +1318,12 @@ async function commitInTransaction(deps, tx, payload, now, nowIso, cargaBo) {
       exists: wlSnap.exists,
       data: wlSnap.exists ? wlSnap.data() || {} : null,
     };
+  }
+
+  // Nadie ve el backorder del cliente sin acceso a la orden que usa. Si no se
+  // van a mostrar filas, el acceso se valida solo en 5.7b', como siempre.
+  if (puedeMostrarFilas(cargaBo)) {
+    await exigirAccesoOrigen(deps, payload, waitlistOrigenSnap, new Map());
   }
 
   // 5.5c Backorder que el cliente ya tiene de estos SKUs: qué se eligió entregar,
@@ -1677,67 +1701,7 @@ async function commitInTransaction(deps, tx, payload, now, nowIso, cargaBo) {
   // datos leídos en esta transacción, antes de cualquier escritura (§58);
   // las lecturas de roles no son tx.get. Rechazo → throwError, que el retry
   // loop registra con await vía logCommitRejection (§64.2).
-  if (deps.callerRole === 'interno') {
-    const getRoleDoc = deps.getRoleDoc || makeGetRoleDoc(deps.fbDb);
-    /** @type {Array<{docType: string, docId: string, reason: string}>} */
-    const fueraDeAlcance = [];
-    if (waitlistOrigenSnap && waitlistOrigenSnap.exists) {
-      const sc = await evaluateWaitlistScopeInterno({
-        callerUid,
-        waitlist: waitlistOrigenSnap.data || {},
-        getRoleDoc,
-      });
-      if (!sc.ok) {
-        fueraDeAlcance.push({
-          docType: 'revision_waitlist',
-          docId: String(payload.waitlistOrigenId),
-          reason: sc.reason,
-        });
-      }
-    }
-    for (const [pid, snap] of asigOrigenSnapshots) {
-      if (!snap || !snap.exists) continue; // ASIG_REF_INVALID lo maneja abajo
-      const sc = await evaluatePedidoScopeInterno({
-        callerUid,
-        pedido: snap.data || {},
-        getRoleDoc,
-      });
-      if (!sc.ok) fueraDeAlcance.push({ docType: 'pedidos', docId: pid, reason: sc.reason });
-    }
-    if (fueraDeAlcance.length > 0) {
-      throwError(INTERNO_FUERA_DE_PAREJA, INTERNO_FUERA_DE_PAREJA_MESSAGE, {
-        _logExtra: { fueraDeAlcance, role: 'interno' },
-      });
-    }
-  }
-
-  // PR F v1578 §Decisión-2A (2026-11-25): gate VDE sobre waitlist origen.
-  // Antes el VDE podía consumir CUALQUIER waitlist (incluso de otro VDE)
-  // porque no había check — solo el commitPedidoCF setea ownerUid=auth.uid
-  // en el pedido nuevo. Ahora: VDE solo puede consumir waitlist si:
-  //   - La waitlist tiene assignedVendorUid === él (cliente del VDE, aunque
-  //     la cargó otro — típico caso "cargado por Pablo"), O
-  //   - La waitlist tiene ownerUid === él (la cargó él).
-  // Para waitlist legacy sin assignedVendorUid populated (pre-§44), caemos
-  // al chequeo ownerUid solo. criterio simple B elegido por Mariano.
-  if (deps.callerRole === 'vendedor' && waitlistOrigenSnap && waitlistOrigenSnap.exists) {
-    const wlData = waitlistOrigenSnap.data || {};
-    const wlAssignedVendorUid = String(wlData.assignedVendorUid || '').trim();
-    const wlOwnerUid = String(wlData.ownerUid || '').trim();
-    const vendedorUid = String(payload.ownerUid || '').trim();
-    const matchAssigned = wlAssignedVendorUid && wlAssignedVendorUid === vendedorUid;
-    const matchOwner = wlOwnerUid && wlOwnerUid === vendedorUid;
-    if (!matchAssigned && !matchOwner) {
-      throwError(VENDEDOR_WAITLIST_FUERA_CLIENTE, VENDEDOR_WAITLIST_FUERA_CLIENTE_MESSAGE, {
-        _logExtra: {
-          role: 'vendedor',
-          waitlistId: payload.waitlistOrigenId,
-          wlAssignedVendorUid,
-          wlOwnerUid,
-        },
-      });
-    }
-  }
+  await exigirAccesoOrigen(deps, payload, waitlistOrigenSnap, asigOrigenSnapshots);
 
   // 5.7b'' Healing de asigRefs. Corre antes de 5.7c porque la absorción necesita
   // saber qué unidades salen de una asignación vigente. No lee ni escribe Firestore.
@@ -1756,10 +1720,15 @@ async function commitInTransaction(deps, tx, payload, now, nowIso, cargaBo) {
   if (payload.origen === 'cpst' && asigOrigenSnapshots.size > 0) {
     try {
       const healResult = healAsigRefs(payload, asigOrigenSnapshots);
+      // Se guarda acá y no después de las lecturas: si la transacción reintenta,
+      // las refs sin decisión ya están corregidas y no generan eventos de nuevo.
+      const conEventos = /** @type {any} */ (payload);
+      conEventos._asigRefHealingEvents = unirCorrecciones(
+        conEventos._asigRefHealingEvents,
+        healResult.events,
+        (i) => !!decisionBo?.planes.has(payload.lines[i])
+      );
       if (healResult.healedCount > 0) {
-        // Se guarda acá y no después de las lecturas: si la transacción reintenta,
-        // las refs ya están corregidas y el segundo intento no genera eventos.
-        /** @type {any} */ (payload)._asigRefHealingEvents = healResult.events;
         (deps.log || (() => {}))('asig_refs_healed', {
           draftId: payload.draftId,
           cardCode: payload.cardCode,
@@ -2074,6 +2043,79 @@ async function commitInTransaction(deps, tx, payload, now, nowIso, cargaBo) {
     _absorbSkipped: absorbSkipped,
     attempts: 1,
   };
+}
+
+/**
+ * Rechaza si el que confirma no puede usar la orden en espera o los pedidos de
+ * origen. No lee dentro de la transacción ni escribe.
+ * @param {any} deps
+ * @param {any} payload
+ * @param {{ref: any, exists: boolean, data: any} | null} waitlistOrigenSnap
+ * @param {Map<string, any>} asigOrigenSnapshots
+ */
+async function exigirAccesoOrigen(deps, payload, waitlistOrigenSnap, asigOrigenSnapshots) {
+  const callerUid = String(deps.callerUid || '').trim();
+  if (deps.callerRole === 'interno') {
+    const getRoleDoc = deps.getRoleDoc || makeGetRoleDoc(deps.fbDb);
+    /** @type {Array<{docType: string, docId: string, reason: string}>} */
+    const fueraDeAlcance = [];
+    if (waitlistOrigenSnap && waitlistOrigenSnap.exists) {
+      const sc = await evaluateWaitlistScopeInterno({
+        callerUid,
+        waitlist: waitlistOrigenSnap.data || {},
+        getRoleDoc,
+      });
+      if (!sc.ok) {
+        fueraDeAlcance.push({
+          docType: 'revision_waitlist',
+          docId: String(payload.waitlistOrigenId),
+          reason: sc.reason,
+        });
+      }
+    }
+    for (const [pid, snap] of asigOrigenSnapshots) {
+      if (!snap || !snap.exists) continue; // ASIG_REF_INVALID lo maneja abajo
+      const sc = await evaluatePedidoScopeInterno({
+        callerUid,
+        pedido: snap.data || {},
+        getRoleDoc,
+      });
+      if (!sc.ok) fueraDeAlcance.push({ docType: 'pedidos', docId: pid, reason: sc.reason });
+    }
+    if (fueraDeAlcance.length > 0) {
+      throwError(INTERNO_FUERA_DE_PAREJA, INTERNO_FUERA_DE_PAREJA_MESSAGE, {
+        _logExtra: { fueraDeAlcance, role: 'interno' },
+      });
+    }
+  }
+
+  // PR F v1578 §Decisión-2A (2026-11-25): gate VDE sobre waitlist origen.
+  // Antes el VDE podía consumir CUALQUIER waitlist (incluso de otro VDE)
+  // porque no había check — solo el commitPedidoCF setea ownerUid=auth.uid
+  // en el pedido nuevo. Ahora: VDE solo puede consumir waitlist si:
+  //   - La waitlist tiene assignedVendorUid === él (cliente del VDE, aunque
+  //     la cargó otro — típico caso "cargado por Pablo"), O
+  //   - La waitlist tiene ownerUid === él (la cargó él).
+  // Para waitlist legacy sin assignedVendorUid populated (pre-§44), caemos
+  // al chequeo ownerUid solo. criterio simple B elegido por Mariano.
+  if (deps.callerRole === 'vendedor' && waitlistOrigenSnap && waitlistOrigenSnap.exists) {
+    const wlData = waitlistOrigenSnap.data || {};
+    const wlAssignedVendorUid = String(wlData.assignedVendorUid || '').trim();
+    const wlOwnerUid = String(wlData.ownerUid || '').trim();
+    const vendedorUid = String(payload.ownerUid || '').trim();
+    const matchAssigned = wlAssignedVendorUid && wlAssignedVendorUid === vendedorUid;
+    const matchOwner = wlOwnerUid && wlOwnerUid === vendedorUid;
+    if (!matchAssigned && !matchOwner) {
+      throwError(VENDEDOR_WAITLIST_FUERA_CLIENTE, VENDEDOR_WAITLIST_FUERA_CLIENTE_MESSAGE, {
+        _logExtra: {
+          role: 'vendedor',
+          waitlistId: payload.waitlistOrigenId,
+          wlAssignedVendorUid,
+          wlOwnerUid,
+        },
+      });
+    }
+  }
 }
 
 /**
@@ -2403,6 +2445,12 @@ function accumulateAbsorbBoMutations(pending, absorptions, snapshots, newPedidoI
     const snap = snapshots.get(pid);
     if (!snap || !snap.exists) continue;
     const pw = getOrInitPendingWrite(pending, pid, snap);
+
+    // Línea vieja sin qtyOpen: solo llega acá si su SKU tiene decisión.
+    for (const a of absList) {
+      const l = pw.newLines[a.lineIndexOrigen];
+      if (l && l.qtyOpen == null) l.qtyOpen = a.qtyAntes;
+    }
 
     // IMPORTANTE: applyAbsorptionsToLines recibe pw.newLines (ya mutado por cancel
     // si aplicable), no snap.data.lines. Esto es el núcleo del fix §105.
