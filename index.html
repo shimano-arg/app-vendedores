@@ -2828,8 +2828,8 @@ body.can-revision .pm-back-to-waitlist{display:inline-flex}
    blanco → opciones invisibles. Fix: forzar color/background negro-sobre-blanco
    SOLO en las options del dropdown abierto. El select cerrado mantiene su
    contraste blanco contra el header oscuro. */
-#planner-vendor-label { display: flex; }
-#planner-month-filter option, #planner-vendor-filter option {
+#planner-vendor-label, #planner-parejas-label { display: flex; }
+#planner-month-filter option, #planner-vendor-filter option, #planner-parejas-filter option {
   color: #000 !important;
   background: #fff !important;
 }
@@ -3349,8 +3349,8 @@ body.can-revision .pm-back-to-waitlist{display:inline-flex}
      el tab-pane; movido al modal). -->
 <div class="modal-overlay" id="planner-board-modal" onclick="if(event.target===this)closePlannerBoardModal()" style="z-index:1200;display:none;align-items:flex-start;justify-content:center;padding:24px">
   <div class="modal-content" style="max-width:1800px;width:97vw;max-height:92vh;display:flex;flex-direction:column;background:var(--bg-elevated);border-radius:12px;overflow:hidden;box-shadow:0 20px 60px rgba(0,0,0,.3)">
-    <div style="padding:14px 20px;background:#c2410c;color:#fff;display:flex;align-items:center;gap:12px">
-      <h2 style="margin:0;font-size:16px;font-weight:800">Planner &mdash; Tablero de pedidos</h2>
+    <div style="padding:14px 20px;background:#c2410c;color:#fff;display:flex;flex-wrap:wrap;align-items:center;gap:12px">
+      <h2 style="margin:0;white-space:nowrap;font-size:16px;font-weight:800">Planner &mdash; Tablero de pedidos</h2>
       <!-- v1032 (2026-09-22): reloj countdown a la proxima sync SAP (Orders
            corre cada 15min, alineado al reloj hh:00, hh:15, hh:30, hh:45).
            startPlannerSyncCountdown() setea el timer al abrir el modal. -->
@@ -3374,6 +3374,14 @@ body.can-revision .pm-back-to-waitlist{display:inline-flex}
       <label id="planner-vendor-label">
         <select id="planner-vendor-filter" aria-label="Vendedor" onchange="setPlannerVendorFilter(this.value)" style="background:rgba(255,255,255,.16);color:#fff;border:none;padding:5px 8px;border-radius:5px;font-size:11px;font-weight:700;cursor:pointer;max-width:170px">
           <option value="">Todos los vendedores</option>
+        </select>
+      </label>
+      <!-- Solo para el interno: sus clientes, con o sin los de sus parejas. -->
+      <label id="planner-parejas-label" style="display:none">
+        <select id="planner-parejas-filter" aria-label="Parejas" onchange="setPlannerParejasFilter(this.value)" style="background:rgba(255,255,255,.16);color:#fff;border:none;padding:5px 8px;border-radius:5px;font-size:11px;font-weight:700;cursor:pointer">
+          <option value="">Parejas</option>
+          <option value="si">Parejas: Sí</option>
+          <option value="no">Parejas: No</option>
         </select>
       </label>
       <!-- v1023 (2026-09-22): filtros de busqueda por cliente + orderNumber.
@@ -6511,7 +6519,7 @@ _logT('script start');
 // Se loguea apenas arranca el script asi en F12 -> Console se ve clarito
 // que version esta corriendo. Tambien chequeamos contra la version del SW
 // para detectar desync (HTML nuevo + SW viejo o viceversa).
-const APP_VERSION = 'v1680';
+const APP_VERSION = 'v1681';
 window.APP_VERSION = APP_VERSION;
 
 // v1581 (2026-11-25): helper debounce global para buscadores pesados.
@@ -14653,6 +14661,7 @@ function setPlannerMonthFilter(value) {
 var plannerClientFilter = '';
 var plannerOrderFilter = '';
 var plannerVendorFilter = '';
+var plannerParejasFilter = ''; // '' = sin filtrar | 'si' | 'no'
 var _plannerFilterDebounceT = null;
 
 const PLANNER_SIN_VENDEDOR = '(sin vendedor)';
@@ -14673,7 +14682,22 @@ function setPlannerVendorFilter(value) {
   renderPlannerKanban();
 }
 
+function setPlannerParejasFilter(value) {
+  plannerParejasFilter = value || '';
+  renderPlannerKanban();
+}
+
+// 'si': mis clientes y los de mis parejas. 'no': solo los míos.
+function _plannerPasaParejas(pedido) {
+  if (!plannerParejasFilter || userRole !== 'interno') return true;
+  const clave = _plannerVendedorClave(pedido);
+  if (plannerParejasFilter === 'no') return clave === _canonVendor(assignedVendor);
+  return [...getMyAllowedVendorKeys()].some(v => _canonVendor(v) === clave);
+}
+
 function renderPlannerVendorFilterOptions() {
+  const parejas = document.getElementById('planner-parejas-label');
+  if (parejas) parejas.style.display = userRole === 'interno' ? '' : 'none';
   const sel = document.getElementById('planner-vendor-filter');
   if (!sel) return;
   document.getElementById('planner-vendor-label').style.display = userRole === 'vendedor' ? 'none' : '';
@@ -14712,6 +14736,7 @@ function setPlannerOrderFilter(value) {
 // (ambos tienen clientName y orderNumber en el mismo lugar).
 function _plannerMatchesFilters(pedido) {
   if (plannerVendorFilter && _plannerVendedorClave(pedido) !== plannerVendorFilter) return false;
+  if (!_plannerPasaParejas(pedido)) return false;
   if (plannerClientFilter) {
     var name = String(
       pedido.clientName || pedido.cardName || pedido.clientCardCode || pedido.cardCode || ''
