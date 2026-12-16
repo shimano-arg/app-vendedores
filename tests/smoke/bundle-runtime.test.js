@@ -41,7 +41,9 @@ describe('artifacts en repo root', () => {
     // sumo ~80 KB al bundle. Bundle actual 3.08 MB.
     const size = statSync(BUNDLE).size;
     expect(size).toBeGreaterThan(20_000);
-    expect(size).toBeLessThan(3_500_000);
+    // v1674 (2026-12-16): mismo techo que el gate oficial (BUDGET_BUNDLE en
+    // scripts/ci/bundle-size-check.mjs, ADR-0011). Bundle actual 3.64 M bytes.
+    expect(size).toBeLessThanOrEqual(3_670_016);
   });
 
   it('E3: chunks/*.js existen y cada uno < 400 KB (assert del plan)', () => {
