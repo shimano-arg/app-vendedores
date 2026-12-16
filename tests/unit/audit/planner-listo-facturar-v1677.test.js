@@ -13,7 +13,7 @@ const codigo =
   tramo('function _plannerGuardarEtapa(', 'async function onPlannerColDrop(') +
   tramo('function renderPlannerCard(', 'async function togglePlannerWaitlistState(');
 
-function armar(update = async () => {}) {
+function armar(update = async () => {}, userRole = 'gerente') {
   const alert = vi.fn();
   const doc = vi.fn(() => ({ update }));
   const firestore = {
@@ -26,6 +26,7 @@ function armar(update = async () => {}) {
     'firebase',
     'alert',
     'window',
+    'userRole',
     'console',
     'escapeHtml',
     'escapeAttr',
@@ -33,12 +34,13 @@ function armar(update = async () => {}) {
     '_plannerComputeTotal',
     '_plannerComputeInvoicedTotal',
     '_plannerComputePaidTotal',
-    `${codigo}; return { renderPlannerCard, togglePlannerListoFacturar };`
+    `${codigo}; return { renderPlannerCard, plannerMarcarFacturacion };`
   )(
     { collection: () => ({ doc }) },
     { auth: () => ({ currentUser: { uid: 'u1', email: 'u1@test' } }), firestore },
     alert,
     {},
+    userRole,
     { error() {} },
     esc,
     esc,
@@ -81,9 +83,9 @@ describe('planner: listo para facturar', () => {
 
   it('guarda y quita la marca, y deja quién lo hizo', async () => {
     const update = vi.fn(async () => {});
-    const { togglePlannerListoFacturar, doc } = armar(update);
-    await togglePlannerListoFacturar(casilla(true));
-    await togglePlannerListoFacturar(casilla(false));
+    const { plannerMarcarFacturacion, doc } = armar(update);
+    await plannerMarcarFacturacion(casilla(true), 'listo_facturar');
+    await plannerMarcarFacturacion(casilla(false), 'listo_facturar');
     expect(doc).toHaveBeenCalledWith('p1');
     expect(update.mock.calls.map(([d]) => d.plannerStage)).toEqual(['listo_facturar', null]);
     expect(update.mock.calls.map(([d]) => d.plannerHistory[0].stage)).toEqual([
@@ -93,12 +95,37 @@ describe('planner: listo para facturar', () => {
     expect(update.mock.calls[0][0].plannerHistory[0].movedBy).toBe('u1');
   });
 
+  it('enviado: lo marca quien factura, solo si está listo, y al quitarlo vuelve a listo', async () => {
+    const tildes = (rol, plannerStage) =>
+      armar(undefined, rol)
+        .renderPlannerCard({ ...pedido, plannerStage }, 'ordenes')
+        .match(/<input[^>]*>/g)
+        .map((i) => `${/ checked/.test(i) ? 'si' : 'no'}${/ disabled/.test(i) ? ' fijo' : ''}`);
+    expect(tildes('gerente', undefined)).toEqual(['no', 'no fijo']);
+    expect(tildes('gerente', 'listo_facturar')).toEqual(['si', 'no']);
+    expect(tildes('gerente', 'enviado_facturar')).toEqual(['si fijo', 'si']);
+    expect(tildes('vendedor', 'listo_facturar')).toEqual(['si', 'no fijo']);
+    expect(tildes('interno', 'enviado_facturar')).toEqual(['si fijo', 'si fijo']);
+
+    const update = vi.fn(async () => {});
+    const { plannerMarcarFacturacion, renderPlannerCard } = armar(update);
+    await plannerMarcarFacturacion(casilla(true), 'enviado_facturar');
+    await plannerMarcarFacturacion(casilla(false), 'enviado_facturar');
+    expect(update.mock.calls.map(([d]) => [d.plannerStage, d.plannerHistory[0].stage])).toEqual([
+      ['enviado_facturar', 'enviado_facturar'],
+      ['listo_facturar', 'no_enviado'],
+    ]);
+    const enviado = { ...pedido, plannerStage: 'enviado_facturar' };
+    expect(renderPlannerCard(enviado, 'ordenes')).toContain('state-enviado-facturar');
+    expect(renderPlannerCard(enviado, 'facturar')).not.toContain('state-enviado-facturar');
+  });
+
   it('si no se pudo guardar, el tilde vuelve atrás y avisa', async () => {
-    const { togglePlannerListoFacturar, alert } = armar(async () => {
+    const { plannerMarcarFacturacion, alert } = armar(async () => {
       throw { code: 'permission-denied' };
     });
     const c = casilla(true);
-    await togglePlannerListoFacturar(c);
+    await plannerMarcarFacturacion(c, 'listo_facturar');
     expect(c.checked).toBe(false);
     expect(c.disabled).toBe(false);
     expect(alert).toHaveBeenCalledTimes(1);

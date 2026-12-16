@@ -483,7 +483,7 @@
   #planner-board-modal .planner-card-meta { opacity: 1 !important; color: #48484d !important; font-size: 15px !important; }
   #planner-board-modal .planner-card-age { color: #636368 !important; font-size: 14px !important; }
   #planner-board-modal .planner-card-total { font-size: 17px !important; }
-  #planner-board-modal .planner-listo { min-height: 44px !important; padding: 0 !important; font-size: 16px !important; }
+  #planner-board-modal .planner-listo { min-height: 44px !important; padding: 0 !important; font-size: 15px !important; }
   #planner-board-modal .planner-listo input { width: 24px !important; height: 24px !important; min-height: 0 !important; }
   .planner-obs { font-size: 15px !important; }
   #planner-board-modal :is(.planner-badge, .planner-badge-transito-full, .planner-transito-line) { padding: 3px 8px !important; border-radius: 8px !important; font-size: 13px !important; }
