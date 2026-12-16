@@ -35,6 +35,7 @@
  * a SAP. Safe para deploy directo.
  */
 
+import { pedidosAbiertosConOferta } from './pedidos-abiertos-core.js';
 import { sapDocNetoSinIva } from './sap-doc-neto.js';
 import { docsPorDocEntry } from './sap-docs-por-entry.js';
 import { sapLogin, sapLogout } from './sap-sl-client.js';
@@ -70,7 +71,8 @@ import { sapLogin, sapLogout } from './sap-sl-client.js';
  * @returns {Promise<Array<{id: string, data: any}>>}
  */
 export async function listCandidatePedidos(deps) {
-  const snap = await deps.fbDb.collection('pedidos').where('closedAt', '==', null).get();
+  // Sin docEntry no hay documento que pedirle a SAP.
+  const snap = await pedidosAbiertosConOferta(deps);
   /** @type {Array<{id: string, data: any}>} */
   const out = [];
   snap.forEach((/** @type {any} */ doc) => {

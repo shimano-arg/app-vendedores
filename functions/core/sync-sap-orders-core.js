@@ -24,8 +24,8 @@
  * SO 20067 tiene `NumAtCard: 'P1lcGYlt0HUt0sytfTqn'` = el pedidoId de REBORN).
  * Filter directo funciona: `$filter=NumAtCard eq '<pedidoId>'`.
  *
- * Costo: 1 GET por pending × batch=100 = ~100 GETs/tick. Similar al scan
- * pero determinístico — cubre TODA la historia SAP, no una ventana LOOKAHEAD.
+ * Costo: 1 GET cada 15 pending. Determinístico: cubre TODA la historia SAP, no
+ * una ventana LOOKAHEAD.
  *
  * SL constraints reconfirmados 2026-09-30:
  * - $expand NO funciona en /Quotations ni /Orders (collection ni single-entity):
@@ -45,9 +45,14 @@
  * one-shot (ver scripts/repair-quotation-closure-race-victims.mjs).
  */
 
+import { pedidosAbiertosConOferta } from './pedidos-abiertos-core.js';
 import { sapGet, sapLogin, sapLogout } from './sap-sl-client.js';
 
 const DEFAULT_BATCH_SIZE = 100;
+// Service Layer entrega 20 filas por página: con 15 pedidos queda margen por si
+// alguno tiene más de una orden.
+const POR_CONSULTA = 15;
+const PAGINA = 20;
 
 /**
  * @typedef {Object} SyncOrdersDeps
@@ -72,7 +77,7 @@ const DEFAULT_BATCH_SIZE = 100;
  * @returns {Promise<Array<{id: string, sqDocEntry: number}>>}
  */
 async function listPendingPedidos(deps, limit) {
-  const snap = await deps.fbDb.collection('pedidos').where('closedAt', '==', null).get();
+  const snap = await pedidosAbiertosConOferta(deps);
   /** @type {Array<{id: string, sqDocEntry: number}>} */
   const pending = [];
   snap.forEach((/** @type {any} */ d) => {
@@ -124,6 +129,46 @@ export async function findSoByNumAtCard(session, deps, pedidoId) {
 }
 
 /**
+ * Igual que findSoByNumAtCard, para varios pedidos en una sola consulta.
+ * @param {import('./sap-sl-client.js').SapSession} session
+ * @param {SyncOrdersDeps} deps
+ * @param {string[]} pedidoIds
+ * @returns {Promise<Map<string, {docEntry: number, docNum: number|null}>>}
+ */
+export async function findSosByNumAtCard(session, deps, pedidoIds) {
+  const filtro = pedidoIds.map((id) => `NumAtCard eq '${id.replace(/'/g, "''")}'`).join(' or ');
+  const r = await sapGet(
+    session,
+    `/b1s/v1/Orders?$filter=${encodeURIComponent(filtro)}` +
+      `&$select=${encodeURIComponent('DocEntry,DocNum,NumAtCard')}`,
+    deps
+  );
+  if (r.status !== 200 || !Array.isArray(r.body?.value)) {
+    throw new Error(`findSosByNumAtCard status=${r.status}`);
+  }
+  /** @type {Map<string, {docEntry: number, docNum: number|null}>} */
+  const out = new Map();
+  if (r.body.value.length >= PAGINA) {
+    // Puede haber más filas en otra página: se consultan de a uno.
+    for (const id of pedidoIds) {
+      const so = await findSoByNumAtCard(session, deps, id);
+      if (so) out.set(id, so);
+    }
+    return out;
+  }
+  for (const so of r.body.value) {
+    const id = String(so.NumAtCard || '');
+    const docEntry = Number(so.DocEntry);
+    if (!pedidoIds.includes(id) || !(docEntry > 0)) continue;
+    // Si hay más de una, la más nueva.
+    if (docEntry > (out.get(id)?.docEntry || 0)) {
+      out.set(id, { docEntry, docNum: Number(so.DocNum) || null });
+    }
+  }
+  return out;
+}
+
+/**
  * Handler principal. Se invoca desde un scheduled CF trigger.
  *
  * @param {SyncOrdersDeps} deps
@@ -145,9 +190,23 @@ export async function syncSapOrders(deps) {
   let misses = 0;
   let errors = 0;
   try {
-    for (const p of pending) {
+    /** @type {Map<string, {docEntry: number, docNum: number|null}>} */
+    let ordenes = new Map();
+    /** @type {unknown} */
+    let falla = null;
+    for (const [i, p] of pending.entries()) {
+      if (i % POR_CONSULTA === 0) {
+        const lote = pending.slice(i, i + POR_CONSULTA).map((x) => x.id);
+        falla = null;
+        try {
+          ordenes = await findSosByNumAtCard(session, deps, lote);
+        } catch (e) {
+          falla = e;
+        }
+      }
       try {
-        const so = await findSoByNumAtCard(session, deps, p.id);
+        if (falla) throw falla;
+        const so = ordenes.get(p.id);
         if (!so) {
           misses++;
           continue;

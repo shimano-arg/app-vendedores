@@ -40,9 +40,24 @@ export function firestore(inicial) {
   });
   const cumple = {
     '==': (a, b) => a === b,
+    '>': (a, b) => typeof a === typeof b && a > b,
     in: (a, b) => b.includes(a),
     'array-contains-any': (a, b) => Array.isArray(a) && a.some((x) => b.includes(x)),
   };
+  const consulta = (c, filtros) => ({
+    where: (...f) => consulta(c, [...filtros, f]),
+    get: async () => {
+      const r = [...datos]
+        .filter(
+          ([k, d]) =>
+            k.startsWith(`${c}/`) &&
+            filtros.every(([campo, op, valor]) => cumple[op](leer(d, campo), valor))
+        )
+        .map(([k, d]) => ({ id: k.split('/')[1], data: () => d }));
+      leidos += r.length;
+      return { forEach: (f) => r.forEach(f) };
+    },
+  });
   return {
     datos,
     escritos,
@@ -50,15 +65,7 @@ export function firestore(inicial) {
     doc: ref,
     collection: (c) => ({
       doc: (id) => ref(`${c}/${id}`),
-      where: (campo, op, valor) => ({
-        get: async () => {
-          const r = [...datos]
-            .filter(([k, d]) => k.startsWith(`${c}/`) && cumple[op](leer(d, campo), valor))
-            .map(([k, d]) => ({ id: k.split('/')[1], data: () => d }));
-          leidos += r.length;
-          return { forEach: (f) => r.forEach(f) };
-        },
-      }),
+      where: (...f) => consulta(c, [f]),
     }),
     runTransaction: (f) =>
       f({ get: (r) => r.get(), update: (r, v) => r.update(v), set: (r, v, op) => r.set(v, op) }),

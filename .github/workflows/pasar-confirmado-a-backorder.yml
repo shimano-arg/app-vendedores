@@ -9,7 +9,7 @@ on:
   workflow_dispatch:
     inputs:
       correcciones:
-        description: 'pedido:producto:confirmadas:backorder:pasar[:cancelar], separadas por coma'
+        description: 'pedido:producto:confirmadas:backorder:pasar[:cancelar|:cancelar-backorder], separadas por coma'
         type: string
         required: true
       apply:

@@ -296,3 +296,29 @@ describe('handleResolvePedidoCardCode', () => {
     expect(r.flaggedForUi).toBe(0);
   });
 });
+
+describe('lecturas', () => {
+  const correr = async (pedidos, completo) => {
+    const leidas = [];
+    const db = makeFakeDb({ pedidos, sap_clients: [], client_applications: [] });
+    const original = db.collection;
+    db.collection = (n) => {
+      leidas.push(n);
+      return original(n);
+    };
+    const r = await handleResolvePedidoCardCode({ fbDb: db, completo });
+    return { r, leidas };
+  };
+
+  it('sin pedidos pendientes no lee fichas de clientes', async () => {
+    const { r, leidas } = await correr([]);
+    expect(leidas).toEqual(['pedidos']);
+    expect(r).toMatchObject({ totalScanned: 0, missingCardCode: 0 });
+  });
+
+  it('no cuenta dos veces un pedido que aparece en las dos búsquedas', async () => {
+    const data = { clientName: 'Cliente Ficticio', clientCardCode: '', closedAt: null };
+    const { r } = await correr([{ id: 'p1', data }]);
+    expect(r).toMatchObject({ totalScanned: 1, missingCardCode: 1 });
+  });
+});

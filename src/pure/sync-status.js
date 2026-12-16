@@ -25,6 +25,12 @@ export const SINCRONIZACIONES = Object.freeze([
   },
   { clave: 'ordenes', nombre: 'Órdenes (revisión completa)', ruta: 'SAP → App', cadaMin: 15 },
   { clave: 'ofertasCerradas', nombre: 'Ofertas cerradas en SAP', ruta: 'SAP → App', cadaMin: 15 },
+  {
+    clave: 'codigosCliente',
+    nombre: 'Código de cliente en pedidos',
+    ruta: 'App',
+    cadaMin: 15,
+  },
   { clave: 'importes', nombre: 'Importes de documentos', ruta: 'SAP → App', cadaMin: 30 },
   { clave: 'cobros', nombre: 'Cobros (revisión completa)', ruta: 'SAP → App', cadaMin: 60 },
   {

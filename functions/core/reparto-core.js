@@ -57,6 +57,7 @@ const REPARTO_LOG_COLLECTION = 'reparto_log';
  * @property {any} fbDb Firestore Admin instance.
  * @property {(msg: string, extra?: Record<string, unknown>) => void} [log]
  * @property {() => Date} [now] Inyectable para tests.
+ * @property {() => Promise<any[]>} [pedidosAbiertos] Lectura compartida entre pasos.
  *
  * @typedef {Object} ClienteBO
  * @property {string} pedidoId
@@ -134,6 +135,7 @@ export function detectDep11Increases(beforeSnap, afterSnap) {
  * @returns {Promise<Array<{id: string, data: () => any}>>}
  */
 async function loadOpenPedidos(deps) {
+  if (deps.pedidosAbiertos) return deps.pedidosAbiertos();
   const snap = await deps.fbDb.collection('pedidos').where('closedAt', '==', null).get();
   /** @type {Array<{id: string, data: () => any}>} */
   const docs = [];

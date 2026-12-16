@@ -548,6 +548,68 @@ export function extractAffectedSkus(beforeData, afterData) {
 }
 
 /**
+ * Lo único de un pedido que mueve reservas o backorder. Cubre lo que miran
+ * `aggregateManySkus` y `collectAsignadasConfirmadasFromPedidos`: si una de las
+ * dos empieza a usar otro campo, agregarlo acá.
+ * @param {any} data
+ */
+function huellaReservas(data) {
+  if (!data || data.closedAt) return '';
+  const t = data.transferidoSAP;
+  const fecha = (/** @type {any} */ v) => (v ? (toMillisSafe(v) ?? String(v)) : null);
+  return JSON.stringify([
+    data.closedAt === null,
+    String(data.clientCardCode || '').trim(),
+    !!t,
+    t?.orderDocEntry != null,
+    fecha(data.createdAt),
+    fecha(data.confirmedAt),
+    (Array.isArray(data.lines) ? data.lines : [])
+      .filter((/** @type {any} */ l) => l?.code && Number(l.qtyOpen) > 0)
+      .map((/** @type {any} */ l) => [
+        String(l.code).trim().toUpperCase(),
+        l.state,
+        Number(l.qtyOpen),
+        l.asigReserva === false || l.asigReserva === 0,
+        l.enTransito === true,
+        fecha(l.asigAt),
+        fecha(l.asigAtTransito),
+        fecha(l.confirmedAtTransito),
+      ]),
+  ]);
+}
+
+/**
+ * Muchos guardados de un pedido (importes, cobros, observaciones) no tocan
+ * reservas: recalcular obligaría a leer todos los pedidos abiertos para nada.
+ * @param {any} beforeData
+ * @param {any} afterData
+ */
+export function cambianReservas(beforeData, afterData) {
+  return huellaReservas(beforeData) !== huellaReservas(afterData);
+}
+
+/**
+ * Una reserva también vence por el paso del tiempo, sin que nadie guarde el
+ * pedido. Pasada diaria sobre los SKUs con cantidades vigentes.
+ * @param {SnapshotDeps} deps
+ */
+export async function recalcularVigentes(deps) {
+  const activo = (await readSyncMode(deps)) === 'active';
+  const snap = await deps.fbDb.doc(activo ? SNAPSHOT_DOC_ACTIVE : SNAPSHOT_DOC_SHADOW).get();
+  const data = (snap.exists && snap.data()) || {};
+  /** @type {Set<string>} */
+  const skus = new Set();
+  for (const mapa of [data.asigBySkuApp, data.backorderBySkuApp]) {
+    for (const [sku, n] of Object.entries(mapa || {})) {
+      // Firestore rechaza estos caracteres en un update: uno solo frenaría todo.
+      if (Number(n) > 0 && !/[~*/[\]]/.test(sku)) skus.add(sku);
+    }
+  }
+  return recalcSnapshotForSkus(deps, skus);
+}
+
+/**
  * Lee el modo actual del sync desde Firestore. Default 'shadow' si no existe.
  * @param {SnapshotDeps} deps
  * @returns {Promise<'shadow'|'active'>}

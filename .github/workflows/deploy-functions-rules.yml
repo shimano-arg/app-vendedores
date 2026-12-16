@@ -122,7 +122,7 @@ jobs:
             echo "::error::Falta el secret FIREBASE_TOKEN."
             exit 1
           fi
-          item='(functions(:[A-Za-z0-9_]+)?|firestore:rules|storage)'
+          item='(functions(:[A-Za-z0-9_]+)?|firestore:rules|firestore:indexes|storage)'
           if ! [[ "$DEPLOY_ONLY" =~ ^${item}(,${item})*$ ]]; then
             echo "::error::Valor de 'only' inválido."
             exit 1

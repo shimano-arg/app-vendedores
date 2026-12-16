@@ -34,6 +34,14 @@
       ]
     },
     {
+      "collectionGroup": "pedidos",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "closedAt", "order": "ASCENDING" },
+        { "fieldPath": "transferidoSAP.docEntry", "order": "ASCENDING" }
+      ]
+    },
+    {
       "collectionGroup": "ingresos_reparto",
       "queryScope": "COLLECTION",
       "fields": [

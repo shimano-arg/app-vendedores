@@ -42,6 +42,9 @@ function makeFirestore() {
       written.push({ op: 'add', path: `${col}/${id}`, data: d });
       return Promise.resolve({ id });
     },
+    where() {
+      return this;
+    },
     async get() {
       const colData = state[col] || {};
       const docs = Object.entries(colData).map(([id, data]) => ({
@@ -236,6 +239,36 @@ describe('§63 Capa 1 — sync-sap-catalog-stock-core', () => {
     expect(segunda).not.toContain('app_config/price_list');
     await correr(120);
     expect(rutas()).toContain('app_config/price_list');
+  });
+
+  it('relee los pedidos solo si cambió una reserva o pasó media hora', async () => {
+    const { fbDb } = makeFirestore();
+    const config = fbDb.collection('app_config');
+    await config.doc('sap_sync_state').set({ mode: 'active' });
+    await config.doc('stock_snapshot_app').set({ updatedAtApp: 'M1' });
+    let lecturas = 0;
+    const original = fbDb.collection;
+    fbDb.collection = (c) => {
+      if (c === 'pedidos') lecturas++;
+      return original(c);
+    };
+    const items = { value: [{ ItemCode: 'SKU1', ItemName: 'ITEM 1' }] };
+    let t = Date.parse('2026-01-05T12:00:00Z');
+    const correr = async (min) => {
+      t += min * 60000;
+      const sapConfig = { ...SAP_CFG, fetch: makeFetchMock(items) };
+      await syncSapCatalogStockCore({ fbDb, sapConfig, now: () => t });
+      const snap = (await original('app_config').doc('stock_snapshot').get()).data();
+      expect(snap._version).toBe(9);
+      expect(snap.asignadasBySku).toBe('{}');
+      return lecturas;
+    };
+    expect(await correr(0)).toBe(1);
+    expect(await correr(6)).toBe(1);
+    await config.doc('stock_snapshot_app').set({ updatedAtApp: 'M2' });
+    expect(await correr(6)).toBe(2);
+    expect(await correr(29)).toBe(2);
+    expect(await correr(6)).toBe(3);
   });
 
   it('T4 — items con whs 05/06 (NON_SALES) → se excluyen del cálculo', async () => {
