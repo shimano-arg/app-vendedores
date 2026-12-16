@@ -1282,4 +1282,133 @@ describe('no reservar ni confirmar más que el stock', () => {
     expect(confirmadas(b)).toBe(10); // 5 asignadas + 5 libres
     expect(b.enBackorder()).toBe(50);
   });
+
+  describe('reserva propia sin backorder viejo del producto', () => {
+    const transito = (n) => asig(n, { enTransito: true, asigAtTransito: AT });
+    const confirmado = (n, extra = {}) =>
+      pedido('12', [linea('CANA1', 'confirmed', n)], { confirmedAt: AT, ...extra });
+    /** Confirma `lines` con 10 físicas; `sep` tiene lo asignado y `otro` lo ya confirmado. */
+    const probar = async ({ lines, sep = [asig(5)], otro = confirmado(5), ...opts }) => {
+      const b = armar({
+        pedidos: { sep: pedido('09', sep), otro },
+        espera: { w1: enEspera([{ code: 'CANA1', qty: 10, asigRefs: [ref(5)] }]) },
+        stock: { CANA1: 10 },
+        ...opts,
+      });
+      const r = await b.confirmar({
+        origen: 'cpst',
+        waitlistOrigenId: 'w1',
+        lines,
+        boCarga: carga(),
+        autoAcceptStockChange: true,
+      });
+      return { b, r };
+    };
+    const resultado = (b) => [confirmadas(b), suma(b, 'BO')];
+    const refA = (lineIndex, n) => ({ ...ref(n), lineIndex });
+
+    it.each([
+      ['un renglón de 10', [deAsignado(10, [ref(5)])]],
+      ['lo asignado y lo suelto aparte', [deAsignado(5, [ref(5)]), cana(5)]],
+      ['lo suelto primero', [cana(5), deAsignado(5, [ref(5)])]],
+    ])('%s: entrega las 5 asignadas, no las ya confirmadas', async (_q, lines) => {
+      const { b, r } = await probar({ lines });
+      expect(r.ok).toBe(true);
+      expect(resultado(b)).toEqual([5, 5]);
+    });
+
+    it('dos renglones asignados: cada uno usa lo suyo, ni se prestan ni se duplica', async () => {
+      const { b, r } = await probar({
+        sep: [asig(3), asig(2)],
+        lines: [deAsignado(6, [refA(0, 3)]), deAsignado(4, [refA(1, 2)])],
+      });
+      expect(r.lines.map((l) => l.qtyConfirmed)).toEqual([3, 2]);
+      expect(resultado(b)).toEqual([5, 5]);
+    });
+
+    it('dos renglones con la misma asignación: se rechaza', async () => {
+      const { b, r } = await probar({ lines: [deAsignado(5, [ref(5)]), deAsignado(5, [ref(5)])] });
+      expect(r).toMatchObject({ ok: false, errorCode: 'ASIG_REF_INVALID' });
+      expect(b.nuevos()).toEqual([]);
+    });
+
+    it('la referencia pide más de lo que queda asignado: se rechaza', async () => {
+      const { b, r } = await probar({
+        sep: [asig(3)],
+        otro: confirmado(7),
+        lines: [deAsignado(10, [ref(5)])],
+      });
+      expect(r).toMatchObject({ ok: false, errorCode: 'ASIG_REF_INVALID' });
+      expect(b.nuevos()).toEqual([]);
+    });
+
+    it('en tránsito: no entrega lo físico reservado para otro', async () => {
+      for (const otro of [confirmado(10), confirmado(10, { clientCardCode: 'C200' })]) {
+        const { b, r } = await probar({
+          sep: [transito(5)],
+          otro,
+          lines: [deAsignado(5, [ref(5)])],
+        });
+        expect(r.ok).toBe(true);
+        expect(resultado(b)).toEqual([0, 5]);
+      }
+    });
+
+    it('en tránsito, con físico libre: lo entrega', async () => {
+      const { b, r } = await probar({ sep: [transito(5)], lines: [deAsignado(5, [ref(5)])] });
+      expect(r.ok).toBe(true);
+      expect(resultado(b)).toEqual([5, 0]);
+    });
+
+    const saldo = (warehouse, reservedApp) => ({
+      sku: 'CANA1',
+      warehouse,
+      active: true,
+      complete: true,
+      reservedApp,
+      sapDeductedApp: 0,
+    });
+    const conSaldos = (en11, en12) => ({
+      config: { stock_reservation_ledger_control: { enabled: true } },
+      saldos: { '11--CANA1': saldo(11, en11), '12--CANA1': saldo(12, en12) },
+    });
+    it.each([
+      ['un renglón', [asig(5)], [deAsignado(10, [ref(5)])]],
+      [
+        'dos renglones',
+        [asig(3), asig(2)],
+        [deAsignado(6, [refA(0, 3)]), deAsignado(4, [refA(1, 2)])],
+      ],
+    ])('con el saldo de reservas encendido, %s', async (_q, sep, lines) => {
+      const { b, r } = await probar({ sep, lines, ...conSaldos(10, 0) });
+      expect(r.ok).toBe(true);
+      expect(resultado(b)).toEqual([5, 5]);
+      expect(b.estado.stock_reservation_ledger['11--CANA1'].reservedApp).toBe(10);
+    });
+
+    it('con el saldo encendido y en tránsito, sin físico libre: se rechaza, no se guarda', async () => {
+      const { b, r } = await probar({
+        sep: [transito(5)],
+        otro: confirmado(10),
+        lines: [deAsignado(5, [ref(5)])],
+        ...conSaldos(10, 5),
+      });
+      expect(r).toMatchObject({ ok: false, errorCode: 'STOCK_RESERVATION_EXCEEDED' });
+      expect(b.nuevos()).toEqual([]);
+    });
+
+    it('sin boCarga, como hoy', async () => {
+      const b = armar({
+        pedidos: { sep: pedido('09', [asig(5)]), otro: confirmado(5) },
+        espera: { w1: enEspera([]) },
+        stock: { CANA1: 10 },
+      });
+      await b.confirmar({
+        origen: 'cpst',
+        waitlistOrigenId: 'w1',
+        lines: [deAsignado(10, [ref(5)])],
+      });
+      expect(resultado(b)).toEqual([10, 0]);
+    });
+  });
 });

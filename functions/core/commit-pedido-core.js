@@ -1520,6 +1520,18 @@ async function commitInTransaction(deps, tx, payload, now, nowIso, cargaBo) {
     // para el siguiente: sin esto, cada uno se medía contra el stock completo.
     /** @type {Map<string, {libre: number, propio: number}>} */
     const tomadoPorSku = new Map();
+    /**
+     * Unidades asignadas de unas refs, sin las que están en tránsito: esas no
+     * reservan nada en el depósito 11.
+     * @param {any[]} refs
+     * @returns {number}
+     */
+    const fisicoDeRefs = (refs) =>
+      (Array.isArray(refs) ? refs : []).reduce((suma, r) => {
+        const l = pedidos.find((p) => p._fsId === r?.pedidoId)?.lines?.[r.lineIndex];
+        if (l?.enTransito === true) return suma;
+        return suma + Math.max(0, Number(r?.qtyAsignada) || 0);
+      }, 0);
     for (const payloadLine of payload.lines) {
       const sku = String(payloadLine.sku || '').toUpperCase();
       // Con decisión, se confirma como máximo lo asignado más lo elegido.
@@ -1560,7 +1572,9 @@ async function commitInTransaction(deps, tx, payload, now, nowIso, cargaBo) {
         : 0;
       // Con la validación, solo lo asignado en este renglón: el resto de la reserva
       // propia es de otros pedidos del cliente, que la siguen necesitando.
-      const propioRestante = plan && payload.boCarga ? Math.min(propio, plan.asignadas) : propio;
+      const propioRestante = payload.boCarga
+        ? Math.min(propio, plan ? plan.asignadas : cantidad, fisicoDeRefs(payloadLine.asigRefs))
+        : propio;
       const utilizableLegacy = libreRestante + propioRestante;
       // CPST replaces an ASIG already counted in the same ledger.  Its refs
       // are validated later in this transaction; here they are only a
