@@ -113,19 +113,23 @@ describe('decidirArranques', () => {
 });
 
 describe('relojGithubCore', () => {
-  const T = utc('2026-01-07T15:31:00Z'); // 12:31 ART: toca la recarga de BigQuery
+  const T = utc('2026-01-07T16:31:00Z'); // 13:31 ART: tocan las novedades de BigQuery
   const turnos = Object.fromEntries(
     TRABAJOS.map((t) => [t.clave, ultimoTurno(t.horario, T - 5 * 60000)])
   );
   const correr = (db, gh, now = T) =>
     relojGithubCore({ db, fetch: gh.fetch, githubToken: 'x', now: () => now });
 
-  it('pide la recarga con 12 meses y no la repite', async () => {
+  it('pide las novedades y no las repite', async () => {
     const db = fakeDb({ [RELOJ_DOC]: { turnos } });
     const gh = fakeGithub();
-    expect((await correr(db, gh)).arrancados).toEqual(['ghBigQuery']);
+    expect((await correr(db, gh)).arrancados).toEqual(['ghBigQueryNovedades']);
     expect(gh.pedidos).toEqual([
-      { workflow: 'sync-sap-to-bigquery.yml', ref: 'main', inputs: { history_months: '12' } },
+      {
+        workflow: 'sync-sap-to-bigquery.yml',
+        ref: 'main',
+        inputs: { modo: 'novedades', history_months: '12' },
+      },
     ]);
     await correr(db, gh, T + 60000);
     expect(gh.pedidos).toHaveLength(1);
@@ -136,7 +140,9 @@ describe('relojGithubCore', () => {
     const r = await correr(db, fakeGithub({ status: 401 }));
     expect(r).toMatchObject({ ok: false, arrancados: [] });
     expect(r.error).toContain('401');
-    expect((await correr(db, fakeGithub(), T + 120000)).arrancados).toEqual(['ghBigQuery']);
+    expect((await correr(db, fakeGithub(), T + 120000)).arrancados).toEqual([
+      'ghBigQueryNovedades',
+    ]);
   });
 
   it('si se corta sin respuesta no reintenta: pudo haber arrancado', async () => {
@@ -165,6 +171,20 @@ describe('relojGithubCore', () => {
     });
   });
 
+  it('no confunde la recarga completa con las novedades: comparten workflow', async () => {
+    const db = fakeDb({ [RELOJ_DOC]: { turnos } });
+    const wf = 'sync-sap-to-bigquery.yml';
+    const titulo = (modo) => ({ display_title: `Sync SAP to BigQuery (${modo})` });
+    const runs = [
+      corrida(wf, { id: 2, ...titulo('novedades') }),
+      corrida(wf, { id: 1, conclusion: 'failure', ...titulo('completa') }),
+    ];
+    await correr(db, fakeGithub({ runs }));
+    const { syncs } = db.docs['app_config/sync_status'];
+    expect(syncs.ghBigQueryNovedades.ok).toBe(true);
+    expect(syncs.ghBigQuery.ok).toBe(false);
+  });
+
   it('avisa cuando el permiso de GitHub está por vencer', async () => {
     const db = fakeDb({ [RELOJ_DOC]: { turnos } });
     const r = await correr(db, fakeGithub({ vence: '2026-01-20 10:00:00 UTC' }));
@@ -181,5 +201,9 @@ describe('workflows del reloj', () => {
     expect(yml).not.toMatch(/^\s+schedule:/m);
     expect(yml).toMatch(/^\s+workflow_dispatch:/m);
     for (const k of Object.keys(t.inputs || {})) expect(yml).toContain(`      ${k}:`);
+    if (t.titulo) {
+      const nombre = /^run-name: (.+?)\r?$/m.exec(yml)[1];
+      expect(nombre.replace('${{ inputs.modo }}', t.inputs.modo)).toBe(t.titulo);
+    }
   });
 });
