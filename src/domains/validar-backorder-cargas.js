@@ -108,8 +108,8 @@ export async function decidirYReenviar(enviar, { abrirPantalla, avisar }, pregun
       extra = { ...extra, ...mas };
       continue;
     }
-    // Dos inválidas seguidas no se arreglan volviendo a preguntar.
-    if (!codigo.startsWith('BO_DECISION_') || !r.data || invalidas > 1) return r;
+    // Sin filas no hay qué preguntar; dos inválidas seguidas no se arreglan preguntando.
+    if (!codigo.startsWith('BO_DECISION_') || !r.data?.repetidos || invalidas > 1) return r;
     if (codigo !== 'BO_DECISION_REQUIRED') avisar(T.FIJOS.revisarNumeros, AVISO_MS);
     const decidido = await abrirPantalla(r.data, previas);
     if (!decidido) return null;

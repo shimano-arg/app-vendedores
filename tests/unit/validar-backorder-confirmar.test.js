@@ -1697,3 +1697,18 @@ it('un envío sin pedido que llegó tarde: avisa y conserva lo cambiado', async 
   expect((await flujo.confirmar(otro)).estado).toBe('cambios');
   expect(deps.mostrarError.mock.calls).toEqual([[T.FIJOS.ajusteConCambios]]);
 });
+
+it.each([
+  ['sin datos', undefined],
+  ['vacío', {}],
+])(
+  'un rechazo sin filas (%s) no abre la pantalla: avisa y deja volver a cargar',
+  async (_q, data) => {
+    responder(rechazo('BO_DECISION_STALE', data), GUARDADO);
+    expect((await flujo.confirmar(pedido())).estado).toBe('no');
+    expect(deps.abrirPantalla).not.toHaveBeenCalled();
+    expect(deps.mostrarError).toHaveBeenCalledTimes(1);
+    expect((await flujo.confirmar(pedido())).estado).toBe('guardado');
+    expect(envios[1]._boCarga).toEqual(VACIA);
+  }
+);

@@ -21,10 +21,26 @@ export function makeDb(estado) {
     return { id, exists: d !== undefined, data: () => copia, ref: refDe(col, id) };
   };
   const refDe = (col, id) => ({ id, col, get: async () => leer(col, id) });
+  /** Fuera de la transacción también se puede leer: `where(...).limit(n).get()`. */
+  const consulta = (col, campo, valor) => {
+    const q = {
+      col,
+      campo,
+      valor,
+      limit: () => q,
+      async get() {
+        const docs = Object.keys(estado[col] || {})
+          .filter((id) => estado[col][id][campo] === valor)
+          .map((id) => leer(col, id));
+        return { docs, empty: !docs.length, forEach: (f) => docs.forEach(f) };
+      },
+    };
+    return q;
+  };
   const fbDb = {
     collection: (col) => ({
       doc: (id) => refDe(col, id ?? `auto-${++autoId}`),
-      where: (campo, _op, valor) => ({ col, campo, valor }),
+      where: (campo, _op, valor) => consulta(col, campo, valor),
     }),
     async runTransaction(fn) {
       transacciones++;

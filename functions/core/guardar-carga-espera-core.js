@@ -12,6 +12,8 @@ import { calcularFilas, marcaVigente, normSku, skuDe, sueltasDe } from './backor
 import {
   aplicarBajas,
   armarRegistro,
+  datosDeRechazo,
+  esClienteAjeno,
   leerLibre,
   leerModo,
   leerPedidosCliente,
@@ -127,14 +129,34 @@ async function decidir(tx, { fbDb, auth, getRoleDoc, entrada, meta, modo }, abie
     );
     permisos[f.sku] = await puedeBajar({ auth, pedidos: conSku, esperas, getRoleDoc });
   }
+  /** @type {boolean|undefined} */
+  let ajeno;
+  const esAjeno = async () => {
+    ajeno ??= await esClienteAjeno({ fbDb, auth, cardCode, docs: [...pedidos, ...abiertas] });
+    return ajeno;
+  };
   /** @param {string} errorCode @param {string[]} skus */
-  const rechazar = (errorCode, skus) => ({
-    ok: false,
-    errorCode,
-    data: { clientName: orden.clientName || '', ...filas, puedeBajar: permisos, skus },
-  });
+  const rechazar = async (errorCode, skus) => {
+    const { clientName } = orden;
+    const data = datosDeRechazo({
+      clientName,
+      ...filas,
+      permisos,
+      skus,
+      ajeno: await esAjeno(),
+      modo,
+    });
+    return { ok: false, errorCode, ...(data && { data }) };
+  };
 
   const { decisiones, otros } = entrada;
+  // Acertar una cantidad de un cliente ajeno no puede responder distinto que errarla.
+  if (otros.length && (await esAjeno())) {
+    return rechazar(
+      'BO_DECISION_INVALID',
+      otros.map((/** @type {any} */ o) => normSku(o?.sku))
+    );
+  }
   // Apagado no pregunta: solo se valida lo que el usuario llegó a decidir.
   const enviados = new Set(decisiones.map((/** @type {any} */ d) => normSku(d?.sku)));
   const repetidos =

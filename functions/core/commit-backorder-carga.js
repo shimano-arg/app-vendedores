@@ -21,6 +21,8 @@ import {
 import {
   aplicarBajas,
   armarRegistro,
+  datosDeRechazo,
+  esClienteAjeno,
   leerLibre,
   leerModo,
   leerPedidosCliente,
@@ -277,21 +279,34 @@ export async function decidirBackorder(tx, { deps, payload, carga, orden, nowIso
       const conSku = pedidos.filter((p) => ids.has(p.id));
       permisos[f.sku] = await puedeBajar({ auth, pedidos: conSku, getRoleDoc });
     }
-    /** @param {keyof typeof MENSAJES} code @param {string[]} lasSkus @returns {Rechazo} */
-    const rechazar = (code, lasSkus) => ({
+    /** @type {boolean|undefined} */
+    let ajeno;
+    const esAjeno = async () => {
+      ajeno ??= await esClienteAjeno({ fbDb: deps.fbDb, auth, cardCode, docs: pedidos });
+      return ajeno;
+    };
+    /** @param {keyof typeof MENSAJES} code @param {string[]} lasSkus @returns {Promise<Rechazo>} */
+    const rechazar = async (code, lasSkus) => ({
       error: {
         code,
         message: MENSAJES[code],
         data: {
-          clientName: payload.clientName || '',
-          repetidos,
-          otros: filas.otros,
-          puedeBajar: permisos,
-          skus: lasSkus,
+          ...datosDeRechazo({
+            clientName: payload.clientName,
+            repetidos,
+            otros: filas.otros,
+            permisos,
+            skus: lasSkus,
+            ajeno: await esAjeno(),
+            modo,
+          }),
           _logExtra: { skus: lasSkus },
         },
       },
     });
+    const skusOtros = otros.map((o) => normSku(o?.sku));
+    // Acertar una cantidad de un cliente ajeno no puede responder distinto que errarla.
+    if (otros.length && (await esAjeno())) return rechazar('BO_DECISION_INVALID', skusOtros);
 
     // Generar Backorder no entrega nada.
     const entregan = esGenerar ? decisiones.filter((d) => d?.e !== 0) : [];

@@ -1610,3 +1610,95 @@ describe('una asignación que volvió a backorder no se duplica', () => {
     }
   );
 });
+
+describe('qué filas se muestran', () => {
+  const inventado = [{ sku: 'INVENTADO', q: 0, xVisto: 1 }];
+  const clienteDeOtro = (modo) => {
+    const b = armar({
+      modo,
+      pedidos: {
+        sep: pedido('09', [bo(30), bo(8, {}, 'REEL1')], { assignedVendorUid: 'vde-2' }),
+      },
+    });
+    b.estado.roles['vde-2'] = { role: 'vendedor', vendor: 'VDE DOS' };
+    b.estado.client_applications.alta.assignedVendor = 'VDE DOS';
+    return b;
+  };
+
+  it.each(['apagado', 'pantalla', 'exigir'])(
+    '%s: nunca van ids ni números de pedido',
+    async (modo) => {
+      const b = armar({ modo, pedidos: { sep: pedido('09', [bo(45)], { orderNumber: 4321 }) } });
+      const r = await b.confirmar({ boCarga: carga([dec(0, 20, 1)]) });
+      expect(r.errorCode).toBe('BO_DECISION_STALE');
+      expect(r.data.repetidos[0].origenes).toEqual([
+        { fecha: '2026-09-01T00:00:00.000Z', qty: 45 },
+      ]);
+      expect(JSON.stringify(r)).not.toMatch(/pedidoId|orderNumber|4321/);
+    }
+  );
+
+  it('apagado, cliente de otro vendedor: rechaza sin ninguna fila', async () => {
+    const b = clienteDeOtro('apagado');
+    const antes = foto(b);
+    // El vendedor que manda el navegador no cuenta.
+    const mentira = { vendorAssigned: 'VDE UNO', assignedVendorUid: 'vde-1' };
+    for (const boCarga of [
+      carga([], inventado),
+      carga([dec(0, 20, 1)]),
+      carga([dec(0, 20, 1)], inventado),
+    ]) {
+      const r = await b.confirmar({ boCarga, ...mentira });
+      expect(r).toMatchObject({ ok: false, errorCode: expect.stringMatching(/^BO_DECISION_/) });
+      expect(r.data).toEqual({});
+      expect(JSON.stringify(r)).not.toMatch(/CANA1|REEL1|sep/);
+    }
+    expect(foto(b)).toBe(antes);
+  });
+
+  it.each(['pantalla', 'exigir'])(
+    '%s, cliente de otro vendedor: solo los repetidos',
+    async (modo) => {
+      const b = clienteDeOtro(modo);
+      for (const otros of [[], inventado]) {
+        const r = await b.confirmar({ boCarga: carga([], otros) });
+        expect(r.data).toMatchObject({ repetidos: [{ sku: 'CANA1', x: 30 }], otros: [] });
+        expect(r.data.puedeBajar).toEqual({ CANA1: false });
+        expect(JSON.stringify(r)).not.toContain('REEL1');
+      }
+      // Acertar o errar una cantidad responde lo mismo.
+      const tanteo = async (xVisto) =>
+        (await b.confirmar({ boCarga: carga([dec(0, 40, 30)], [{ sku: 'REEL1', q: 8, xVisto }]) }))
+          .errorCode;
+      expect([await tanteo(8), await tanteo(7)]).toEqual([
+        'BO_DECISION_INVALID',
+        'BO_DECISION_INVALID',
+      ]);
+      // Y puede terminar: suma o desestima lo nuevo.
+      const suma = clienteDeOtro(modo);
+      expect((await suma.confirmar({ boCarga: carga([dec(0, 40, 30)]) })).ok).toBe(true);
+      expect([suma.enBackorder(), suma.enBackorder('REEL1')]).toEqual([40, 8]);
+      expect((await b.confirmar({ boCarga: carga([dec(0, 30, 30)]) })).ok).toBe(true);
+      expect([b.enBackorder(), b.enBackorder('REEL1')]).toEqual([30, 8]);
+    }
+  );
+
+  it('cliente sin vendedor en el master: decide de quién son los pedidos', async () => {
+    const b = clienteDeOtro('pantalla');
+    b.estado.client_applications = {};
+    expect((await b.confirmar({ boCarga: carga() })).data.otros).toEqual([]);
+    b.estado.pedidos.sep.assignedVendorUid = 'vde-1';
+    expect((await b.confirmar({ boCarga: carga() })).data.otros).toMatchObject([{ sku: 'REEL1' }]);
+  });
+
+  it.each([
+    ['admin', 'adm-1'],
+    ['gerente', 'ger-1'],
+  ])('%s: ve todo, como hasta ahora', async (callerRole, callerUid) => {
+    for (const modo of ['apagado', 'pantalla']) {
+      const b = clienteDeOtro(modo);
+      const r = await b.confirmar({ boCarga: carga([], inventado) }, { callerRole, callerUid });
+      expect(r.data.otros).toMatchObject([{ sku: 'REEL1', x: 8 }]);
+    }
+  });
+});

@@ -922,3 +922,86 @@ describe('validación de la entrada', () => {
     });
   });
 });
+
+describe('qué filas se muestran', () => {
+  const inventado = [{ sku: 'INVENTADO', q: 0, xVisto: 1 }];
+  const clienteDeOtro = (modo, master = true) => {
+    preparar({
+      modo,
+      pedidos: {
+        sep: pedido('09', [bo('CANA1', 30), bo('REEL1', 8)], {
+          orderNumber: 4321,
+          assignedVendorUid: 'vde-2',
+        }),
+      },
+    });
+    estado.roles = {
+      'vde-1': { role: 'vendedor', vendor: 'VDE UNO' },
+      'vde-2': { role: 'vendedor', vendor: 'VDE DOS' },
+    };
+    if (master) {
+      estado.client_applications = {
+        alta: { status: 'approved', cardCodeSap: 'C100', assignedVendor: 'VDE DOS' },
+      };
+    }
+  };
+
+  it('nunca van ids ni números de pedido', async () => {
+    preparar({ pedidos: { sep: pedido('09', [bo('CANA1', 45)], { orderNumber: 4321 }) } });
+    const r = await rechaza({}, 'BO_DECISION_REQUIRED');
+    expect(r.data.repetidos[0].origenes).toEqual([{ fecha: '2026-09-01T00:00:00.000Z', qty: 45 }]);
+    expect(JSON.stringify(r)).not.toMatch(/pedidoId|orderNumber|4321/);
+  });
+
+  it('apagado, cliente de otro vendedor: rechaza sin ninguna fila', async () => {
+    for (const master of [true, false]) {
+      clienteDeOtro('apagado', master);
+      const carga = orden([item('NADA1', 1)], {
+        assignedVendorUid: 'vde-1',
+        vendorAssigned: 'VDE UNO',
+      });
+      const r = await rechaza({ orden: carga, otros: inventado }, 'BO_DECISION_INVALID');
+      expect(r.data).toBeUndefined();
+      expect(
+        await rechaza({ decisiones: [dec(0, 20, 1)] }, 'BO_DECISION_STALE')
+      ).not.toHaveProperty('data');
+      // Sin decisiones se guarda como hoy.
+      expect((await guardar({})).ok).toBe(true);
+    }
+  });
+
+  it('pantalla, cliente de otro vendedor: solo los repetidos, y puede terminar', async () => {
+    clienteDeOtro('pantalla');
+    const r = await rechaza({}, 'BO_DECISION_REQUIRED');
+    expect(r.data).toMatchObject({ repetidos: [{ sku: 'CANA1', x: 30 }], otros: [] });
+    expect(JSON.stringify(r)).not.toContain('REEL1');
+    const invento = await rechaza(
+      { decisiones: [dec(0, 40, 30)], otros: inventado },
+      'BO_DECISION_INVALID'
+    );
+    expect(JSON.stringify(invento)).not.toContain('REEL1');
+    expect((await guardar({ decisiones: [dec(0, 40, 30)] })).ok).toBe(true);
+    expect(abiertas()[0].items[0].qty).toBe(10);
+    clienteDeOtro('pantalla');
+    expect(await guardar({ decisiones: [dec(0, 30, 30)] })).toMatchObject({
+      ok: true,
+      sinOrden: true,
+    });
+    expect(lineas('sep')).toEqual([
+      ['BO', 30],
+      ['BO', 8],
+    ]);
+  });
+
+  it('su cliente, admin y gerente: ven todo, como hasta ahora', async () => {
+    for (const auth of [
+      { ...VDE, uid: 'vde-2' },
+      { uid: 'adm-1', email: 'a@example.com', role: 'admin' },
+      { uid: 'ger-1', email: 'g@example.com', role: 'gerente' },
+    ]) {
+      clienteDeOtro('pantalla');
+      const r = await rechaza({}, 'BO_DECISION_REQUIRED', auth);
+      expect(r.data.otros).toMatchObject([{ sku: 'REEL1', x: 8 }]);
+    }
+  });
+});

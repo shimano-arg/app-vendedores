@@ -9,6 +9,7 @@
 import { abiertas, bajarLineas, normSku, resolver, skuDe } from './backorder-carga.js';
 import { PACHI_UIDS } from './caller-role-gate.js';
 import { evaluatePedidoScopeInterno } from './interno-scope.js';
+import { resolveClientVendorServerSide } from './resolve-client-vendor-core.js';
 import { whsDeSku } from './stock-sku-lookup.js';
 
 /** @typedef {import('./backorder-carga.js').Fila} Fila */
@@ -125,6 +126,44 @@ export async function puedeBajar({ auth, pedidos, esperas = [], getRoleDoc }) {
     return true;
   }
   return false;
+}
+
+/**
+ * ¿El cliente es de otro vendedor? Vale el vendedor que resuelve el servidor por
+ * el código del cliente, nunca lo que manda el navegador. Si el master no lo
+ * tiene, es suyo solo si lo son todos sus pedidos y órdenes en espera. Admin,
+ * gerente e interno tienen sus propios controles.
+ * @param {{ fbDb: any, auth: { uid: string, role: string }, cardCode: string, docs: any[] }} a
+ * @returns {Promise<boolean>}
+ */
+export async function esClienteAjeno({ fbDb, auth, cardCode, docs }) {
+  if (['admin', 'gerente', 'interno'].includes(auth.role)) return false;
+  const { vendorUid } = await resolveClientVendorServerSide({ fbDb, cardCode });
+  if (vendorUid) return vendorUid !== auth.uid;
+  return !docs.every((d) => d?.assignedVendorUid === auth.uid);
+}
+
+/**
+ * Lo que un rechazo le muestra al usuario. Nunca van ids ni números de pedido.
+ * De un cliente ajeno, solo los repetidos de esta carga; apagado, nada.
+ * @param {{ clientName: unknown, repetidos: Fila[], otros: Fila[],
+ *   permisos: Record<string, boolean>, skus: string[], ajeno: boolean, modo: string }} a
+ * @returns {Record<string, any>|null}
+ */
+export function datosDeRechazo({ clientName, repetidos, otros, permisos, skus, ajeno, modo }) {
+  if (ajeno && modo === 'apagado') return null;
+  /** @param {Fila[]} filas */
+  const visibles = (filas) =>
+    filas.map((f) => ({ ...f, origenes: f.origenes.map(({ fecha, qty }) => ({ fecha, qty })) }));
+  const filas = { repetidos: visibles(repetidos), otros: ajeno ? [] : visibles(otros) };
+  return {
+    clientName: clientName || '',
+    ...filas,
+    puedeBajar: Object.fromEntries(
+      [...filas.repetidos, ...filas.otros].map((f) => [f.sku, permisos[f.sku] === true])
+    ),
+    skus,
+  };
 }
 
 /**
