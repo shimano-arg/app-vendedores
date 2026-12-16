@@ -22,11 +22,12 @@ import * as T from '../pure/backorder-carga-texts.js';
  */
 /**
  * `e` y `q` son el texto del campo tal como se escribió. `manual`: `q` lo
- * escribió el usuario y la propuesta no lo pisa. `cambio`: los números son
+ * escribió el usuario y la propuesta no lo pisa. `suma`: eligió sumar las
+ * nuevas, y la propuesta las incluye aunque cambie la entrega. `cambio`: los números son
  * otros desde la última vez y hay que volver a decidir.
  * `entrega`: la pantalla ofrece entregar (no es "otro" ni Generar Backorder).
  * @typedef {{ fila: Fila, otro: boolean, puede: boolean, entrega: boolean, tope: number,
- *   e: string, q: string, manual: boolean, cambio: boolean }} Renglon
+ *   e: string, q: string, manual: boolean, suma: boolean, cambio: boolean }} Renglon
  * @typedef {{ repetidos: Renglon[], otros: Renglon[], cambiaron: boolean }} Estado
  * @typedef {{ ok: true, e: number, q: number, r: { n: number, quitarDePedidos: number } }
  *   | { ok: false, motivo: 'NUMERO'|'MAXIMO'|'STOCK'|'SIN_PERMISO'|null, campo: 'e'|'q'|null }} Evaluacion
@@ -51,9 +52,12 @@ const probar = ({ fila, puede: propio }, e, q, puede = propio) =>
 
 /**
  * Lo que queda en backorder si solo se elige la entrega.
- * @param {Fila} fila @param {number} e
+ * @param {Fila} fila @param {number} e @param {boolean} suma
  */
-const proponer = (fila, e) => Math.max(0, fila.x - e);
+const proponer = ({ x, y }, e, suma) => Math.max(0, (suma ? x + y : x) - e);
+
+/** ¿`q` es lo que deja "Sumar"? @param {Fila} fila @param {number} e @param {number} q */
+const esSuma = (fila, e, q) => fila.y > 0 && q === proponer(fila, e, true);
 
 /**
  * Valores de los botones "Desestimar nuevas" y "Sumar". Conservan la entrega ya
@@ -130,6 +134,7 @@ export function estadoInicial(data, previas, { sinEntrega = false } = {}) {
       e: String(Math.min(fila.eInicial, tope)),
       q: otro ? String(fila.x) : '',
       manual: false,
+      suma: false,
       cambio: false,
     };
     const sku = normSku(fila.sku);
@@ -145,8 +150,9 @@ export function estadoInicial(data, previas, { sinEntrega = false } = {}) {
       return { ...nuevo, cambio: true };
     }
     // Si era la propuesta, tiene que seguir a la entrega cuando se corrija.
-    const manual = previa.q !== proponer(fila, e);
-    const conservado = { ...nuevo, e: String(e), q: String(previa.q), manual };
+    const suma = esSuma(fila, e, previa.q);
+    const manual = !suma && previa.q !== proponer(fila, e, false);
+    const conservado = { ...nuevo, e: String(e), q: String(previa.q), manual, suma };
     if (!evaluar(conservado).ok) cambiaron = true;
     return conservado;
   };
@@ -159,7 +165,7 @@ export function estadoInicial(data, previas, { sinEntrega = false } = {}) {
 
 /**
  * Cambia un renglón; devuelve un estado nuevo. Solo `e`: propone `q` = lo que ya
- * tenía menos lo que se entrega. Los dos juntos (botones) no cuentan como
+ * tenía (más lo nuevo, si eligió sumar) menos lo que se entrega. Los dos juntos (botones) no cuentan como
  * escritos a mano.
  * @param {Estado} estado
  * @param {string} sku
@@ -175,10 +181,11 @@ export function cambiar(estado, sku, { e, q }) {
     if (q !== undefined) {
       n.q = String(q);
       n.manual = e === undefined && n.q.trim() !== '';
+      n.suma = e !== undefined && esSuma(r.fila, Number(n.e), Number(q));
     } else if (n.e !== r.e && !r.manual) {
       const num = leer(n.e);
       const sirve = num !== null && probar(r, num, 0, true).ok;
-      n.q = sirve ? String(proponer(r.fila, num)) : '';
+      n.q = sirve ? String(proponer(r.fila, num, r.suma)) : '';
     }
     if (n.cambio && evaluar(n).ok) n.cambio = false;
     return n;
@@ -196,7 +203,7 @@ export function desestimarTodas(estado) {
     ...estado,
     repetidos: estado.repetidos.map((r) => {
       const { e, q } = atajos(r).desestimar;
-      return { ...r, e: String(e), q: String(q), manual: false, cambio: false };
+      return { ...r, e: String(e), q: String(q), manual: false, suma: false, cambio: false };
     }),
   };
 }
