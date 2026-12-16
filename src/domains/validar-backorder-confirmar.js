@@ -40,9 +40,10 @@ import { decidirYReenviar } from './validar-backorder-cargas.js';
  *
  * `no`: no se guardó y ya se avisó. `version`: la app ya pidió actualizar.
  * `cambios`: se había guardado antes, con otros productos; el borrador se conserva.
- * @typedef {{ estado: 'no'|'ocupado'|'version' }
+ * `suelto`: mientras se enviaba, el borrador se borró o se reemplazó.
+ * @typedef {{ suelto?: true } & ({ estado: 'no'|'ocupado'|'version' }
  *   | { estado: 'guardado'|'cambios', pedidoId: string|null, sinPedido: boolean, orderNumber: unknown,
- *       lines: any[], absorptions: any[], boAbsorbedTotal: number }} Resultado
+ *       lines: any[], absorptions: any[], boAbsorbedTotal: number })} Resultado
  */
 
 const AVISO_MS = 5000;
@@ -153,6 +154,8 @@ export function crearConfirmacion(deps) {
   /** @type {Map<string, Envio>} por cliente: lo que no se sabe guardado */
   const envios = new Map();
   let ocupado = false;
+  /** @type {Envio|null} el que se está enviando */
+  let enCurso = null;
   /** @type {{ clave: unknown }|null} */
   let turno = null;
 
@@ -261,6 +264,7 @@ export function crearConfirmacion(deps) {
     const datos = datosDe(docData);
     const armadas = docData.linesPrebuilt;
     const envio = tomarEnvio(clave, docData, generar, productos, datos);
+    enCurso = envio;
     /** @type {Datos|undefined} */
     let vistos;
 
@@ -293,20 +297,25 @@ export function crearConfirmacion(deps) {
       enviar,
       {
         avisar: deps.avisar,
-        abrirPantalla: (data, previas) => {
+        abrirPantalla: async (data, previas) => {
+          // Ya no está el pedido sobre el que se preguntaría.
+          if (envio.suelto) return null;
           vistos = data;
           return deps.abrirPantalla(data, { previas, sinEntrega: generar });
         },
       },
       {
         STOCK_CHANGED: async () =>
-          deps.confirmar(MENSAJES_VENDEDOR.STOCK_CHANGED.texto) ? { aceptarStock: true } : null,
+          !envio.suelto && deps.confirmar(MENSAJES_VENDEDOR.STOCK_CHANGED.texto)
+            ? { aceptarStock: true }
+            : null,
       }
     );
-    if (!r) return { estado: 'no' };
-    if (!r.ok) return rechazar(r);
-    envios.delete(clave);
-    return terminar(r, envio, generar);
+    if (r?.ok || (envio.suelto && !envio.dudoso)) envios.delete(clave);
+    /** @type {Resultado} */
+    let resultado = { estado: 'no' };
+    if (r) resultado = r.ok ? terminar(r, envio, generar) : rechazar(r);
+    return envio.suelto ? { ...resultado, suelto: true } : resultado;
   }
 
   /** Error propio, no del servidor. @param {unknown} e */
@@ -322,13 +331,13 @@ export function crearConfirmacion(deps) {
     olvidar: () => envios.clear(),
     /**
      * El borrador se borró, pasó a espera o se reemplazó. Si un intento pudo
-     * guardarse se recuerda el envío, sin la orden: el próximo pedido del
+     * guardarse, o se está enviando, se recuerda el envío, sin la orden: el próximo pedido del
      * cliente lo descubre en vez de cargarse dos veces.
      * @param {string} key
      */
     soltar(key) {
       const envio = envios.get(`pedido|${key}`);
-      if (envio?.dudoso) envio.suelto = true;
+      if (envio && (envio.dudoso || envio === enCurso)) envio.suelto = true;
       else envios.delete(`pedido|${key}`);
     },
     /**
@@ -387,6 +396,7 @@ export function crearConfirmacion(deps) {
         return { estado: 'no' };
       } finally {
         ocupado = false;
+        enCurso = null;
       }
     },
   };

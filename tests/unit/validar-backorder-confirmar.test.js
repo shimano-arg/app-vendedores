@@ -9,7 +9,9 @@ import {
 } from '../../src/domains/validar-backorder-confirmar.js';
 import * as T from '../../src/pure/backorder-carga-texts.js';
 import { MENSAJES_VENDEDOR } from '../../src/pure/mensajes-vendedor.js';
+import * as openWaitlists from '../../src/pure/open-waitlists.js';
 import { splitPedidoLine } from '../../src/pure/pedido-split.js';
+import * as reviewGuardUnify from '../../src/pure/review-guard-unify.js';
 import { AHORA, asentar, HACE_UN_MINUTO, makeDb } from '../functions/commit-pedido-db-falsa.js';
 
 const SIN_ORDEN = 'No quedó nada nuevo para cargar. El backorder se actualizó';
@@ -462,6 +464,8 @@ const CODIGO = [
   extraer('window.reviewDejarEnEspera = async function'),
   extraer('window.enviarBorradorAListaEspera = async function'),
   extraer('window.cancelPedido = function', '\n};', MODAL),
+  extraer('window._usarBorrador = function'),
+  extraer('window.validateReviewAndPasarAPendientes = async function', '\n};', MODAL),
 ].join('\n');
 
 const bo = (qtyOpen, code = 'CANA1') => ({ code, state: 'BO', qty: qtyOpen, qtyOpen });
@@ -502,6 +506,7 @@ function app({
     roles: { 'vde-1': { role: 'vendedor', vendor: 'VDE UNO', internalPartnerUid: 'vdi-1' } },
     client_applications: {
       alta: { status: 'approved', cardCodeSap: 'C100', assignedVendor: 'VDE UNO' },
+      alta2: { status: 'approved', cardCodeSap: 'C200', assignedVendor: 'VDE UNO' },
     },
   };
   const previos = Object.keys(estado.pedidos);
@@ -566,18 +571,21 @@ function app({
     },
     fbDb: {
       collection: (col) => ({
-        doc: (id) => ({ delete: async () => void borrados.push(`${col}/${id}`) }),
+        doc: (id) => ({
+          delete: async () => void borrados.push(`${col}/${id}`),
+          update: async (cambios) => void Object.assign(estado[col][id], cambios),
+        }),
         add: vi.fn(async () => {}),
         where: (...a) => fbDb.collection(col).where(...a),
       }),
     },
     getActingVendorPartner: () => null,
     clientLocId: () => 'doc-cliente',
-    sapGetClienteCode: () => 'C100',
+    sapGetClienteCode: (nombre) => (nombre === 'OTRO' ? 'C200' : 'C100'),
     reserveNextOrderNumber: vi.fn(async () => '801'),
     _buildClientStockForPayload: () => undefined,
     _enrichPayloadWithClientVendor: (d) => d,
-    __phase0: { pure: { splitPedidoLine } },
+    __phase0: { pure: { splitPedidoLine, openWaitlists, reviewGuardUnify } },
     getStockRealmenteDisponible: (sku) => stock[sku] || 0,
     getStockDisponibleVenta: (sku) => stock[sku] || 0,
     savePending: vi.fn(),
@@ -615,7 +623,8 @@ function app({
     // Armar, reemplazar o dejar el borrador
     _pendingWaitlistDelete: null,
     _excelPedidoParsed: null,
-    orderKey: () => CLAVE,
+    orderKey: (nombre, prov, loc, tipo) => `${tipo}|${prov}|${loc}|${nombre}`,
+    showReviewError: vi.fn(),
     getDefaultPrice: () => 100,
     closeWaitlistCardModal() {},
     closeWaitlistModal() {},
@@ -950,6 +959,8 @@ describe('la orden en espera es del borrador que salió de ella', () => {
   const orden = (items = [REEL]) => ({
     clientName: 'CLIENTE DE EJEMPLO',
     clientCardCode: 'C100',
+    clientProvince: 'PROVINCIA',
+    clientLocality: 'LOCALIDAD',
     ownerUid: 'vde-1',
     stage: 'pending',
     orderNumber: 700,
@@ -1180,5 +1191,223 @@ it('Generar Backorder ya guardado con otros productos: registra el guardado una 
   expect(a.errores).toHaveBeenLastCalledWith(T.confirmadoConCambios('801'));
   expect(a.ctx.logOp).toHaveBeenCalledTimes(1);
   expect(a.ctx.logOp.mock.calls[0][3]).toMatchObject({ unidades: 7, asigU: 4, boU: 3 });
+  // Los precios del formulario son de lo que se cargó después.
+  expect(a.ctx.logOp.mock.calls[0][3]).not.toHaveProperty('totalArs');
   expect(a.ctx.closeGenerarBackorderModal).not.toHaveBeenCalled();
+});
+
+describe('una orden en espera por borrador', () => {
+  const A = 'C|PROVINCIA|LOCALIDAD|CLIENTE DE EJEMPLO';
+  const B = 'C|P|L|OTRO';
+  const REEL = { code: 'REEL1', desc: 'Otro', qty: 8 };
+  const CANA = { code: 'CANA1', desc: 'Producto', qty: 5, precio: 100 };
+  const W1 = {
+    clientName: 'CLIENTE DE EJEMPLO',
+    clientProvince: 'PROVINCIA',
+    clientLocality: 'LOCALIDAD',
+    clientCardCode: 'C100',
+    ownerUid: 'vde-1',
+    stage: 'pending',
+    orderNumber: 700,
+    items: [REEL],
+  };
+  const W2 = {
+    ...W1,
+    clientName: 'OTRO',
+    clientProvince: 'P',
+    clientLocality: 'L',
+    clientCardCode: 'C200',
+    orderNumber: 710,
+    items: [CANA],
+  };
+  const dos = (opts) => {
+    const a = app({ espera: { w1: structuredClone(W1), w2: structuredClone(W2) }, ...opts });
+    let confirmando;
+    const real = a.ctx.doConfirmPedido;
+    a.ctx.doConfirmPedido = () => {
+      confirmando = real();
+      return confirmando;
+    };
+    a.pasar = (id) =>
+      a.ctx._waitlistPasarAPendientesContinuar({ _id: id, ...a.estado.revision_waitlist[id] });
+    a.abrir = (clave) => {
+      a.ctx.currentOrderKey = clave;
+      a.ctx.currentOrderClient = { name: clave.split('|')[3] };
+      for (const [id, v] of [
+        ['rv-forma-pago', 'CONTADO'],
+        ['rv-forma-entrega', 'SUCURSAL'],
+        ['rv-sucursal-direccion', 'Calle 1'],
+      ]) {
+        a.ctx.document.getElementById(id).value = v;
+      }
+    };
+    /** Revisar y Pasar a Pendientes, como el usuario; si unifica, hay que repetirlo. */
+    a.revisar = async (clave) => {
+      a.abrir(clave);
+      confirmando = null;
+      await a.ctx.validateReviewAndPasarAPendientes();
+      await confirmando;
+    };
+    a.hasta = async (clave) => {
+      for (let i = 0; i < 2 && a.ctx.orders[clave]; i++) await a.revisar(clave);
+    };
+    a.etapa = (id) => a.estado.revision_waitlist[id].closedReason ?? 'abierta';
+    return a;
+  };
+  const CERRADA = 'consumed_by_commitPedidoCF';
+
+  it('A desde su orden, B directo, y A: se guardan 8 y se cierra solo la de A', async () => {
+    const a = dos({ espera: { w1: structuredClone(W1) } });
+    a.pasar('w1');
+    a.ctx.orders[B] = [CANA];
+    await a.hasta(B);
+    expect(a.payloads.at(-1).waitlistOrigenId).toBeNull();
+    expect(a.etapa('w1')).toBe('abierta');
+    await a.hasta(A);
+    expect(a.nuevos()).toEqual([[['CANA1', 'confirmed', 5]], [['REEL1', 'confirmed', 8]]]);
+    expect(a.payloads.at(-1)).toMatchObject({ waitlistOrigenId: 'w1', orderNumber: 700 });
+    expect(a.etapa('w1')).toBe(CERRADA);
+  });
+
+  it('A y B desde sus órdenes: cada uno cierra la suya', async () => {
+    const a = dos();
+    a.pasar('w1');
+    a.pasar('w2');
+    await a.hasta(B);
+    expect([a.etapa('w1'), a.etapa('w2')]).toEqual(['abierta', CERRADA]);
+    await a.hasta(A);
+    expect(a.nuevos()).toEqual([[['CANA1', 'confirmed', 5]], [['REEL1', 'confirmed', 8]]]);
+    expect(a.payloads.map((p) => [p.waitlistOrigenId, p.orderNumber])).toEqual([
+      ['w2', 710],
+      ['w1', 700],
+    ]);
+    expect(a.etapa('w1')).toBe(CERRADA);
+  });
+
+  it('reabrir A varias veces, con B en el medio, no ofrece unificar ni suma', async () => {
+    const a = dos();
+    a.pasar('w1');
+    a.pasar('w2');
+    a.ctx.confirm.mockImplementation((t) => !t.startsWith('Confirmar pedido'));
+    for (const clave of [A, B, A, A, B, A]) await a.revisar(clave);
+    expect(a.payloads).toEqual([]);
+    expect(a.ctx.orders[A].map((l) => l.qty)).toEqual([8]);
+    a.ctx.confirm.mockReturnValue(true).mockImplementation(() => true);
+    await a.revisar(A);
+    expect(a.nuevos()).toEqual([[['REEL1', 'confirmed', 8]]]);
+    expect([a.etapa('w1'), a.etapa('w2')]).toEqual([CERRADA, 'abierta']);
+  });
+
+  it('cancelar B suelta solo la suya', async () => {
+    const a = dos();
+    a.pasar('w1');
+    a.pasar('w2');
+    a.ctx.cancelPedido();
+    await a.hasta(A);
+    expect(a.nuevos()).toEqual([[['REEL1', 'confirmed', 8]]]);
+    expect(a.payloads.at(-1).waitlistOrigenId).toBe('w1');
+    a.ctx.orders[B] = [{ ...CANA, qty: 1 }];
+    a.abrir(B);
+    await a.ctx.doConfirmPedido();
+    expect(a.payloads.at(-1).waitlistOrigenId).toBeNull();
+  });
+
+  it('cancelar el que no está cargado también suelta solo el suyo', async () => {
+    const a = dos();
+    a.pasar('w1');
+    a.pasar('w2');
+    a.abrir(A);
+    a.ctx.cancelPedido();
+    await a.hasta(B);
+    expect(a.payloads.at(-1)).toMatchObject({ waitlistOrigenId: 'w2', orderNumber: 710 });
+    expect(a.etapa('w1')).toBe('abierta');
+  });
+
+  it('pasar por otro pedido mientras se reserva el número y volver: no mezcla órdenes', async () => {
+    const a = dos({ espera: { w1: structuredClone(W1) } });
+    let soltar;
+    a.ctx.reserveNextOrderNumber = () => new Promise((r) => (soltar = r));
+    a.ctx.orders[B] = [CANA];
+    a.abrir(B);
+    const primera = a.ctx.doConfirmPedido();
+    a.pasar('w1');
+    a.abrir(B);
+    soltar('801');
+    await primera;
+    expect(a.payloads[0]).toMatchObject({ waitlistOrigenId: null, orderNumber: '801' });
+    await a.hasta(A);
+    expect(a.payloads.at(-1)).toMatchObject({ waitlistOrigenId: 'w1', orderNumber: 700 });
+  });
+
+  it('cancelar mientras se envía: lo nuevo del mismo cliente no se borra ni pierde su orden', async () => {
+    const a = dos({ espera: { w1: structuredClone(W1) } });
+    a.ctx.orders[A] = [{ ...CANA, qty: 2 }];
+    a.estado.revision_waitlist.w1.stage = 'consumed';
+    a.abrir(A);
+    const enviar = a.ctx._tryCommitPedidoCF;
+    a.ctx._tryCommitPedidoCF = async () => {
+      a.ctx.cancelPedido();
+      a.pasar('w1');
+      return GUARDADO;
+    };
+    await a.ctx.doConfirmPedido();
+    a.ctx._tryCommitPedidoCF = enviar;
+    expect(a.ctx.orders[A].map((l) => l.code)).toEqual(['REEL1']);
+    expect(a.ctx._pendingPedidoWaitlistId).toBe('w1');
+    expect(a.ctx.closePedidoModal).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('soltar un borrador mientras se envía', () => {
+  const lento = () => {
+    let responde;
+    deps.enviar.mockImplementationOnce((doc) => {
+      envios.push(structuredClone(doc));
+      return new Promise((r) => (responde = r));
+    });
+    const fin = flujo.confirmar(pedido());
+    return async (r) => {
+      flujo.soltar(CLAVE);
+      responde(r);
+      return fin;
+    };
+  };
+
+  it('si se pierde la respuesta, cargar lo mismo es el mismo envío', async () => {
+    responder(HIT);
+    const enviar = deps.enviar.getMockImplementation();
+    const terminar = lento();
+    expect(await terminar(null)).toMatchObject({ estado: 'no' });
+    deps.enviar.mockImplementation(enviar);
+    await flujo.confirmar(pedido({ orderNumber: '802' }));
+    expect(distintos()).toBe(1);
+    expect(deps.avisar).toHaveBeenLastCalledWith(T.yaGuardada('801'), 5000);
+  });
+
+  it.each([
+    ['guardado', GUARDADO],
+    ['rechazo', rechazo('CLIENT_HAS_OPEN_WAITLIST')],
+  ])('con una respuesta definitiva (%s) se olvida', async (_q, r) => {
+    responder(GUARDADO);
+    const terminar = lento();
+    expect(await terminar(r)).toMatchObject({ suelto: true });
+    await flujo.confirmar(pedido());
+    expect(distintos()).toBe(2);
+  });
+
+  it('si el servidor pregunta, no abre la pantalla de un pedido que ya no está', async () => {
+    const terminar = lento();
+    expect(await terminar(rechazo('BO_DECISION_REQUIRED', DATOS))).toMatchObject({ estado: 'no' });
+    expect(deps.abrirPantalla).not.toHaveBeenCalled();
+    expect(deps.enviar).toHaveBeenCalledTimes(1);
+  });
+});
+
+it('un envío sin pedido que llegó tarde: avisa y conserva lo cambiado', async () => {
+  responder(null, rechazo('BO_DECISION_REQUIRED', DATOS), { ...SIN_PEDIDO, idempotentHit: true });
+  await flujo.confirmar(pedido());
+  deps.mostrarError.mockClear();
+  const otro = pedido({ lines: [{ code: 'CANA1', qty: 12, precio: 100 }] });
+  expect((await flujo.confirmar(otro)).estado).toBe('cambios');
+  expect(deps.mostrarError.mock.calls).toEqual([[T.FIJOS.ajusteConCambios]]);
 });

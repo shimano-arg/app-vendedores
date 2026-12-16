@@ -19625,7 +19625,8 @@ window._gbConfirmar = async function(){
             orderNumber: _res.orderNumber,
             skus: new Set(_res.lines.map(l => l.sku)).size,
             unidades: _sumar(l => l.qtyConfirmed + l.qtyBO),
-            totalArs: Math.round(_sumar(l => (l.qtyConfirmed + l.qtyBO) * (_precio[l.sku] || 0))),
+            // Guardado antes con otros productos: los precios de ahora no son los suyos.
+            ...(_res.estado === 'cambios' ? {} : { totalArs: Math.round(_sumar(l => (l.qtyConfirmed + l.qtyBO) * (_precio[l.sku] || 0))) }),
             asigU: _sumar(l => l.qtyConfirmed),
             boU: _sumar(l => l.qtyBO),
           });
@@ -28806,6 +28807,22 @@ window._soltarOrdenEspera = function(clave){
   if (!cb || !cb.activa()) return;
   cb.soltar(clave);
   if (window._pendingPedidoKey === clave) window._soltarPedidoHeredado();
+  else if (window._pendingPedidoGuardados) delete window._pendingPedidoGuardados[clave];
+};
+// Los _pendingPedido* son de un borrador a la vez: al pasar a otro se guardan los
+// del anterior y se cargan los suyos.
+window._usarBorrador = function(clave){
+  const cb = window._confirmacionBackorder;
+  if (!clave || !cb || !cb.activa() || window._pendingPedidoKey === clave) return;
+  const campos = ['_pendingPedidoOrderNumber', '_pendingPedidoWaitlistId', '_pendingPedidoSource', '_pendingPedidoOrigenes', '_pendingPedidoProductos', '_pendingBypassAsigGate'];
+  if (window._pendingPedidoKey) {
+    const guardados = window._pendingPedidoGuardados || (window._pendingPedidoGuardados = {});
+    guardados[window._pendingPedidoKey] = campos.map(c => window[c]);
+    const suyo = guardados[clave] || [];
+    campos.forEach((c, i) => { window[c] = suyo[i] || null; });
+    delete guardados[clave];
+  }
+  window._pendingPedidoKey = clave;
 };
 
 // v701 (2026-08-28): cuerpo original de waitlistPasarAPendientes movido a
@@ -28904,6 +28921,7 @@ window._waitlistPasarAPendientesContinuar = function(w){
     };
   });
   orders[currentOrderKey] = outLines;
+  if (window._usarBorrador) window._usarBorrador(currentOrderKey);
   if (window._soltarOrdenEspera) window._soltarOrdenEspera(currentOrderKey);
   try { saveOrders(); } catch(e){}
   // v460: NO borrar el doc de espera todavia. Marcarlo como pendiente de borrar
@@ -39388,9 +39406,7 @@ window._doConfirmPedidoImpl = async function(){
     if (!confirm('Confirmar pedido de "' + currentOrderClient.name + '" para ' + monthLabel + '?\nForma de pago: ' + condicionVal + onBehalfBanner)) return;
   }
   if (_cb) {
-    // Lo heredado de otro pedido que no se terminó no vale para este.
-    if (window._pendingPedidoKey && window._pendingPedidoKey !== _clave) window._soltarPedidoHeredado();
-    window._pendingPedidoKey = _clave;
+    window._usarBorrador(_clave);
     // Sin ningún producto de la orden en espera, no se la puede cerrar.
     if (window._pendingPedidoWaitlistId && !_cb.tieneAlgoDe(ord, window._pendingPedidoProductos)) {
       _cb.avisarOrdenSuelta(_clave, window._pendingPedidoOrderNumber);
@@ -39407,6 +39423,7 @@ window._doConfirmPedidoImpl = async function(){
       const _numero = await reserveNextOrderNumber();
       // Se cambió de pedido mientras se reservaba: ese puede tener su propio número.
       if (_cb && currentOrderKey !== _clave) { _cb.avisarCambioDePedido(); return; }
+      if (_cb) window._usarBorrador(_clave);
       window._pendingPedidoOrderNumber = _numero;
     } catch (e) {
       console.error('reserveNextOrderNumber (doConfirmPedido fallback)', e);
@@ -39683,17 +39700,18 @@ window._doConfirmPedidoImpl = async function(){
       const _res = await _cb.confirmar(docData);
       if (_res.estado === 'ocupado') return;
       if (_res.estado === 'version') { closeConfirmDialog(); return; }
-      const _sigueAbierto = currentOrderKey === _clave;
+      // Si se canceló mientras se enviaba, lo que haya ahora es otro borrador.
+      const _sigueAbierto = currentOrderKey === _clave && !_res.suelto;
       if (_res.estado !== 'no') {
         // La lista la actualiza el listener: acá no se sabe cuánto se guardó.
-        if (_res.estado === 'guardado') { delete orders[_clave]; saveOrders(); }
+        if (_res.estado === 'guardado' && !_res.suelto) { delete orders[_clave]; saveOrders(); }
         // Sin pedido, la orden en espera ya quedó cerrada con su motivo.
         if (_res.pedidoId && docData.waitlistOrigenId) {
           fbDb.collection('revision_waitlist').doc(docData.waitlistOrigenId).delete().catch((_e) => {
             console.warn('[§57] delete waitlist origen post-CF fallo (no bloquea):', _e && _e.message);
           });
         }
-        if (window._pendingPedidoKey === _clave) window._soltarPedidoHeredado();
+        if (!_res.suelto) window._soltarOrdenEspera(_clave);
         try { window._renderConfirmModalBoAbsorbed(_res.absorptions, _res.boAbsorbedTotal); } catch (_e) {}
         try { renderPedidosTab(); } catch (_e) {}
       }

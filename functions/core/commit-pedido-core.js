@@ -34,7 +34,7 @@
  *   }
  *
  * Response OK sin pedido (se eligió no cargar nada nuevo):
- *   { ok: true, pedidoId: null, sinPedido: true, servidorNowMs, commitAtIso }
+ *   { ok: true, pedidoId: null, sinPedido: true, servidorNowMs, commitAtIso, idempotentHit? }
  *
  * Response ERROR (ok:false):
  *   errorCode: 'VERSION_OLD' | 'CLIENT_HAS_OPEN_WAITLIST' | 'STOCK_CHANGED'
@@ -289,6 +289,7 @@ export async function commitPedidoCore(deps, payload) {
       sinPedido: true,
       servidorNowMs: now,
       commitAtIso: nowIso,
+      idempotentHit: true,
     };
   }
   markPhase(_timers, 'idempotent_check');
@@ -874,7 +875,9 @@ async function commitInTransaction(deps, tx, payload, now, nowIso, cargaBo) {
     const lockSnap = await tx.get(draftLockRef);
     if (lockSnap.exists) {
       const lockData = lockSnap.data() || {};
-      if (lockData.sinPedido) return { ok: true, pedidoId: null, sinPedido: true };
+      if (lockData.sinPedido) {
+        return { ok: true, pedidoId: null, sinPedido: true, idempotentHit: true };
+      }
       if (lockData.pedidoId) {
         // v1469 (2026-10-26): defensa contra lock HUÉRFANO/VENCIDO. Antes
         // devolvía idempotentHit siempre, aunque el pedido referenciado

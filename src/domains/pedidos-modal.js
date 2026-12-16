@@ -452,6 +452,8 @@ window.validateReviewAndPasarAPendientes = async function () {
     });
     // Limpiar cualquier error anterior visible.
     showReviewError('');
+    // Cada borrador tiene su orden en espera: cargar la de este antes de compararla.
+    if (window._usarBorrador) window._usarBorrador(currentOrderKey);
     // 1) Sanity: hay pedido con lineas?
     let ord = [];
     if (currentOrderClient && currentOrderClient.stage === 'pending') {

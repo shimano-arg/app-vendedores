@@ -683,7 +683,7 @@ it('repetir un envío sin pedido responde igual aunque haya otra orden en espera
   expect(r).toMatchObject({ ok: true, sinPedido: true });
   b.estado.revision_waitlist.w2 = enEspera([{ code: 'REEL1', qty: 1 }]);
   const despues = foto(b);
-  expect(await b.confirmar(payload)).toEqual(r);
+  expect(await b.confirmar(payload)).toEqual({ ...r, idempotentHit: true });
   expect(foto(b)).toBe(despues);
   expect((await b.confirmar({ ...payload, draftId: 'borrador-2' })).errorCode).toBe(
     'CLIENT_HAS_OPEN_WAITLIST'
@@ -718,13 +718,30 @@ it('sin pedido: guarda el ajuste, cierra la espera y repetirlo no cambia nada', 
   expect(b.registros('backorder_carga')).toMatchObject([{ pedidoId: null, waitlistId: 'w1' }]);
 
   const despues = foto(b);
-  expect(await b.confirmar(payload)).toEqual(r);
+  expect(await b.confirmar(payload)).toEqual({ ...r, idempotentHit: true });
   expect(foto(b)).toBe(despues);
   expect(b.registros('backorder_carga')).toHaveLength(1);
   expect([b.escriturasDe('sep').length, b.escriturasDe('nov').length]).toEqual([1, 1]);
 });
 
 describe('reintentos', () => {
+  it('si otro intento terminó sin pedido mientras este reintentaba, lo dice', async () => {
+    const b = armar();
+    b.contencion.fallas = 1;
+    b.contencion.alFallar = () => {
+      b.estado.pedido_draft_locks = { 'borrador-1': { pedidoId: null, sinPedido: true } };
+    };
+    expect(await b.confirmar({ boCarga: carga([dec(0, 20)]) })).toEqual({
+      ok: true,
+      pedidoId: null,
+      sinPedido: true,
+      idempotentHit: true,
+      servidorNowMs: AHORA.getTime(),
+      commitAtIso: AT,
+    });
+    expect(b.nuevos()).toEqual([]);
+  });
+
   it('el mismo borrador dos veces ajusta una sola vez', async () => {
     const b = armar();
     const payload = { boCarga: carga([dec(10, 20)]) };
