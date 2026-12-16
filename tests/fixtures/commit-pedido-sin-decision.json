@@ -1,0 +1,4779 @@
+{
+ "directo con repetidos y stock": {
+  "respuesta": {
+   "ok": true,
+   "pedidoId": "auto-1",
+   "lines": [
+    {
+     "sku": "CANA1",
+     "qtyConfirmed": 35,
+     "qtyBO": 0,
+     "reason": "ok",
+     "libre": 47,
+     "utilizablePara": 47,
+     "breakdown": {
+      "sku": "CANA1",
+      "fisicoDep11": 50,
+      "transitoDep12": 0,
+      "libreTransito": 0,
+      "backorderApp": {
+       "total": 15,
+       "porCliente": [
+        {
+         "cardCode": "C100",
+         "clientName": "CLIENTE DE EJEMPLO",
+         "qty": 15,
+         "origins": [
+          {
+           "pedidoId": "nov",
+           "lineIndex": 0,
+           "qty": 15
+          }
+         ]
+        }
+       ]
+      },
+      "confirmadasSinFacturar": {
+       "total": 0,
+       "totalFisico": 0,
+       "totalTransito": 0,
+       "porCliente": []
+      },
+      "asignadas": {
+       "total": 3,
+       "totalFisico": 3,
+       "totalTransito": 0,
+       "porCliente": [
+        {
+         "cardCode": "C200",
+         "clientName": "CLIENTE DE EJEMPLO",
+         "qty": 3,
+         "origins": [
+          {
+           "pedidoId": "ajeno",
+           "lineIndex": 1,
+           "qty": 3
+          }
+         ]
+        }
+       ],
+       "detalle": [
+        {
+         "pedidoId": "ajeno",
+         "lineIndex": 1,
+         "cardCode": "C200",
+         "clientName": "CLIENTE DE EJEMPLO",
+         "asigAt": "2026-12-14T00:00:00.000Z",
+         "qtyNominal": 3,
+         "qtyEntregable": 3,
+         "sobreAsignada": 0
+        }
+       ]
+      },
+      "waitlistCpst": {
+       "total": 0,
+       "porCliente": []
+      },
+      "repartoAbierto": {
+       "qty": 0,
+       "repartoId": null,
+       "status": null
+      },
+      "reservadasTotal": 3,
+      "libre": 47,
+      "pendienteReparto": {
+       "qty": 0,
+       "repartoId": null
+      },
+      "_version": 8
+     }
+    },
+    {
+     "sku": "REEL1",
+     "qtyConfirmed": 2,
+     "qtyBO": 0,
+     "reason": "ok",
+     "libre": 9,
+     "utilizablePara": 9,
+     "breakdown": {
+      "sku": "REEL1",
+      "fisicoDep11": 9,
+      "transitoDep12": 0,
+      "libreTransito": 0,
+      "backorderApp": {
+       "total": 0,
+       "porCliente": []
+      },
+      "confirmadasSinFacturar": {
+       "total": 0,
+       "totalFisico": 0,
+       "totalTransito": 0,
+       "porCliente": []
+      },
+      "asignadas": {
+       "total": 0,
+       "totalFisico": 0,
+       "totalTransito": 0,
+       "porCliente": [],
+       "detalle": []
+      },
+      "waitlistCpst": {
+       "total": 0,
+       "porCliente": []
+      },
+      "repartoAbierto": {
+       "qty": 0,
+       "repartoId": null,
+       "status": null
+      },
+      "reservadasTotal": 0,
+      "libre": 9,
+      "pendienteReparto": {
+       "qty": 0,
+       "repartoId": null
+      },
+      "_version": 8
+     }
+    }
+   ],
+   "diffVsClient": null,
+   "absorptions": [
+    {
+     "sku": "CANA1",
+     "cantidad": 30,
+     "pedidoIdOrigen": "sep",
+     "lineIndexOrigen": 0,
+     "qtyAntes": 30,
+     "qtyDespues": 0
+    },
+    {
+     "sku": "REEL1",
+     "cantidad": 2,
+     "pedidoIdOrigen": "sep",
+     "lineIndexOrigen": 1,
+     "qtyAntes": 8,
+     "qtyDespues": 6
+    },
+    {
+     "sku": "CANA1",
+     "cantidad": 5,
+     "pedidoIdOrigen": "nov",
+     "lineIndexOrigen": 0,
+     "qtyAntes": 15,
+     "qtyDespues": 10
+    }
+   ],
+   "boAbsorbedTotal": 37,
+   "boAbsorbSkippedCount": 0,
+   "attempts": 1,
+   "servidorNowMs": 1797336000000,
+   "commitAtIso": "2026-12-15T12:00:00.000Z"
+  },
+  "repetida": {
+   "ok": true,
+   "pedidoId": "auto-1",
+   "lines": [
+    {
+     "sku": "CANA1",
+     "qtyConfirmed": 35,
+     "qtyBO": 0,
+     "reason": "idempotent"
+    },
+    {
+     "sku": "REEL1",
+     "qtyConfirmed": 2,
+     "qtyBO": 0,
+     "reason": "idempotent"
+    }
+   ],
+   "diffVsClient": null,
+   "servidorNowMs": 1797336000000,
+   "commitAtIso": "2026-12-15T12:00:00.000Z",
+   "idempotentHit": true
+  },
+  "estado": {
+   "pedidos": {
+    "sep": {
+     "clientCardCode": "C100",
+     "clientName": "CLIENTE DE EJEMPLO",
+     "assignedVendorUid": "vde-1",
+     "ownerUid": "vde-1",
+     "closedAt": null,
+     "createdAt": "2026-09-01T00:00:00.000Z",
+     "lines": [
+      {
+       "code": "CANA1",
+       "state": "cancelled",
+       "qty": 30,
+       "qtyOpen": 0,
+       "qtyCancelled": 30,
+       "asigReserva": false,
+       "closedReason": "absorbed_by_newer_confirmed",
+       "cancelledAt": "2026-12-15T12:00:00.000Z",
+       "cancelledIntoPedidoId": "auto-1",
+       "absorbedByNewerPedidoId": "auto-1"
+      },
+      {
+       "code": "REEL1",
+       "state": "BO",
+       "qty": 8,
+       "qtyOpen": 6,
+       "qtyCancelled": 2,
+       "asigReserva": false,
+       "partialCancelAt": "2026-12-15T12:00:00.000Z",
+       "partialCancelFrom": "absorbed_by_newer_confirmed",
+       "partialCancelQty": 2,
+       "partialCancelIntoPedidoId": "auto-1"
+      }
+     ],
+     "updatedAt": "2026-12-15T12:00:00.000Z",
+     "_backfill": {
+      "J_bo_absorbed_20261215T120000Z": {
+       "absorptions": [
+        {
+         "sku": "CANA1",
+         "qtyAntes": 30,
+         "qtyDespues": 0,
+         "cantidad": 30,
+         "lineIndex": 0
+        },
+        {
+         "sku": "REEL1",
+         "qtyAntes": 8,
+         "qtyDespues": 6,
+         "cantidad": 2,
+         "lineIndex": 1
+        }
+       ],
+       "consumedBy": "auto-1",
+       "at": "2026-12-15T12:00:00.000Z",
+       "source": "commitPedidoCF"
+      }
+     }
+    },
+    "nov": {
+     "clientCardCode": "C100",
+     "clientName": "CLIENTE DE EJEMPLO",
+     "assignedVendorUid": "vde-1",
+     "ownerUid": "vde-1",
+     "closedAt": null,
+     "createdAt": "2026-11-01T00:00:00.000Z",
+     "lines": [
+      {
+       "code": "CANA1",
+       "state": "BO",
+       "qty": 15,
+       "qtyOpen": 10,
+       "qtyCancelled": 5,
+       "asigReserva": false,
+       "partialCancelAt": "2026-12-15T12:00:00.000Z",
+       "partialCancelFrom": "absorbed_by_newer_confirmed",
+       "partialCancelQty": 5,
+       "partialCancelIntoPedidoId": "auto-1"
+      }
+     ],
+     "updatedAt": "2026-12-15T12:00:00.000Z",
+     "_backfill": {
+      "J_bo_absorbed_20261215T120000Z": {
+       "absorptions": [
+        {
+         "sku": "CANA1",
+         "qtyAntes": 15,
+         "qtyDespues": 10,
+         "cantidad": 5,
+         "lineIndex": 0
+        }
+       ],
+       "consumedBy": "auto-1",
+       "at": "2026-12-15T12:00:00.000Z",
+       "source": "commitPedidoCF"
+      }
+     }
+    },
+    "ajeno": {
+     "clientCardCode": "C200",
+     "clientName": "CLIENTE DE EJEMPLO",
+     "assignedVendorUid": "vde-1",
+     "ownerUid": "vde-1",
+     "closedAt": null,
+     "createdAt": "2026-08-01T00:00:00.000Z",
+     "lines": [
+      {
+       "code": "CANA1",
+       "state": "BO",
+       "qty": 7,
+       "qtyOpen": 7
+      },
+      {
+       "code": "CANA1",
+       "state": "ASIG",
+       "qty": 3,
+       "qtyOpen": 3,
+       "asigAt": "2026-12-14T00:00:00.000Z",
+       "asigReserva": true
+      }
+     ]
+    },
+    "auto-1": {
+     "_draftId": "borrador-1",
+     "_commitVersion": "commitPedidoCore_v1",
+     "clientCardCode": "C100",
+     "clientName": "CLIENTE DE EJEMPLO",
+     "origen": "manual",
+     "source": "",
+     "lines": [
+      {
+       "code": "CANA1",
+       "desc": "",
+       "qty": 35,
+       "qtyOpen": 35,
+       "qtyInvoiced": 0,
+       "qtyCancelled": 0,
+       "qtyRecycled": 0,
+       "state": "confirmed",
+       "precio": 100,
+       "notas": ""
+      },
+      {
+       "code": "REEL1",
+       "desc": "",
+       "qty": 2,
+       "qtyOpen": 2,
+       "qtyInvoiced": 0,
+       "qtyCancelled": 0,
+       "qtyRecycled": 0,
+       "state": "confirmed",
+       "precio": 50,
+       "notas": "n"
+      }
+     ],
+     "stage": "confirmed",
+     "month": "Diciembre 2026",
+     "confirmedAt": "2026-12-15T12:00:00.000Z",
+     "createdAt": "2026-12-15T12:00:00.000Z",
+     "closedAt": null,
+     "closedReason": null,
+     "schemaVersion": 2,
+     "sapLinkage": {
+      "soDocEntry": null,
+      "lastInvoiceDocEntry": null,
+      "lastSyncAt": null
+     },
+     "transferidoSAP": null,
+     "sendingSapLock": null,
+     "formaEntrega": null,
+     "condicionPago": "",
+     "observaciones": "",
+     "netAmountArs": 3600,
+     "subtotalArs": 3600,
+     "discountPct": 0,
+     "ownerUid": "vde-1",
+     "ownerEmail": "vde-1@example.com",
+     "ownerVendor": null,
+     "cargadoPorUid": "vde-1",
+     "cargadoPorEmail": "vde-1@example.com",
+     "vendorAssigned": "VDE UNO",
+     "assignedVendorUid": "vde-1",
+     "assignedVendorEmail": null,
+     "assignedVendorReason": "ok",
+     "key": null,
+     "tipo": null,
+     "province": null,
+     "locName": null,
+     "clientProvince": null,
+     "clientLocality": null,
+     "orderNumber": null,
+     "waitlistOrigenId": null
+    }
+   },
+   "revision_waitlist": {},
+   "roles": {
+    "vde-1": {
+     "role": "vendedor",
+     "vendor": "VDE UNO",
+     "internalPartnerUid": "vdi-1"
+    }
+   },
+   "client_applications": {
+    "alta": {
+     "status": "approved",
+     "cardCodeSap": "C100",
+     "comercio": "CLIENTE DE EJEMPLO",
+     "assignedVendor": "VDE UNO"
+    }
+   },
+   "pedido_draft_locks": {
+    "borrador-1": {
+     "pedidoId": "auto-1",
+     "draftId": "borrador-1",
+     "cardCode": "C100",
+     "origen": "manual",
+     "ownerUid": "vde-1",
+     "createdAt": "2026-12-15T12:00:00.000Z"
+    }
+   }
+  },
+  "registros": [
+   {
+    "type": "commit_pedido_memory",
+    "pedidoId": "auto-1",
+    "cardCode": "C100",
+    "userId": "vde-1",
+    "userEmail": "vde-1@example.com",
+    "origen": "manual",
+    "attempts": 1,
+    "payloadLineCount": 2,
+    "asigRefCount": 0,
+    "clientVersion": "v1600",
+    "timestamp": "2026-12-15T12:00:00.000Z"
+   },
+   {
+    "type": "bo_absorbed",
+    "newPedidoId": "auto-1",
+    "cardCode": "C100",
+    "userId": "vde-1",
+    "userEmail": "vde-1@example.com",
+    "absorptions": [
+     {
+      "sku": "CANA1",
+      "cantidad": 30,
+      "pedidoIdOrigen": "sep",
+      "lineIndexOrigen": 0,
+      "qtyAntes": 30,
+      "qtyDespues": 0
+     },
+     {
+      "sku": "REEL1",
+      "cantidad": 2,
+      "pedidoIdOrigen": "sep",
+      "lineIndexOrigen": 1,
+      "qtyAntes": 8,
+      "qtyDespues": 6
+     },
+     {
+      "sku": "CANA1",
+      "cantidad": 5,
+      "pedidoIdOrigen": "nov",
+      "lineIndexOrigen": 0,
+      "qtyAntes": 15,
+      "qtyDespues": 10
+     }
+    ],
+    "totalCubierto": 37,
+    "timestamp": "2026-12-15T12:00:00.000Z"
+   }
+  ],
+  "escrituras": [
+   "set pedidos/auto-1",
+   "set pedido_draft_locks/borrador-1",
+   "update pedidos/sep",
+   "update pedidos/nov"
+  ]
+ },
+ "directo con faltante aceptado": {
+  "respuesta": {
+   "ok": true,
+   "pedidoId": "auto-1",
+   "lines": [
+    {
+     "sku": "CANA1",
+     "qtyConfirmed": 47,
+     "qtyBO": 33,
+     "reason": "stock_parcial",
+     "libre": 47,
+     "utilizablePara": 47,
+     "breakdown": {
+      "sku": "CANA1",
+      "fisicoDep11": 50,
+      "transitoDep12": 0,
+      "libreTransito": 0,
+      "backorderApp": {
+       "total": 15,
+       "porCliente": [
+        {
+         "cardCode": "C100",
+         "clientName": "CLIENTE DE EJEMPLO",
+         "qty": 15,
+         "origins": [
+          {
+           "pedidoId": "nov",
+           "lineIndex": 0,
+           "qty": 15
+          }
+         ]
+        }
+       ]
+      },
+      "confirmadasSinFacturar": {
+       "total": 0,
+       "totalFisico": 0,
+       "totalTransito": 0,
+       "porCliente": []
+      },
+      "asignadas": {
+       "total": 3,
+       "totalFisico": 3,
+       "totalTransito": 0,
+       "porCliente": [
+        {
+         "cardCode": "C200",
+         "clientName": "CLIENTE DE EJEMPLO",
+         "qty": 3,
+         "origins": [
+          {
+           "pedidoId": "ajeno",
+           "lineIndex": 1,
+           "qty": 3
+          }
+         ]
+        }
+       ],
+       "detalle": [
+        {
+         "pedidoId": "ajeno",
+         "lineIndex": 1,
+         "cardCode": "C200",
+         "clientName": "CLIENTE DE EJEMPLO",
+         "asigAt": "2026-12-14T00:00:00.000Z",
+         "qtyNominal": 3,
+         "qtyEntregable": 3,
+         "sobreAsignada": 0
+        }
+       ]
+      },
+      "waitlistCpst": {
+       "total": 0,
+       "porCliente": []
+      },
+      "repartoAbierto": {
+       "qty": 0,
+       "repartoId": null,
+       "status": null
+      },
+      "reservadasTotal": 3,
+      "libre": 47,
+      "pendienteReparto": {
+       "qty": 0,
+       "repartoId": null
+      },
+      "_version": 8
+     }
+    }
+   ],
+   "diffVsClient": {
+    "skuChanged": [
+     {
+      "sku": "CANA1",
+      "pediste": 80,
+      "podesLlevar": 47,
+      "aBackOrder": 33
+     }
+    ],
+    "message": "33 unidad(es) pasaron a back order porque otro pedido las tomó antes"
+   },
+   "absorptions": [
+    {
+     "sku": "CANA1",
+     "cantidad": 30,
+     "pedidoIdOrigen": "sep",
+     "lineIndexOrigen": 0,
+     "qtyAntes": 30,
+     "qtyDespues": 0
+    },
+    {
+     "sku": "CANA1",
+     "cantidad": 15,
+     "pedidoIdOrigen": "nov",
+     "lineIndexOrigen": 0,
+     "qtyAntes": 15,
+     "qtyDespues": 0
+    }
+   ],
+   "boAbsorbedTotal": 45,
+   "boAbsorbSkippedCount": 0,
+   "attempts": 1,
+   "servidorNowMs": 1797336000000,
+   "commitAtIso": "2026-12-15T12:00:00.000Z"
+  },
+  "repetida": {
+   "ok": true,
+   "pedidoId": "auto-1",
+   "lines": [
+    {
+     "sku": "CANA1",
+     "qtyConfirmed": 47,
+     "qtyBO": 33,
+     "reason": "idempotent"
+    }
+   ],
+   "diffVsClient": null,
+   "servidorNowMs": 1797336000000,
+   "commitAtIso": "2026-12-15T12:00:00.000Z",
+   "idempotentHit": true
+  },
+  "estado": {
+   "pedidos": {
+    "sep": {
+     "clientCardCode": "C100",
+     "clientName": "CLIENTE DE EJEMPLO",
+     "assignedVendorUid": "vde-1",
+     "ownerUid": "vde-1",
+     "closedAt": null,
+     "createdAt": "2026-09-01T00:00:00.000Z",
+     "lines": [
+      {
+       "code": "CANA1",
+       "state": "cancelled",
+       "qty": 30,
+       "qtyOpen": 0,
+       "qtyCancelled": 30,
+       "asigReserva": false,
+       "closedReason": "absorbed_by_newer_confirmed",
+       "cancelledAt": "2026-12-15T12:00:00.000Z",
+       "cancelledIntoPedidoId": "auto-1",
+       "absorbedByNewerPedidoId": "auto-1"
+      },
+      {
+       "code": "REEL1",
+       "state": "BO",
+       "qty": 8,
+       "qtyOpen": 8
+      }
+     ],
+     "updatedAt": "2026-12-15T12:00:00.000Z",
+     "_backfill": {
+      "J_bo_absorbed_20261215T120000Z": {
+       "absorptions": [
+        {
+         "sku": "CANA1",
+         "qtyAntes": 30,
+         "qtyDespues": 0,
+         "cantidad": 30,
+         "lineIndex": 0
+        }
+       ],
+       "consumedBy": "auto-1",
+       "at": "2026-12-15T12:00:00.000Z",
+       "source": "commitPedidoCF"
+      }
+     }
+    },
+    "nov": {
+     "clientCardCode": "C100",
+     "clientName": "CLIENTE DE EJEMPLO",
+     "assignedVendorUid": "vde-1",
+     "ownerUid": "vde-1",
+     "closedAt": null,
+     "createdAt": "2026-11-01T00:00:00.000Z",
+     "lines": [
+      {
+       "code": "CANA1",
+       "state": "cancelled",
+       "qty": 15,
+       "qtyOpen": 0,
+       "qtyCancelled": 15,
+       "asigReserva": false,
+       "closedReason": "absorbed_by_newer_confirmed",
+       "cancelledAt": "2026-12-15T12:00:00.000Z",
+       "cancelledIntoPedidoId": "auto-1",
+       "absorbedByNewerPedidoId": "auto-1"
+      }
+     ],
+     "updatedAt": "2026-12-15T12:00:00.000Z",
+     "_backfill": {
+      "J_bo_absorbed_20261215T120000Z": {
+       "absorptions": [
+        {
+         "sku": "CANA1",
+         "qtyAntes": 15,
+         "qtyDespues": 0,
+         "cantidad": 15,
+         "lineIndex": 0
+        }
+       ],
+       "consumedBy": "auto-1",
+       "at": "2026-12-15T12:00:00.000Z",
+       "source": "commitPedidoCF"
+      }
+     }
+    },
+    "ajeno": {
+     "clientCardCode": "C200",
+     "clientName": "CLIENTE DE EJEMPLO",
+     "assignedVendorUid": "vde-1",
+     "ownerUid": "vde-1",
+     "closedAt": null,
+     "createdAt": "2026-08-01T00:00:00.000Z",
+     "lines": [
+      {
+       "code": "CANA1",
+       "state": "BO",
+       "qty": 7,
+       "qtyOpen": 7
+      },
+      {
+       "code": "CANA1",
+       "state": "ASIG",
+       "qty": 3,
+       "qtyOpen": 3,
+       "asigAt": "2026-12-14T00:00:00.000Z",
+       "asigReserva": true
+      }
+     ]
+    },
+    "auto-1": {
+     "_draftId": "borrador-1",
+     "_commitVersion": "commitPedidoCore_v1",
+     "clientCardCode": "C100",
+     "clientName": "CLIENTE DE EJEMPLO",
+     "origen": "manual",
+     "source": "",
+     "lines": [
+      {
+       "code": "CANA1",
+       "desc": "",
+       "qty": 47,
+       "qtyOpen": 47,
+       "qtyInvoiced": 0,
+       "qtyCancelled": 0,
+       "qtyRecycled": 0,
+       "state": "confirmed",
+       "precio": 100,
+       "notas": ""
+      },
+      {
+       "code": "CANA1",
+       "desc": "",
+       "qty": 33,
+       "qtyOpen": 33,
+       "qtyInvoiced": 0,
+       "qtyCancelled": 0,
+       "qtyRecycled": 0,
+       "state": "BO",
+       "precio": 100,
+       "notas": ""
+      }
+     ],
+     "stage": "confirmed",
+     "month": "Diciembre 2026",
+     "confirmedAt": "2026-12-15T12:00:00.000Z",
+     "createdAt": "2026-12-15T12:00:00.000Z",
+     "closedAt": null,
+     "closedReason": null,
+     "schemaVersion": 2,
+     "sapLinkage": {
+      "soDocEntry": null,
+      "lastInvoiceDocEntry": null,
+      "lastSyncAt": null
+     },
+     "transferidoSAP": null,
+     "sendingSapLock": null,
+     "formaEntrega": null,
+     "condicionPago": "",
+     "observaciones": "",
+     "netAmountArs": 4700,
+     "subtotalArs": 4700,
+     "discountPct": 0,
+     "ownerUid": "vde-1",
+     "ownerEmail": "vde-1@example.com",
+     "ownerVendor": null,
+     "cargadoPorUid": "vde-1",
+     "cargadoPorEmail": "vde-1@example.com",
+     "vendorAssigned": "VDE UNO",
+     "assignedVendorUid": "vde-1",
+     "assignedVendorEmail": null,
+     "assignedVendorReason": "ok",
+     "key": null,
+     "tipo": null,
+     "province": null,
+     "locName": null,
+     "clientProvince": null,
+     "clientLocality": null,
+     "orderNumber": null,
+     "waitlistOrigenId": null
+    }
+   },
+   "revision_waitlist": {},
+   "roles": {
+    "vde-1": {
+     "role": "vendedor",
+     "vendor": "VDE UNO",
+     "internalPartnerUid": "vdi-1"
+    }
+   },
+   "client_applications": {
+    "alta": {
+     "status": "approved",
+     "cardCodeSap": "C100",
+     "comercio": "CLIENTE DE EJEMPLO",
+     "assignedVendor": "VDE UNO"
+    }
+   },
+   "pedido_draft_locks": {
+    "borrador-1": {
+     "pedidoId": "auto-1",
+     "draftId": "borrador-1",
+     "cardCode": "C100",
+     "origen": "manual",
+     "ownerUid": "vde-1",
+     "createdAt": "2026-12-15T12:00:00.000Z"
+    }
+   }
+  },
+  "registros": [
+   {
+    "type": "commit_pedido_memory",
+    "pedidoId": "auto-1",
+    "cardCode": "C100",
+    "userId": "vde-1",
+    "userEmail": "vde-1@example.com",
+    "origen": "manual",
+    "attempts": 1,
+    "payloadLineCount": 1,
+    "asigRefCount": 0,
+    "clientVersion": "v1600",
+    "timestamp": "2026-12-15T12:00:00.000Z"
+   },
+   {
+    "type": "bo_absorbed",
+    "newPedidoId": "auto-1",
+    "cardCode": "C100",
+    "userId": "vde-1",
+    "userEmail": "vde-1@example.com",
+    "absorptions": [
+     {
+      "sku": "CANA1",
+      "cantidad": 30,
+      "pedidoIdOrigen": "sep",
+      "lineIndexOrigen": 0,
+      "qtyAntes": 30,
+      "qtyDespues": 0
+     },
+     {
+      "sku": "CANA1",
+      "cantidad": 15,
+      "pedidoIdOrigen": "nov",
+      "lineIndexOrigen": 0,
+      "qtyAntes": 15,
+      "qtyDespues": 0
+     }
+    ],
+    "totalCubierto": 45,
+    "timestamp": "2026-12-15T12:00:00.000Z"
+   }
+  ],
+  "escrituras": [
+   "set pedidos/auto-1",
+   "set pedido_draft_locks/borrador-1",
+   "update pedidos/sep",
+   "update pedidos/nov"
+  ]
+ },
+ "directo con faltante sin aceptar": {
+  "respuesta": {
+   "ok": false,
+   "errorCode": "STOCK_CHANGED",
+   "message": "El stock cambió entre que viste la pantalla y confirmaste",
+   "data": {
+    "diff": [
+     {
+      "sku": "CANA1",
+      "pediste": 80,
+      "podesLlevar": 47,
+      "aBackOrder": 33
+     }
+    ],
+    "message": "33 unidad(es) pasaron a back order porque otro pedido las tomó antes"
+   }
+  },
+  "repetida": {
+   "ok": false,
+   "errorCode": "STOCK_CHANGED",
+   "message": "El stock cambió entre que viste la pantalla y confirmaste",
+   "data": {
+    "diff": [
+     {
+      "sku": "CANA1",
+      "pediste": 80,
+      "podesLlevar": 47,
+      "aBackOrder": 33
+     }
+    ],
+    "message": "33 unidad(es) pasaron a back order porque otro pedido las tomó antes"
+   }
+  },
+  "estado": {
+   "pedidos": {
+    "sep": {
+     "clientCardCode": "C100",
+     "clientName": "CLIENTE DE EJEMPLO",
+     "assignedVendorUid": "vde-1",
+     "ownerUid": "vde-1",
+     "closedAt": null,
+     "createdAt": "2026-09-01T00:00:00.000Z",
+     "lines": [
+      {
+       "code": "CANA1",
+       "state": "BO",
+       "qty": 30,
+       "qtyOpen": 30
+      },
+      {
+       "code": "REEL1",
+       "state": "BO",
+       "qty": 8,
+       "qtyOpen": 8
+      }
+     ]
+    },
+    "nov": {
+     "clientCardCode": "C100",
+     "clientName": "CLIENTE DE EJEMPLO",
+     "assignedVendorUid": "vde-1",
+     "ownerUid": "vde-1",
+     "closedAt": null,
+     "createdAt": "2026-11-01T00:00:00.000Z",
+     "lines": [
+      {
+       "code": "CANA1",
+       "state": "BO",
+       "qty": 15,
+       "qtyOpen": 15
+      }
+     ]
+    },
+    "ajeno": {
+     "clientCardCode": "C200",
+     "clientName": "CLIENTE DE EJEMPLO",
+     "assignedVendorUid": "vde-1",
+     "ownerUid": "vde-1",
+     "closedAt": null,
+     "createdAt": "2026-08-01T00:00:00.000Z",
+     "lines": [
+      {
+       "code": "CANA1",
+       "state": "BO",
+       "qty": 7,
+       "qtyOpen": 7
+      },
+      {
+       "code": "CANA1",
+       "state": "ASIG",
+       "qty": 3,
+       "qtyOpen": 3,
+       "asigAt": "2026-12-14T00:00:00.000Z",
+       "asigReserva": true
+      }
+     ]
+    }
+   },
+   "revision_waitlist": {},
+   "roles": {
+    "vde-1": {
+     "role": "vendedor",
+     "vendor": "VDE UNO",
+     "internalPartnerUid": "vdi-1"
+    }
+   },
+   "client_applications": {
+    "alta": {
+     "status": "approved",
+     "cardCodeSap": "C100",
+     "comercio": "CLIENTE DE EJEMPLO",
+     "assignedVendor": "VDE UNO"
+    }
+   }
+  },
+  "registros": [
+   {
+    "type": "commit_pedido_rejected",
+    "errorCode": "STOCK_CHANGED",
+    "userId": "vde-1",
+    "userEmail": "vde-1@example.com",
+    "cardCode": "C100",
+    "draftId": "borrador-1",
+    "origen": "manual",
+    "clientVersion": "v1600",
+    "waitlistOrigenId": null,
+    "timestamp": "2026-12-15T12:00:00.000Z",
+    "skuDetails": [
+     {
+      "sku": "CANA1",
+      "pediste": 80,
+      "server": {
+       "qtyConfirmed": 47,
+       "qtyBO": 33,
+       "libre": 47,
+       "utilizablePara": 47,
+       "fisicoDep11": 50,
+       "reservadasTotal": 3,
+       "backorderAppTotal": 15,
+       "asignadasTotal": 3,
+       "_version": 8,
+       "reason": "stock_parcial"
+      },
+      "client": null,
+      "mismatch": null
+     }
+    ],
+    "totalSkuChanged": 1,
+    "totalUnitsToBO": 33,
+    "serverSnapshotUpdatedAt": "2026-12-15T11:59:00.000Z",
+    "serverSnapshotOrigin": "server:app_config/stock_snapshot",
+    "clientSnapshotProvided": false,
+    "clientSnapshotUpdatedAt": null,
+    "errMessage": "El stock cambió entre que viste la pantalla y confirmaste"
+   },
+   {
+    "type": "commit_pedido_rejected",
+    "errorCode": "STOCK_CHANGED",
+    "userId": "vde-1",
+    "userEmail": "vde-1@example.com",
+    "cardCode": "C100",
+    "draftId": "borrador-1",
+    "origen": "manual",
+    "clientVersion": "v1600",
+    "waitlistOrigenId": null,
+    "timestamp": "2026-12-15T12:00:00.000Z",
+    "skuDetails": [
+     {
+      "sku": "CANA1",
+      "pediste": 80,
+      "server": {
+       "qtyConfirmed": 47,
+       "qtyBO": 33,
+       "libre": 47,
+       "utilizablePara": 47,
+       "fisicoDep11": 50,
+       "reservadasTotal": 3,
+       "backorderAppTotal": 15,
+       "asignadasTotal": 3,
+       "_version": 8,
+       "reason": "stock_parcial"
+      },
+      "client": null,
+      "mismatch": null
+     }
+    ],
+    "totalSkuChanged": 1,
+    "totalUnitsToBO": 33,
+    "serverSnapshotUpdatedAt": "2026-12-15T11:59:00.000Z",
+    "serverSnapshotOrigin": "server:app_config/stock_snapshot",
+    "clientSnapshotProvided": false,
+    "clientSnapshotUpdatedAt": null,
+    "errMessage": "El stock cambió entre que viste la pantalla y confirmaste"
+   }
+  ],
+  "escrituras": []
+ },
+ "faltante que la pantalla ya mostraba": {
+  "respuesta": {
+   "ok": true,
+   "pedidoId": "auto-1",
+   "lines": [
+    {
+     "sku": "CANA1",
+     "qtyConfirmed": 47,
+     "qtyBO": 33,
+     "reason": "stock_parcial",
+     "libre": 47,
+     "utilizablePara": 47,
+     "breakdown": {
+      "sku": "CANA1",
+      "fisicoDep11": 50,
+      "transitoDep12": 0,
+      "libreTransito": 0,
+      "backorderApp": {
+       "total": 15,
+       "porCliente": [
+        {
+         "cardCode": "C100",
+         "clientName": "CLIENTE DE EJEMPLO",
+         "qty": 15,
+         "origins": [
+          {
+           "pedidoId": "nov",
+           "lineIndex": 0,
+           "qty": 15
+          }
+         ]
+        }
+       ]
+      },
+      "confirmadasSinFacturar": {
+       "total": 0,
+       "totalFisico": 0,
+       "totalTransito": 0,
+       "porCliente": []
+      },
+      "asignadas": {
+       "total": 3,
+       "totalFisico": 3,
+       "totalTransito": 0,
+       "porCliente": [
+        {
+         "cardCode": "C200",
+         "clientName": "CLIENTE DE EJEMPLO",
+         "qty": 3,
+         "origins": [
+          {
+           "pedidoId": "ajeno",
+           "lineIndex": 1,
+           "qty": 3
+          }
+         ]
+        }
+       ],
+       "detalle": [
+        {
+         "pedidoId": "ajeno",
+         "lineIndex": 1,
+         "cardCode": "C200",
+         "clientName": "CLIENTE DE EJEMPLO",
+         "asigAt": "2026-12-14T00:00:00.000Z",
+         "qtyNominal": 3,
+         "qtyEntregable": 3,
+         "sobreAsignada": 0
+        }
+       ]
+      },
+      "waitlistCpst": {
+       "total": 0,
+       "porCliente": []
+      },
+      "repartoAbierto": {
+       "qty": 0,
+       "repartoId": null,
+       "status": null
+      },
+      "reservadasTotal": 3,
+      "libre": 47,
+      "pendienteReparto": {
+       "qty": 0,
+       "repartoId": null
+      },
+      "_version": 8
+     }
+    }
+   ],
+   "diffVsClient": null,
+   "absorptions": [
+    {
+     "sku": "CANA1",
+     "cantidad": 30,
+     "pedidoIdOrigen": "sep",
+     "lineIndexOrigen": 0,
+     "qtyAntes": 30,
+     "qtyDespues": 0
+    },
+    {
+     "sku": "CANA1",
+     "cantidad": 15,
+     "pedidoIdOrigen": "nov",
+     "lineIndexOrigen": 0,
+     "qtyAntes": 15,
+     "qtyDespues": 0
+    }
+   ],
+   "boAbsorbedTotal": 45,
+   "boAbsorbSkippedCount": 0,
+   "attempts": 1,
+   "servidorNowMs": 1797336000000,
+   "commitAtIso": "2026-12-15T12:00:00.000Z"
+  },
+  "repetida": {
+   "ok": true,
+   "pedidoId": "auto-1",
+   "lines": [
+    {
+     "sku": "CANA1",
+     "qtyConfirmed": 47,
+     "qtyBO": 33,
+     "reason": "idempotent"
+    }
+   ],
+   "diffVsClient": null,
+   "servidorNowMs": 1797336000000,
+   "commitAtIso": "2026-12-15T12:00:00.000Z",
+   "idempotentHit": true
+  },
+  "estado": {
+   "pedidos": {
+    "sep": {
+     "clientCardCode": "C100",
+     "clientName": "CLIENTE DE EJEMPLO",
+     "assignedVendorUid": "vde-1",
+     "ownerUid": "vde-1",
+     "closedAt": null,
+     "createdAt": "2026-09-01T00:00:00.000Z",
+     "lines": [
+      {
+       "code": "CANA1",
+       "state": "cancelled",
+       "qty": 30,
+       "qtyOpen": 0,
+       "qtyCancelled": 30,
+       "asigReserva": false,
+       "closedReason": "absorbed_by_newer_confirmed",
+       "cancelledAt": "2026-12-15T12:00:00.000Z",
+       "cancelledIntoPedidoId": "auto-1",
+       "absorbedByNewerPedidoId": "auto-1"
+      },
+      {
+       "code": "REEL1",
+       "state": "BO",
+       "qty": 8,
+       "qtyOpen": 8
+      }
+     ],
+     "updatedAt": "2026-12-15T12:00:00.000Z",
+     "_backfill": {
+      "J_bo_absorbed_20261215T120000Z": {
+       "absorptions": [
+        {
+         "sku": "CANA1",
+         "qtyAntes": 30,
+         "qtyDespues": 0,
+         "cantidad": 30,
+         "lineIndex": 0
+        }
+       ],
+       "consumedBy": "auto-1",
+       "at": "2026-12-15T12:00:00.000Z",
+       "source": "commitPedidoCF"
+      }
+     }
+    },
+    "nov": {
+     "clientCardCode": "C100",
+     "clientName": "CLIENTE DE EJEMPLO",
+     "assignedVendorUid": "vde-1",
+     "ownerUid": "vde-1",
+     "closedAt": null,
+     "createdAt": "2026-11-01T00:00:00.000Z",
+     "lines": [
+      {
+       "code": "CANA1",
+       "state": "cancelled",
+       "qty": 15,
+       "qtyOpen": 0,
+       "qtyCancelled": 15,
+       "asigReserva": false,
+       "closedReason": "absorbed_by_newer_confirmed",
+       "cancelledAt": "2026-12-15T12:00:00.000Z",
+       "cancelledIntoPedidoId": "auto-1",
+       "absorbedByNewerPedidoId": "auto-1"
+      }
+     ],
+     "updatedAt": "2026-12-15T12:00:00.000Z",
+     "_backfill": {
+      "J_bo_absorbed_20261215T120000Z": {
+       "absorptions": [
+        {
+         "sku": "CANA1",
+         "qtyAntes": 15,
+         "qtyDespues": 0,
+         "cantidad": 15,
+         "lineIndex": 0
+        }
+       ],
+       "consumedBy": "auto-1",
+       "at": "2026-12-15T12:00:00.000Z",
+       "source": "commitPedidoCF"
+      }
+     }
+    },
+    "ajeno": {
+     "clientCardCode": "C200",
+     "clientName": "CLIENTE DE EJEMPLO",
+     "assignedVendorUid": "vde-1",
+     "ownerUid": "vde-1",
+     "closedAt": null,
+     "createdAt": "2026-08-01T00:00:00.000Z",
+     "lines": [
+      {
+       "code": "CANA1",
+       "state": "BO",
+       "qty": 7,
+       "qtyOpen": 7
+      },
+      {
+       "code": "CANA1",
+       "state": "ASIG",
+       "qty": 3,
+       "qtyOpen": 3,
+       "asigAt": "2026-12-14T00:00:00.000Z",
+       "asigReserva": true
+      }
+     ]
+    },
+    "auto-1": {
+     "_draftId": "borrador-1",
+     "_commitVersion": "commitPedidoCore_v1",
+     "clientCardCode": "C100",
+     "clientName": "CLIENTE DE EJEMPLO",
+     "origen": "manual",
+     "source": "",
+     "lines": [
+      {
+       "code": "CANA1",
+       "desc": "",
+       "qty": 47,
+       "qtyOpen": 47,
+       "qtyInvoiced": 0,
+       "qtyCancelled": 0,
+       "qtyRecycled": 0,
+       "state": "confirmed",
+       "precio": 100,
+       "notas": ""
+      },
+      {
+       "code": "CANA1",
+       "desc": "",
+       "qty": 33,
+       "qtyOpen": 33,
+       "qtyInvoiced": 0,
+       "qtyCancelled": 0,
+       "qtyRecycled": 0,
+       "state": "BO",
+       "precio": 100,
+       "notas": ""
+      }
+     ],
+     "stage": "confirmed",
+     "month": "Diciembre 2026",
+     "confirmedAt": "2026-12-15T12:00:00.000Z",
+     "createdAt": "2026-12-15T12:00:00.000Z",
+     "closedAt": null,
+     "closedReason": null,
+     "schemaVersion": 2,
+     "sapLinkage": {
+      "soDocEntry": null,
+      "lastInvoiceDocEntry": null,
+      "lastSyncAt": null
+     },
+     "transferidoSAP": null,
+     "sendingSapLock": null,
+     "formaEntrega": null,
+     "condicionPago": "",
+     "observaciones": "",
+     "netAmountArs": 4700,
+     "subtotalArs": 4700,
+     "discountPct": 0,
+     "ownerUid": "vde-1",
+     "ownerEmail": "vde-1@example.com",
+     "ownerVendor": null,
+     "cargadoPorUid": "vde-1",
+     "cargadoPorEmail": "vde-1@example.com",
+     "vendorAssigned": "VDE UNO",
+     "assignedVendorUid": "vde-1",
+     "assignedVendorEmail": null,
+     "assignedVendorReason": "ok",
+     "key": null,
+     "tipo": null,
+     "province": null,
+     "locName": null,
+     "clientProvince": null,
+     "clientLocality": null,
+     "orderNumber": null,
+     "waitlistOrigenId": null
+    }
+   },
+   "revision_waitlist": {},
+   "roles": {
+    "vde-1": {
+     "role": "vendedor",
+     "vendor": "VDE UNO",
+     "internalPartnerUid": "vdi-1"
+    }
+   },
+   "client_applications": {
+    "alta": {
+     "status": "approved",
+     "cardCodeSap": "C100",
+     "comercio": "CLIENTE DE EJEMPLO",
+     "assignedVendor": "VDE UNO"
+    }
+   },
+   "pedido_draft_locks": {
+    "borrador-1": {
+     "pedidoId": "auto-1",
+     "draftId": "borrador-1",
+     "cardCode": "C100",
+     "origen": "manual",
+     "ownerUid": "vde-1",
+     "createdAt": "2026-12-15T12:00:00.000Z"
+    }
+   }
+  },
+  "registros": [
+   {
+    "type": "commit_pedido_memory",
+    "pedidoId": "auto-1",
+    "cardCode": "C100",
+    "userId": "vde-1",
+    "userEmail": "vde-1@example.com",
+    "origen": "manual",
+    "attempts": 1,
+    "payloadLineCount": 1,
+    "asigRefCount": 0,
+    "clientVersion": "v1600",
+    "timestamp": "2026-12-15T12:00:00.000Z"
+   },
+   {
+    "type": "bo_absorbed",
+    "newPedidoId": "auto-1",
+    "cardCode": "C100",
+    "userId": "vde-1",
+    "userEmail": "vde-1@example.com",
+    "absorptions": [
+     {
+      "sku": "CANA1",
+      "cantidad": 30,
+      "pedidoIdOrigen": "sep",
+      "lineIndexOrigen": 0,
+      "qtyAntes": 30,
+      "qtyDespues": 0
+     },
+     {
+      "sku": "CANA1",
+      "cantidad": 15,
+      "pedidoIdOrigen": "nov",
+      "lineIndexOrigen": 0,
+      "qtyAntes": 15,
+      "qtyDespues": 0
+     }
+    ],
+    "totalCubierto": 45,
+    "timestamp": "2026-12-15T12:00:00.000Z"
+   }
+  ],
+  "escrituras": [
+   "set pedidos/auto-1",
+   "set pedido_draft_locks/borrador-1",
+   "update pedidos/sep",
+   "update pedidos/nov"
+  ]
+ },
+ "excel con el SKU en dos renglones": {
+  "respuesta": {
+   "ok": true,
+   "pedidoId": "auto-1",
+   "lines": [
+    {
+     "sku": "CANA1",
+     "qtyConfirmed": 5,
+     "qtyBO": 0,
+     "reason": "ok",
+     "libre": 47,
+     "utilizablePara": 47,
+     "breakdown": {
+      "sku": "CANA1",
+      "fisicoDep11": 50,
+      "transitoDep12": 0,
+      "libreTransito": 0,
+      "backorderApp": {
+       "total": 15,
+       "porCliente": [
+        {
+         "cardCode": "C100",
+         "clientName": "CLIENTE DE EJEMPLO",
+         "qty": 15,
+         "origins": [
+          {
+           "pedidoId": "nov",
+           "lineIndex": 0,
+           "qty": 15
+          }
+         ]
+        }
+       ]
+      },
+      "confirmadasSinFacturar": {
+       "total": 0,
+       "totalFisico": 0,
+       "totalTransito": 0,
+       "porCliente": []
+      },
+      "asignadas": {
+       "total": 3,
+       "totalFisico": 3,
+       "totalTransito": 0,
+       "porCliente": [
+        {
+         "cardCode": "C200",
+         "clientName": "CLIENTE DE EJEMPLO",
+         "qty": 3,
+         "origins": [
+          {
+           "pedidoId": "ajeno",
+           "lineIndex": 1,
+           "qty": 3
+          }
+         ]
+        }
+       ],
+       "detalle": [
+        {
+         "pedidoId": "ajeno",
+         "lineIndex": 1,
+         "cardCode": "C200",
+         "clientName": "CLIENTE DE EJEMPLO",
+         "asigAt": "2026-12-14T00:00:00.000Z",
+         "qtyNominal": 3,
+         "qtyEntregable": 3,
+         "sobreAsignada": 0
+        }
+       ]
+      },
+      "waitlistCpst": {
+       "total": 0,
+       "porCliente": []
+      },
+      "repartoAbierto": {
+       "qty": 0,
+       "repartoId": null,
+       "status": null
+      },
+      "reservadasTotal": 3,
+      "libre": 47,
+      "pendienteReparto": {
+       "qty": 0,
+       "repartoId": null
+      },
+      "_version": 8
+     }
+    },
+    {
+     "sku": "CANA1",
+     "qtyConfirmed": 6,
+     "qtyBO": 0,
+     "reason": "ok",
+     "libre": 47,
+     "utilizablePara": 47,
+     "breakdown": {
+      "sku": "CANA1",
+      "fisicoDep11": 50,
+      "transitoDep12": 0,
+      "libreTransito": 0,
+      "backorderApp": {
+       "total": 15,
+       "porCliente": [
+        {
+         "cardCode": "C100",
+         "clientName": "CLIENTE DE EJEMPLO",
+         "qty": 15,
+         "origins": [
+          {
+           "pedidoId": "nov",
+           "lineIndex": 0,
+           "qty": 15
+          }
+         ]
+        }
+       ]
+      },
+      "confirmadasSinFacturar": {
+       "total": 0,
+       "totalFisico": 0,
+       "totalTransito": 0,
+       "porCliente": []
+      },
+      "asignadas": {
+       "total": 3,
+       "totalFisico": 3,
+       "totalTransito": 0,
+       "porCliente": [
+        {
+         "cardCode": "C200",
+         "clientName": "CLIENTE DE EJEMPLO",
+         "qty": 3,
+         "origins": [
+          {
+           "pedidoId": "ajeno",
+           "lineIndex": 1,
+           "qty": 3
+          }
+         ]
+        }
+       ],
+       "detalle": [
+        {
+         "pedidoId": "ajeno",
+         "lineIndex": 1,
+         "cardCode": "C200",
+         "clientName": "CLIENTE DE EJEMPLO",
+         "asigAt": "2026-12-14T00:00:00.000Z",
+         "qtyNominal": 3,
+         "qtyEntregable": 3,
+         "sobreAsignada": 0
+        }
+       ]
+      },
+      "waitlistCpst": {
+       "total": 0,
+       "porCliente": []
+      },
+      "repartoAbierto": {
+       "qty": 0,
+       "repartoId": null,
+       "status": null
+      },
+      "reservadasTotal": 3,
+      "libre": 47,
+      "pendienteReparto": {
+       "qty": 0,
+       "repartoId": null
+      },
+      "_version": 8
+     }
+    }
+   ],
+   "diffVsClient": null,
+   "absorptions": [
+    {
+     "sku": "CANA1",
+     "cantidad": 11,
+     "pedidoIdOrigen": "sep",
+     "lineIndexOrigen": 0,
+     "qtyAntes": 30,
+     "qtyDespues": 19
+    }
+   ],
+   "boAbsorbedTotal": 11,
+   "boAbsorbSkippedCount": 0,
+   "attempts": 1,
+   "servidorNowMs": 1797336000000,
+   "commitAtIso": "2026-12-15T12:00:00.000Z"
+  },
+  "repetida": {
+   "ok": true,
+   "pedidoId": "auto-1",
+   "lines": [
+    {
+     "sku": "CANA1",
+     "qtyConfirmed": 11,
+     "qtyBO": 0,
+     "reason": "idempotent"
+    }
+   ],
+   "diffVsClient": null,
+   "servidorNowMs": 1797336000000,
+   "commitAtIso": "2026-12-15T12:00:00.000Z",
+   "idempotentHit": true
+  },
+  "estado": {
+   "pedidos": {
+    "sep": {
+     "clientCardCode": "C100",
+     "clientName": "CLIENTE DE EJEMPLO",
+     "assignedVendorUid": "vde-1",
+     "ownerUid": "vde-1",
+     "closedAt": null,
+     "createdAt": "2026-09-01T00:00:00.000Z",
+     "lines": [
+      {
+       "code": "CANA1",
+       "state": "BO",
+       "qty": 30,
+       "qtyOpen": 19,
+       "qtyCancelled": 11,
+       "asigReserva": false,
+       "partialCancelAt": "2026-12-15T12:00:00.000Z",
+       "partialCancelFrom": "absorbed_by_newer_confirmed",
+       "partialCancelQty": 11,
+       "partialCancelIntoPedidoId": "auto-1"
+      },
+      {
+       "code": "REEL1",
+       "state": "BO",
+       "qty": 8,
+       "qtyOpen": 8
+      }
+     ],
+     "updatedAt": "2026-12-15T12:00:00.000Z",
+     "_backfill": {
+      "J_bo_absorbed_20261215T120000Z": {
+       "absorptions": [
+        {
+         "sku": "CANA1",
+         "qtyAntes": 30,
+         "qtyDespues": 19,
+         "cantidad": 11,
+         "lineIndex": 0
+        }
+       ],
+       "consumedBy": "auto-1",
+       "at": "2026-12-15T12:00:00.000Z",
+       "source": "commitPedidoCF"
+      }
+     }
+    },
+    "nov": {
+     "clientCardCode": "C100",
+     "clientName": "CLIENTE DE EJEMPLO",
+     "assignedVendorUid": "vde-1",
+     "ownerUid": "vde-1",
+     "closedAt": null,
+     "createdAt": "2026-11-01T00:00:00.000Z",
+     "lines": [
+      {
+       "code": "CANA1",
+       "state": "BO",
+       "qty": 15,
+       "qtyOpen": 15
+      }
+     ]
+    },
+    "ajeno": {
+     "clientCardCode": "C200",
+     "clientName": "CLIENTE DE EJEMPLO",
+     "assignedVendorUid": "vde-1",
+     "ownerUid": "vde-1",
+     "closedAt": null,
+     "createdAt": "2026-08-01T00:00:00.000Z",
+     "lines": [
+      {
+       "code": "CANA1",
+       "state": "BO",
+       "qty": 7,
+       "qtyOpen": 7
+      },
+      {
+       "code": "CANA1",
+       "state": "ASIG",
+       "qty": 3,
+       "qtyOpen": 3,
+       "asigAt": "2026-12-14T00:00:00.000Z",
+       "asigReserva": true
+      }
+     ]
+    },
+    "auto-1": {
+     "_draftId": "borrador-1",
+     "_commitVersion": "commitPedidoCore_v1",
+     "clientCardCode": "C100",
+     "clientName": "CLIENTE DE EJEMPLO",
+     "origen": "excel",
+     "source": "",
+     "lines": [
+      {
+       "code": "CANA1",
+       "desc": "",
+       "qty": 5,
+       "qtyOpen": 5,
+       "qtyInvoiced": 0,
+       "qtyCancelled": 0,
+       "qtyRecycled": 0,
+       "state": "confirmed",
+       "precio": 100,
+       "notas": ""
+      },
+      {
+       "code": "CANA1",
+       "desc": "",
+       "qty": 6,
+       "qtyOpen": 6,
+       "qtyInvoiced": 0,
+       "qtyCancelled": 0,
+       "qtyRecycled": 0,
+       "state": "confirmed",
+       "precio": 90,
+       "notas": ""
+      }
+     ],
+     "stage": "confirmed",
+     "month": "Diciembre 2026",
+     "confirmedAt": "2026-12-15T12:00:00.000Z",
+     "createdAt": "2026-12-15T12:00:00.000Z",
+     "closedAt": null,
+     "closedReason": null,
+     "schemaVersion": 2,
+     "sapLinkage": {
+      "soDocEntry": null,
+      "lastInvoiceDocEntry": null,
+      "lastSyncAt": null
+     },
+     "transferidoSAP": null,
+     "sendingSapLock": null,
+     "formaEntrega": null,
+     "condicionPago": "",
+     "observaciones": "",
+     "netAmountArs": 1040,
+     "subtotalArs": 1040,
+     "discountPct": 0,
+     "ownerUid": "vde-1",
+     "ownerEmail": "vde-1@example.com",
+     "ownerVendor": null,
+     "cargadoPorUid": "vde-1",
+     "cargadoPorEmail": "vde-1@example.com",
+     "vendorAssigned": "VDE UNO",
+     "assignedVendorUid": "vde-1",
+     "assignedVendorEmail": null,
+     "assignedVendorReason": "ok",
+     "key": null,
+     "tipo": null,
+     "province": null,
+     "locName": null,
+     "clientProvince": null,
+     "clientLocality": null,
+     "orderNumber": null,
+     "waitlistOrigenId": null
+    }
+   },
+   "revision_waitlist": {},
+   "roles": {
+    "vde-1": {
+     "role": "vendedor",
+     "vendor": "VDE UNO",
+     "internalPartnerUid": "vdi-1"
+    }
+   },
+   "client_applications": {
+    "alta": {
+     "status": "approved",
+     "cardCodeSap": "C100",
+     "comercio": "CLIENTE DE EJEMPLO",
+     "assignedVendor": "VDE UNO"
+    }
+   },
+   "pedido_draft_locks": {
+    "borrador-1": {
+     "pedidoId": "auto-1",
+     "draftId": "borrador-1",
+     "cardCode": "C100",
+     "origen": "excel",
+     "ownerUid": "vde-1",
+     "createdAt": "2026-12-15T12:00:00.000Z"
+    }
+   }
+  },
+  "registros": [
+   {
+    "type": "commit_pedido_memory",
+    "pedidoId": "auto-1",
+    "cardCode": "C100",
+    "userId": "vde-1",
+    "userEmail": "vde-1@example.com",
+    "origen": "excel",
+    "attempts": 1,
+    "payloadLineCount": 2,
+    "asigRefCount": 0,
+    "clientVersion": "v1600",
+    "timestamp": "2026-12-15T12:00:00.000Z"
+   },
+   {
+    "type": "bo_absorbed",
+    "newPedidoId": "auto-1",
+    "cardCode": "C100",
+    "userId": "vde-1",
+    "userEmail": "vde-1@example.com",
+    "absorptions": [
+     {
+      "sku": "CANA1",
+      "cantidad": 11,
+      "pedidoIdOrigen": "sep",
+      "lineIndexOrigen": 0,
+      "qtyAntes": 30,
+      "qtyDespues": 19
+     }
+    ],
+    "totalCubierto": 11,
+    "timestamp": "2026-12-15T12:00:00.000Z"
+   }
+  ],
+  "escrituras": [
+   "set pedidos/auto-1",
+   "set pedido_draft_locks/borrador-1",
+   "update pedidos/sep"
+  ]
+ },
+ "desde espera": {
+  "respuesta": {
+   "ok": true,
+   "pedidoId": "auto-1",
+   "lines": [
+    {
+     "sku": "CANA1",
+     "qtyConfirmed": 10,
+     "qtyBO": 0,
+     "reason": "ok",
+     "libre": 47,
+     "utilizablePara": 47,
+     "breakdown": {
+      "sku": "CANA1",
+      "fisicoDep11": 50,
+      "transitoDep12": 0,
+      "libreTransito": 0,
+      "backorderApp": {
+       "total": 15,
+       "porCliente": [
+        {
+         "cardCode": "C100",
+         "clientName": "CLIENTE DE EJEMPLO",
+         "qty": 15,
+         "origins": [
+          {
+           "pedidoId": "nov",
+           "lineIndex": 0,
+           "qty": 15
+          }
+         ]
+        }
+       ]
+      },
+      "confirmadasSinFacturar": {
+       "total": 0,
+       "totalFisico": 0,
+       "totalTransito": 0,
+       "porCliente": []
+      },
+      "asignadas": {
+       "total": 3,
+       "totalFisico": 3,
+       "totalTransito": 0,
+       "porCliente": [
+        {
+         "cardCode": "C200",
+         "clientName": "CLIENTE DE EJEMPLO",
+         "qty": 3,
+         "origins": [
+          {
+           "pedidoId": "ajeno",
+           "lineIndex": 1,
+           "qty": 3
+          }
+         ]
+        }
+       ],
+       "detalle": [
+        {
+         "pedidoId": "ajeno",
+         "lineIndex": 1,
+         "cardCode": "C200",
+         "clientName": "CLIENTE DE EJEMPLO",
+         "asigAt": "2026-12-14T00:00:00.000Z",
+         "qtyNominal": 3,
+         "qtyEntregable": 3,
+         "sobreAsignada": 0
+        }
+       ]
+      },
+      "waitlistCpst": {
+       "total": 0,
+       "porCliente": []
+      },
+      "repartoAbierto": {
+       "qty": 0,
+       "repartoId": null,
+       "status": null
+      },
+      "reservadasTotal": 3,
+      "libre": 47,
+      "pendienteReparto": {
+       "qty": 0,
+       "repartoId": null
+      },
+      "_version": 8
+     }
+    }
+   ],
+   "diffVsClient": null,
+   "absorptions": [
+    {
+     "sku": "CANA1",
+     "cantidad": 10,
+     "pedidoIdOrigen": "sep",
+     "lineIndexOrigen": 0,
+     "qtyAntes": 30,
+     "qtyDespues": 20
+    }
+   ],
+   "boAbsorbedTotal": 10,
+   "boAbsorbSkippedCount": 0,
+   "attempts": 1,
+   "servidorNowMs": 1797336000000,
+   "commitAtIso": "2026-12-15T12:00:00.000Z"
+  },
+  "repetida": {
+   "ok": true,
+   "pedidoId": "auto-1",
+   "lines": [
+    {
+     "sku": "CANA1",
+     "qtyConfirmed": 10,
+     "qtyBO": 0,
+     "reason": "idempotent"
+    }
+   ],
+   "diffVsClient": null,
+   "servidorNowMs": 1797336000000,
+   "commitAtIso": "2026-12-15T12:00:00.000Z",
+   "idempotentHit": true
+  },
+  "estado": {
+   "pedidos": {
+    "sep": {
+     "clientCardCode": "C100",
+     "clientName": "CLIENTE DE EJEMPLO",
+     "assignedVendorUid": "vde-1",
+     "ownerUid": "vde-1",
+     "closedAt": null,
+     "createdAt": "2026-09-01T00:00:00.000Z",
+     "lines": [
+      {
+       "code": "CANA1",
+       "state": "BO",
+       "qty": 30,
+       "qtyOpen": 20,
+       "qtyCancelled": 10,
+       "asigReserva": false,
+       "partialCancelAt": "2026-12-15T12:00:00.000Z",
+       "partialCancelFrom": "absorbed_by_newer_confirmed",
+       "partialCancelQty": 10,
+       "partialCancelIntoPedidoId": "auto-1"
+      },
+      {
+       "code": "REEL1",
+       "state": "BO",
+       "qty": 8,
+       "qtyOpen": 8
+      }
+     ],
+     "updatedAt": "2026-12-15T12:00:00.000Z",
+     "_backfill": {
+      "J_bo_absorbed_20261215T120000Z": {
+       "absorptions": [
+        {
+         "sku": "CANA1",
+         "qtyAntes": 30,
+         "qtyDespues": 20,
+         "cantidad": 10,
+         "lineIndex": 0
+        }
+       ],
+       "consumedBy": "auto-1",
+       "at": "2026-12-15T12:00:00.000Z",
+       "source": "commitPedidoCF"
+      }
+     }
+    },
+    "nov": {
+     "clientCardCode": "C100",
+     "clientName": "CLIENTE DE EJEMPLO",
+     "assignedVendorUid": "vde-1",
+     "ownerUid": "vde-1",
+     "closedAt": null,
+     "createdAt": "2026-11-01T00:00:00.000Z",
+     "lines": [
+      {
+       "code": "CANA1",
+       "state": "BO",
+       "qty": 15,
+       "qtyOpen": 15
+      }
+     ]
+    },
+    "ajeno": {
+     "clientCardCode": "C200",
+     "clientName": "CLIENTE DE EJEMPLO",
+     "assignedVendorUid": "vde-1",
+     "ownerUid": "vde-1",
+     "closedAt": null,
+     "createdAt": "2026-08-01T00:00:00.000Z",
+     "lines": [
+      {
+       "code": "CANA1",
+       "state": "BO",
+       "qty": 7,
+       "qtyOpen": 7
+      },
+      {
+       "code": "CANA1",
+       "state": "ASIG",
+       "qty": 3,
+       "qtyOpen": 3,
+       "asigAt": "2026-12-14T00:00:00.000Z",
+       "asigReserva": true
+      }
+     ]
+    },
+    "auto-1": {
+     "_draftId": "borrador-1",
+     "_commitVersion": "commitPedidoCore_v1",
+     "clientCardCode": "C100",
+     "clientName": "CLIENTE DE EJEMPLO",
+     "origen": "manual",
+     "source": "",
+     "lines": [
+      {
+       "code": "CANA1",
+       "desc": "",
+       "qty": 10,
+       "qtyOpen": 10,
+       "qtyInvoiced": 0,
+       "qtyCancelled": 0,
+       "qtyRecycled": 0,
+       "state": "confirmed",
+       "precio": 100,
+       "notas": ""
+      }
+     ],
+     "stage": "confirmed",
+     "month": "Diciembre 2026",
+     "confirmedAt": "2026-12-15T12:00:00.000Z",
+     "createdAt": "2026-12-15T12:00:00.000Z",
+     "closedAt": null,
+     "closedReason": null,
+     "schemaVersion": 2,
+     "sapLinkage": {
+      "soDocEntry": null,
+      "lastInvoiceDocEntry": null,
+      "lastSyncAt": null
+     },
+     "transferidoSAP": null,
+     "sendingSapLock": null,
+     "formaEntrega": null,
+     "condicionPago": "",
+     "observaciones": "",
+     "netAmountArs": 1000,
+     "subtotalArs": 1000,
+     "discountPct": 0,
+     "ownerUid": "vde-1",
+     "ownerEmail": "vde-1@example.com",
+     "ownerVendor": null,
+     "cargadoPorUid": "vde-1",
+     "cargadoPorEmail": "vde-1@example.com",
+     "vendorAssigned": "VDE UNO",
+     "assignedVendorUid": "vde-1",
+     "assignedVendorEmail": null,
+     "assignedVendorReason": "ok",
+     "key": null,
+     "tipo": null,
+     "province": null,
+     "locName": null,
+     "clientProvince": null,
+     "clientLocality": null,
+     "orderNumber": null,
+     "waitlistOrigenId": "w1"
+    }
+   },
+   "revision_waitlist": {
+    "w1": {
+     "clientCardCode": "C100",
+     "assignedVendorUid": "vde-1",
+     "ownerUid": "vde-1",
+     "createdAt": "2026-12-01T00:00:00.000Z",
+     "stage": "consumed",
+     "closedAt": "2026-12-15T12:00:00.000Z",
+     "items": [
+      {
+       "code": "CANA1",
+       "qty": 10
+      }
+     ],
+     "consumedByPedidoId": "auto-1",
+     "consumedAt": "2026-12-15T12:00:00.000Z",
+     "closedReason": "consumed_by_commitPedidoCF",
+     "updatedAt": "2026-12-15T12:00:00.000Z"
+    }
+   },
+   "roles": {
+    "vde-1": {
+     "role": "vendedor",
+     "vendor": "VDE UNO",
+     "internalPartnerUid": "vdi-1"
+    }
+   },
+   "client_applications": {
+    "alta": {
+     "status": "approved",
+     "cardCodeSap": "C100",
+     "comercio": "CLIENTE DE EJEMPLO",
+     "assignedVendor": "VDE UNO"
+    }
+   },
+   "pedido_draft_locks": {
+    "borrador-1": {
+     "pedidoId": "auto-1",
+     "draftId": "borrador-1",
+     "cardCode": "C100",
+     "origen": "manual",
+     "ownerUid": "vde-1",
+     "createdAt": "2026-12-15T12:00:00.000Z"
+    }
+   }
+  },
+  "registros": [
+   {
+    "type": "commit_pedido_memory",
+    "pedidoId": "auto-1",
+    "cardCode": "C100",
+    "userId": "vde-1",
+    "userEmail": "vde-1@example.com",
+    "origen": "manual",
+    "attempts": 1,
+    "payloadLineCount": 1,
+    "asigRefCount": 0,
+    "clientVersion": "v1600",
+    "timestamp": "2026-12-15T12:00:00.000Z"
+   },
+   {
+    "type": "bo_absorbed",
+    "newPedidoId": "auto-1",
+    "cardCode": "C100",
+    "userId": "vde-1",
+    "userEmail": "vde-1@example.com",
+    "absorptions": [
+     {
+      "sku": "CANA1",
+      "cantidad": 10,
+      "pedidoIdOrigen": "sep",
+      "lineIndexOrigen": 0,
+      "qtyAntes": 30,
+      "qtyDespues": 20
+     }
+    ],
+    "totalCubierto": 10,
+    "timestamp": "2026-12-15T12:00:00.000Z"
+   }
+  ],
+  "escrituras": [
+   "set pedidos/auto-1",
+   "set pedido_draft_locks/borrador-1",
+   "update pedidos/sep",
+   "update revision_waitlist/w1"
+  ]
+ },
+ "stock asignado y sueltas": {
+  "respuesta": {
+   "ok": true,
+   "pedidoId": "auto-1",
+   "lines": [
+    {
+     "sku": "CANA1",
+     "qtyConfirmed": 15,
+     "qtyBO": 0,
+     "reason": "ok",
+     "libre": 45,
+     "utilizablePara": 50,
+     "breakdown": {
+      "sku": "CANA1",
+      "fisicoDep11": 50,
+      "transitoDep12": 0,
+      "libreTransito": 0,
+      "backorderApp": {
+       "total": 15,
+       "porCliente": [
+        {
+         "cardCode": "C100",
+         "clientName": "CLIENTE DE EJEMPLO",
+         "qty": 15,
+         "origins": [
+          {
+           "pedidoId": "nov",
+           "lineIndex": 0,
+           "qty": 15
+          }
+         ]
+        }
+       ]
+      },
+      "confirmadasSinFacturar": {
+       "total": 0,
+       "totalFisico": 0,
+       "totalTransito": 0,
+       "porCliente": []
+      },
+      "asignadas": {
+       "total": 5,
+       "totalFisico": 5,
+       "totalTransito": 0,
+       "porCliente": [
+        {
+         "cardCode": "C100",
+         "clientName": "CLIENTE DE EJEMPLO",
+         "qty": 5,
+         "origins": [
+          {
+           "pedidoId": "sep",
+           "lineIndex": 0,
+           "qty": 5
+          }
+         ]
+        }
+       ],
+       "detalle": [
+        {
+         "pedidoId": "sep",
+         "lineIndex": 0,
+         "cardCode": "C100",
+         "clientName": "CLIENTE DE EJEMPLO",
+         "asigAt": "2026-12-14T00:00:00.000Z",
+         "qtyNominal": 5,
+         "qtyEntregable": 5,
+         "sobreAsignada": 0
+        }
+       ]
+      },
+      "waitlistCpst": {
+       "total": 0,
+       "porCliente": []
+      },
+      "repartoAbierto": {
+       "qty": 0,
+       "repartoId": null,
+       "status": null
+      },
+      "reservadasTotal": 5,
+      "libre": 45,
+      "pendienteReparto": {
+       "qty": 0,
+       "repartoId": null
+      },
+      "_version": 8
+     }
+    },
+    {
+     "sku": "REEL1",
+     "qtyConfirmed": 3,
+     "qtyBO": 0,
+     "reason": "ok",
+     "libre": 9,
+     "utilizablePara": 9,
+     "breakdown": {
+      "sku": "REEL1",
+      "fisicoDep11": 9,
+      "transitoDep12": 0,
+      "libreTransito": 0,
+      "backorderApp": {
+       "total": 0,
+       "porCliente": []
+      },
+      "confirmadasSinFacturar": {
+       "total": 0,
+       "totalFisico": 0,
+       "totalTransito": 0,
+       "porCliente": []
+      },
+      "asignadas": {
+       "total": 0,
+       "totalFisico": 0,
+       "totalTransito": 0,
+       "porCliente": [],
+       "detalle": []
+      },
+      "waitlistCpst": {
+       "total": 0,
+       "porCliente": []
+      },
+      "repartoAbierto": {
+       "qty": 0,
+       "repartoId": null,
+       "status": null
+      },
+      "reservadasTotal": 0,
+      "libre": 9,
+      "pendienteReparto": {
+       "qty": 0,
+       "repartoId": null
+      },
+      "_version": 8
+     }
+    }
+   ],
+   "diffVsClient": null,
+   "absorptions": [
+    {
+     "sku": "CANA1",
+     "cantidad": 10,
+     "pedidoIdOrigen": "sep",
+     "lineIndexOrigen": 1,
+     "qtyAntes": 30,
+     "qtyDespues": 20
+    },
+    {
+     "sku": "REEL1",
+     "cantidad": 3,
+     "pedidoIdOrigen": "sep",
+     "lineIndexOrigen": 2,
+     "qtyAntes": 8,
+     "qtyDespues": 5
+    }
+   ],
+   "boAbsorbedTotal": 13,
+   "boAbsorbSkippedCount": 0,
+   "attempts": 1,
+   "servidorNowMs": 1797336000000,
+   "commitAtIso": "2026-12-15T12:00:00.000Z"
+  },
+  "repetida": {
+   "ok": true,
+   "pedidoId": "auto-1",
+   "lines": [
+    {
+     "sku": "CANA1",
+     "qtyConfirmed": 15,
+     "qtyBO": 0,
+     "reason": "idempotent"
+    },
+    {
+     "sku": "REEL1",
+     "qtyConfirmed": 3,
+     "qtyBO": 0,
+     "reason": "idempotent"
+    }
+   ],
+   "diffVsClient": null,
+   "servidorNowMs": 1797336000000,
+   "commitAtIso": "2026-12-15T12:00:00.000Z",
+   "idempotentHit": true
+  },
+  "estado": {
+   "pedidos": {
+    "sep": {
+     "clientCardCode": "C100",
+     "clientName": "CLIENTE DE EJEMPLO",
+     "assignedVendorUid": "vde-1",
+     "ownerUid": "vde-1",
+     "closedAt": null,
+     "createdAt": "2026-09-01T00:00:00.000Z",
+     "lines": [
+      {
+       "code": "CANA1",
+       "state": "cancelled",
+       "qty": 5,
+       "qtyOpen": 0,
+       "asigAt": "2026-12-14T00:00:00.000Z",
+       "asigReserva": false,
+       "qtyCancelled": 5,
+       "closedReason": "waitlist-confirm",
+       "cancelledAt": "2026-12-15T12:00:00.000Z",
+       "cancelledIntoPedidoId": "auto-1"
+      },
+      {
+       "code": "CANA1",
+       "state": "BO",
+       "qty": 30,
+       "qtyOpen": 20,
+       "qtyCancelled": 10,
+       "asigReserva": false,
+       "partialCancelAt": "2026-12-15T12:00:00.000Z",
+       "partialCancelFrom": "absorbed_by_newer_confirmed",
+       "partialCancelQty": 10,
+       "partialCancelIntoPedidoId": "auto-1"
+      },
+      {
+       "code": "REEL1",
+       "state": "BO",
+       "qty": 8,
+       "qtyOpen": 5,
+       "qtyCancelled": 3,
+       "asigReserva": false,
+       "partialCancelAt": "2026-12-15T12:00:00.000Z",
+       "partialCancelFrom": "absorbed_by_newer_confirmed",
+       "partialCancelQty": 3,
+       "partialCancelIntoPedidoId": "auto-1"
+      }
+     ],
+     "updatedAt": "2026-12-15T12:00:00.000Z",
+     "_backfill": {
+      "J_bo_absorbed_20261215T120000Z": {
+       "absorptions": [
+        {
+         "sku": "CANA1",
+         "qtyAntes": 30,
+         "qtyDespues": 20,
+         "cantidad": 10,
+         "lineIndex": 1
+        },
+        {
+         "sku": "REEL1",
+         "qtyAntes": 8,
+         "qtyDespues": 5,
+         "cantidad": 3,
+         "lineIndex": 2
+        }
+       ],
+       "consumedBy": "auto-1",
+       "at": "2026-12-15T12:00:00.000Z",
+       "source": "commitPedidoCF"
+      }
+     }
+    },
+    "nov": {
+     "clientCardCode": "C100",
+     "clientName": "CLIENTE DE EJEMPLO",
+     "assignedVendorUid": "vde-1",
+     "ownerUid": "vde-1",
+     "closedAt": null,
+     "createdAt": "2026-11-01T00:00:00.000Z",
+     "lines": [
+      {
+       "code": "CANA1",
+       "state": "BO",
+       "qty": 15,
+       "qtyOpen": 15
+      }
+     ]
+    },
+    "auto-1": {
+     "_draftId": "borrador-1",
+     "_commitVersion": "commitPedidoCore_v1",
+     "clientCardCode": "C100",
+     "clientName": "CLIENTE DE EJEMPLO",
+     "origen": "cpst",
+     "source": "stock-asignado-batch",
+     "lines": [
+      {
+       "code": "CANA1",
+       "desc": "",
+       "qty": 15,
+       "qtyOpen": 15,
+       "qtyInvoiced": 0,
+       "qtyCancelled": 0,
+       "qtyRecycled": 0,
+       "state": "confirmed",
+       "precio": 100,
+       "notas": "",
+       "origen": "stock-asignado",
+       "asigRefs": [
+        {
+         "pedidoId": "sep",
+         "lineIndex": 0,
+         "sku": "CANA1",
+         "qtyAsignada": 5
+        }
+       ]
+      },
+      {
+       "code": "REEL1",
+       "desc": "",
+       "qty": 3,
+       "qtyOpen": 3,
+       "qtyInvoiced": 0,
+       "qtyCancelled": 0,
+       "qtyRecycled": 0,
+       "state": "confirmed",
+       "precio": 50,
+       "notas": ""
+      }
+     ],
+     "stage": "confirmed",
+     "month": "Diciembre 2026",
+     "confirmedAt": "2026-12-15T12:00:00.000Z",
+     "createdAt": "2026-12-15T12:00:00.000Z",
+     "closedAt": null,
+     "closedReason": null,
+     "schemaVersion": 2,
+     "sapLinkage": {
+      "soDocEntry": null,
+      "lastInvoiceDocEntry": null,
+      "lastSyncAt": null
+     },
+     "transferidoSAP": null,
+     "sendingSapLock": null,
+     "formaEntrega": null,
+     "condicionPago": "",
+     "observaciones": "",
+     "netAmountArs": 1650,
+     "subtotalArs": 1650,
+     "discountPct": 0,
+     "ownerUid": "vde-1",
+     "ownerEmail": "vde-1@example.com",
+     "ownerVendor": null,
+     "cargadoPorUid": "vde-1",
+     "cargadoPorEmail": "vde-1@example.com",
+     "vendorAssigned": "VDE UNO",
+     "assignedVendorUid": "vde-1",
+     "assignedVendorEmail": null,
+     "assignedVendorReason": "ok",
+     "key": null,
+     "tipo": null,
+     "province": null,
+     "locName": null,
+     "clientProvince": null,
+     "clientLocality": null,
+     "orderNumber": null,
+     "waitlistOrigenId": "w1"
+    }
+   },
+   "revision_waitlist": {
+    "w1": {
+     "clientCardCode": "C100",
+     "assignedVendorUid": "vde-1",
+     "ownerUid": "vde-1",
+     "createdAt": "2026-12-01T00:00:00.000Z",
+     "stage": "consumed",
+     "closedAt": "2026-12-15T12:00:00.000Z",
+     "items": [
+      {
+       "code": "CANA1",
+       "qty": 15,
+       "asigRefs": [
+        {
+         "pedidoId": "sep",
+         "lineIndex": 0,
+         "sku": "CANA1",
+         "qtyAsignada": 5
+        }
+       ]
+      }
+     ],
+     "consumedByPedidoId": "auto-1",
+     "consumedAt": "2026-12-15T12:00:00.000Z",
+     "closedReason": "consumed_by_commitPedidoCF",
+     "updatedAt": "2026-12-15T12:00:00.000Z"
+    }
+   },
+   "roles": {
+    "vde-1": {
+     "role": "vendedor",
+     "vendor": "VDE UNO",
+     "internalPartnerUid": "vdi-1"
+    }
+   },
+   "client_applications": {
+    "alta": {
+     "status": "approved",
+     "cardCodeSap": "C100",
+     "comercio": "CLIENTE DE EJEMPLO",
+     "assignedVendor": "VDE UNO"
+    }
+   },
+   "pedido_draft_locks": {
+    "borrador-1": {
+     "pedidoId": "auto-1",
+     "draftId": "borrador-1",
+     "cardCode": "C100",
+     "origen": "cpst",
+     "ownerUid": "vde-1",
+     "createdAt": "2026-12-15T12:00:00.000Z"
+    }
+   }
+  },
+  "registros": [
+   {
+    "type": "commit_pedido_memory",
+    "pedidoId": "auto-1",
+    "cardCode": "C100",
+    "userId": "vde-1",
+    "userEmail": "vde-1@example.com",
+    "origen": "cpst",
+    "attempts": 1,
+    "payloadLineCount": 2,
+    "asigRefCount": 1,
+    "clientVersion": "v1600",
+    "timestamp": "2026-12-15T12:00:00.000Z"
+   },
+   {
+    "type": "bo_absorbed",
+    "newPedidoId": "auto-1",
+    "cardCode": "C100",
+    "userId": "vde-1",
+    "userEmail": "vde-1@example.com",
+    "absorptions": [
+     {
+      "sku": "CANA1",
+      "cantidad": 10,
+      "pedidoIdOrigen": "sep",
+      "lineIndexOrigen": 1,
+      "qtyAntes": 30,
+      "qtyDespues": 20
+     },
+     {
+      "sku": "REEL1",
+      "cantidad": 3,
+      "pedidoIdOrigen": "sep",
+      "lineIndexOrigen": 2,
+      "qtyAntes": 8,
+      "qtyDespues": 5
+     }
+    ],
+    "totalCubierto": 13,
+    "timestamp": "2026-12-15T12:00:00.000Z"
+   }
+  ],
+  "escrituras": [
+   "set pedidos/auto-1",
+   "set pedido_draft_locks/borrador-1",
+   "update pedidos/sep",
+   "update revision_waitlist/w1"
+  ]
+ },
+ "asignación que volvió a backorder, con reintento": {
+  "respuesta": {
+   "ok": true,
+   "pedidoId": "auto-2",
+   "lines": [
+    {
+     "sku": "CANA1",
+     "qtyConfirmed": 15,
+     "qtyBO": 0,
+     "reason": "ok",
+     "libre": 50,
+     "utilizablePara": 50,
+     "breakdown": {
+      "sku": "CANA1",
+      "fisicoDep11": 50,
+      "transitoDep12": 0,
+      "libreTransito": 0,
+      "backorderApp": {
+       "total": 0,
+       "porCliente": []
+      },
+      "confirmadasSinFacturar": {
+       "total": 0,
+       "totalFisico": 0,
+       "totalTransito": 0,
+       "porCliente": []
+      },
+      "asignadas": {
+       "total": 0,
+       "totalFisico": 0,
+       "totalTransito": 0,
+       "porCliente": [],
+       "detalle": []
+      },
+      "waitlistCpst": {
+       "total": 0,
+       "porCliente": []
+      },
+      "repartoAbierto": {
+       "qty": 0,
+       "repartoId": null,
+       "status": null
+      },
+      "reservadasTotal": 0,
+      "libre": 50,
+      "pendienteReparto": {
+       "qty": 0,
+       "repartoId": null
+      },
+      "_version": 8
+     }
+    }
+   ],
+   "diffVsClient": null,
+   "absorptions": [
+    {
+     "sku": "CANA1",
+     "cantidad": 5,
+     "pedidoIdOrigen": "sep",
+     "lineIndexOrigen": 0,
+     "qtyAntes": 5,
+     "qtyDespues": 0
+    },
+    {
+     "sku": "CANA1",
+     "cantidad": 10,
+     "pedidoIdOrigen": "sep",
+     "lineIndexOrigen": 1,
+     "qtyAntes": 30,
+     "qtyDespues": 20
+    }
+   ],
+   "boAbsorbedTotal": 15,
+   "boAbsorbSkippedCount": 0,
+   "attempts": 1,
+   "servidorNowMs": 1797336000000,
+   "commitAtIso": "2026-12-15T12:00:00.000Z"
+  },
+  "repetida": {
+   "ok": true,
+   "pedidoId": "auto-2",
+   "lines": [
+    {
+     "sku": "CANA1",
+     "qtyConfirmed": 15,
+     "qtyBO": 0,
+     "reason": "idempotent"
+    }
+   ],
+   "diffVsClient": null,
+   "servidorNowMs": 1797336000000,
+   "commitAtIso": "2026-12-15T12:00:00.000Z",
+   "idempotentHit": true
+  },
+  "estado": {
+   "pedidos": {
+    "sep": {
+     "clientCardCode": "C100",
+     "clientName": "CLIENTE DE EJEMPLO",
+     "assignedVendorUid": "vde-1",
+     "ownerUid": "vde-1",
+     "closedAt": null,
+     "createdAt": "2026-09-01T00:00:00.000Z",
+     "lines": [
+      {
+       "code": "CANA1",
+       "state": "cancelled",
+       "qty": 5,
+       "qtyOpen": 0,
+       "asigRevertidaReason": "asig_sin_stock_revertida_a_bo",
+       "qtyCancelled": 5,
+       "asigReserva": false,
+       "closedReason": "absorbed_by_newer_confirmed",
+       "cancelledAt": "2026-12-15T12:00:00.000Z",
+       "cancelledIntoPedidoId": "auto-2",
+       "absorbedByNewerPedidoId": "auto-2"
+      },
+      {
+       "code": "CANA1",
+       "state": "BO",
+       "qty": 30,
+       "qtyOpen": 20,
+       "qtyCancelled": 10,
+       "asigReserva": false,
+       "partialCancelAt": "2026-12-15T12:00:00.000Z",
+       "partialCancelFrom": "absorbed_by_newer_confirmed",
+       "partialCancelQty": 10,
+       "partialCancelIntoPedidoId": "auto-2"
+      }
+     ],
+     "updatedAt": "2026-12-15T12:00:00.000Z",
+     "_backfill": {
+      "J_bo_absorbed_20261215T120000Z": {
+       "absorptions": [
+        {
+         "sku": "CANA1",
+         "qtyAntes": 5,
+         "qtyDespues": 0,
+         "cantidad": 5,
+         "lineIndex": 0
+        },
+        {
+         "sku": "CANA1",
+         "qtyAntes": 30,
+         "qtyDespues": 20,
+         "cantidad": 10,
+         "lineIndex": 1
+        }
+       ],
+       "consumedBy": "auto-2",
+       "at": "2026-12-15T12:00:00.000Z",
+       "source": "commitPedidoCF"
+      }
+     }
+    },
+    "auto-2": {
+     "_draftId": "borrador-1",
+     "_commitVersion": "commitPedidoCore_v1",
+     "clientCardCode": "C100",
+     "clientName": "CLIENTE DE EJEMPLO",
+     "origen": "cpst",
+     "source": "stock-asignado-batch",
+     "lines": [
+      {
+       "code": "CANA1",
+       "desc": "",
+       "qty": 15,
+       "qtyOpen": 15,
+       "qtyInvoiced": 0,
+       "qtyCancelled": 0,
+       "qtyRecycled": 0,
+       "state": "confirmed",
+       "precio": 100,
+       "notas": "",
+       "origen": "stock-asignado"
+      }
+     ],
+     "stage": "confirmed",
+     "month": "Diciembre 2026",
+     "confirmedAt": "2026-12-15T12:00:00.000Z",
+     "createdAt": "2026-12-15T12:00:00.000Z",
+     "closedAt": null,
+     "closedReason": null,
+     "schemaVersion": 2,
+     "sapLinkage": {
+      "soDocEntry": null,
+      "lastInvoiceDocEntry": null,
+      "lastSyncAt": null
+     },
+     "transferidoSAP": null,
+     "sendingSapLock": null,
+     "formaEntrega": null,
+     "condicionPago": "",
+     "observaciones": "",
+     "netAmountArs": 1500,
+     "subtotalArs": 1500,
+     "discountPct": 0,
+     "ownerUid": "vde-1",
+     "ownerEmail": "vde-1@example.com",
+     "ownerVendor": null,
+     "cargadoPorUid": "vde-1",
+     "cargadoPorEmail": "vde-1@example.com",
+     "vendorAssigned": "VDE UNO",
+     "assignedVendorUid": "vde-1",
+     "assignedVendorEmail": null,
+     "assignedVendorReason": "ok",
+     "key": null,
+     "tipo": null,
+     "province": null,
+     "locName": null,
+     "clientProvince": null,
+     "clientLocality": null,
+     "orderNumber": null,
+     "waitlistOrigenId": "w1"
+    }
+   },
+   "revision_waitlist": {
+    "w1": {
+     "clientCardCode": "C100",
+     "assignedVendorUid": "vde-1",
+     "ownerUid": "vde-1",
+     "createdAt": "2026-12-01T00:00:00.000Z",
+     "stage": "consumed",
+     "closedAt": "2026-12-15T12:00:00.000Z",
+     "items": [
+      {
+       "code": "CANA1",
+       "qty": 15,
+       "asigRefs": [
+        {
+         "pedidoId": "sep",
+         "lineIndex": 0,
+         "sku": "CANA1",
+         "qtyAsignada": 5
+        }
+       ]
+      }
+     ],
+     "consumedByPedidoId": "auto-2",
+     "consumedAt": "2026-12-15T12:00:00.000Z",
+     "closedReason": "consumed_by_commitPedidoCF",
+     "updatedAt": "2026-12-15T12:00:00.000Z"
+    }
+   },
+   "roles": {
+    "vde-1": {
+     "role": "vendedor",
+     "vendor": "VDE UNO",
+     "internalPartnerUid": "vdi-1"
+    }
+   },
+   "client_applications": {
+    "alta": {
+     "status": "approved",
+     "cardCodeSap": "C100",
+     "comercio": "CLIENTE DE EJEMPLO",
+     "assignedVendor": "VDE UNO"
+    }
+   },
+   "pedido_draft_locks": {
+    "borrador-1": {
+     "pedidoId": "auto-2",
+     "draftId": "borrador-1",
+     "cardCode": "C100",
+     "origen": "cpst",
+     "ownerUid": "vde-1",
+     "createdAt": "2026-12-15T12:00:00.000Z"
+    }
+   }
+  },
+  "registros": [
+   {
+    "type": "commit_pedido_memory",
+    "pedidoId": "auto-2",
+    "cardCode": "C100",
+    "userId": "vde-1",
+    "userEmail": "vde-1@example.com",
+    "origen": "cpst",
+    "attempts": 2,
+    "payloadLineCount": 1,
+    "asigRefCount": 0,
+    "clientVersion": "v1600",
+    "timestamp": "2026-12-15T12:00:00.000Z"
+   },
+   {
+    "type": "asig_ref_healed",
+    "newPedidoId": "auto-2",
+    "cardCode": "C100",
+    "userId": "vde-1",
+    "userEmail": "vde-1@example.com",
+    "waitlistOrigenId": "w1",
+    "draftId": "borrador-1",
+    "clientVersion": "v1600",
+    "events": [
+     {
+      "action": "dropped",
+      "reason": "revertida_a_bo",
+      "pedidoOrigenId": "sep",
+      "lineIndex": 0,
+      "sku": "CANA1",
+      "qtyAsignada": 5,
+      "payloadLineIdx": 0,
+      "payloadLineCode": null,
+      "details": {
+       "asigRevertidaReason": "asig_sin_stock_revertida_a_bo",
+       "asigRevertidaAt": null
+      }
+     }
+    ],
+    "totalHealed": 1,
+    "timestamp": "2026-12-15T12:00:00.000Z"
+   },
+   {
+    "type": "bo_absorbed",
+    "newPedidoId": "auto-2",
+    "cardCode": "C100",
+    "userId": "vde-1",
+    "userEmail": "vde-1@example.com",
+    "absorptions": [
+     {
+      "sku": "CANA1",
+      "cantidad": 5,
+      "pedidoIdOrigen": "sep",
+      "lineIndexOrigen": 0,
+      "qtyAntes": 5,
+      "qtyDespues": 0
+     },
+     {
+      "sku": "CANA1",
+      "cantidad": 10,
+      "pedidoIdOrigen": "sep",
+      "lineIndexOrigen": 1,
+      "qtyAntes": 30,
+      "qtyDespues": 20
+     }
+    ],
+    "totalCubierto": 15,
+    "timestamp": "2026-12-15T12:00:00.000Z"
+   }
+  ],
+  "escrituras": [
+   "set pedidos/auto-2",
+   "set pedido_draft_locks/borrador-1",
+   "update pedidos/sep",
+   "update revision_waitlist/w1"
+  ]
+ },
+ "referencia inválida": {
+  "respuesta": {
+   "ok": false,
+   "errorCode": "ASIG_REF_INVALID",
+   "message": "SKU no coincide con la línea del pedido origen",
+   "data": {
+    "reason": "SKU_MISMATCH",
+    "pedidoOrigenId": "sep",
+    "lineIndex": 0,
+    "expectedSku": "OTRO",
+    "actualSku": "CANA1"
+   }
+  },
+  "repetida": {
+   "ok": false,
+   "errorCode": "ASIG_REF_INVALID",
+   "message": "SKU no coincide con la línea del pedido origen",
+   "data": {
+    "reason": "SKU_MISMATCH",
+    "pedidoOrigenId": "sep",
+    "lineIndex": 0,
+    "expectedSku": "OTRO",
+    "actualSku": "CANA1"
+   }
+  },
+  "estado": {
+   "pedidos": {
+    "sep": {
+     "clientCardCode": "C100",
+     "clientName": "CLIENTE DE EJEMPLO",
+     "assignedVendorUid": "vde-1",
+     "ownerUid": "vde-1",
+     "closedAt": null,
+     "createdAt": "2026-09-01T00:00:00.000Z",
+     "lines": [
+      {
+       "code": "CANA1",
+       "state": "ASIG",
+       "qty": 5,
+       "qtyOpen": 5,
+       "asigAt": "2026-12-14T00:00:00.000Z",
+       "asigReserva": true
+      },
+      {
+       "code": "CANA1",
+       "state": "BO",
+       "qty": 30,
+       "qtyOpen": 30
+      },
+      {
+       "code": "REEL1",
+       "state": "BO",
+       "qty": 8,
+       "qtyOpen": 8
+      }
+     ]
+    },
+    "nov": {
+     "clientCardCode": "C100",
+     "clientName": "CLIENTE DE EJEMPLO",
+     "assignedVendorUid": "vde-1",
+     "ownerUid": "vde-1",
+     "closedAt": null,
+     "createdAt": "2026-11-01T00:00:00.000Z",
+     "lines": [
+      {
+       "code": "CANA1",
+       "state": "BO",
+       "qty": 15,
+       "qtyOpen": 15
+      }
+     ]
+    }
+   },
+   "revision_waitlist": {
+    "w1": {
+     "clientCardCode": "C100",
+     "assignedVendorUid": "vde-1",
+     "ownerUid": "vde-1",
+     "createdAt": "2026-12-01T00:00:00.000Z",
+     "stage": "pending",
+     "closedAt": null,
+     "items": [
+      {
+       "code": "CANA1",
+       "qty": 15
+      }
+     ]
+    }
+   },
+   "roles": {
+    "vde-1": {
+     "role": "vendedor",
+     "vendor": "VDE UNO",
+     "internalPartnerUid": "vdi-1"
+    }
+   },
+   "client_applications": {
+    "alta": {
+     "status": "approved",
+     "cardCodeSap": "C100",
+     "comercio": "CLIENTE DE EJEMPLO",
+     "assignedVendor": "VDE UNO"
+    }
+   }
+  },
+  "registros": [
+   {
+    "type": "commit_pedido_rejected",
+    "errorCode": "ASIG_REF_INVALID",
+    "userId": "vde-1",
+    "userEmail": "vde-1@example.com",
+    "cardCode": "C100",
+    "draftId": "borrador-1",
+    "origen": "cpst",
+    "clientVersion": "v1600",
+    "waitlistOrigenId": "w1",
+    "timestamp": "2026-12-15T12:00:00.000Z",
+    "reason": "SKU_MISMATCH",
+    "pedidoOrigenId": "sep",
+    "lineIndex": 0,
+    "expectedSku": "OTRO",
+    "actualSku": "CANA1",
+    "errMessage": "SKU no coincide con la línea del pedido origen"
+   },
+   {
+    "type": "commit_pedido_rejected",
+    "errorCode": "ASIG_REF_INVALID",
+    "userId": "vde-1",
+    "userEmail": "vde-1@example.com",
+    "cardCode": "C100",
+    "draftId": "borrador-1",
+    "origen": "cpst",
+    "clientVersion": "v1600",
+    "waitlistOrigenId": "w1",
+    "timestamp": "2026-12-15T12:00:00.000Z",
+    "reason": "SKU_MISMATCH",
+    "pedidoOrigenId": "sep",
+    "lineIndex": 0,
+    "expectedSku": "OTRO",
+    "actualSku": "CANA1",
+    "errMessage": "SKU no coincide con la línea del pedido origen"
+   }
+  ],
+  "escrituras": []
+ },
+ "generar backorder": {
+  "respuesta": {
+   "ok": true,
+   "pedidoId": "auto-1",
+   "lines": [
+    {
+     "sku": "CANA1",
+     "qtyConfirmed": 4,
+     "qtyBO": 0,
+     "reason": "manual_backorder_prebuilt"
+    },
+    {
+     "sku": "CANA1",
+     "qtyConfirmed": 0,
+     "qtyBO": 6,
+     "reason": "manual_backorder_prebuilt"
+    }
+   ],
+   "diffVsClient": null,
+   "absorptions": [],
+   "boAbsorbedTotal": 0,
+   "boAbsorbSkippedCount": 0,
+   "attempts": 1,
+   "servidorNowMs": 1797336000000,
+   "commitAtIso": "2026-12-15T12:00:00.000Z"
+  },
+  "repetida": {
+   "ok": true,
+   "pedidoId": "auto-1",
+   "lines": [
+    {
+     "sku": "CANA1",
+     "qtyConfirmed": 4,
+     "qtyBO": 6,
+     "reason": "idempotent"
+    }
+   ],
+   "diffVsClient": null,
+   "servidorNowMs": 1797336000000,
+   "commitAtIso": "2026-12-15T12:00:00.000Z",
+   "idempotentHit": true
+  },
+  "estado": {
+   "pedidos": {
+    "sep": {
+     "clientCardCode": "C100",
+     "clientName": "CLIENTE DE EJEMPLO",
+     "assignedVendorUid": "vde-1",
+     "ownerUid": "vde-1",
+     "closedAt": null,
+     "createdAt": "2026-09-01T00:00:00.000Z",
+     "lines": [
+      {
+       "code": "CANA1",
+       "state": "BO",
+       "qty": 30,
+       "qtyOpen": 30
+      },
+      {
+       "code": "REEL1",
+       "state": "BO",
+       "qty": 8,
+       "qtyOpen": 8
+      }
+     ]
+    },
+    "nov": {
+     "clientCardCode": "C100",
+     "clientName": "CLIENTE DE EJEMPLO",
+     "assignedVendorUid": "vde-1",
+     "ownerUid": "vde-1",
+     "closedAt": null,
+     "createdAt": "2026-11-01T00:00:00.000Z",
+     "lines": [
+      {
+       "code": "CANA1",
+       "state": "BO",
+       "qty": 15,
+       "qtyOpen": 15
+      }
+     ]
+    },
+    "ajeno": {
+     "clientCardCode": "C200",
+     "clientName": "CLIENTE DE EJEMPLO",
+     "assignedVendorUid": "vde-1",
+     "ownerUid": "vde-1",
+     "closedAt": null,
+     "createdAt": "2026-08-01T00:00:00.000Z",
+     "lines": [
+      {
+       "code": "CANA1",
+       "state": "BO",
+       "qty": 7,
+       "qtyOpen": 7
+      },
+      {
+       "code": "CANA1",
+       "state": "ASIG",
+       "qty": 3,
+       "qtyOpen": 3,
+       "asigAt": "2026-12-14T00:00:00.000Z",
+       "asigReserva": true
+      }
+     ]
+    },
+    "auto-1": {
+     "_draftId": "borrador-1",
+     "_commitVersion": "commitPedidoCore_v1",
+     "clientCardCode": "C100",
+     "clientName": "CLIENTE DE EJEMPLO",
+     "origen": "manual_backorder",
+     "source": "manual-backorder",
+     "lines": [
+      {
+       "code": "CANA1",
+       "state": "ASIG",
+       "qty": 4,
+       "qtyOpen": 4
+      },
+      {
+       "code": "CANA1",
+       "state": "BO",
+       "qty": 6,
+       "qtyOpen": 6
+      }
+     ],
+     "stage": "confirmed",
+     "month": "Diciembre 2026",
+     "confirmedAt": "2026-12-15T12:00:00.000Z",
+     "createdAt": "2026-12-15T12:00:00.000Z",
+     "closedAt": null,
+     "closedReason": null,
+     "schemaVersion": 2,
+     "sapLinkage": {
+      "soDocEntry": null,
+      "lastInvoiceDocEntry": null,
+      "lastSyncAt": null
+     },
+     "transferidoSAP": {
+      "via": "manual-backorder",
+      "skipSap": true,
+      "docNum": null,
+      "docEntry": null,
+      "createdAt": "2026-12-15T12:00:00.000Z"
+     },
+     "sendingSapLock": null,
+     "formaEntrega": null,
+     "condicionPago": "",
+     "observaciones": "",
+     "netAmountArs": 0,
+     "subtotalArs": 0,
+     "discountPct": 0,
+     "ownerUid": "vde-1",
+     "ownerEmail": "vde-1@example.com",
+     "ownerVendor": null,
+     "cargadoPorUid": "vde-1",
+     "cargadoPorEmail": "vde-1@example.com",
+     "vendorAssigned": "VDE UNO",
+     "assignedVendorUid": "vde-1",
+     "assignedVendorEmail": null,
+     "assignedVendorReason": "ok",
+     "key": null,
+     "tipo": null,
+     "province": null,
+     "locName": null,
+     "clientProvince": null,
+     "clientLocality": null,
+     "orderNumber": null,
+     "waitlistOrigenId": null
+    }
+   },
+   "revision_waitlist": {},
+   "roles": {
+    "vde-1": {
+     "role": "vendedor",
+     "vendor": "VDE UNO",
+     "internalPartnerUid": "vdi-1"
+    }
+   },
+   "client_applications": {
+    "alta": {
+     "status": "approved",
+     "cardCodeSap": "C100",
+     "comercio": "CLIENTE DE EJEMPLO",
+     "assignedVendor": "VDE UNO"
+    }
+   },
+   "pedido_draft_locks": {
+    "borrador-1": {
+     "pedidoId": "auto-1",
+     "draftId": "borrador-1",
+     "cardCode": "C100",
+     "origen": "manual_backorder",
+     "ownerUid": "vde-1",
+     "createdAt": "2026-12-15T12:00:00.000Z"
+    }
+   }
+  },
+  "registros": [
+   {
+    "type": "commit_pedido_memory",
+    "pedidoId": "auto-1",
+    "cardCode": "C100",
+    "userId": "vde-1",
+    "userEmail": "vde-1@example.com",
+    "origen": "manual_backorder",
+    "attempts": 1,
+    "payloadLineCount": 1,
+    "asigRefCount": 0,
+    "clientVersion": "v1600",
+    "timestamp": "2026-12-15T12:00:00.000Z"
+   }
+  ],
+  "escrituras": [
+   "set pedidos/auto-1",
+   "set pedido_draft_locks/borrador-1"
+  ]
+ },
+ "generar backorder vacío": {
+  "respuesta": {
+   "ok": false,
+   "errorCode": "VALIDATION_ERROR",
+   "message": "manual_backorder requiere linesPrebuilt no-vacío",
+   "data": {
+    "field": "linesPrebuilt"
+   },
+   "servidorNowMs": 1797336000000,
+   "commitAtIso": "2026-12-15T12:00:00.000Z"
+  },
+  "repetida": {
+   "ok": false,
+   "errorCode": "VALIDATION_ERROR",
+   "message": "manual_backorder requiere linesPrebuilt no-vacío",
+   "data": {
+    "field": "linesPrebuilt"
+   },
+   "servidorNowMs": 1797336000000,
+   "commitAtIso": "2026-12-15T12:00:00.000Z"
+  },
+  "estado": {
+   "pedidos": {
+    "sep": {
+     "clientCardCode": "C100",
+     "clientName": "CLIENTE DE EJEMPLO",
+     "assignedVendorUid": "vde-1",
+     "ownerUid": "vde-1",
+     "closedAt": null,
+     "createdAt": "2026-09-01T00:00:00.000Z",
+     "lines": [
+      {
+       "code": "CANA1",
+       "state": "BO",
+       "qty": 30,
+       "qtyOpen": 30
+      },
+      {
+       "code": "REEL1",
+       "state": "BO",
+       "qty": 8,
+       "qtyOpen": 8
+      }
+     ]
+    },
+    "nov": {
+     "clientCardCode": "C100",
+     "clientName": "CLIENTE DE EJEMPLO",
+     "assignedVendorUid": "vde-1",
+     "ownerUid": "vde-1",
+     "closedAt": null,
+     "createdAt": "2026-11-01T00:00:00.000Z",
+     "lines": [
+      {
+       "code": "CANA1",
+       "state": "BO",
+       "qty": 15,
+       "qtyOpen": 15
+      }
+     ]
+    },
+    "ajeno": {
+     "clientCardCode": "C200",
+     "clientName": "CLIENTE DE EJEMPLO",
+     "assignedVendorUid": "vde-1",
+     "ownerUid": "vde-1",
+     "closedAt": null,
+     "createdAt": "2026-08-01T00:00:00.000Z",
+     "lines": [
+      {
+       "code": "CANA1",
+       "state": "BO",
+       "qty": 7,
+       "qtyOpen": 7
+      },
+      {
+       "code": "CANA1",
+       "state": "ASIG",
+       "qty": 3,
+       "qtyOpen": 3,
+       "asigAt": "2026-12-14T00:00:00.000Z",
+       "asigReserva": true
+      }
+     ]
+    }
+   },
+   "revision_waitlist": {},
+   "roles": {
+    "vde-1": {
+     "role": "vendedor",
+     "vendor": "VDE UNO",
+     "internalPartnerUid": "vdi-1"
+    }
+   },
+   "client_applications": {
+    "alta": {
+     "status": "approved",
+     "cardCodeSap": "C100",
+     "comercio": "CLIENTE DE EJEMPLO",
+     "assignedVendor": "VDE UNO"
+    }
+   }
+  },
+  "registros": [
+   {
+    "type": "commit_pedido_rejected",
+    "errorCode": "VALIDATION_ERROR",
+    "userId": "vde-1",
+    "userEmail": "vde-1@example.com",
+    "cardCode": "C100",
+    "draftId": "borrador-1",
+    "origen": "manual_backorder",
+    "clientVersion": "v1600",
+    "waitlistOrigenId": null,
+    "timestamp": "2026-12-15T12:00:00.000Z",
+    "validationReason": "manual_backorder requiere linesPrebuilt no-vacío",
+    "validationData": {
+     "field": "linesPrebuilt"
+    }
+   },
+   {
+    "type": "commit_pedido_rejected",
+    "errorCode": "VALIDATION_ERROR",
+    "userId": "vde-1",
+    "userEmail": "vde-1@example.com",
+    "cardCode": "C100",
+    "draftId": "borrador-1",
+    "origen": "manual_backorder",
+    "clientVersion": "v1600",
+    "waitlistOrigenId": null,
+    "timestamp": "2026-12-15T12:00:00.000Z",
+    "validationReason": "manual_backorder requiere linesPrebuilt no-vacío",
+    "validationData": {
+     "field": "linesPrebuilt"
+    }
+   }
+  ],
+  "escrituras": []
+ },
+ "interno: no descuenta pedidos de otra pareja": {
+  "respuesta": {
+   "ok": true,
+   "pedidoId": "auto-1",
+   "lines": [
+    {
+     "sku": "CANA1",
+     "qtyConfirmed": 40,
+     "qtyBO": 0,
+     "reason": "ok",
+     "libre": 47,
+     "utilizablePara": 47,
+     "breakdown": {
+      "sku": "CANA1",
+      "fisicoDep11": 50,
+      "transitoDep12": 0,
+      "libreTransito": 0,
+      "backorderApp": {
+       "total": 15,
+       "porCliente": [
+        {
+         "cardCode": "C100",
+         "clientName": "CLIENTE DE EJEMPLO",
+         "qty": 15,
+         "origins": [
+          {
+           "pedidoId": "nov",
+           "lineIndex": 0,
+           "qty": 15
+          }
+         ]
+        }
+       ]
+      },
+      "confirmadasSinFacturar": {
+       "total": 0,
+       "totalFisico": 0,
+       "totalTransito": 0,
+       "porCliente": []
+      },
+      "asignadas": {
+       "total": 3,
+       "totalFisico": 3,
+       "totalTransito": 0,
+       "porCliente": [
+        {
+         "cardCode": "C200",
+         "clientName": "CLIENTE DE EJEMPLO",
+         "qty": 3,
+         "origins": [
+          {
+           "pedidoId": "ajeno",
+           "lineIndex": 1,
+           "qty": 3
+          }
+         ]
+        }
+       ],
+       "detalle": [
+        {
+         "pedidoId": "ajeno",
+         "lineIndex": 1,
+         "cardCode": "C200",
+         "clientName": "CLIENTE DE EJEMPLO",
+         "asigAt": "2026-12-14T00:00:00.000Z",
+         "qtyNominal": 3,
+         "qtyEntregable": 3,
+         "sobreAsignada": 0
+        }
+       ]
+      },
+      "waitlistCpst": {
+       "total": 0,
+       "porCliente": []
+      },
+      "repartoAbierto": {
+       "qty": 0,
+       "repartoId": null,
+       "status": null
+      },
+      "reservadasTotal": 3,
+      "libre": 47,
+      "pendienteReparto": {
+       "qty": 0,
+       "repartoId": null
+      },
+      "_version": 8
+     }
+    }
+   ],
+   "diffVsClient": null,
+   "absorptions": [
+    {
+     "sku": "CANA1",
+     "cantidad": 15,
+     "pedidoIdOrigen": "nov",
+     "lineIndexOrigen": 0,
+     "qtyAntes": 15,
+     "qtyDespues": 0
+    }
+   ],
+   "boAbsorbedTotal": 15,
+   "boAbsorbSkippedCount": 1,
+   "attempts": 1,
+   "servidorNowMs": 1797336000000,
+   "commitAtIso": "2026-12-15T12:00:00.000Z"
+  },
+  "repetida": {
+   "ok": true,
+   "pedidoId": "auto-1",
+   "lines": [
+    {
+     "sku": "CANA1",
+     "qtyConfirmed": 40,
+     "qtyBO": 0,
+     "reason": "idempotent"
+    }
+   ],
+   "diffVsClient": null,
+   "servidorNowMs": 1797336000000,
+   "commitAtIso": "2026-12-15T12:00:00.000Z",
+   "idempotentHit": true
+  },
+  "estado": {
+   "pedidos": {
+    "sep": {
+     "clientCardCode": "C100",
+     "clientName": "CLIENTE DE EJEMPLO",
+     "assignedVendorUid": "x",
+     "ownerUid": "x",
+     "closedAt": null,
+     "createdAt": "2026-09-01T00:00:00.000Z",
+     "lines": [
+      {
+       "code": "CANA1",
+       "state": "BO",
+       "qty": 30,
+       "qtyOpen": 30
+      }
+     ]
+    },
+    "nov": {
+     "clientCardCode": "C100",
+     "clientName": "CLIENTE DE EJEMPLO",
+     "assignedVendorUid": "vde-1",
+     "ownerUid": "vde-1",
+     "closedAt": null,
+     "createdAt": "2026-11-01T00:00:00.000Z",
+     "lines": [
+      {
+       "code": "CANA1",
+       "state": "cancelled",
+       "qty": 15,
+       "qtyOpen": 0,
+       "qtyCancelled": 15,
+       "asigReserva": false,
+       "closedReason": "absorbed_by_newer_confirmed",
+       "cancelledAt": "2026-12-15T12:00:00.000Z",
+       "cancelledIntoPedidoId": "auto-1",
+       "absorbedByNewerPedidoId": "auto-1"
+      }
+     ],
+     "updatedAt": "2026-12-15T12:00:00.000Z",
+     "_backfill": {
+      "J_bo_absorbed_20261215T120000Z": {
+       "absorptions": [
+        {
+         "sku": "CANA1",
+         "qtyAntes": 15,
+         "qtyDespues": 0,
+         "cantidad": 15,
+         "lineIndex": 0
+        }
+       ],
+       "consumedBy": "auto-1",
+       "at": "2026-12-15T12:00:00.000Z",
+       "source": "commitPedidoCF"
+      }
+     }
+    },
+    "ajeno": {
+     "clientCardCode": "C200",
+     "clientName": "CLIENTE DE EJEMPLO",
+     "assignedVendorUid": "vde-1",
+     "ownerUid": "vde-1",
+     "closedAt": null,
+     "createdAt": "2026-08-01T00:00:00.000Z",
+     "lines": [
+      {
+       "code": "CANA1",
+       "state": "BO",
+       "qty": 7,
+       "qtyOpen": 7
+      },
+      {
+       "code": "CANA1",
+       "state": "ASIG",
+       "qty": 3,
+       "qtyOpen": 3,
+       "asigAt": "2026-12-14T00:00:00.000Z",
+       "asigReserva": true
+      }
+     ]
+    },
+    "auto-1": {
+     "_draftId": "borrador-1",
+     "_commitVersion": "commitPedidoCore_v1",
+     "clientCardCode": "C100",
+     "clientName": "CLIENTE DE EJEMPLO",
+     "origen": "manual",
+     "source": "",
+     "lines": [
+      {
+       "code": "CANA1",
+       "desc": "",
+       "qty": 40,
+       "qtyOpen": 40,
+       "qtyInvoiced": 0,
+       "qtyCancelled": 0,
+       "qtyRecycled": 0,
+       "state": "confirmed",
+       "precio": 100,
+       "notas": ""
+      }
+     ],
+     "stage": "confirmed",
+     "month": "Diciembre 2026",
+     "confirmedAt": "2026-12-15T12:00:00.000Z",
+     "createdAt": "2026-12-15T12:00:00.000Z",
+     "closedAt": null,
+     "closedReason": null,
+     "schemaVersion": 2,
+     "sapLinkage": {
+      "soDocEntry": null,
+      "lastInvoiceDocEntry": null,
+      "lastSyncAt": null
+     },
+     "transferidoSAP": null,
+     "sendingSapLock": null,
+     "formaEntrega": null,
+     "condicionPago": "",
+     "observaciones": "",
+     "netAmountArs": 4000,
+     "subtotalArs": 4000,
+     "discountPct": 0,
+     "ownerUid": "vdi-1",
+     "ownerEmail": "vdi-1@example.com",
+     "ownerVendor": null,
+     "cargadoPorUid": "vdi-1",
+     "cargadoPorEmail": "vdi-1@example.com",
+     "vendorAssigned": "VDE UNO",
+     "assignedVendorUid": "vde-1",
+     "assignedVendorEmail": null,
+     "assignedVendorReason": "ok",
+     "key": null,
+     "tipo": null,
+     "province": null,
+     "locName": null,
+     "clientProvince": null,
+     "clientLocality": null,
+     "orderNumber": null,
+     "waitlistOrigenId": null
+    }
+   },
+   "revision_waitlist": {},
+   "roles": {
+    "vde-1": {
+     "role": "vendedor",
+     "vendor": "VDE UNO",
+     "internalPartnerUid": "vdi-1"
+    }
+   },
+   "client_applications": {
+    "alta": {
+     "status": "approved",
+     "cardCodeSap": "C100",
+     "comercio": "CLIENTE DE EJEMPLO",
+     "assignedVendor": "VDE UNO"
+    }
+   },
+   "pedido_draft_locks": {
+    "borrador-1": {
+     "pedidoId": "auto-1",
+     "draftId": "borrador-1",
+     "cardCode": "C100",
+     "origen": "manual",
+     "ownerUid": "vdi-1",
+     "createdAt": "2026-12-15T12:00:00.000Z"
+    }
+   }
+  },
+  "registros": [
+   {
+    "type": "commit_pedido_memory",
+    "pedidoId": "auto-1",
+    "cardCode": "C100",
+    "userId": "vdi-1",
+    "userEmail": "vdi-1@example.com",
+    "origen": "manual",
+    "attempts": 1,
+    "payloadLineCount": 1,
+    "asigRefCount": 0,
+    "clientVersion": "v1600",
+    "timestamp": "2026-12-15T12:00:00.000Z"
+   },
+   {
+    "type": "bo_absorbed",
+    "newPedidoId": "auto-1",
+    "cardCode": "C100",
+    "userId": "vdi-1",
+    "userEmail": "vdi-1@example.com",
+    "absorptions": [
+     {
+      "sku": "CANA1",
+      "cantidad": 15,
+      "pedidoIdOrigen": "nov",
+      "lineIndexOrigen": 0,
+      "qtyAntes": 15,
+      "qtyDespues": 0
+     }
+    ],
+    "totalCubierto": 15,
+    "timestamp": "2026-12-15T12:00:00.000Z"
+   },
+   {
+    "type": "bo_absorb_skipped_fuera_de_pareja",
+    "newPedidoId": "auto-1",
+    "cardCode": "C100",
+    "userId": "vdi-1",
+    "userEmail": "vdi-1@example.com",
+    "role": "interno",
+    "skipped": [
+     {
+      "pedidoId": "sep",
+      "reason": "fuera_de_pareja"
+     }
+    ],
+    "skippedCount": 1,
+    "timestamp": "2026-12-15T12:00:00.000Z"
+   }
+  ],
+  "escrituras": [
+   "set pedidos/auto-1",
+   "set pedido_draft_locks/borrador-1",
+   "update pedidos/nov"
+  ]
+ },
+ "vendedor con una espera ajena": {
+  "respuesta": {
+   "ok": false,
+   "errorCode": "VENDEDOR_WAITLIST_FUERA_CLIENTE",
+   "message": "Esta orden en espera no es de tus clientes. Avisá al vendedor que la carga o pedile a Pablo que te la reasigne.",
+   "data": {}
+  },
+  "repetida": {
+   "ok": false,
+   "errorCode": "VENDEDOR_WAITLIST_FUERA_CLIENTE",
+   "message": "Esta orden en espera no es de tus clientes. Avisá al vendedor que la carga o pedile a Pablo que te la reasigne.",
+   "data": {}
+  },
+  "estado": {
+   "pedidos": {
+    "sep": {
+     "clientCardCode": "C100",
+     "clientName": "CLIENTE DE EJEMPLO",
+     "assignedVendorUid": "vde-1",
+     "ownerUid": "vde-1",
+     "closedAt": null,
+     "createdAt": "2026-09-01T00:00:00.000Z",
+     "lines": [
+      {
+       "code": "CANA1",
+       "state": "BO",
+       "qty": 30,
+       "qtyOpen": 30
+      },
+      {
+       "code": "REEL1",
+       "state": "BO",
+       "qty": 8,
+       "qtyOpen": 8
+      }
+     ]
+    },
+    "nov": {
+     "clientCardCode": "C100",
+     "clientName": "CLIENTE DE EJEMPLO",
+     "assignedVendorUid": "vde-1",
+     "ownerUid": "vde-1",
+     "closedAt": null,
+     "createdAt": "2026-11-01T00:00:00.000Z",
+     "lines": [
+      {
+       "code": "CANA1",
+       "state": "BO",
+       "qty": 15,
+       "qtyOpen": 15
+      }
+     ]
+    },
+    "ajeno": {
+     "clientCardCode": "C200",
+     "clientName": "CLIENTE DE EJEMPLO",
+     "assignedVendorUid": "vde-1",
+     "ownerUid": "vde-1",
+     "closedAt": null,
+     "createdAt": "2026-08-01T00:00:00.000Z",
+     "lines": [
+      {
+       "code": "CANA1",
+       "state": "BO",
+       "qty": 7,
+       "qtyOpen": 7
+      },
+      {
+       "code": "CANA1",
+       "state": "ASIG",
+       "qty": 3,
+       "qtyOpen": 3,
+       "asigAt": "2026-12-14T00:00:00.000Z",
+       "asigReserva": true
+      }
+     ]
+    }
+   },
+   "revision_waitlist": {
+    "w1": {
+     "clientCardCode": "C100",
+     "assignedVendorUid": "x",
+     "ownerUid": "x",
+     "createdAt": "2026-12-01T00:00:00.000Z",
+     "stage": "pending",
+     "closedAt": null,
+     "items": []
+    }
+   },
+   "roles": {
+    "vde-1": {
+     "role": "vendedor",
+     "vendor": "VDE UNO",
+     "internalPartnerUid": "vdi-1"
+    }
+   },
+   "client_applications": {
+    "alta": {
+     "status": "approved",
+     "cardCodeSap": "C100",
+     "comercio": "CLIENTE DE EJEMPLO",
+     "assignedVendor": "VDE UNO"
+    }
+   }
+  },
+  "registros": [
+   {
+    "type": "commit_pedido_rejected",
+    "errorCode": "VENDEDOR_WAITLIST_FUERA_CLIENTE",
+    "userId": "vde-1",
+    "userEmail": "vde-1@example.com",
+    "cardCode": "C100",
+    "draftId": "borrador-1",
+    "origen": "manual",
+    "clientVersion": "v1600",
+    "waitlistOrigenId": "w1",
+    "timestamp": "2026-12-15T12:00:00.000Z",
+    "role": "vendedor",
+    "waitlistId": "w1",
+    "wlAssignedVendorUid": "x",
+    "wlOwnerUid": "x",
+    "errMessage": "Esta orden en espera no es de tus clientes. Avisá al vendedor que la carga o pedile a Pablo que te la reasigne."
+   },
+   {
+    "type": "commit_pedido_rejected",
+    "errorCode": "VENDEDOR_WAITLIST_FUERA_CLIENTE",
+    "userId": "vde-1",
+    "userEmail": "vde-1@example.com",
+    "cardCode": "C100",
+    "draftId": "borrador-1",
+    "origen": "manual",
+    "clientVersion": "v1600",
+    "waitlistOrigenId": "w1",
+    "timestamp": "2026-12-15T12:00:00.000Z",
+    "role": "vendedor",
+    "waitlistId": "w1",
+    "wlAssignedVendorUid": "x",
+    "wlOwnerUid": "x",
+    "errMessage": "Esta orden en espera no es de tus clientes. Avisá al vendedor que la carga o pedile a Pablo que te la reasigne."
+   }
+  ],
+  "escrituras": []
+ },
+ "con saldo de reservas": {
+  "respuesta": {
+   "ok": true,
+   "pedidoId": "auto-1",
+   "lines": [
+    {
+     "sku": "CANA1",
+     "qtyConfirmed": 15,
+     "qtyBO": 0,
+     "reason": "ok",
+     "libre": 45,
+     "utilizablePara": 15,
+     "breakdown": {
+      "sku": "CANA1",
+      "fisicoDep11": 50,
+      "transitoDep12": 0,
+      "libreTransito": 0,
+      "backorderApp": {
+       "total": 15,
+       "porCliente": [
+        {
+         "cardCode": "C100",
+         "clientName": "CLIENTE DE EJEMPLO",
+         "qty": 15,
+         "origins": [
+          {
+           "pedidoId": "nov",
+           "lineIndex": 0,
+           "qty": 15
+          }
+         ]
+        }
+       ]
+      },
+      "confirmadasSinFacturar": {
+       "total": 0,
+       "totalFisico": 0,
+       "totalTransito": 0,
+       "porCliente": []
+      },
+      "asignadas": {
+       "total": 5,
+       "totalFisico": 5,
+       "totalTransito": 0,
+       "porCliente": [
+        {
+         "cardCode": "C100",
+         "clientName": "CLIENTE DE EJEMPLO",
+         "qty": 5,
+         "origins": [
+          {
+           "pedidoId": "sep",
+           "lineIndex": 0,
+           "qty": 5
+          }
+         ]
+        }
+       ],
+       "detalle": [
+        {
+         "pedidoId": "sep",
+         "lineIndex": 0,
+         "cardCode": "C100",
+         "clientName": "CLIENTE DE EJEMPLO",
+         "asigAt": "2026-12-14T00:00:00.000Z",
+         "qtyNominal": 5,
+         "qtyEntregable": 5,
+         "sobreAsignada": 0
+        }
+       ]
+      },
+      "waitlistCpst": {
+       "total": 0,
+       "porCliente": []
+      },
+      "repartoAbierto": {
+       "qty": 0,
+       "repartoId": null,
+       "status": null
+      },
+      "reservadasTotal": 5,
+      "libre": 45,
+      "pendienteReparto": {
+       "qty": 0,
+       "repartoId": null
+      },
+      "_version": 8
+     }
+    }
+   ],
+   "diffVsClient": null,
+   "absorptions": [
+    {
+     "sku": "CANA1",
+     "cantidad": 10,
+     "pedidoIdOrigen": "sep",
+     "lineIndexOrigen": 1,
+     "qtyAntes": 30,
+     "qtyDespues": 20
+    }
+   ],
+   "boAbsorbedTotal": 10,
+   "boAbsorbSkippedCount": 0,
+   "attempts": 1,
+   "servidorNowMs": 1797336000000,
+   "commitAtIso": "2026-12-15T12:00:00.000Z"
+  },
+  "repetida": {
+   "ok": true,
+   "pedidoId": "auto-1",
+   "lines": [
+    {
+     "sku": "CANA1",
+     "qtyConfirmed": 15,
+     "qtyBO": 0,
+     "reason": "idempotent"
+    }
+   ],
+   "diffVsClient": null,
+   "servidorNowMs": 1797336000000,
+   "commitAtIso": "2026-12-15T12:00:00.000Z",
+   "idempotentHit": true
+  },
+  "estado": {
+   "pedidos": {
+    "sep": {
+     "clientCardCode": "C100",
+     "clientName": "CLIENTE DE EJEMPLO",
+     "assignedVendorUid": "vde-1",
+     "ownerUid": "vde-1",
+     "closedAt": null,
+     "createdAt": "2026-09-01T00:00:00.000Z",
+     "lines": [
+      {
+       "code": "CANA1",
+       "state": "cancelled",
+       "qty": 5,
+       "qtyOpen": 0,
+       "asigAt": "2026-12-14T00:00:00.000Z",
+       "asigReserva": false,
+       "qtyCancelled": 5,
+       "closedReason": "waitlist-confirm",
+       "cancelledAt": "2026-12-15T12:00:00.000Z",
+       "cancelledIntoPedidoId": "auto-1"
+      },
+      {
+       "code": "CANA1",
+       "state": "BO",
+       "qty": 30,
+       "qtyOpen": 20,
+       "qtyCancelled": 10,
+       "asigReserva": false,
+       "partialCancelAt": "2026-12-15T12:00:00.000Z",
+       "partialCancelFrom": "absorbed_by_newer_confirmed",
+       "partialCancelQty": 10,
+       "partialCancelIntoPedidoId": "auto-1"
+      },
+      {
+       "code": "REEL1",
+       "state": "BO",
+       "qty": 8,
+       "qtyOpen": 8
+      }
+     ],
+     "updatedAt": "2026-12-15T12:00:00.000Z",
+     "_backfill": {
+      "J_bo_absorbed_20261215T120000Z": {
+       "absorptions": [
+        {
+         "sku": "CANA1",
+         "qtyAntes": 30,
+         "qtyDespues": 20,
+         "cantidad": 10,
+         "lineIndex": 1
+        }
+       ],
+       "consumedBy": "auto-1",
+       "at": "2026-12-15T12:00:00.000Z",
+       "source": "commitPedidoCF"
+      }
+     }
+    },
+    "nov": {
+     "clientCardCode": "C100",
+     "clientName": "CLIENTE DE EJEMPLO",
+     "assignedVendorUid": "vde-1",
+     "ownerUid": "vde-1",
+     "closedAt": null,
+     "createdAt": "2026-11-01T00:00:00.000Z",
+     "lines": [
+      {
+       "code": "CANA1",
+       "state": "BO",
+       "qty": 15,
+       "qtyOpen": 15
+      }
+     ]
+    },
+    "auto-1": {
+     "_draftId": "borrador-1",
+     "_commitVersion": "commitPedidoCore_v1",
+     "clientCardCode": "C100",
+     "clientName": "CLIENTE DE EJEMPLO",
+     "origen": "cpst",
+     "source": "stock-asignado-batch",
+     "lines": [
+      {
+       "code": "CANA1",
+       "desc": "",
+       "qty": 15,
+       "qtyOpen": 15,
+       "qtyInvoiced": 0,
+       "qtyCancelled": 0,
+       "qtyRecycled": 0,
+       "state": "confirmed",
+       "precio": 100,
+       "notas": "",
+       "origen": "stock-asignado",
+       "asigRefs": [
+        {
+         "pedidoId": "sep",
+         "lineIndex": 0,
+         "sku": "CANA1",
+         "qtyAsignada": 5
+        }
+       ]
+      }
+     ],
+     "stage": "confirmed",
+     "month": "Diciembre 2026",
+     "confirmedAt": "2026-12-15T12:00:00.000Z",
+     "createdAt": "2026-12-15T12:00:00.000Z",
+     "closedAt": null,
+     "closedReason": null,
+     "schemaVersion": 2,
+     "sapLinkage": {
+      "soDocEntry": null,
+      "lastInvoiceDocEntry": null,
+      "lastSyncAt": null
+     },
+     "transferidoSAP": null,
+     "sendingSapLock": null,
+     "formaEntrega": null,
+     "condicionPago": "",
+     "observaciones": "",
+     "netAmountArs": 1500,
+     "subtotalArs": 1500,
+     "discountPct": 0,
+     "ownerUid": "vde-1",
+     "ownerEmail": "vde-1@example.com",
+     "ownerVendor": null,
+     "cargadoPorUid": "vde-1",
+     "cargadoPorEmail": "vde-1@example.com",
+     "vendorAssigned": "VDE UNO",
+     "assignedVendorUid": "vde-1",
+     "assignedVendorEmail": null,
+     "assignedVendorReason": "ok",
+     "key": null,
+     "tipo": null,
+     "province": null,
+     "locName": null,
+     "clientProvince": null,
+     "clientLocality": null,
+     "orderNumber": null,
+     "waitlistOrigenId": "w1"
+    }
+   },
+   "revision_waitlist": {
+    "w1": {
+     "clientCardCode": "C100",
+     "assignedVendorUid": "vde-1",
+     "ownerUid": "vde-1",
+     "createdAt": "2026-12-01T00:00:00.000Z",
+     "stage": "consumed",
+     "closedAt": "2026-12-15T12:00:00.000Z",
+     "items": [
+      {
+       "code": "CANA1",
+       "qty": 15
+      }
+     ],
+     "consumedByPedidoId": "auto-1",
+     "consumedAt": "2026-12-15T12:00:00.000Z",
+     "closedReason": "consumed_by_commitPedidoCF",
+     "updatedAt": "2026-12-15T12:00:00.000Z"
+    }
+   },
+   "roles": {
+    "vde-1": {
+     "role": "vendedor",
+     "vendor": "VDE UNO",
+     "internalPartnerUid": "vdi-1"
+    }
+   },
+   "client_applications": {
+    "alta": {
+     "status": "approved",
+     "cardCodeSap": "C100",
+     "comercio": "CLIENTE DE EJEMPLO",
+     "assignedVendor": "VDE UNO"
+    }
+   },
+   "stock_reservation_ledger": {
+    "11--CANA1": {
+     "sku": "CANA1",
+     "warehouse": 11,
+     "active": true,
+     "complete": true,
+     "reservedApp": 15,
+     "sapDeductedApp": 0,
+     "updatedAt": "2026-12-15T12:00:00.000Z",
+     "lastMutation": "commitPedidoCore"
+    },
+    "12--CANA1": {
+     "sku": "CANA1",
+     "warehouse": 12,
+     "active": true,
+     "complete": true,
+     "reservedApp": 0,
+     "sapDeductedApp": 0
+    }
+   },
+   "pedido_draft_locks": {
+    "borrador-1": {
+     "pedidoId": "auto-1",
+     "draftId": "borrador-1",
+     "cardCode": "C100",
+     "origen": "cpst",
+     "ownerUid": "vde-1",
+     "createdAt": "2026-12-15T12:00:00.000Z"
+    }
+   }
+  },
+  "registros": [
+   {
+    "type": "commit_pedido_memory",
+    "pedidoId": "auto-1",
+    "cardCode": "C100",
+    "userId": "vde-1",
+    "userEmail": "vde-1@example.com",
+    "origen": "cpst",
+    "attempts": 1,
+    "payloadLineCount": 1,
+    "asigRefCount": 1,
+    "clientVersion": "v1600",
+    "timestamp": "2026-12-15T12:00:00.000Z"
+   },
+   {
+    "type": "bo_absorbed",
+    "newPedidoId": "auto-1",
+    "cardCode": "C100",
+    "userId": "vde-1",
+    "userEmail": "vde-1@example.com",
+    "absorptions": [
+     {
+      "sku": "CANA1",
+      "cantidad": 10,
+      "pedidoIdOrigen": "sep",
+      "lineIndexOrigen": 1,
+      "qtyAntes": 30,
+      "qtyDespues": 20
+     }
+    ],
+    "totalCubierto": 10,
+    "timestamp": "2026-12-15T12:00:00.000Z"
+   }
+  ],
+  "escrituras": [
+   "set pedidos/auto-1",
+   "set pedido_draft_locks/borrador-1",
+   "update stock_reservation_ledger/11--CANA1",
+   "update pedidos/sep",
+   "update revision_waitlist/w1"
+  ]
+ },
+ "stock en vivo": {
+  "respuesta": {
+   "ok": true,
+   "pedidoId": "auto-1",
+   "lines": [
+    {
+     "sku": "CANA1",
+     "qtyConfirmed": 4,
+     "qtyBO": 6,
+     "reason": "stock_parcial",
+     "libre": 4,
+     "utilizablePara": 4,
+     "breakdown": {
+      "sku": "CANA1",
+      "fisicoDep11": 7,
+      "transitoDep12": 0,
+      "libreTransito": 0,
+      "backorderApp": {
+       "total": 15,
+       "porCliente": [
+        {
+         "cardCode": "C100",
+         "clientName": "CLIENTE DE EJEMPLO",
+         "qty": 15,
+         "origins": [
+          {
+           "pedidoId": "nov",
+           "lineIndex": 0,
+           "qty": 15
+          }
+         ]
+        }
+       ]
+      },
+      "confirmadasSinFacturar": {
+       "total": 0,
+       "totalFisico": 0,
+       "totalTransito": 0,
+       "porCliente": []
+      },
+      "asignadas": {
+       "total": 3,
+       "totalFisico": 3,
+       "totalTransito": 0,
+       "porCliente": [
+        {
+         "cardCode": "C200",
+         "clientName": "CLIENTE DE EJEMPLO",
+         "qty": 3,
+         "origins": [
+          {
+           "pedidoId": "ajeno",
+           "lineIndex": 1,
+           "qty": 3
+          }
+         ]
+        }
+       ],
+       "detalle": [
+        {
+         "pedidoId": "ajeno",
+         "lineIndex": 1,
+         "cardCode": "C200",
+         "clientName": "CLIENTE DE EJEMPLO",
+         "asigAt": "2026-12-14T00:00:00.000Z",
+         "qtyNominal": 3,
+         "qtyEntregable": 3,
+         "sobreAsignada": 0
+        }
+       ]
+      },
+      "waitlistCpst": {
+       "total": 0,
+       "porCliente": []
+      },
+      "repartoAbierto": {
+       "qty": 0,
+       "repartoId": null,
+       "status": null
+      },
+      "reservadasTotal": 3,
+      "libre": 4,
+      "pendienteReparto": {
+       "qty": 0,
+       "repartoId": null
+      },
+      "_version": 8
+     }
+    }
+   ],
+   "diffVsClient": {
+    "skuChanged": [
+     {
+      "sku": "CANA1",
+      "pediste": 10,
+      "podesLlevar": 4,
+      "aBackOrder": 6
+     }
+    ],
+    "message": "6 unidad(es) pasaron a back order porque otro pedido las tomó antes"
+   },
+   "absorptions": [
+    {
+     "sku": "CANA1",
+     "cantidad": 4,
+     "pedidoIdOrigen": "sep",
+     "lineIndexOrigen": 0,
+     "qtyAntes": 30,
+     "qtyDespues": 26
+    }
+   ],
+   "boAbsorbedTotal": 4,
+   "boAbsorbSkippedCount": 0,
+   "attempts": 1,
+   "servidorNowMs": 1797336000000,
+   "commitAtIso": "2026-12-15T12:00:00.000Z"
+  },
+  "repetida": {
+   "ok": true,
+   "pedidoId": "auto-1",
+   "lines": [
+    {
+     "sku": "CANA1",
+     "qtyConfirmed": 4,
+     "qtyBO": 6,
+     "reason": "idempotent"
+    }
+   ],
+   "diffVsClient": null,
+   "servidorNowMs": 1797336000000,
+   "commitAtIso": "2026-12-15T12:00:00.000Z",
+   "idempotentHit": true
+  },
+  "estado": {
+   "pedidos": {
+    "sep": {
+     "clientCardCode": "C100",
+     "clientName": "CLIENTE DE EJEMPLO",
+     "assignedVendorUid": "vde-1",
+     "ownerUid": "vde-1",
+     "closedAt": null,
+     "createdAt": "2026-09-01T00:00:00.000Z",
+     "lines": [
+      {
+       "code": "CANA1",
+       "state": "BO",
+       "qty": 30,
+       "qtyOpen": 26,
+       "qtyCancelled": 4,
+       "asigReserva": false,
+       "partialCancelAt": "2026-12-15T12:00:00.000Z",
+       "partialCancelFrom": "absorbed_by_newer_confirmed",
+       "partialCancelQty": 4,
+       "partialCancelIntoPedidoId": "auto-1"
+      },
+      {
+       "code": "REEL1",
+       "state": "BO",
+       "qty": 8,
+       "qtyOpen": 8
+      }
+     ],
+     "updatedAt": "2026-12-15T12:00:00.000Z",
+     "_backfill": {
+      "J_bo_absorbed_20261215T120000Z": {
+       "absorptions": [
+        {
+         "sku": "CANA1",
+         "qtyAntes": 30,
+         "qtyDespues": 26,
+         "cantidad": 4,
+         "lineIndex": 0
+        }
+       ],
+       "consumedBy": "auto-1",
+       "at": "2026-12-15T12:00:00.000Z",
+       "source": "commitPedidoCF"
+      }
+     }
+    },
+    "nov": {
+     "clientCardCode": "C100",
+     "clientName": "CLIENTE DE EJEMPLO",
+     "assignedVendorUid": "vde-1",
+     "ownerUid": "vde-1",
+     "closedAt": null,
+     "createdAt": "2026-11-01T00:00:00.000Z",
+     "lines": [
+      {
+       "code": "CANA1",
+       "state": "BO",
+       "qty": 15,
+       "qtyOpen": 15
+      }
+     ]
+    },
+    "ajeno": {
+     "clientCardCode": "C200",
+     "clientName": "CLIENTE DE EJEMPLO",
+     "assignedVendorUid": "vde-1",
+     "ownerUid": "vde-1",
+     "closedAt": null,
+     "createdAt": "2026-08-01T00:00:00.000Z",
+     "lines": [
+      {
+       "code": "CANA1",
+       "state": "BO",
+       "qty": 7,
+       "qtyOpen": 7
+      },
+      {
+       "code": "CANA1",
+       "state": "ASIG",
+       "qty": 3,
+       "qtyOpen": 3,
+       "asigAt": "2026-12-14T00:00:00.000Z",
+       "asigReserva": true
+      }
+     ]
+    },
+    "auto-1": {
+     "_draftId": "borrador-1",
+     "_commitVersion": "commitPedidoCore_v1",
+     "clientCardCode": "C100",
+     "clientName": "CLIENTE DE EJEMPLO",
+     "origen": "manual",
+     "source": "",
+     "lines": [
+      {
+       "code": "CANA1",
+       "desc": "",
+       "qty": 4,
+       "qtyOpen": 4,
+       "qtyInvoiced": 0,
+       "qtyCancelled": 0,
+       "qtyRecycled": 0,
+       "state": "confirmed",
+       "precio": 100,
+       "notas": ""
+      },
+      {
+       "code": "CANA1",
+       "desc": "",
+       "qty": 6,
+       "qtyOpen": 6,
+       "qtyInvoiced": 0,
+       "qtyCancelled": 0,
+       "qtyRecycled": 0,
+       "state": "BO",
+       "precio": 100,
+       "notas": ""
+      }
+     ],
+     "stage": "confirmed",
+     "month": "Diciembre 2026",
+     "confirmedAt": "2026-12-15T12:00:00.000Z",
+     "createdAt": "2026-12-15T12:00:00.000Z",
+     "closedAt": null,
+     "closedReason": null,
+     "schemaVersion": 2,
+     "sapLinkage": {
+      "soDocEntry": null,
+      "lastInvoiceDocEntry": null,
+      "lastSyncAt": null
+     },
+     "transferidoSAP": null,
+     "sendingSapLock": null,
+     "formaEntrega": null,
+     "condicionPago": "",
+     "observaciones": "",
+     "netAmountArs": 400,
+     "subtotalArs": 400,
+     "discountPct": 0,
+     "ownerUid": "vde-1",
+     "ownerEmail": "vde-1@example.com",
+     "ownerVendor": null,
+     "cargadoPorUid": "vde-1",
+     "cargadoPorEmail": "vde-1@example.com",
+     "vendorAssigned": "VDE UNO",
+     "assignedVendorUid": "vde-1",
+     "assignedVendorEmail": null,
+     "assignedVendorReason": "ok",
+     "key": null,
+     "tipo": null,
+     "province": null,
+     "locName": null,
+     "clientProvince": null,
+     "clientLocality": null,
+     "orderNumber": null,
+     "waitlistOrigenId": null
+    }
+   },
+   "revision_waitlist": {},
+   "roles": {
+    "vde-1": {
+     "role": "vendedor",
+     "vendor": "VDE UNO",
+     "internalPartnerUid": "vdi-1"
+    }
+   },
+   "client_applications": {
+    "alta": {
+     "status": "approved",
+     "cardCodeSap": "C100",
+     "comercio": "CLIENTE DE EJEMPLO",
+     "assignedVendor": "VDE UNO"
+    }
+   },
+   "pedido_draft_locks": {
+    "borrador-1": {
+     "pedidoId": "auto-1",
+     "draftId": "borrador-1",
+     "cardCode": "C100",
+     "origen": "manual",
+     "ownerUid": "vde-1",
+     "createdAt": "2026-12-15T12:00:00.000Z"
+    }
+   }
+  },
+  "registros": [
+   {
+    "type": "commit_pedido_memory",
+    "pedidoId": "auto-1",
+    "cardCode": "C100",
+    "userId": "vde-1",
+    "userEmail": "vde-1@example.com",
+    "origen": "manual",
+    "attempts": 1,
+    "payloadLineCount": 1,
+    "asigRefCount": 0,
+    "clientVersion": "v1600",
+    "timestamp": "2026-12-15T12:00:00.000Z"
+   },
+   {
+    "type": "bo_absorbed",
+    "newPedidoId": "auto-1",
+    "cardCode": "C100",
+    "userId": "vde-1",
+    "userEmail": "vde-1@example.com",
+    "absorptions": [
+     {
+      "sku": "CANA1",
+      "cantidad": 4,
+      "pedidoIdOrigen": "sep",
+      "lineIndexOrigen": 0,
+      "qtyAntes": 30,
+      "qtyDespues": 26
+     }
+    ],
+    "totalCubierto": 4,
+    "timestamp": "2026-12-15T12:00:00.000Z"
+   }
+  ],
+  "escrituras": [
+   "set pedidos/auto-1",
+   "set pedido_draft_locks/borrador-1",
+   "update pedidos/sep"
+  ]
+ }
+}

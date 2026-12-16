@@ -1,0 +1,357 @@
+// @ts-check
+/**
+ * Decisión de backorder dentro de la confirmación (commit-pedido-core.js).
+ *
+ * Acá W es siempre 0: lo que espera en la orden de origen es justo lo que se
+ * confirma (Y), no algo que el cliente ya tenía.
+ *
+ * Uso: `prepararCarga` una vez, antes de la transacción; `decidirBackorder` en
+ * cada intento. Un SKU sin decisión ni marca sigue el camino de siempre.
+ */
+import {
+  calcularFilas,
+  marcaVigente,
+  normSku,
+  repartirEntrega,
+  skuDe,
+  sueltasDe,
+} from './backorder-carga.js';
+import {
+  aplicarBajas,
+  armarRegistro,
+  leerLibre,
+  leerModo,
+  leerPedidosCliente,
+  puedeBajar,
+  validarDecisiones,
+} from './backorder-carga-io.js';
+import { makeGetRoleDoc } from './interno-scope.js';
+
+/**
+ * Renglón del pedido tal como llegó. Se toma antes de la transacción porque la
+ * corrección de refs modifica el payload y un reintento vería otra cosa.
+ * @typedef {{ linea: any, sku: string, desc: string, qty: number, asigRefs: any, sueltas: number,
+ *   asignadas: number }} Renglon
+ * @typedef {{ cardCode: string, modo: 'apagado'|'pantalla'|'exigir', sabePreguntar: boolean,
+ *   decisiones: any[], otros: any[], renglones: Renglon[] }} Carga
+ *
+ * Lo que se confirma de un renglón de un SKU decidido: `aEntregar` es el tope.
+ * @typedef {{ sku: string, asigRefs: any, asignadas: number, aEntregar: number, ultimo: boolean }} Plan
+ * @typedef {{ e: number, n: number, d: number }} Decidida `d`: sueltas confirmadas hasta ahora.
+ * @typedef {{ decididas: Map<string, Decidida>, planes: Map<any, Plan>, tocados: Set<string>,
+ *   pedidos: any[], bajas: { original: any, lines: any[], historial: any[] }[],
+ *   sinLineasNuevas: boolean, cambios: any[], sinDecision: string[] }} Decision
+ * @typedef {{ error: { code: string, message: string, data: any } }} Rechazo
+ */
+
+const MENSAJES = {
+  BO_DECISION_REQUIRED:
+    'El cliente ya tiene en backorder productos de este pedido. Actualizá la app para elegir cuánto queda.',
+  BO_DECISION_STALE:
+    'El backorder o el stock cambió mientras decidías. Revisá los números y volvé a guardar.',
+  BO_DECISION_INVALID: 'Hay cantidades de backorder que no se pueden guardar. Revisalas.',
+};
+
+/** @param {any} v @returns {any[]} */
+const lista = (v) => (Array.isArray(v) ? v : []);
+/** @param {any} v */
+const num = (v) => Number(v) || 0;
+
+/**
+ * @param {any} deps
+ * @param {any} payload
+ * @returns {Promise<Carga>}
+ */
+export async function prepararCarga(deps, payload) {
+  const cardCode = String(payload.cardCode || '').trim();
+  const sabePreguntar = payload.boCarga?.version === 1;
+  return {
+    cardCode,
+    modo: await leerModo(deps.fbDb),
+    sabePreguntar,
+    decisiones: sabePreguntar ? lista(payload.boCarga.decisiones) : [],
+    otros: sabePreguntar ? lista(payload.boCarga.otros) : [],
+    renglones: payload.lines.map((/** @type {any} */ linea) => {
+      const qty = num(linea.cantidad);
+      const sueltas = sueltasDe({ qty, asigRefs: linea.asigRefs });
+      return {
+        linea,
+        sku: normSku(linea.sku),
+        desc: String(linea.desc || ''),
+        qty,
+        asigRefs: linea.asigRefs,
+        sueltas,
+        asignadas: qty - sueltas,
+      };
+    }),
+  };
+}
+
+/**
+ * Lo ya decidido al guardar en espera. Vale si la cantidad suelta del pedido es
+ * la que se decidió.
+ * @param {any} orden orden de origen leída en la transacción
+ * @param {Map<string, number>} sueltas
+ * @returns {Map<string, { e: number, n: number }>}
+ */
+function leerMarcas(orden, sueltas) {
+  /** @type {Map<string, { e: number, n: number, qty: number, vale: boolean }>} */
+  const porSku = new Map();
+  for (const item of lista(orden?.items)) {
+    if (sueltasDe(item) <= 0) continue;
+    const m = marcaVigente(item);
+    const sana =
+      !!m && [m.e, m.n].every((v) => Number.isInteger(v) && v >= 0) && Math.max(m.e, m.n) === m.qty;
+    const previa = porSku.get(skuDe(item)) || { e: 0, n: 0, qty: 0, vale: true };
+    porSku.set(skuDe(item), {
+      e: previa.e + num(m?.e),
+      n: previa.n + num(m?.n),
+      qty: previa.qty + num(m?.qty),
+      vale: previa.vale && sana,
+    });
+  }
+  return new Map([...porSku].filter(([sku, m]) => m.vale && sueltas.get(sku) === m.qty));
+}
+
+/**
+ * Reparte `e` entre los renglones del SKU en orden; si se entrega más de lo que
+ * pide ahora, el resto va en el último renglón con sueltas.
+ * @param {Renglon[]} renglones
+ * @param {string} sku
+ * @param {number} e
+ * @returns {[any, Plan][]}
+ */
+function planear(renglones, sku, e) {
+  const propios = renglones.filter((r) => r.sku === sku);
+  const ultimo = propios.filter((r) => r.sueltas > 0).pop();
+  let resto = e;
+  return propios.map((r) => {
+    const entrega = r === ultimo ? resto : Math.min(r.sueltas, resto);
+    resto -= entrega;
+    const { asigRefs, asignadas } = r;
+    const plan = { sku, asigRefs, asignadas, aEntregar: asignadas + entrega, ultimo: r === ultimo };
+    return [r.linea, plan];
+  });
+}
+
+/**
+ * ¿Las líneas armadas de Generar Backorder suman `n`? Se miran las que se
+ * guardan, tanto la cantidad como lo pendiente.
+ * @param {any} payload
+ * @param {string} sku
+ * @param {number} n
+ */
+function armadasSuman(payload, sku, n) {
+  const propias = lista(payload.linesPrebuilt).filter(
+    (l) =>
+      skuDe(l) === sku &&
+      num(l.qty) > 0 &&
+      ['ASIG', 'BO'].includes(String(l.state || '').toUpperCase())
+  );
+  return (
+    propias.reduce((s, l) => s + num(l.qty), 0) === n &&
+    propias.reduce((s, l) => s + (num(l.qtyOpen) || num(l.qty)), 0) === n
+  );
+}
+
+/**
+ * Lee el backorder del cliente y resuelve qué se entrega, qué queda y qué se
+ * baja. Solo lecturas.
+ * @param {any} tx
+ * @param {{ deps: any, payload: any, carga: Carga, orden: any, nowIso: string }} a
+ * @returns {Promise<Decision|Rechazo|null>} null: no hay nada que decidir ni avisar.
+ */
+export async function decidirBackorder(tx, { deps, payload, carga, orden, nowIso }) {
+  const { cardCode, modo, sabePreguntar, decisiones, otros, renglones } = carga;
+  if (!cardCode) return null;
+  const esGenerar = payload.origen === 'manual_backorder';
+
+  /** @type {Map<string, number>} */
+  const sueltas = new Map();
+  for (const r of renglones) sueltas.set(r.sku, (sueltas.get(r.sku) || 0) + r.sueltas);
+  const marcas = esGenerar ? new Map() : leerMarcas(orden, sueltas);
+  const decidio = decisiones.length > 0 || otros.length > 0;
+  if (modo === 'apagado' && !decidio && marcas.size === 0) return null;
+
+  // ---- Lecturas ----
+  const pedidos = await leerPedidosCliente(tx, deps.fbDb, cardCode);
+  const nuevas = renglones.map(({ sku, desc, qty, asignadas }) => ({ sku, desc, qty, asignadas }));
+  let filas = calcularFilas({ pedidos, espera: [], nuevas, libre: {} });
+  const enviados = new Set(decisiones.map((d) => normSku(d?.sku)));
+  /** @param {{ repetidos: any[] }} f */
+  const sinMarcadas = (f) => f.repetidos.filter((r) => enviados.has(r.sku) || !marcas.has(r.sku));
+  const pregunta = modo === 'exigir' || (modo === 'pantalla' && sabePreguntar);
+
+  /** @type {{ repetidos: any[], otros: any[] }} */
+  let resueltas = { repetidos: [], otros: [] };
+  /** @type {Extract<ReturnType<typeof aplicarBajas>, { ok: true }>} */
+  let bajas = { ok: true, porPedido: new Map(), quitado: {} };
+  if (decidio || (pregunta && sinMarcadas(filas).length > 0)) {
+    const lineas = pedidos.flatMap((p) => lista(p.lines));
+    const skus = [...sueltas.keys(), ...lineas.map(skuDe)];
+    const libre = await leerLibre(tx, deps.fbDb, skus);
+    filas = calcularFilas({ pedidos, espera: [], nuevas, libre });
+    const repetidos = sinMarcadas(filas);
+
+    const auth = { uid: String(deps.callerUid || '').trim(), role: deps.callerRole };
+    const getRoleDoc = deps.getRoleDoc || makeGetRoleDoc(deps.fbDb);
+    /** @type {Record<string, boolean>} */
+    const permisos = {};
+    for (const f of [...repetidos, ...filas.otros]) {
+      const ids = new Set(f.origenes.map((/** @type {any} */ o) => o.pedidoId));
+      const conSku = pedidos.filter((p) => ids.has(p.id));
+      permisos[f.sku] = await puedeBajar({ auth, pedidos: conSku, getRoleDoc });
+    }
+    /** @param {keyof typeof MENSAJES} code @param {string[]} lasSkus @returns {Rechazo} */
+    const rechazar = (code, lasSkus) => ({
+      error: {
+        code,
+        message: MENSAJES[code],
+        data: {
+          clientName: payload.clientName || '',
+          repetidos,
+          otros: filas.otros,
+          puedeBajar: permisos,
+          skus: lasSkus,
+          _logExtra: { skus: lasSkus },
+        },
+      },
+    });
+
+    // Generar Backorder no entrega nada.
+    const entregan = esGenerar ? decisiones.filter((d) => d?.e !== 0) : [];
+    if (entregan.length) {
+      return rechazar(
+        'BO_DECISION_INVALID',
+        entregan.map((d) => normSku(d?.sku))
+      );
+    }
+    const r = validarDecisiones({
+      filas: {
+        repetidos: pregunta ? repetidos : repetidos.filter((f) => enviados.has(f.sku)),
+        otros: filas.otros,
+      },
+      decisiones,
+      otros,
+      permisos,
+    });
+    if (!r.ok) return rechazar(r.errorCode, r.skus);
+    resueltas = r.resueltas;
+
+    const malArmadas = esGenerar
+      ? resueltas.repetidos.filter((d) => !armadasSuman(payload, d.sku, d.n)).map((d) => d.sku)
+      : [];
+    if (malArmadas.length) return rechazar('BO_DECISION_STALE', malArmadas);
+
+    const aplicadas = aplicarBajas({
+      pedidos,
+      bajas: [...resueltas.repetidos, ...resueltas.otros].map((d) => ({
+        sku: d.sku,
+        quitar: d.quitarDePedidos,
+      })),
+      meta: { at: nowIso, by: payload.ownerEmail || auth.uid, requestId: payload.draftId },
+    });
+    if (!aplicadas.ok) return rechazar('BO_DECISION_STALE', aplicadas.skus);
+    bajas = aplicadas;
+  }
+
+  /** @type {Map<string, Decidida>} */
+  const decididas = new Map();
+  for (const [sku, { e, n }] of marcas) decididas.set(sku, { e, n, d: 0 });
+  for (const { sku, e, n } of resueltas.repetidos) decididas.set(sku, { e, n, d: 0 });
+  const { quitado, porPedido } = bajas;
+  return {
+    decididas,
+    planes: new Map([...decididas].flatMap(([sku, { e }]) => planear(renglones, sku, e))),
+    tocados: new Set([...decididas.keys(), ...resueltas.otros.map((o) => o.sku)]),
+    // Con las bajas ya hechas: la entrega descuenta de lo que quedó.
+    pedidos: pedidos.map((p) => ({
+      ...p,
+      _fsId: p.id,
+      lines: porPedido.get(p.id)?.lines ?? p.lines,
+    })),
+    bajas: pedidos.flatMap((original) => {
+      const b = porPedido.get(original.id);
+      return b ? [{ original, lines: b.lines, historial: b.historial }] : [];
+    }),
+    sinLineasNuevas:
+      renglones.every((r) => decididas.has(r.sku)) &&
+      [...decididas.values()].every((d) => d.n === 0),
+    cambios: [...resueltas.repetidos, ...resueltas.otros.map((o) => ({ ...o, y: 0, e: 0 }))].map(
+      (c) => ({ ...c, quitado: quitado[c.sku] })
+    ),
+    sinDecision: modo === 'pantalla' && !sabePreguntar ? sinMarcadas(filas).map((f) => f.sku) : [],
+  };
+}
+
+/**
+ * Anota lo confirmado de un renglón y devuelve su backorder nuevo: lo asignado
+ * que faltó más, en el último renglón, lo nuevo que no se entregó.
+ * @param {Decision} decision
+ * @param {Plan} plan
+ * @param {number} confirmadas
+ * @returns {number}
+ */
+export function anotarEntrega(decision, plan, confirmadas) {
+  const dec = /** @type {Decidida} */ (decision.decididas.get(plan.sku));
+  const deAsignadas = Math.min(plan.asignadas, confirmadas);
+  dec.d += confirmadas - deAsignadas;
+  return plan.asignadas - deAsignadas + (plan.ultimo ? repartirEntrega(dec).boNuevo : 0);
+}
+
+/**
+ * Unidades a descontar del backorder viejo en los SKUs decididos: lo entregado
+ * que supera a lo nuevo, más lo confirmado cuya asignación ya no existe (volvió
+ * a backorder). Modifica `porSku`; el resto de los SKUs queda como estaba.
+ * @param {Decision} decision
+ * @param {Record<string, number>} porSku
+ * @param {Map<any, number>} confirmadaPorLinea
+ * @param {(linea: any, sku: string) => number} asignadasVigentes
+ */
+export function ajustarDescuentos(decision, porSku, confirmadaPorLinea, asignadasVigentes) {
+  for (const k of Object.keys(porSku)) if (decision.decididas.has(normSku(k))) delete porSku[k];
+  for (const [sku, dec] of decision.decididas) porSku[sku] = repartirEntrega(dec).descontarViejo;
+  for (const [linea, plan] of decision.planes) {
+    const deAsignadas = Math.min(plan.asignadas, confirmadaPorLinea.get(linea) || 0);
+    porSku[plan.sku] += Math.max(0, deAsignadas - asignadasVigentes(linea, plan.sku));
+  }
+}
+
+/**
+ * Registro en `operations_log`, dentro de la transacción: queda solo si se
+ * confirma, y una sola vez.
+ * @param {any} tx
+ * @param {{ deps: any, payload: any, decision: Decision, pedidoId: string|null, now: number }} a
+ */
+export function registrarDecision(tx, { deps, payload, decision, pedidoId, now }) {
+  const log = () => deps.fbDb.collection('operations_log').doc();
+  const userUid = String(deps.callerUid || payload.ownerUid || '');
+  const timestamp = new Date(now);
+  const { origen, cardCode } = payload;
+  if (decision.cambios.length) {
+    tx.set(log(), {
+      ...armarRegistro({
+        userUid,
+        cardCode,
+        via: origen === 'manual_backorder' ? 'generar_backorder' : 'confirmacion',
+        requestId: payload.draftId,
+        timestamp,
+        cambios: decision.cambios,
+      }),
+      pedidoId,
+      waitlistId: payload.waitlistOrigenId || null,
+      orderNumber: payload.orderNumber ?? null,
+    });
+  }
+  if (decision.sinDecision.length) {
+    tx.set(log(), {
+      type: 'backorder_carga_sin_decision',
+      userUid,
+      cardCode: String(cardCode).trim(),
+      origen,
+      clientVersion: payload.clientVersion,
+      skus: decision.sinDecision,
+      timestamp,
+    });
+  }
+}

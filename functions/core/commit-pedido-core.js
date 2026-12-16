@@ -19,6 +19,8 @@
  *     expectedBreakdownHash?: string  hash SHA-1 del breakdown que mostraba cliente.
  *     autoAcceptStockChange?: boolean  si true, pre-acepta diff automáticamente.
  *     formaEntrega?, condicionPago?, observaciones?
+ *     boCarga?: {version: 1, decisiones, otros}  backorder elegido por SKU; `lines`
+ *                                  lleva siempre lo pedido originalmente.
  *   }
  *
  * Response OK:
@@ -31,11 +33,15 @@
  *     commitAtIso: string,
  *   }
  *
+ * Response OK sin pedido (se eligió no cargar nada nuevo):
+ *   { ok: true, pedidoId: null, sinPedido: true, servidorNowMs, commitAtIso }
+ *
  * Response ERROR (ok:false):
  *   errorCode: 'VERSION_OLD' | 'CLIENT_HAS_OPEN_WAITLIST' | 'STOCK_CHANGED'
  *              | 'SNAPSHOT_TOO_OLD' | 'CONTENTION_RETRY_EXHAUSTED'
  *              | 'VALIDATION_ERROR' | 'PERMISSION_DENIED'
  *              | 'UNRESOLVED_BO_ENTRY_ROWS'  // tarea L v1457: filas rojas sin resolver
+ *              | 'BO_DECISION_REQUIRED' | 'BO_DECISION_STALE' | 'BO_DECISION_INVALID'
  *
  * GARANTÍAS:
  * - Idempotencia por draftId.
@@ -69,6 +75,7 @@ import {
 // revertSobreAsignadas / recorte_vendedor_cpst / cliente_rechazo_cpst.
 // Pure fn mirror de src/pure/asig-ref-healing.js. Ver §108 CLAUDE.md.
 import { healAsigRefs } from './asig-ref-healing.js';
+import { normSku } from './backorder-carga.js';
 // Tarea L (v1457 2026-10-25): payload gate "entrada del backorder" (filas rojas).
 // Si llegan al CF con `boEntryResolved===null`, es bug cliente → errorCode
 // UNRESOLVED_BO_ENTRY_ROWS. Importamos la función solo por sync con el espejo,
@@ -78,6 +85,13 @@ import { healAsigRefs } from './asig-ref-healing.js';
 // eslint-disable-next-line no-unused-vars
 // biome-ignore lint/correctness/noUnusedImports: preservación intencional — sync con el espejo cliente (ver comentario arriba)
 import { computeBoEntryRows as _syncBoEntryRows } from './bo_entry_logic.js';
+import {
+  ajustarDescuentos,
+  anotarEntrega,
+  decidirBackorder,
+  prepararCarga,
+  registrarDecision,
+} from './commit-backorder-carga.js';
 // §Decisión-1 v<N> (2026-11-25) P0-B: shape canónico VDE→interno.
 // Query inversa: dado internoUid, devuelve set de VDEs que lo tienen como pareja.
 import { getVendorsPairedWithInterno, isVendorInInternoPair } from './interno-pareja-helpers.js';
@@ -603,6 +617,9 @@ export async function commitPedidoCore(deps, payload) {
       ? Math.round((process.memoryUsage().heapUsed / 1024 / 1024) * 10) / 10
       : null;
 
+  // Antes de la transacción: la corrección de refs modifica el payload.
+  const cargaBo = await prepararCarga(deps, payload);
+
   // 5. runTransaction atómica.
   let attempts = 0;
   let lastError = null;
@@ -610,7 +627,7 @@ export async function commitPedidoCore(deps, payload) {
     attempts++;
     try {
       const result = await deps.fbDb.runTransaction(async (/** @type {any} */ tx) => {
-        return commitInTransaction(deps, tx, payload, now, nowIso);
+        return commitInTransaction(deps, tx, payload, now, nowIso, cargaBo);
       });
       // FRENTE C OOM fix: log memory peak al éxito, no bloqueante.
       const _memPeakMb =
@@ -814,8 +831,9 @@ export async function commitPedidoCore(deps, payload) {
  * @param {any} payload
  * @param {number} now
  * @param {string} nowIso
+ * @param {import('./commit-backorder-carga.js').Carga} cargaBo
  */
-async function commitInTransaction(deps, tx, payload, now, nowIso) {
+async function commitInTransaction(deps, tx, payload, now, nowIso, cargaBo) {
   const callerUid = String(deps.callerUid || '').trim();
   // §64.3 (2026-10-25) — IDEMPOTENT LOCK dentro de la tx para prevenir
   // duplicados por doble-click concurrente. SATO (2026-10-23 22:08:41 +
@@ -839,6 +857,7 @@ async function commitInTransaction(deps, tx, payload, now, nowIso) {
     const lockSnap = await tx.get(draftLockRef);
     if (lockSnap.exists) {
       const lockData = lockSnap.data() || {};
+      if (lockData.sinPedido) return { ok: true, pedidoId: null, sinPedido: true };
       if (lockData.pedidoId) {
         // v1469 (2026-10-26): defensa contra lock HUÉRFANO/VENCIDO. Antes
         // devolvía idempotentHit siempre, aunque el pedido referenciado
@@ -1270,6 +1289,36 @@ async function commitInTransaction(deps, tx, payload, now, nowIso) {
     repartosActivos.push({ _fsId: d.id, ...d.data() })
   );
 
+  // 5.5b Pre-fetch waitlist origen (si waitlistOrigenId): trae lo ya decidido al guardar.
+  /** @type {{ref: any, exists: boolean, data: any} | null} */
+  let waitlistOrigenSnap = null;
+  if (payload.waitlistOrigenId) {
+    const wlRef = deps.fbDb.collection('revision_waitlist').doc(payload.waitlistOrigenId);
+    const wlSnap = await tx.get(wlRef);
+    waitlistOrigenSnap = {
+      ref: wlRef,
+      exists: wlSnap.exists,
+      data: wlSnap.exists ? wlSnap.data() || {} : null,
+    };
+  }
+
+  // 5.5c Backorder que el cliente ya tiene de estos SKUs: qué se eligió entregar,
+  // dejar y bajar. null = todo sigue como sin esta validación.
+  const resultadoBo = await decidirBackorder(tx, {
+    deps,
+    payload,
+    carga: cargaBo,
+    orden: waitlistOrigenSnap?.data,
+    nowIso,
+  });
+  if (resultadoBo && 'error' in resultadoBo) {
+    const { code, message, data } = resultadoBo.error;
+    throwError(code, message, data);
+  }
+  const decisionBo = /** @type {import('./commit-backorder-carga.js').Decision|null} */ (
+    resultadoBo
+  );
+
   // 5.6 Compute breakdown por SKU + decide por línea.
   /** @type {Array<any>} */
   const lineasResultado = [];
@@ -1328,7 +1377,9 @@ async function commitInTransaction(deps, tx, payload, now, nowIso) {
   // manual ES capturar demanda incluso sin stock físico).
   if (payload.origen === 'manual_backorder') {
     const prebuilt = Array.isArray(payload.linesPrebuilt) ? payload.linesPrebuilt : [];
-    if (prebuilt.length === 0) {
+    // Se eligió no sumar nada nuevo: solo queda el ajuste.
+    const puedeIrVacio = decisionBo?.sinLineasNuevas === true;
+    if (prebuilt.length === 0 && !puedeIrVacio) {
       await logCommitRejection(deps, 'VALIDATION_ERROR', payload, {
         validationReason: 'manual_backorder requiere linesPrebuilt no-vacío',
         validationData: { field: 'linesPrebuilt' },
@@ -1362,7 +1413,7 @@ async function commitInTransaction(deps, tx, payload, now, nowIso) {
         reason: 'manual_backorder_prebuilt',
       });
     }
-    if (docLines.length === 0) {
+    if (docLines.length === 0 && !puedeIrVacio) {
       await logCommitRejection(deps, 'VALIDATION_ERROR', payload, {
         validationReason: 'manual_backorder sin líneas válidas tras filter',
         validationData: { field: 'linesPrebuilt' },
@@ -1376,8 +1427,12 @@ async function commitInTransaction(deps, tx, payload, now, nowIso) {
   } else {
     for (const payloadLine of payload.lines) {
       const sku = String(payloadLine.sku || '').toUpperCase();
-      const cantidad = Number(payloadLine.cantidad) || 0;
-      if (!sku || cantidad <= 0) continue;
+      // Con decisión, se confirma como máximo lo asignado más lo elegido.
+      const plan = decisionBo?.planes.get(payloadLine);
+      const cantidad = plan ? plan.aEntregar : Number(payloadLine.cantidad) || 0;
+      // Un intento anterior pudo corregir las refs: cada uno parte de las recibidas.
+      if (plan) payloadLine.asigRefs = plan.asigRefs;
+      if (!sku || (cantidad <= 0 && !plan)) continue;
 
       const fisicoDep11 = Number(warehouseBreakdown[sku]?.['11'] || 0);
       const transitoDep12 = Number(warehouseBreakdown[sku]?.['12'] || 0);
@@ -1402,9 +1457,12 @@ async function commitInTransaction(deps, tx, payload, now, nowIso) {
         payloadLine.origenLinea === 'stock-asignado' &&
         Array.isArray(payloadLine.asigRefs) &&
         payloadLine.asigRefs.length > 0;
-      const utilizableLegacy = esStockAsignado
+      const utilizableSku = esStockAsignado
         ? breakdown.utilizablePara(payload.cardCode)
         : breakdown.libre;
+      // Con decisión, otro renglón del mismo SKU puede haber tomado parte.
+      const tomadas = plan ? decisionBo?.decididas.get(plan.sku)?.d || 0 : 0;
+      const utilizableLegacy = plan ? Math.max(0, utilizableSku - tomadas) : utilizableSku;
       // CPST replaces an ASIG already counted in the same ledger.  Its refs
       // are validated later in this transaction; here they are only a
       // provisional credit so ASIG -> confirmed does not consume capacity
@@ -1420,12 +1478,13 @@ async function commitInTransaction(deps, tx, payload, now, nowIso) {
         ? takeLedgerCapacity(sku, 11, cantidad, asigCredit)
         : utilizableLegacy;
       const qtyConfirmed = Math.min(cantidad, utilizable);
-      const qtyBO = cantidad - qtyConfirmed;
+      const faltante = cantidad - qtyConfirmed;
+      const qtyBO = decisionBo && plan ? anotarEntrega(decisionBo, plan, qtyConfirmed) : faltante;
       confirmadaPorLinea.set(payloadLine, qtyConfirmed);
 
       let reason = 'ok';
-      if (qtyBO > 0 && qtyConfirmed === 0) reason = 'stock_no_disponible';
-      else if (qtyBO > 0) reason = 'stock_parcial';
+      if (faltante > 0 && qtyConfirmed === 0) reason = 'stock_no_disponible';
+      else if (faltante > 0) reason = 'stock_parcial';
 
       lineasResultado.push({
         sku,
@@ -1436,6 +1495,7 @@ async function commitInTransaction(deps, tx, payload, now, nowIso) {
         utilizablePara: utilizable,
         // §64 (v1443): preservar breakdown para logging STOCK_CHANGED.
         breakdown,
+        ...(plan && { aEntregar: cantidad }),
       });
 
       if (qtyConfirmed > 0) {
@@ -1610,19 +1670,6 @@ async function commitInTransaction(deps, tx, payload, now, nowIso) {
     }
   }
 
-  // 5.7b Pre-fetch waitlist origen (si waitlistOrigenId).
-  /** @type {{ref: any, exists: boolean, data: any} | null} */
-  let waitlistOrigenSnap = null;
-  if (payload.waitlistOrigenId) {
-    const wlRef = deps.fbDb.collection('revision_waitlist').doc(payload.waitlistOrigenId);
-    const wlSnap = await tx.get(wlRef);
-    waitlistOrigenSnap = {
-      ref: wlRef,
-      exists: wlSnap.exists,
-      data: wlSnap.exists ? wlSnap.data() || {} : null,
-    };
-  }
-
   // 5.7b' Alcance del vendedor interno (auditoría 2026-11-25). Si el pedido
   // consume una orden en espera (waitlistOrigenId) o cancela reservas de
   // otros pedidos (asigRefs, origen='cpst'), cada uno de esos documentos
@@ -1744,26 +1791,30 @@ async function commitInTransaction(deps, tx, payload, now, nowIso) {
   // Las unidades que salen de Stock Asignado ya dejaron el backorder al asignarse
   // (BO → ASIG) y su línea ASIG se cancela en 5.9. Absorberlas también del BO
   // restante descontaba dos veces la misma entrega.
-  if (payload.origen === 'cpst') {
-    for (const l of payload.lines) {
-      if (!l || !Array.isArray(l.asigRefs)) continue;
-      const sku = String(l.sku || '').toUpperCase();
-      if (!qtyConfirmedPorSku[sku]) continue;
-      const asignadas = l.asigRefs
-        .filter(
-          (/** @type {any} */ r) =>
-            r &&
-            String(r.sku || '')
-              .toUpperCase()
-              .trim() === sku
-        )
-        .reduce(
-          (/** @type {number} */ s, /** @type {any} */ r) =>
-            s + Math.max(0, Number(r.qtyAsignada) || 0),
-          0
-        );
-      qtyConfirmedPorSku[sku] -= Math.min(asignadas, confirmadaPorLinea.get(l) || 0);
-    }
+  /** @param {any} l @param {string} sku @returns {number} */
+  const asignadasVigentes = (l, sku) =>
+    payload.origen === 'cpst' && Array.isArray(l?.asigRefs)
+      ? l.asigRefs
+          .filter(
+            (/** @type {any} */ r) =>
+              r &&
+              String(r.sku || '')
+                .toUpperCase()
+                .trim() === sku
+          )
+          .reduce(
+            (/** @type {number} */ s, /** @type {any} */ r) =>
+              s + Math.max(0, Number(r.qtyAsignada) || 0),
+            0
+          )
+      : 0;
+  for (const l of payload.lines) {
+    const sku = String(l?.sku || '').toUpperCase();
+    if (!qtyConfirmedPorSku[sku]) continue;
+    qtyConfirmedPorSku[sku] -= Math.min(asignadasVigentes(l, sku), confirmadaPorLinea.get(l) || 0);
+  }
+  if (decisionBo) {
+    ajustarDescuentos(decisionBo, qtyConfirmedPorSku, confirmadaPorLinea, asignadasVigentes);
   }
   const absorptionInputLines = Object.keys(qtyConfirmedPorSku)
     .filter((sku) => qtyConfirmedPorSku[sku] > 0)
@@ -1787,19 +1838,29 @@ async function commitInTransaction(deps, tx, payload, now, nowIso) {
     deps.callerRole === 'interno' ? deps.getRoleDoc || makeGetRoleDoc(deps.fbDb) : null;
   /** @type {{absorptions: Array<any>, totalCubierto: number}} */
   let absorbResult = { absorptions: [], totalCubierto: 0 };
+  /** @param {Array<any>} lines @param {Array<any>} lista */
+  const absorberDe = (lines, lista) =>
+    computeBoAbsorption({
+      cardCode: payload.cardCode,
+      lines,
+      allPedidos: lista.filter((p) => !absorbExcluidos.has(String(p._fsId))),
+      now,
+    });
+  // Los SKUs con decisión descuentan de los pedidos ya bajados.
+  const conDecision = (/** @type {any} */ l) => !!decisionBo?.tocados.has(normSku(l.sku));
   for (;;) {
-    absorbResult =
-      absorptionInputLines.length > 0
-        ? computeBoAbsorption({
-            cardCode: payload.cardCode,
-            lines: absorptionInputLines,
-            allPedidos:
-              absorbExcluidos.size > 0
-                ? pedidos.filter((p) => !absorbExcluidos.has(String(p._fsId)))
-                : pedidos,
-            now,
-          })
-        : { absorptions: [], totalCubierto: 0 };
+    const comunes = absorberDe(
+      absorptionInputLines.filter((l) => !conDecision(l)),
+      pedidos
+    );
+    const decididos = absorberDe(
+      absorptionInputLines.filter(conDecision),
+      decisionBo?.pedidos || []
+    );
+    absorbResult = {
+      absorptions: [...comunes.absorptions, ...decididos.absorptions],
+      totalCubierto: comunes.totalCubierto + decididos.totalCubierto,
+    };
     const uniquePedidoIds = new Set(
       absorbResult.absorptions.map((/** @type {any} */ a) => String(a.pedidoIdOrigen))
     );
@@ -1842,15 +1903,17 @@ async function commitInTransaction(deps, tx, payload, now, nowIso) {
   // ===== A partir de acá, solo WRITES (ningún tx.get). =====
 
   // 5.8 Escribir pedido nuevo.
-  const pedidoData = buildPedidoDocData(payload, docLines, nowIso, deps);
-  tx.set(pedidoRef, pedidoData);
+  // Sin líneas (solo posible con una decisión) no hay pedido: queda el ajuste.
+  const sinPedido = decisionBo !== null && docLines.length === 0;
+  if (!sinPedido) tx.set(pedidoRef, buildPedidoDocData(payload, docLines, nowIso, deps));
 
   // §64.3 (2026-10-25): escribir el draftLock atómicamente junto al pedido.
   // Previene duplicados por doble-click concurrente. Ver tx.get del lock
   // al inicio de commitInTransaction.
   if (draftLockRef) {
     tx.set(draftLockRef, {
-      pedidoId: pedidoRef.id,
+      pedidoId: sinPedido ? null : pedidoRef.id,
+      ...(sinPedido && { sinPedido: true }),
       draftId: payload.draftId,
       cardCode: payload.cardCode,
       origen: payload.origen || null,
@@ -1867,13 +1930,13 @@ async function commitInTransaction(deps, tx, payload, now, nowIso) {
   //
   // pendingPedidoWrites acumula las mutaciones en memoria; flushPendingPedidoWrites
   // emite exactamente UN tx.update por pedido origen al final.
-  /** @type {Map<string, {ref: any, newLines: Array<any>, newBackfill: Record<string, any>, touchedBackfill: boolean}>} */
+  /** @type {Map<string, {ref: any, newLines: Array<any>, newBackfill: Record<string, any>, touchedBackfill: boolean, extra?: Record<string, any>}>} */
   const pendingPedidoWrites = new Map();
 
   // 5.9 Acumular cancelación ASIG si origen='cpst'.
   // El healing de refs stale (§108) ya corrió antes de 5.7c.
   // VALIDACIONES SEMÁNTICAS (informe 032 §2) — abortan la tx completa si fallan.
-  if (payload.origen === 'cpst' && asigOrigenSnapshots.size > 0) {
+  if (payload.origen === 'cpst' && asigOrigenSnapshots.size > 0 && !sinPedido) {
     accumulateCancelAsigMutations(
       pendingPedidoWrites,
       payload,
@@ -1881,6 +1944,24 @@ async function commitInTransaction(deps, tx, payload, now, nowIso) {
       pedidoRef.id,
       nowIso
     );
+  }
+
+  // 5.9a Bajas de backorder elegidas. Después de validar las refs y antes de la
+  // absorción; solo cambian líneas BO, así que no pisan la cancelación de ASIG.
+  for (const { original, lines, historial } of decisionBo?.bajas || []) {
+    const pw = getOrInitPendingWrite(pendingPedidoWrites, original.id, {
+      ref: original.ref,
+      exists: true,
+      data: original,
+    });
+    lines.forEach((l, i) => {
+      if (l !== original.lines[i]) pw.newLines[i] = l;
+    });
+    pw.extra = {
+      repartoHistory: historial,
+      lastRepartoAt: nowIso,
+      lastRepartoBy: payload.ownerEmail || callerUid,
+    };
   }
 
   // 5.9b §J (v1455 2026-10-25) — Acumular absorciones de BO sobre el mismo
@@ -1963,15 +2044,21 @@ async function commitInTransaction(deps, tx, payload, now, nowIso) {
   if (waitlistOrigenSnap && waitlistOrigenSnap.exists) {
     tx.update(waitlistOrigenSnap.ref, {
       stage: 'consumed',
-      consumedByPedidoId: pedidoRef.id,
+      ...(!sinPedido && { consumedByPedidoId: pedidoRef.id }),
       consumedAt: nowIso,
       closedAt: nowIso,
-      closedReason: 'consumed_by_commitPedidoCF',
+      closedReason: sinPedido ? 'ajuste-backorder-carga' : 'consumed_by_commitPedidoCF',
       updatedAt: nowIso,
     });
   }
   // Si waitlistOrigenId venía pero la waitlist no existe (edge case:
   // borrada entre UI y CF), no bloqueamos — el pedido ya se persistió.
+
+  if (decisionBo) {
+    const pedidoId = sinPedido ? null : pedidoRef.id;
+    registrarDecision(tx, { deps, payload, decision: decisionBo, pedidoId, now });
+  }
+  if (sinPedido) return { ok: true, pedidoId: null, sinPedido: true };
 
   return {
     ok: true,
@@ -2009,7 +2096,7 @@ async function commitInTransaction(deps, tx, payload, now, nowIso) {
  *   se escribe al `tx.update` si `touchedBackfill=true` (evita escribir el
  *   campo cuando nadie lo modificó).
  *
- * @param {Map<string, {ref: any, newLines: Array<any>, newBackfill: Record<string, any>, touchedBackfill: boolean}>} pending
+ * @param {Map<string, {ref: any, newLines: Array<any>, newBackfill: Record<string, any>, touchedBackfill: boolean, extra?: Record<string, any>}>} pending
  * @param {string} pedidoId
  * @param {{ref: any, exists: boolean, data: any}} snap
  */
@@ -2102,7 +2189,7 @@ function dedupRefsByLineIndex(refs) {
  * Cambio idempotencia cuantitativa (informe 032 §3):
  *   - `qtyCancelled += qtyOpen` (NO `+= qty`). Preserva `qtyCancelled_final <= qty_total`.
  *
- * @param {Map<string, {ref: any, newLines: Array<any>, newBackfill: Record<string, any>, touchedBackfill: boolean}>} pending
+ * @param {Map<string, {ref: any, newLines: Array<any>, newBackfill: Record<string, any>, touchedBackfill: boolean, extra?: Record<string, any>}>} pending
  * @param {any} payload
  * @param {Map<string, {ref: any, exists: boolean, data: any}>} snapshots
  * @param {string} newPedidoId
@@ -2296,7 +2383,7 @@ function accumulateCancelAsigMutations(pending, payload, snapshots, newPedidoId,
  * si el pedido estaba en ambos flows). Reutiliza `applyAbsorptionsToLines` y
  * `buildBackfillUpdate` sin modificarlos (helpers puros en `absorb-bo-on-confirm.js`).
  *
- * @param {Map<string, {ref: any, newLines: Array<any>, newBackfill: Record<string, any>, touchedBackfill: boolean}>} pending
+ * @param {Map<string, {ref: any, newLines: Array<any>, newBackfill: Record<string, any>, touchedBackfill: boolean, extra?: Record<string, any>}>} pending
  * @param {Array<any>} absorptions
  * @param {Map<string, {ref: any, exists: boolean, data: any}>} snapshots
  * @param {string} newPedidoId
@@ -2334,13 +2421,13 @@ function accumulateAbsorbBoMutations(pending, absorptions, snapshots, newPedidoI
  * cuando solo hubo cancel ASIG sin absorciones).
  *
  * @param {any} tx
- * @param {Map<string, {ref: any, newLines: Array<any>, newBackfill: Record<string, any>, touchedBackfill: boolean}>} pending
+ * @param {Map<string, {ref: any, newLines: Array<any>, newBackfill: Record<string, any>, touchedBackfill: boolean, extra?: Record<string, any>}>} pending
  * @param {string} nowIso
  */
 function flushPendingPedidoWrites(tx, pending, nowIso) {
   for (const pw of pending.values()) {
     /** @type {Record<string, any>} */
-    const update = { lines: pw.newLines, updatedAt: nowIso };
+    const update = { lines: pw.newLines, updatedAt: nowIso, ...pw.extra };
     if (pw.touchedBackfill) {
       update._backfill = pw.newBackfill;
     }
@@ -2523,7 +2610,9 @@ function computeDiffVsClient(lineasResultado, payload) {
       (/** @type {any} */ p) => String(p.sku).toUpperCase() === l.sku
     );
     if (!original) continue;
-    if (l.qtyBO <= 0) continue;
+    // Con decisión solo cuenta lo que faltó entregar: el BO elegido no es un cambio.
+    const aBackOrder = l.aEntregar === undefined ? l.qtyBO : l.aEntregar - l.qtyConfirmed;
+    if (aBackOrder <= 0) continue;
     // Comparar con clientStock si vino.
     if (clientStock && clientStock[l.sku] && typeof clientStock[l.sku] === 'object') {
       const cs = clientStock[l.sku];
@@ -2544,9 +2633,9 @@ function computeDiffVsClient(lineasResultado, payload) {
     }
     changed.push({
       sku: l.sku,
-      pediste: Number(original.cantidad) || 0,
+      pediste: l.aEntregar ?? (Number(original.cantidad) || 0),
       podesLlevar: l.qtyConfirmed,
-      aBackOrder: l.qtyBO,
+      aBackOrder,
     });
   }
   if (changed.length === 0) return null;
