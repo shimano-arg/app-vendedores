@@ -104,15 +104,19 @@ export async function leerLibre(tx, fbDb, skus) {
 }
 
 /**
- * ¿Puede bajar backorder? `pedidos` son los que tienen el SKU en backorder.
- * @param {{ auth: { uid: string, role: string }, pedidos: any[], getRoleDoc: (uid: string) => Promise<any> }} a
+ * ¿Puede bajar backorder? `pedidos` son los que tienen el SKU en backorder y
+ * `esperas` las órdenes en espera abiertas con unidades sueltas de ese SKU.
+ * @param {{ auth: { uid: string, role: string }, pedidos: any[], esperas?: any[],
+ *   getRoleDoc: (uid: string) => Promise<any> }} a
  * @returns {Promise<boolean>}
  */
-export async function puedeBajar({ auth, pedidos, getRoleDoc }) {
+export async function puedeBajar({ auth, pedidos, esperas = [], getRoleDoc }) {
   const { uid, role } = auth;
   if (typeof uid !== 'string' || !uid.trim() || PACHI_UIDS.includes(uid)) return false;
   if (role === 'admin' || role === 'gerente') return true;
-  if (role === 'vendedor') return pedidos.every((p) => p?.assignedVendorUid === uid);
+  if (role === 'vendedor') {
+    return [...pedidos, ...esperas].every((d) => d?.assignedVendorUid === uid);
+  }
   if (role === 'interno') {
     for (const pedido of pedidos) {
       const r = await evaluatePedidoScopeInterno({ callerUid: uid, pedido, getRoleDoc });

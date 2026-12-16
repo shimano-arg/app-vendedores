@@ -8,7 +8,7 @@
  *
  * Reemplaza en el servidor a `_createOrUnifyWaitlistPayload` (index.html).
  */
-import { calcularFilas, skuDe, sueltasDe } from './backorder-carga.js';
+import { calcularFilas, marcaVigente, normSku, skuDe, sueltasDe } from './backorder-carga.js';
 import {
   aplicarBajas,
   armarRegistro,
@@ -71,13 +71,15 @@ async function fueraDeAlcance({ auth, getRoleDoc }, abiertas) {
 
 /**
  * Un SKU de "otros" que espera con una entrega ya decidida la conserva, hasta
- * lo que el usuario dejó.
+ * lo que el usuario dejó. Si parte de lo suelto no tiene marca vigente, nadie
+ * eligió cuánto entregar: baja la cantidad y queda sin marca.
  * @param {any} o decisión resuelta
  * @param {import('./backorder-carga.js').Fila} fila
+ * @param {boolean} sinMarca
  * @returns {Decidida}
  */
-function otroDecidido(o, fila) {
-  const e = Math.min(fila.eInicial, o.q);
+function otroDecidido(o, fila, sinMarca) {
+  const e = sinMarca ? 0 : Math.min(fila.eInicial, o.q);
   const n = fila.w - o.quitarDeEspera;
   return {
     sku: o.sku,
@@ -88,6 +90,7 @@ function otroDecidido(o, fila) {
     n,
     qtyRenglon: Math.max(e, n),
     quitarDePedidos: o.quitarDePedidos,
+    sinMarca,
   };
 }
 
@@ -98,7 +101,7 @@ function otroDecidido(o, fila) {
  * @param {any[]} abiertas
  * @returns {Promise<any>} `{ ok: true, decididas, porPedido, quitado }` o el rechazo
  */
-async function decidir(tx, { fbDb, auth, getRoleDoc, entrada, meta }, abiertas) {
+async function decidir(tx, { fbDb, auth, getRoleDoc, entrada, meta, modo }, abiertas) {
   const { orden, items, cardCode, excluirPedidoId } = entrada;
   const pedidos = (await leerPedidosCliente(tx, fbDb, cardCode)).filter(
     (p) => p.id !== excluirPedidoId
@@ -110,7 +113,6 @@ async function decidir(tx, { fbDb, auth, getRoleDoc, entrada, meta }, abiertas) 
     sku: it.code,
     desc: it.desc,
     qty: it.qty,
-    asignadas: it.qty - sueltasDe(it),
   }));
   const filas = calcularFilas({ pedidos, espera, nuevas, libre });
 
@@ -119,7 +121,10 @@ async function decidir(tx, { fbDb, auth, getRoleDoc, entrada, meta }, abiertas) 
   for (const f of [...filas.repetidos, ...filas.otros]) {
     const ids = new Set(f.origenes.map((o) => o.pedidoId));
     const conSku = pedidos.filter((p) => ids.has(p.id));
-    permisos[f.sku] = await puedeBajar({ auth, pedidos: conSku, getRoleDoc });
+    const esperas = abiertas.filter((o) =>
+      itemsDeEspera(o).some((it) => skuDe(it) === f.sku && sueltasDe(it) > 0)
+    );
+    permisos[f.sku] = await puedeBajar({ auth, pedidos: conSku, esperas, getRoleDoc });
   }
   /** @param {string} errorCode @param {string[]} skus */
   const rechazar = (errorCode, skus) => ({
@@ -129,14 +134,23 @@ async function decidir(tx, { fbDb, auth, getRoleDoc, entrada, meta }, abiertas) 
   });
 
   const { decisiones, otros } = entrada;
-  const r = validarDecisiones({ filas, decisiones, otros, permisos });
+  // Apagado no pregunta: solo se valida lo que el usuario llegó a decidir.
+  const enviados = new Set(decisiones.map((/** @type {any} */ d) => normSku(d?.sku)));
+  const repetidos =
+    modo === 'apagado' ? filas.repetidos.filter((f) => enviados.has(f.sku)) : filas.repetidos;
+  const r = validarDecisiones({ filas: { ...filas, repetidos }, decisiones, otros, permisos });
   if (!r.ok) return rechazar(r.errorCode, r.skus);
 
   const otrasFilas = new Map(filas.otros.map((f) => [f.sku, f]));
+  const sinMarca = new Set(
+    espera.filter((it) => sueltasDe(it) > 0 && !marcaVigente(it)).map(skuDe)
+  );
   /** @type {Decidida[]} */
   const decididas = [
     ...r.resueltas.repetidos,
-    ...r.resueltas.otros.map((o) => otroDecidido(o, /** @type {any} */ (otrasFilas.get(o.sku)))),
+    ...r.resueltas.otros.map((o) =>
+      otroDecidido(o, /** @type {any} */ (otrasFilas.get(o.sku)), sinMarca.has(o.sku))
+    ),
   ];
   const bajas = aplicarBajas({
     pedidos,
@@ -271,13 +285,53 @@ function escribirOrden(tx, ctx, { abiertas, items, lockSnap }) {
 }
 
 /**
+ * Registro en `operations_log`: las decisiones y, aparte, la unificación.
+ * @param {any} tx
+ * @param {any} ctx
+ * @param {{ abiertas: any[], decididas: Decidida[], quitado: any, respuesta: any }} a
+ */
+function registrar(
+  tx,
+  { fbDb, auth, entrada, ahora },
+  { abiertas, decididas, quitado, respuesta }
+) {
+  const { cardCode, requestId, orden, items, sourceLabel } = entrada;
+  const [target, ...otras] = abiertas;
+  const log = () => fbDb.collection('operations_log').doc();
+  const comun = { userUid: auth.uid, cardCode, requestId, timestamp: ahora };
+  if (decididas.length) {
+    const cambios = decididas.map((d) => ({ ...d, quitado: quitado[d.sku] }));
+    const creada = respuesta.sinOrden ? null : (orden.orderNumber ?? null);
+    tx.set(log(), {
+      ...armarRegistro({ ...comun, via: 'lista_espera', cambios }),
+      // Si la orden abierta quedó vacía y se cerró, igual se informa cuál era.
+      waitlistId: target ? target._id : respuesta.waitlistId,
+      orderNumber: target ? (target.orderNumber ?? null) : creada,
+    });
+  }
+  if (target) {
+    tx.set(log(), {
+      ...comun,
+      type: 'waitlist_unificar_v42',
+      source: sourceLabel,
+      waitlistId: target._id,
+      targetOrderNumber: target.orderNumber ?? null,
+      incomingItems: items.length,
+      absorbedCount: otras.length,
+      absorbedOrderNumbers: respuesta.absorbedOrderNumbers,
+      cerrada: respuesta.sinOrden,
+    });
+  }
+}
+
+/**
  * @param {any} tx
  * @param {any} ctx
  * @returns {Promise<any>}
  */
 async function guardarEnTx(tx, ctx) {
-  const { fbDb, auth, entrada, meta, modo, ahora } = ctx;
-  const { cardCode, requestId, orden } = entrada;
+  const { fbDb, auth, entrada, meta, modo } = ctx;
+  const { cardCode, requestId, decisiones, otros } = entrada;
 
   // ---- Lecturas ----
   const envioRef = fbDb.collection('pedido_draft_locks').doc(`espera_${requestId}`);
@@ -308,10 +362,13 @@ async function guardarEnTx(tx, ctx) {
     };
     return { ok: false, errorCode: 'UNIFICAR_REQUERIDO', data };
   }
-  const decision =
-    modo === 'apagado'
-      ? { ok: true, decididas: [], porPedido: new Map(), quitado: {} }
-      : await decidir(tx, ctx, abiertas);
+  // Sin código de SAP no hay contra qué comparar. Apagado no pregunta, pero si
+  // el usuario ya decidió se respeta.
+  const hayQueDecidir =
+    cardCode && (modo !== 'apagado' || decisiones.length > 0 || otros.length > 0);
+  const decision = hayQueDecidir
+    ? await decidir(tx, ctx, abiertas)
+    : { ok: true, decididas: [], porPedido: new Map(), quitado: {} };
   if (!decision.ok) return decision;
   const { decididas, porPedido, quitado } = decision;
   const items = armarItems({ abiertas, nuevos: entrada.items, decididas, requestId });
@@ -326,22 +383,7 @@ async function guardarEnTx(tx, ctx) {
     });
   }
   const respuesta = escribirOrden(tx, ctx, { abiertas, items, lockSnap });
-  if (decididas.length) {
-    const registro = armarRegistro({
-      userUid: auth.uid,
-      cardCode,
-      via: 'lista_espera',
-      requestId,
-      timestamp: ahora,
-      cambios: decididas.map((/** @type {Decidida} */ d) => ({ ...d, quitado: quitado[d.sku] })),
-    });
-    const orderNumber = (target ? target.orderNumber : orden.orderNumber) ?? null;
-    tx.set(fbDb.collection('operations_log').doc(), {
-      ...registro,
-      waitlistId: respuesta.waitlistId,
-      orderNumber: respuesta.sinOrden ? null : orderNumber,
-    });
-  }
+  registrar(tx, ctx, { abiertas, decididas, quitado, respuesta });
   tx.set(envioRef, { uid: auth.uid, cardCode, respuesta, createdAt: meta.at });
   return respuesta;
 }
@@ -364,8 +406,7 @@ export async function guardarCargaEsperaCore(deps, payload, auth) {
     entrada,
     ahora,
     getRoleDoc: deps.getRoleDoc || makeGetRoleDoc(fbDb),
-    // Sin código de SAP no hay contra qué comparar.
-    modo: entrada.cardCode ? await leerModo(fbDb) : 'apagado',
+    modo: await leerModo(fbDb),
     meta: {
       at: ahora.toISOString(),
       by: auth.email || auth.uid,

@@ -6,16 +6,17 @@
  * `armarItems` junta la carga con las órdenes abiertas y aplica las decisiones:
  * queda un renglón por SKU con sus unidades asignadas + `qtyRenglon`.
  */
-import { skuDe, sueltasDe } from './backorder-carga.js';
+import { marcaVigente, skuDe, sueltasDe } from './backorder-carga.js';
 import {
   buildAsigRefsForLine,
   dedupeLinesByCode,
   mergeLinesFromOrders,
+  unionAsigRefsDedup,
 } from './unificar-ordenes.js';
 
 /**
  * @typedef {{ sku: string, x: number, y: number, e: number, q: number, n: number,
- *   qtyRenglon: number, quitarDePedidos: number }} Decidida
+ *   qtyRenglon: number, quitarDePedidos: number, sinMarca?: boolean }} Decidida
  */
 
 const MAX_ITEMS = 500;
@@ -39,6 +40,19 @@ const CAMPOS_ORDEN = [
   'fromPedidoFsId',
   'fromPedidoMonth',
 ];
+const CAMPOS_ENTREGA = [
+  'transportistaNombre',
+  'transportistaDireccion',
+  'clienteDireccion',
+  'sucursalDireccion',
+  'retiroNombre',
+  'retiroApellido',
+  'retiroDni',
+  'retiroPatente',
+];
+const MAX_TEXTO_ENTREGA = 500;
+// Sin asigRefs ni origen: ninguna carga los manda, y aceptarlos dejaría pasar
+// unidades como asignadas para saltear la pregunta.
 const CAMPOS_ITEM = ['desc', 'precio', 'firstStockTotal', 'firstBackorder', 'firstDisponible'];
 
 /** @param {any} v */
@@ -60,20 +74,22 @@ function tomar(origen, campos, vale) {
 
 /** @param {any} it @returns {any} */
 function leerItem(it) {
-  const asigRefs = lista(it.asigRefs)
-    .filter((r) => r && typeof r.pedidoId === 'string' && Number.isInteger(r.lineIndex))
-    .map((r) => ({
-      pedidoId: r.pedidoId,
-      lineIndex: r.lineIndex,
-      sku: String(r.sku || it.code).trim(),
-      qtyAsignada: Math.max(0, num(r.qtyAsignada)),
-    }));
   return {
     code: it.code.trim(),
     qty: it.qty,
     ...tomar(it, CAMPOS_ITEM, (v) => v === null || esSimple(v)),
-    ...(asigRefs.length && { origen: 'stock-asignado', asigRefs }),
   };
+}
+
+/**
+ * Datos de entrega que arma la app, con largo acotado.
+ * @param {any} cruda
+ */
+function leerEntrega(cruda) {
+  const campos = tomar(cruda, CAMPOS_ENTREGA, (v) => typeof v === 'string');
+  return Object.fromEntries(
+    Object.entries(campos).map(([k, v]) => [k, v.slice(0, MAX_TEXTO_ENTREGA)])
+  );
 }
 
 /**
@@ -114,8 +130,7 @@ export function leerEntrada(payload) {
   }
   if (cruda.fromBorrador === true) orden.fromBorrador = true;
   if (cruda.deliveryDetails && typeof cruda.deliveryDetails === 'object') {
-    const campos = Object.keys(cruda.deliveryDetails);
-    orden.deliveryDetails = tomar(cruda.deliveryDetails, campos, (v) => typeof v === 'string');
+    orden.deliveryDetails = leerEntrega(cruda.deliveryDetails);
   }
   return {
     ok: true,
@@ -123,7 +138,8 @@ export function leerEntrada(payload) {
     cardCode,
     orden,
     items: dedupeLinesByCode(crudos.map(leerItem)).lines,
-    sourceLabel: typeof sourceLabel === 'string' && sourceLabel ? sourceLabel : 'creacion_manual',
+    sourceLabel:
+      typeof sourceLabel === 'string' && sourceLabel ? sourceLabel.slice(0, 60) : 'creacion_manual',
     decisiones: lista(decisiones),
     otros: lista(otros),
     unificarCon: payload.unificarCon,
@@ -132,23 +148,28 @@ export function leerEntrada(payload) {
 }
 
 /**
- * Renglones de una orden en espera. Si lo asignado figura solo en
- * `pedidosOrigenes`, lo pasa al renglón (igual que "Pasar a Pendientes").
+ * Renglón con sus `asigRefs`. Si lo asignado figura solo en `pedidosOrigenes`,
+ * las toma de ahí (igual que "Pasar a Pendientes").
+ * @param {any} it
+ * @param {any} orden
+ * @returns {any}
+ */
+function conRefs(it, orden) {
+  if (lista(it.asigRefs).length) return it;
+  const asigRefs = buildAsigRefsForLine(skuDe(it), orden.pedidosOrigenes);
+  return asigRefs.length ? { ...it, origen: 'stock-asignado', asigRefs } : it;
+}
+
+/**
+ * Renglones de una orden en espera, para calcular.
  * @param {any} orden
  * @returns {any[]}
  */
 export function itemsDeEspera(orden) {
   return lista(orden?.items)
     .filter(Boolean)
-    .map((it) => {
-      if (lista(it.asigRefs).length) return it;
-      const asigRefs = buildAsigRefsForLine(skuDe(it), orden.pedidosOrigenes);
-      return asigRefs.length ? { ...it, origen: 'stock-asignado', asigRefs } : it;
-    });
+    .map((it) => conRefs(it, orden));
 }
-
-/** Unidades asignadas que de verdad lleva el renglón. @param {any} item */
-const asignadasDe = (item) => num(item.qty) - sueltasDe(item);
 
 /**
  * Achica las refs hasta sumar `tope`: si alguien bajó a mano un renglón
@@ -169,47 +190,56 @@ function recortarRefs(refs, tope) {
 /**
  * @param {any} fila
  * @param {number} qty
+ * @param {any} [marca] sin marca, la confirmación vuelve a preguntar
  */
-const conCantidad = (fila, qty) => ({ ...fila, qty, ...('qtyOpen' in fila && { qtyOpen: qty }) });
-
-/**
- * Renglón sin decisión: queda como lo deja la unificación. La marca se
- * conserva solo si la cantidad suelta no cambió al sumar.
- * @param {any} fila
- * @param {any} previa primer renglón de ese SKU antes de unificar
- */
-function filaSinDecidir(fila, previa) {
-  if (num(fila.qty) === num(previa.qty)) return fila;
-  const out = conCantidad(fila, fila.qty);
-  if (sueltasDe(fila) !== sueltasDe(previa)) delete out.boCarga;
+function conCantidad(fila, qty, marca) {
+  const out = { ...fila, qty };
+  if ('qtyOpen' in fila) out.qtyOpen = qty;
+  delete out.boCarga;
+  if (marca) out.boCarga = marca;
   return out;
 }
 
 /**
+ * Renglón con las unidades asignadas de sus fuentes + `sueltas`.
  * @param {any} fila renglón unificado
  * @param {any[]} fuentes renglones de ese SKU antes de unificar
- * @param {Decidida} d
- * @param {string} requestId
- * @returns {any[]} vacío si el renglón quedó en 0
+ * @param {number} sueltas
+ * @param {any} marca
+ * @returns {any}
  */
-function filaDecidida(fila, fuentes, d, requestId) {
-  const refs = lista(fila.asigRefs);
+function componer(fila, fuentes, sueltas, marca) {
+  /** @type {any[]} */
+  const refs = fuentes.reduce((acc, it) => unionAsigRefsDedup(acc, lista(it.asigRefs)), []);
   // La misma ref puede venir en dos fuentes: no contarla dos veces.
   const asignadas = Math.min(
-    fuentes.reduce((s, it) => s + asignadasDe(it), 0),
+    fuentes.reduce((s, it) => s + num(it.qty) - sueltasDe(it), 0),
     refs.reduce((s, r) => s + num(r.qtyAsignada), 0)
   );
-  const qty = asignadas + d.qtyRenglon;
-  if (qty <= 0) return [];
-  const out = conCantidad(fila, qty);
-  if (asignadas > 0) {
-    out.asigRefs = recortarRefs(refs, asignadas);
-  } else {
-    delete out.asigRefs;
-    delete out.origen;
-  }
-  out.boCarga = { v: 1, e: d.e, n: d.n, q: d.q, qty: d.qtyRenglon, requestId };
-  return [out];
+  const { asigRefs, origen, ...resto } = conCantidad(fila, asignadas + sueltas, marca);
+  return asignadas > 0
+    ? { ...resto, origen: 'stock-asignado', asigRefs: recortarRefs(refs, asignadas) }
+    : resto;
+}
+
+/**
+ * Renglón sin decisión. Si viene de una sola fuente queda intacto. Si se suman
+ * varias y todas las sueltas traen marca vigente, se combinan las decisiones;
+ * si no, se suma y queda sin marca.
+ * @param {any} fila
+ * @param {any[]} fuentes
+ * @param {string} requestId
+ * @returns {any}
+ */
+function filaSinDecidir(fila, fuentes, requestId) {
+  if (fuentes.length <= 1) return fila;
+  const marcas = fuentes.filter((it) => sueltasDe(it) > 0).map(marcaVigente);
+  if (!marcas.length || marcas.includes(null)) return conCantidad(fila, fila.qty);
+  /** @param {'e'|'n'|'q'} k */
+  const suma = (k) => marcas.reduce((s, m) => s + num(m?.[k]), 0);
+  const [e, n, q] = [suma('e'), suma('n'), suma('q')];
+  const qty = Math.max(e, n);
+  return componer(fila, fuentes, qty, { v: 1, e, n, q, qty, requestId });
 }
 
 /**
@@ -220,25 +250,35 @@ function filaDecidida(fila, fuentes, d, requestId) {
  */
 export function armarItems({ abiertas, nuevos, decididas, requestId }) {
   const [target, ...otras] = abiertas;
-  const previos = target ? itemsDeEspera(target) : [];
-  const importadas = [
-    { orderNumber: 0, lines: nuevos },
-    ...otras.map((o) => ({ orderNumber: num(o.orderNumber), lines: itemsDeEspera(o) })),
-  ];
   /** @type {any[]} */
-  const filas = target ? mergeLinesFromOrders(previos, importadas).mergedLines : nuevos;
+  const filas = target
+    ? mergeLinesFromOrders(lista(target.items), [
+        { orderNumber: 0, lines: nuevos },
+        ...otras.map((o) => ({ orderNumber: num(o.orderNumber), lines: lista(o.items) })),
+      ]).mergedLines
+    : nuevos;
 
-  /** @type {Map<string, any[]>} */
+  /** @type {Map<string, { it: any, orden: any }[]>} */
   const fuentes = new Map();
-  for (const it of [...previos, ...importadas.flatMap((o) => o.lines)]) {
-    fuentes.set(skuDe(it), [...(fuentes.get(skuDe(it)) || []), it]);
+  for (const orden of [...abiertas, { items: nuevos }]) {
+    for (const it of lista(orden.items).filter(Boolean)) {
+      fuentes.set(skuDe(it), [...(fuentes.get(skuDe(it)) || []), { it, orden }]);
+    }
   }
   const porSku = new Map(decididas.map((d) => [d.sku, d]));
   return filas.flatMap((fila) => {
-    const propias = fuentes.get(skuDe(fila)) || [fila];
+    const propias = fuentes.get(skuDe(fila)) || [];
     const d = porSku.get(skuDe(fila));
+    const calculadas = propias.map(({ it, orden }) => conRefs(it, orden));
     // Un SKU de "otros" que acá solo tiene asignadas no espera nada suelto.
-    const decide = d && (d.y > 0 || propias.some((it) => sueltasDe(it) > 0));
-    return decide ? filaDecidida(fila, propias, d, requestId) : [filaSinDecidir(fila, propias[0])];
+    if (!d || (d.y === 0 && !calculadas.some((it) => sueltasDe(it) > 0))) {
+      // Sin decisión se usan los renglones como están guardados.
+      const guardadas = propias.map(({ it }) => it);
+      return [filaSinDecidir(fila, guardadas, requestId)];
+    }
+    const { e, n, q, qtyRenglon, sinMarca } = d;
+    const marca = sinMarca ? null : { v: 1, e, n, q, qty: qtyRenglon, requestId };
+    const out = componer(fila, calculadas, qtyRenglon, marca);
+    return out.qty > 0 ? [out] : [];
   });
 }

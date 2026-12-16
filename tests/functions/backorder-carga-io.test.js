@@ -152,6 +152,19 @@ describe('puedeBajar', () => {
     ).toBe(false);
     expect(await llamar(v, [ped({ ownerUid: 'vde-1' })])).toBe(false);
   });
+  it('vendedor: las órdenes en espera con el SKU también tienen que ser suyas', async () => {
+    const con = (role, ...uids) =>
+      puedeBajar({
+        auth: { uid: 'vde-1', role },
+        pedidos: [],
+        esperas: uids.map((assignedVendorUid) => ({ assignedVendorUid })),
+        getRoleDoc: sinRoles,
+      });
+    expect(await con('vendedor', 'vde-1')).toBe(true);
+    expect(await con('vendedor', 'vde-1', 'vde-9')).toBe(false);
+    expect(await con('vendedor', undefined)).toBe(false);
+    expect(await con('gerente', 'vde-9')).toBe(true);
+  });
   it('vendedor sin pedidos: nada ajeno que bajar', async () => {
     expect(await llamar({ uid: 'vde-1', role: 'vendedor' }, [])).toBe(true);
   });
