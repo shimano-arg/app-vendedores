@@ -105,6 +105,20 @@ describe('H3 — interno modifica pedidos de su pareja VDE', () => {
     );
   });
 
+  it('pareja: tilda y destilda "Listo para facturar", también si lo cargó el gerente; en otra pareja no', async () => {
+    const marcar = (id, plannerStage) =>
+      updateDoc(doc(authedDb(UID.internoPartnered), 'pedidos', id), {
+        plannerStage,
+        plannerHistory: [{ stage: plannerStage || 'no_facturar', movedBy: UID.internoPartnered }],
+        updatedAt: new Date(),
+      });
+    for (const id of ['p-pareja', 'p-gerente-pareja']) {
+      await assertSucceeds(marcar(id, 'listo_facturar'));
+      await assertSucceeds(marcar(id, null));
+    }
+    await assertFails(marcar('p-gerente-otra', 'listo_facturar'));
+  });
+
   it('pareja: NO mueve la tarjeta a columnas de cobro (cobrado_parcial / cobrado_full)', async () => {
     for (const stage of ['cobrado_parcial', 'cobrado_full']) {
       await assertFails(
