@@ -1,10 +1,11 @@
-"""Devuelve a backorder, o cancela, unidades confirmadas de más en un pedido.
+"""Devuelve a backorder unidades confirmadas de más en un pedido, o las cancela.
 
 Para pedidos que ya están en SAP, donde la app no deja editar renglones.
 Simula por defecto. No toca SAP ni crea o borra pedidos: solo cambia renglones.
 
 Cada corrección: pedido:producto:confirmadas:backorder:pasar, separadas por coma.
 Con ":cancelar" al final, esas unidades se cancelan en vez de ir a backorder.
+Con ":cancelar-backorder", se cancelan unidades que ya están en backorder.
 "confirmadas" y "backorder" son las unidades abiertas esperadas; si el pedido
 cambió y ya no coinciden, no se escribe nada.
 
@@ -22,21 +23,23 @@ from datetime import datetime, timezone
 
 from _lib.script_guard import decode_sa_json, guard
 
+CANCELAR, CANCELAR_BO = 'cancelar', 'cancelar-backorder'
+
 
 def leer_correcciones(texto):
     salida = []
     for parte in filter(None, (p.strip() for p in (texto or '').split(','))):
         campos = [c.strip() for c in parte.split(':')]
-        cancelar = campos[5:] == ['cancelar']
-        if len(campos) != 5 + cancelar or not campos[0] or not campos[1] or '/' in campos[0]:
+        modo = campos[5] if campos[5:] in ([CANCELAR], [CANCELAR_BO]) else ''
+        if len(campos) != 5 + bool(modo) or not campos[0] or not campos[1] or '/' in campos[0]:
             raise ValueError('formato: pedido:producto:confirmadas:backorder:pasar[:cancelar]')
         conf, bo, pasar = (int(c) for c in campos[2:5])
-        if bo < 0 or not 0 < pasar <= conf:
+        if conf < 0 or bo < 0 or not 0 < pasar <= (bo if modo == CANCELAR_BO else conf):
             raise ValueError('cantidades inválidas')
-        salida.append((campos[0], campos[1].upper(), conf, bo, pasar, cancelar))
+        salida.append((campos[0], campos[1].upper(), conf, bo, pasar, modo))
     if not salida:
         raise ValueError('no hay correcciones')
-    if len({c[:2] for c in salida}) != len(salida):
+    if len({(*c[:2], c[5] == CANCELAR_BO) for c in salida}) != len(salida):
         raise ValueError('hay un producto repetido para el mismo pedido')
     return salida
 
@@ -46,7 +49,7 @@ def _abiertas(linea):
     return valor if valor is not None else (linea.get('qty') or 0)
 
 
-def corregir(pedido, sku, conf, bo, pasar, cancelar, ahora):
+def corregir(pedido, sku, conf, bo, pasar, modo, ahora):
     """Devuelve los renglones corregidos. Lanza ValueError si algo no coincide.
 
     No mueve renglones de lugar: otros pedidos los referencian por posición.
@@ -68,15 +71,17 @@ def corregir(pedido, sku, conf, bo, pasar, cancelar, ahora):
     hoy = (sum(map(_abiertas, confirmadas)), sum(map(_abiertas, backorder)))
     if hoy != (conf, bo):
         raise ValueError(f'esperaba {conf} confirmadas y {bo} en backorder, hay {hoy[0]} y {hoy[1]}')
-    if any(x.get('asigRefs') or x.get('enTransito') for x in confirmadas):
+    origen = backorder if modo == CANCELAR_BO else confirmadas
+    # Cancelar no mueve la asignación: el renglón de donde salió ya se descontó.
+    if any(x.get('enTransito') or (x.get('asigRefs') and not modo) for x in origen):
         raise ValueError('tiene stock asignado o en tránsito: corregir a mano')
 
     falta = pasar
-    for x in reversed(confirmadas):
+    for x in reversed(origen):
         if not falta:
             break
         abiertas = _abiertas(x)
-        if cancelar:
+        if modo:
             mover = min(abiertas, falta)
             x.update(
                 qtyOpen=abiertas - mover,
@@ -90,7 +95,8 @@ def corregir(pedido, sku, conf, bo, pasar, cancelar, ahora):
                 if x.get('qtyInvoiced'):
                     x['state'] = 'invoiced'
                 else:
-                    x.update(state='cancelled', closedReason='recorte_confirmado')
+                    motivo = 'recorte_backorder' if modo == CANCELAR_BO else 'recorte_confirmado'
+                    x.update(state='cancelled', closedReason=motivo)
             falta -= mover
             continue
         marca = {'backorderCorregidoAt': ahora}
@@ -159,8 +165,11 @@ def aplicar(db, transaccional, correcciones, escribir, ahora, log):
             errores += len(grupo)
             log(f'Corrección {", ".join(str(n) for n, _ in grupo)}: NO se puede, {e}')
             continue
-        for n, (_, _, conf, bo, pasar, cancelar) in grupo:
-            destino = f'se cancelan {pasar}' if cancelar else f'backorder {bo} -> {bo + pasar}'
+        for n, (_, _, conf, bo, pasar, modo) in grupo:
+            if modo == CANCELAR_BO:
+                log(f'Corrección {n}: backorder {bo} -> {bo - pasar}, se cancelan {pasar}')
+                continue
+            destino = f'se cancelan {pasar}' if modo else f'backorder {bo} -> {bo + pasar}'
             log(f'Corrección {n}: confirmadas {conf} -> {conf - pasar}, {destino}')
     return errores
 
