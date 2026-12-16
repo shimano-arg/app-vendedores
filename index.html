@@ -39724,11 +39724,17 @@ window._doConfirmPedidoImpl = async function(){
       if (_res.estado !== 'no') {
         // La lista la actualiza el listener: acá no se sabe cuánto se guardó.
         if (_guardado && _esEste) { delete orders[_clave]; saveOrders(); }
-        // Sin pedido, la orden en espera ya quedó cerrada con su motivo.
-        if (_res.pedidoId && docData.waitlistOrigenId) {
-          fbDb.collection('revision_waitlist').doc(docData.waitlistOrigenId).delete().catch((_e) => {
-            console.warn('[§57] delete waitlist origen post-CF fallo (no bloquea):', _e && _e.message);
-          });
+        // El servidor dejó cerrada la orden en espera. No se borra: cerrada, otro equipo
+        // no la puede cargar de nuevo. Sale ya de la lista, sin esperar al listener.
+        if (_orden) {
+          revisionWaitlist = (revisionWaitlist || []).filter(w => w._id !== _orden);
+          try {
+            _updateWaitlistBadge();
+            _renderWaitlistSidebar();
+            const _lista = document.getElementById('waitlist-modal');
+            if (_lista && _lista.classList.contains('open')) _renderWaitlistRows();
+            if (_wcardCurrent && _wcardCurrent._id === _orden) closeWaitlistCardModal();
+          } catch (_e) { /* la actualiza el listener */ }
         }
         if (_esEste) window._soltarOrdenEspera(_clave);
         try { window._renderConfirmModalBoAbsorbed(_res.absorptions, _res.boAbsorbedTotal); } catch (_e) {}

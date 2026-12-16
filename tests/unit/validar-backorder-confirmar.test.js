@@ -483,6 +483,7 @@ function app({
   activa = true,
   sinModulo = false,
   decide = { e: 0, q: 20 },
+  equipo = '',
   stock = { CANA1: 50, REEL1: 50 },
   espera = {},
   previo = {},
@@ -546,7 +547,7 @@ function app({
     nodos[id] ||= {
       value: campos[id] || '',
       style: {},
-      classList: { add() {}, remove() {} },
+      classList: { add() {}, remove() {}, contains: () => false },
       focus() {},
     };
     return nodos[id];
@@ -572,7 +573,10 @@ function app({
     fbDb: {
       collection: (col) => ({
         doc: (id) => ({
-          delete: async () => void borrados.push(`${col}/${id}`),
+          delete: async () => {
+            borrados.push(`${col}/${id}`);
+            delete estado[col]?.[id];
+          },
           update: async (cambios) => void Object.assign(estado[col][id], cambios),
         }),
         add: vi.fn(async () => {}),
@@ -622,6 +626,10 @@ function app({
     renderBackordersTab: vi.fn(),
     // Armar, reemplazar o dejar el borrador
     _pendingWaitlistDelete: null,
+    revisionWaitlist: Object.entries(espera).map(([id, w]) => ({ _id: id, ...w })),
+    _wcardCurrent: null,
+    _updateWaitlistBadge: vi.fn(),
+    _renderWaitlistSidebar: vi.fn(),
     _excelPedidoParsed: null,
     orderKey: (nombre, prov, loc, tipo) => `${tipo}|${prov}|${loc}|${nombre}`,
     showReviewError: vi.fn(),
@@ -657,7 +665,7 @@ function app({
       confirmar: ctx.confirm,
       recargar: () => {},
       registrarFallo: vi.fn(),
-      nuevoId: () => `id${++ids}`,
+      nuevoId: () => `${equipo}id${++ids}`,
     });
   }
   return {
@@ -775,7 +783,7 @@ describe('confirmar en index.html con el servidor real', () => {
       ],
     ]);
     expect(a.estado.revision_waitlist.w1.stage).toBe('consumed');
-    expect(a.borrados).toEqual(['revision_waitlist/w1']);
+    expect(a.borrados).toEqual([]);
     expect(a.ctx._pendingPedidoWaitlistId).toBeNull();
   });
 
@@ -1465,6 +1473,50 @@ describe('una orden en espera por borrador', () => {
       expect(a.nuevos()).toHaveLength(1);
     }
   );
+
+  it('después de guardar, la orden queda cerrada y sale enseguida de la lista', async () => {
+    const a = dos();
+    a.pasar('w1');
+    a.ctx._updateWaitlistBadge.mockImplementation(() =>
+      expect(a.ctx.revisionWaitlist.map((w) => w._id)).toEqual(['w2'])
+    );
+    await a.hasta(A);
+    expect(a.borrados).toEqual([]);
+    expect(a.etapa('w1')).toBe(CERRADA);
+    expect(a.ctx.revisionWaitlist.map((w) => w._id)).toEqual(['w2']);
+    expect(a.ctx._updateWaitlistBadge).toHaveBeenCalledTimes(1);
+    expect(a.ctx._renderWaitlistSidebar).toHaveBeenCalledTimes(1);
+  });
+
+  it('si no se guardó, la orden sigue en la lista', async () => {
+    const a = dos();
+    a.pasar('w1');
+    a.red.cortar = 1;
+    await a.revisar(A);
+    expect(a.ctx.revisionWaitlist.map((w) => w._id)).toEqual(['w1', 'w2']);
+  });
+
+  it('otro equipo con un borrador de la misma orden: no la carga de nuevo', async () => {
+    const a = dos();
+    const b = dos({ equipo: 'otro-' });
+    a.pasar('w1');
+    b.pasar('w1');
+    Object.assign(b.estado, a.estado);
+    await a.hasta(A);
+    await b.revisar(A);
+    expect(b.payloads[0].draftId).not.toBe(a.payloads[0].draftId);
+    expect(b.errores.mock.calls).toEqual([[MENSAJES_VENDEDOR.WAITLIST_YA_CERRADA.texto]]);
+    expect(a.nuevos()).toHaveLength(1);
+  });
+
+  it('apagado, la orden se borra como hoy', async () => {
+    const a = dos({ activa: false });
+    a.pasar('w1');
+    await a.revisar(A);
+    expect(a.nuevos()).toHaveLength(1);
+    expect(new Set(a.borrados)).toEqual(new Set(['revision_waitlist/w1']));
+    expect(a.estado.revision_waitlist.w1).toBeUndefined();
+  });
 
   it('cancelar mientras se envía: lo nuevo del mismo cliente no se borra ni pierde su orden', async () => {
     const a = dos({ espera: { w1: structuredClone(W1) } });
