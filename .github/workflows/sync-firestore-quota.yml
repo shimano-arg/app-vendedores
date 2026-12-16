@@ -20,8 +20,7 @@ name: Sync Firestore Quota
 # muestra card en rojo con el error, no crashea.
 
 on:
-  schedule:
-    - cron: '7,37 * * * *'  # cada 30 min desfasado del resto (sentry :3,18,33,48 · gh-actions :00,05,10...)
+  # El horario lo lleva relojGithubCF (functions/core/reloj-github-core.js).
   workflow_dispatch:
 
 permissions:

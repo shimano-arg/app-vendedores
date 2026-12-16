@@ -24,8 +24,7 @@ name: Sync Sales Plan to BigQuery
 #  - map-daily.yml (16:00 ART)
 
 on:
-  schedule:
-    - cron: '17 3 * * *'
+  # El horario lo lleva relojGithubCF (functions/core/reloj-github-core.js).
   workflow_dispatch:
     inputs:
       dry_run:

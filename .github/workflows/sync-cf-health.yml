@@ -13,8 +13,7 @@ name: Sync CF Health
 # Si falta el rol -> status=error, Panel muestra card gris con warning tooltip.
 
 on:
-  schedule:
-    - cron: '23 * * * *'  # cada hora a xx:23
+  # El horario lo lleva relojGithubCF (functions/core/reloj-github-core.js).
   workflow_dispatch:
 
 permissions:

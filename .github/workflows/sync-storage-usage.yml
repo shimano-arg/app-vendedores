@@ -10,8 +10,7 @@ name: Sync Storage Usage
 # Cron 1x/dia (list_blobs es caro con muchos objetos).
 
 on:
-  schedule:
-    - cron: '30 3 * * *'  # 03:30 UTC diario
+  # El horario lo lleva relojGithubCF (functions/core/reloj-github-core.js).
   workflow_dispatch:
 
 permissions:

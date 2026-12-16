@@ -15,8 +15,7 @@ name: Sync Collections Growth
 # reads por corrida. Insignificante.
 
 on:
-  schedule:
-    - cron: '15 */6 * * *'  # cada 6h a xx:15
+  # El horario lo lleva relojGithubCF (functions/core/reloj-github-core.js).
   workflow_dispatch:
 
 permissions:

@@ -18,8 +18,7 @@ name: Sync SAP ORTT daily (tipos de cambio)
 # backfill-sap-ortt (dispatch manual con start_date=2024-01-01).
 
 on:
-  schedule:
-    - cron: '0 14 * * *'
+  # El horario lo lleva relojGithubCF (functions/core/reloj-github-core.js).
   workflow_dispatch: {}
 
 permissions:

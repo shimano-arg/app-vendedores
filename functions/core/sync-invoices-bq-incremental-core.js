@@ -28,9 +28,16 @@
  * Si el truncate choca con la transacción, la corrida falla y la siguiente
  * reintenta.
  *
+ * Sin reescribir lo que ya está: cada corrida vuelve a ver todo lo tocado
+ * desde ayer, pero solo carga los documentos cuyo contenido cambió (`huella`).
+ * Si otro proceso tocó la tabla (el full sync), o cada REPASO_MS por las
+ * dudas, se vuelve a cargar el delta entero.
+ *
  * No borra nunca documentos que no vinieron en el delta. Las anulaciones en
  * SAP B1 actualizan UpdateDate del documento anulado, así que entran solas.
  */
+
+import { createHash } from 'node:crypto';
 
 /** Tamaño de página SL (igual que SL_PAGE_SIZE del script Python). */
 export const SL_PAGE_SIZE = 500;
@@ -38,6 +45,8 @@ export const SL_PAGE_SIZE = 500;
 export const HISTORY_DAYS = 12 * 31;
 /** Tope de seguridad de documentos por entidad en una corrida incremental. */
 export const SAFETY_MAX_DOCS = 5000;
+/** Cada cuánto se recarga el delta entero aunque nada haya cambiado. */
+export const REPASO_MS = 6 * 3600 * 1000;
 
 /** Mismo $select que `doc_select_invoices` del script Python. */
 export const DOC_SELECT_INVOICES = [
@@ -215,6 +224,15 @@ export function dedupeByDocEntry(rows) {
 }
 
 /**
+ * Huella del contenido de una fila, sin la marca de hora de la corrida.
+ * @param {Record<string, any>} row
+ */
+export function huella(row) {
+  const { _sync_timestamp, ...resto } = row;
+  return createHash('sha1').update(JSON.stringify(resto)).digest('hex').slice(0, 16);
+}
+
+/**
  * Arma el script SQL transaccional DELETE + INSERT.
  * @param {string} target `proyecto.dataset.tabla`
  * @param {string} staging `proyecto.dataset.tabla_stage`
@@ -233,10 +251,14 @@ export function buildUpsertSql(target, staging, columns) {
 /**
  * @typedef {Object} BqAdapter
  * @property {(table: string) => Promise<Array<{name: string, type: string, mode?: string}>>} getSchema
+ * @property {(table: string) => Promise<string>} [getVersion] cambia cada vez que alguien escribe la tabla
  * @property {(table: string, schema: any[], rows: any[]) => Promise<void>} loadTruncate
  * @property {(sql: string) => Promise<void>} query
  *
+ * @typedef {{version: string, repasoMs: number, huellas: Record<string, string>}} MemoriaEntidad
+ *
  * @typedef {Object} SyncInvoicesDeps
+ * @property {Record<string, MemoriaEntidad>} [memoria] lo que devolvió la corrida anterior
  * @property {{url: string, companyDB: string, userName: string, password: string, fetch?: typeof fetch}} sapConfig
  * @property {(cfg: any) => Promise<{cookie: string}>} acquireSession
  * @property {(session: any, ok?: boolean) => void} releaseSession
@@ -263,6 +285,8 @@ export async function syncInvoicesBqIncrementalCore(deps) {
   const perEntity = {};
   /** @type {string[]} */
   const errors = [];
+  /** @type {Record<string, MemoriaEntidad>} */
+  const memoria = { ...(deps.memoria || {}) };
 
   const session = await deps.acquireSession(deps.sapConfig);
   let sessionOk = true;
@@ -275,8 +299,20 @@ export async function syncInvoicesBqIncrementalCore(deps) {
           ent.path,
           filter
         );
-        const rows = dedupeByDocEntry(docs.map((d) => flattenSapDoc(d, ent.docType, syncTs)));
-        perEntity[ent.name] = { fetched: docs.length, rows: rows.length, pages, merged: 0 };
+        const todas = dedupeByDocEntry(docs.map((d) => flattenSapDoc(d, ent.docType, syncTs)));
+        perEntity[ent.name] = { fetched: docs.length, rows: todas.length, pages, merged: 0 };
+        if (todas.length === 0) continue;
+        const huellas = Object.fromEntries(todas.map((r) => [String(r.doc_entry), huella(r)]));
+        const previa = memoria[ent.name];
+        const version = deps.bq.getVersion ? await deps.bq.getVersion(ent.table) : '';
+        const vale =
+          !!previa &&
+          version !== '' &&
+          previa.version === version &&
+          nowMs - previa.repasoMs < REPASO_MS;
+        const rows = vale
+          ? todas.filter((r) => previa.huellas[r.doc_entry] !== huellas[r.doc_entry])
+          : todas;
         if (rows.length === 0) continue;
         if (deps.dryRun) {
           log(`[${ent.name}] dry-run: ${rows.length} filas NO escritas`);
@@ -302,8 +338,17 @@ export async function syncInvoicesBqIncrementalCore(deps) {
         await deps.bq.loadTruncate(ent.stagingTable, schema, cleanRows);
         await deps.bq.query(buildUpsertSql(target, staging, columns));
         perEntity[ent.name].merged = cleanRows.length;
+        if (deps.bq.getVersion) {
+          memoria[ent.name] = {
+            version: await deps.bq.getVersion(ent.table),
+            repasoMs: vale ? previa.repasoMs : nowMs,
+            huellas,
+          };
+        }
         log(`[${ent.name}] ${cleanRows.length} filas actualizadas en ${ent.table}`);
       } catch (e) {
+        // No se sabe qué quedó escrito: la próxima corrida recarga todo.
+        delete memoria[ent.name];
         const msg = `${ent.name}: ${(e && /** @type {any} */ (e).message) || e}`;
         errors.push(msg);
         log(`[${ent.name}] error`, { error: msg });
@@ -320,6 +365,7 @@ export async function syncInvoicesBqIncrementalCore(deps) {
     docSince,
     perEntity,
     errors,
+    memoria,
     durationMs: Date.now() - startedAt,
     dryRun: !!deps.dryRun,
   };

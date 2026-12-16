@@ -21,8 +21,7 @@ name: Snapshot AvgPrice SL (semanal)
 #                              configuraste 2026-08-27.
 
 on:
-  schedule:
-    - cron: '0 4 * * 1'   # lunes 04:00 UTC = 01:00 ART.
+  # El horario lo lleva relojGithubCF (functions/core/reloj-github-core.js).
   workflow_dispatch:
     inputs:
       fecha:

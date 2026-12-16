@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
+import { TRABAJOS } from '../../functions/core/reloj-github-core.js';
 import {
   evaluarSync,
   resumirSincronizaciones,
@@ -58,7 +59,25 @@ describe('resumirSincronizaciones', () => {
           Number(/schedule: 'every (\d+) minutes'/.exec(f)?.[1]) || 1440,
         ])
     );
-    expect(a).toEqual(Object.fromEntries(SINCRONIZACIONES.map((s) => [s.clave, s.cadaMin])));
+    const propias = SINCRONIZACIONES.filter((s) => !s.clave.startsWith('gh'));
+    expect(a).toEqual(Object.fromEntries(propias.map((s) => [s.clave, s.cadaMin])));
+  });
+
+  it('cada trabajo de GitHub tiene su fila, con el hueco máximo de su horario', () => {
+    const DIA = 1440;
+    const hueco = (h) => {
+      if (h.cada) return h.cada;
+      const min = (h.dias || [0, 1, 2, 3, 4, 5, 6])
+        .flatMap((d) =>
+          h.horas.map((t) => d * DIA + Number(t.slice(0, 2)) * 60 + Number(t.slice(3)))
+        )
+        .sort((x, y) => x - y);
+      return Math.max(...min.map((m, i) => (min[i + 1] ?? min[0] + 7 * DIA) - m));
+    };
+    const filas = SINCRONIZACIONES.filter((s) => s.clave.startsWith('gh'));
+    expect(Object.fromEntries(filas.map((s) => [s.clave, s.cadaMin]))).toEqual(
+      Object.fromEntries(TRABAJOS.map((t) => [t.clave, hueco(t.horario)]))
+    );
   });
 });
 
