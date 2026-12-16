@@ -8,6 +8,13 @@ const AHORA = new Date('2026-12-15T12:00:00.000Z');
 const AT = AHORA.toISOString();
 const VDE = { uid: 'vde-1', email: 'vde@example.com', role: 'vendedor' };
 const REQ = 'req-00000001';
+const MARCA_W1 = {
+  tipo: 'orden_procesada',
+  waitlistId: 'w1',
+  pedidoId: null,
+  requestId: REQ,
+  createdAt: AT,
+};
 
 const bo = (code, qtyOpen, extra = {}) => ({ code, state: 'BO', qty: qtyOpen, qtyOpen, ...extra });
 const ref = (pedidoId, qtyAsignada, sku = 'CANA1', lineIndex = 0) => ({
@@ -554,19 +561,20 @@ describe('unificar con la orden abierta', () => {
     expect(estado.revision_waitlist_locks.C100.waitlistId).toBe(r.waitlistId);
   });
 
-  it('la orden abierta queda vacía: se cierra y el cierre deja de apuntarla', async () => {
+  it('la orden abierta queda vacía: se borra, deja la marca y el cierre deja de apuntarla', async () => {
     preparar({ espera: { w1: enEspera([item('CANA1', 4)]) } });
     estado.revision_waitlist_locks = { C100: { waitlistId: 'w1', updatedAt: 'antes' } };
     const r = await guardar({ unificarCon: 'w1', decisiones: [dec(0, 45, 49)] });
     // T=45 alcanza con los pedidos: lo que esperaba y lo nuevo se van
     expect(r).toMatchObject({ ok: true, waitlistId: null, unified: false, sinOrden: true });
-    expect(estado.revision_waitlist.w1).toMatchObject({
-      stage: 'consumed',
-      closedAt: AT,
-      closedReason: 'ajuste-backorder-carga',
-    });
+    expect(estado.revision_waitlist).toEqual({});
+    expect(estado.pedido_draft_locks.orden_w1).toEqual(MARCA_W1);
     expect(estado.revision_waitlist_locks.C100).toMatchObject({ waitlistId: null, updatedAt: AT });
-    expect(registros()[0]).toMatchObject({ waitlistId: 'w1', orderNumber: 700 });
+    expect(registros()[0]).toMatchObject({
+      waitlistId: 'w1',
+      orderNumber: 700,
+      cambios: [{ sku: 'CANA1' }],
+    });
     expect(registros('waitlist_unificar_v42')[0]).toMatchObject({
       waitlistId: 'w1',
       targetOrderNumber: 700,
@@ -575,9 +583,35 @@ describe('unificar con la orden abierta', () => {
     expect([lineas('sep'), lineas('nov')]).toEqual([[['BO', 30]], [['BO', 15]]]);
   });
 
+  it.each([
+    ['cantidad 0', [item('CANA1', 4), item('CANA1', 0)]],
+    ['cantidad que no es un número', [item('CANA1', 4), item('CANA1', 'cuatro')]],
+    [
+      'otro producto guardado sin code',
+      [
+        { sku: 'CANA1', qty: 4 },
+        { sku: 'REEL1', qty: 2 },
+      ],
+    ],
+    ['items que no es una lista', { 0: item('REEL1', 2) }],
+  ])('queda vacía pero tenía %s: se cierra con sus datos, no se borra', async (_q, items) => {
+    preparar({ espera: { w1: enEspera(items) } });
+    const w = Array.isArray(items) ? 4 : 0;
+    const r = await guardar({ unificarCon: 'w1', decisiones: [dec(0, 45, 45 + w)] });
+    expect(r).toMatchObject({ ok: true, sinOrden: true });
+    expect(estado.revision_waitlist.w1).toMatchObject({
+      stage: 'consumed',
+      closedAt: AT,
+      closedReason: 'ajuste-backorder-carga',
+      items,
+    });
+    expect(estado.pedido_draft_locks.orden_w1).toEqual(MARCA_W1);
+  });
+
   it('se desestima lo nuevo pero la orden conserva renglones: sigue abierta', async () => {
     preparar({ espera: { w1: enEspera([item('REEL1', 1)]) } });
     const r = await guardar({ unificarCon: 'w1', decisiones: [dec(0, 45)] });
+    expect(estado.pedido_draft_locks).not.toHaveProperty('orden_w1');
     expect(r).toMatchObject({ waitlistId: 'w1', unified: true, sinOrden: false });
     expect(estado.revision_waitlist.w1.items).toEqual([item('REEL1', 1)]);
   });

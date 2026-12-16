@@ -782,8 +782,7 @@ describe('confirmar en index.html con el servidor real', () => {
         ['CANA1', 'BO', 10],
       ],
     ]);
-    expect(a.estado.revision_waitlist.w1.stage).toBe('consumed');
-    expect(a.borrados).toEqual([]);
+    expect(a.borrados).toEqual(['revision_waitlist/w1']);
     expect(a.ctx._pendingPedidoWaitlistId).toBeNull();
   });
 
@@ -1067,7 +1066,7 @@ describe('la orden en espera es del borrador que salió de ella', () => {
       ['w1', 700],
     ]);
     expect(a.nuevos()).toEqual([[['REEL1', 'confirmed', 8]]]);
-    expect(a.w1().stage).toBe('consumed');
+    expect(a.w1()).toBeUndefined();
   });
 
   it('sacar solo una parte de los productos: se cierra como hoy', async () => {
@@ -1075,7 +1074,7 @@ describe('la orden en espera es del borrador que salió de ella', () => {
     a.ctx.orders[CLAVE] = a.ctx.orders[CLAVE].filter((l) => l.code === 'REEL1');
     await a.ctx.doConfirmPedido();
     expect(a.nuevos()).toEqual([[['REEL1', 'confirmed', 8]]]);
-    expect(a.w1().stage).toBe('consumed');
+    expect(a.w1()).toBeUndefined();
     expect(a.errores).not.toHaveBeenCalled();
   });
 
@@ -1219,6 +1218,7 @@ it('Generar Backorder ya guardado con otros productos: registra el guardado una 
 });
 
 describe('una orden en espera por borrador', () => {
+  const PROCESADA = 'borrada';
   const A = 'C|PROVINCIA|LOCALIDAD|CLIENTE DE EJEMPLO';
   const B = 'C|P|L|OTRO';
   const REEL = { code: 'REEL1', desc: 'Otro', qty: 8 };
@@ -1273,10 +1273,12 @@ describe('una orden en espera por borrador', () => {
     a.hasta = async (clave) => {
       for (let i = 0; i < 2 && a.ctx.orders[clave]; i++) await a.revisar(clave);
     };
-    a.etapa = (id) => a.estado.revision_waitlist[id].closedReason ?? 'abierta';
+    a.etapa = (id) => {
+      const w = a.estado.revision_waitlist[id];
+      return w ? (w.closedReason ?? 'abierta') : PROCESADA;
+    };
     return a;
   };
-  const CERRADA = 'consumed_by_commitPedidoCF';
 
   it('A desde su orden, B directo, y A: se guardan 8 y se cierra solo la de A', async () => {
     const a = dos({ espera: { w1: structuredClone(W1) } });
@@ -1288,7 +1290,7 @@ describe('una orden en espera por borrador', () => {
     await a.hasta(A);
     expect(a.nuevos()).toEqual([[['CANA1', 'confirmed', 5]], [['REEL1', 'confirmed', 8]]]);
     expect(a.payloads.at(-1)).toMatchObject({ waitlistOrigenId: 'w1', orderNumber: 700 });
-    expect(a.etapa('w1')).toBe(CERRADA);
+    expect(a.etapa('w1')).toBe(PROCESADA);
   });
 
   it('A y B desde sus órdenes: cada uno cierra la suya', async () => {
@@ -1296,14 +1298,14 @@ describe('una orden en espera por borrador', () => {
     a.pasar('w1');
     a.pasar('w2');
     await a.hasta(B);
-    expect([a.etapa('w1'), a.etapa('w2')]).toEqual(['abierta', CERRADA]);
+    expect([a.etapa('w1'), a.etapa('w2')]).toEqual(['abierta', PROCESADA]);
     await a.hasta(A);
     expect(a.nuevos()).toEqual([[['CANA1', 'confirmed', 5]], [['REEL1', 'confirmed', 8]]]);
     expect(a.payloads.map((p) => [p.waitlistOrigenId, p.orderNumber])).toEqual([
       ['w2', 710],
       ['w1', 700],
     ]);
-    expect(a.etapa('w1')).toBe(CERRADA);
+    expect(a.etapa('w1')).toBe(PROCESADA);
   });
 
   it('reabrir A varias veces, con B en el medio, no ofrece unificar ni suma', async () => {
@@ -1317,7 +1319,7 @@ describe('una orden en espera por borrador', () => {
     a.ctx.confirm.mockReturnValue(true).mockImplementation(() => true);
     await a.revisar(A);
     expect(a.nuevos()).toEqual([[['REEL1', 'confirmed', 8]]]);
-    expect([a.etapa('w1'), a.etapa('w2')]).toEqual([CERRADA, 'abierta']);
+    expect([a.etapa('w1'), a.etapa('w2')]).toEqual([PROCESADA, 'abierta']);
   });
 
   it('cancelar B suelta solo la suya', async () => {
@@ -1474,26 +1476,61 @@ describe('una orden en espera por borrador', () => {
     }
   );
 
-  it('después de guardar, la orden queda cerrada y sale enseguida de la lista', async () => {
+  it('después de guardar, la orden se borra y sale enseguida de la lista', async () => {
     const a = dos();
     a.pasar('w1');
     a.ctx._updateWaitlistBadge.mockImplementation(() =>
       expect(a.ctx.revisionWaitlist.map((w) => w._id)).toEqual(['w2'])
     );
     await a.hasta(A);
-    expect(a.borrados).toEqual([]);
-    expect(a.etapa('w1')).toBe(CERRADA);
+    expect(a.borrados).toEqual(['revision_waitlist/w1']);
+    expect(a.etapa('w1')).toBe(PROCESADA);
     expect(a.ctx.revisionWaitlist.map((w) => w._id)).toEqual(['w2']);
     expect(a.ctx._updateWaitlistBadge).toHaveBeenCalledTimes(1);
     expect(a.ctx._renderWaitlistSidebar).toHaveBeenCalledTimes(1);
   });
 
-  it('si no se guardó, la orden sigue en la lista', async () => {
-    const a = dos();
+  it.each([
+    ['error', { red: { cortar: 1 } }],
+    ['respuesta perdida', { red: { perder: 1 } }],
+    ['volver de la pantalla', { decide: null, repetido: true }],
+  ])('%s: no borra la orden y sigue en la lista', async (_q, { red, decide, repetido }) => {
+    const a = dos({ decide });
+    if (repetido) a.estado.pedidos.sep.lines.push(bo(3, 'REEL1'));
     a.pasar('w1');
-    a.red.cortar = 1;
+    Object.assign(a.red, red);
     await a.revisar(A);
+    expect(a.pantalla).toHaveBeenCalledTimes(repetido ? 1 : 0);
+    expect(a.borrados).toEqual([]);
     expect(a.ctx.revisionWaitlist.map((w) => w._id)).toEqual(['w1', 'w2']);
+  });
+
+  it('sin pedido, la orden también se borra', async () => {
+    const a = dos({ decide: { e: 0, q: 2 } });
+    a.estado.pedidos.sep.lines.push(bo(3, 'REEL1'));
+    a.pasar('w1');
+    await a.hasta(A);
+    expect(a.nuevos()).toEqual([]);
+    expect(a.borrados).toEqual(['revision_waitlist/w1']);
+    expect(a.ctx.revisionWaitlist.map((w) => w._id)).toEqual(['w2']);
+  });
+
+  it.each([
+    ['vuelve sin guardar', null, []],
+    ['guarda', { e: 0, q: 11 }, ['revision_waitlist/w1']],
+    ['queda sin pedido', { e: 0, q: 2 }, ['revision_waitlist/w1']],
+  ])('Generar Backorder desde la orden: %s', async (_q, decide, borrados) => {
+    const a = dos({ decide });
+    a.estado.pedidos.sep.lines.push(bo(3, 'REEL1'));
+    vm.runInNewContext(extraer('window.waitlistGenerarBackorder = async function'), a.ctx);
+    let confirmando;
+    const real = a.ctx.doConfirmPedido;
+    a.ctx.doConfirmPedido = () => (confirmando = real());
+    a.ctx._wcardCurrent = { _id: 'w1', ...a.estado.revision_waitlist.w1 };
+    await a.ctx.waitlistGenerarBackorder();
+    await confirmando;
+    expect(a.pantalla).toHaveBeenCalledTimes(1);
+    expect(a.borrados).toEqual(borrados);
   });
 
   it('otro equipo con un borrador de la misma orden: no la carga de nuevo', async () => {
@@ -1501,8 +1538,11 @@ describe('una orden en espera por borrador', () => {
     const b = dos({ equipo: 'otro-' });
     a.pasar('w1');
     b.pasar('w1');
+    // Los dos equipos comparten la base, marcas incluidas.
+    a.estado.pedido_draft_locks = {};
     Object.assign(b.estado, a.estado);
     await a.hasta(A);
+    expect(a.etapa('w1')).toBe(PROCESADA);
     await b.revisar(A);
     expect(b.payloads[0].draftId).not.toBe(a.payloads[0].draftId);
     expect(b.errores.mock.calls).toEqual([[MENSAJES_VENDEDOR.WAITLIST_YA_CERRADA.texto]]);

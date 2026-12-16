@@ -49,10 +49,13 @@ export function makeDb(estado) {
         },
         set: escribir('set'),
         update: escribir('update'),
+        delete: (ref) => pendientes.push({ tipo: 'delete', col: ref.col, id: ref.id }),
       });
       for (const p of pendientes) {
         estado[p.col] ||= {};
-        estado[p.col][p.id] = p.tipo === 'set' ? p.data : { ...estado[p.col][p.id], ...p.data };
+        if (p.tipo === 'delete') delete estado[p.col][p.id];
+        else
+          estado[p.col][p.id] = p.tipo === 'set' ? p.data : { ...estado[p.col][p.id], ...p.data };
       }
       ops.push(...pendientes);
       return r;

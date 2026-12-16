@@ -104,6 +104,15 @@ export async function envioSinPedido(fbDb, draftId) {
   }
 }
 
+/**
+ * Marca de que una orden en espera ya se procesó. Vive con los cierres de envío
+ * porque el documento de la orden se borra.
+ * @param {any} fbDb
+ * @param {string} waitlistId
+ */
+export const marcaOrdenRef = (fbDb, waitlistId) =>
+  fbDb.collection('pedido_draft_locks').doc(`orden_${waitlistId}`);
+
 /** @param {Carga} carga */
 const pregunta = ({ modo, sabePreguntar }) =>
   modo === 'exigir' || (modo === 'pantalla' && sabePreguntar);

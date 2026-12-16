@@ -20,6 +20,7 @@ import {
   validarDecisiones,
 } from './backorder-carga-io.js';
 import { armarItems, itemsDeEspera, leerEntrada } from './carga-espera-items.js';
+import { marcaOrdenRef } from './commit-backorder-carga.js';
 import {
   evaluateWaitlistScopeInterno,
   INTERNO_FUERA_DE_PAREJA,
@@ -219,13 +220,27 @@ function cambiosUnificada({ entrada, meta, ahora }, abiertas, items) {
 }
 
 /**
- * Crea, unifica o cierra la orden en espera y actualiza el cierre de §42.
+ * ¿Todo lo que tenía la orden quedó en el registro? Un renglón dañado (sin
+ * código o sin cantidad) puede perderse al unificar sin que nadie lo decida.
+ * @param {any} orden
+ * @param {Decidida[]} decididas
+ */
+function todoRegistrado(orden, decididas) {
+  const skus = new Set(decididas.map((d) => d.sku));
+  return (
+    (orden.items == null || Array.isArray(orden.items)) &&
+    itemsDeEspera(orden).every((it) => skus.has(skuDe(it)) && Number(it.qty) > 0)
+  );
+}
+
+/**
+ * Crea, unifica o borra la orden en espera y actualiza el cierre de §42.
  * @param {any} tx
  * @param {any} ctx
- * @param {{ abiertas: any[], items: any[], lockSnap: any }} a
+ * @param {{ abiertas: any[], items: any[], decididas: Decidida[], lockSnap: any }} a
  * @returns {any} respuesta para quien llamó
  */
-function escribirOrden(tx, ctx, { abiertas, items, lockSnap }) {
+function escribirOrden(tx, ctx, { abiertas, items, decididas, lockSnap }) {
   const { fbDb, auth, entrada, meta, ahora } = ctx;
   const { orden, cardCode } = entrada;
   const [target, ...otras] = abiertas;
@@ -234,7 +249,17 @@ function escribirOrden(tx, ctx, { abiertas, items, lockSnap }) {
   const ref = target ? target.ref : fbDb.collection('revision_waitlist').doc();
 
   if (target && sinOrden) {
-    tx.update(ref, { ...consumida, closedReason: 'ajuste-backorder-carga' });
+    // Cerrada con renglones seguiría contando en los reportes: se borra, y la
+    // marca evita que un borrador viejo la cargue de nuevo.
+    if (todoRegistrado(target, decididas)) tx.delete(ref);
+    else tx.update(ref, { ...consumida, closedReason: 'ajuste-backorder-carga' });
+    tx.set(marcaOrdenRef(fbDb, target._id), {
+      tipo: 'orden_procesada',
+      waitlistId: target._id,
+      pedidoId: null,
+      requestId: meta.requestId,
+      createdAt: meta.at,
+    });
   } else if (target) {
     tx.update(ref, sinUndefined(cambiosUnificada(ctx, abiertas, items)));
   } else if (!sinOrden) {
@@ -304,7 +329,7 @@ function registrar(
     const creada = respuesta.sinOrden ? null : (orden.orderNumber ?? null);
     tx.set(log(), {
       ...armarRegistro({ ...comun, via: 'lista_espera', cambios }),
-      // Si la orden abierta quedó vacía y se cerró, igual se informa cuál era.
+      // Si la orden abierta quedó vacía y se borró, igual se informa cuál era.
       waitlistId: target ? target._id : respuesta.waitlistId,
       orderNumber: target ? (target.orderNumber ?? null) : creada,
     });
@@ -382,7 +407,7 @@ async function guardarEnTx(tx, ctx) {
       lastRepartoBy: meta.by,
     });
   }
-  const respuesta = escribirOrden(tx, ctx, { abiertas, items, lockSnap });
+  const respuesta = escribirOrden(tx, ctx, { abiertas, items, decididas, lockSnap });
   registrar(tx, ctx, { abiertas, decididas, quitado, respuesta });
   tx.set(envioRef, { uid: auth.uid, cardCode, respuesta, createdAt: meta.at });
   return respuesta;

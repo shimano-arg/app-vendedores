@@ -28766,7 +28766,7 @@ window.waitlistGenerarBackorder = async function(){
   // alguna razon no llega (race, error silenciado), este delete garantiza
   // que la card desaparezca de la Lista de Espera. Firestore delete es
   // idempotente — si ya se borro, este segundo intento es no-op silencioso.
-  // Con la validación puede volver sin guardar: la orden la cierra el servidor.
+  // Con la validación puede volver sin guardar: la borra doConfirmPedido si se guardó.
   const _cierraServidor = window._confirmacionBackorder && window._confirmacionBackorder.activa();
   if (!_cierraServidor && _waitlistIdToDelete && typeof fbDb !== 'undefined' && fbDb) {
     // Pequenio delay para no correr en paralelo con el add() (evita rate limits).
@@ -39724,9 +39724,12 @@ window._doConfirmPedidoImpl = async function(){
       if (_res.estado !== 'no') {
         // La lista la actualiza el listener: acá no se sabe cuánto se guardó.
         if (_guardado && _esEste) { delete orders[_clave]; saveOrders(); }
-        // El servidor dejó cerrada la orden en espera. No se borra: cerrada, otro equipo
-        // no la puede cargar de nuevo. Sale ya de la lista, sin esperar al listener.
+        // Guardado, con o sin pedido: la orden en espera se borra y sale ya de la lista.
+        // La marca del servidor evita que otro equipo la cargue de nuevo.
         if (_orden) {
+          fbDb.collection('revision_waitlist').doc(_orden).delete().catch((_e) => {
+            console.warn('[§57] delete waitlist origen post-CF fallo (no bloquea):', _e && _e.message);
+          });
           revisionWaitlist = (revisionWaitlist || []).filter(w => w._id !== _orden);
           try {
             _updateWaitlistBadge();

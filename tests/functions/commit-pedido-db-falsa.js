@@ -31,7 +31,8 @@ export function makeDb(estado) {
 
   const aplicar = ({ tipo, col, id, data }) => {
     estado[col] ||= {};
-    estado[col][id] = tipo === 'update' ? { ...estado[col][id], ...data } : data;
+    if (tipo === 'delete') delete estado[col][id];
+    else estado[col][id] = tipo === 'update' ? { ...estado[col][id], ...data } : data;
   };
   const leerDoc = (col, id) => {
     const copia = clonar(estado[col]?.[id]);
@@ -81,6 +82,7 @@ export function makeDb(estado) {
         },
         set: escribir('set'),
         update: escribir('update'),
+        delete: (ref) => pendientes.push({ tipo: 'delete', col: ref.col, id: ref.id }),
       });
       if (contencion.fallas > 0) {
         contencion.fallas--;

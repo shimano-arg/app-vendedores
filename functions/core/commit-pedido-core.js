@@ -91,6 +91,7 @@ import {
   anotarEntrega,
   decidirBackorder,
   envioSinPedido,
+  marcaOrdenRef,
   prepararCarga,
   puedeMostrarFilas,
   registrarDecision,
@@ -1327,10 +1328,16 @@ async function commitInTransaction(deps, tx, payload, now, nowIso, cargaBo) {
   // Nadie ve el backorder del cliente sin acceso a la orden que usa. Si no se
   // van a mostrar filas, el acceso se valida solo en 5.7b', como siempre.
   // Otro envío ya procesó la orden: cargarla de nuevo la duplicaría. Repetir el
-  // mismo envío ya se respondió arriba.
+  // mismo envío ya se respondió arriba. Al guardar, la orden se borra: queda la marca.
   const origen = waitlistOrigenSnap?.data;
+  const marcaRef =
+    payload.boCarga && payload.waitlistOrigenId
+      ? marcaOrdenRef(deps.fbDb, payload.waitlistOrigenId)
+      : null;
+  const marcaSnap = marcaRef ? await tx.get(marcaRef) : null;
   const yaCerrada =
-    !!payload.boCarga && !!origen && (origen.closedAt != null || origen.stage === 'consumed');
+    (!!marcaSnap?.exists && marcaSnap.data()?.draftId !== payload.draftId) ||
+    (!!payload.boCarga && !!origen && (origen.closedAt != null || origen.stage === 'consumed'));
   if (yaCerrada || puedeMostrarFilas(cargaBo)) {
     await exigirAccesoOrigen(deps, payload, waitlistOrigenSnap, new Map());
   }
@@ -1341,7 +1348,7 @@ async function commitInTransaction(deps, tx, payload, now, nowIso, cargaBo) {
       {
         _logExtra: {
           conflictingWaitlistId: payload.waitlistOrigenId,
-          conflictingOrderNumber: origen.orderNumber || null,
+          conflictingOrderNumber: origen?.orderNumber || null,
         },
       }
     );
@@ -2040,6 +2047,15 @@ async function commitInTransaction(deps, tx, payload, now, nowIso, cargaBo) {
       closedReason: sinPedido ? 'ajuste-backorder-carga' : 'consumed_by_commitPedidoCF',
       updatedAt: nowIso,
     });
+    if (marcaRef) {
+      tx.set(marcaRef, {
+        tipo: 'orden_procesada',
+        waitlistId: payload.waitlistOrigenId,
+        pedidoId: sinPedido ? null : pedidoRef.id,
+        draftId: payload.draftId,
+        createdAt: nowIso,
+      });
+    }
   }
   // Si waitlistOrigenId venía pero la waitlist no existe (edge case:
   // borrada entre UI y CF), no bloqueamos — el pedido ya se persistió.
@@ -2722,6 +2738,10 @@ function validatePayload(payload) {
   }
   if (!payload.draftId || typeof payload.draftId !== 'string') {
     return { ok: false, message: 'draftId requerido', data: { field: 'draftId' } };
+  }
+  // Esos ids son de las marcas que escribe el servidor en la misma colección.
+  if (payload.boCarga && /^(orden|espera)_/.test(payload.draftId)) {
+    return { ok: false, message: 'draftId inválido', data: { field: 'draftId' } };
   }
   if (!payload.cardCode || typeof payload.cardCode !== 'string') {
     return { ok: false, message: 'cardCode requerido', data: { field: 'cardCode' } };

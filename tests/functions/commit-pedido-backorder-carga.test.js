@@ -772,6 +772,113 @@ describe('orden en espera ya cerrada', () => {
     expect((await b.confirmar({ waitlistOrigenId: 'w1' })).ok).toBe(true);
     expect(b.nuevos()).toHaveLength(1);
   });
+
+  describe('y borrada', () => {
+    /** La orden w1 se confirmó con boCarga y después el navegador la borró. */
+    const procesada = async (payload, opts) => {
+      const b = conOrden({}, opts);
+      const r = await b.confirmar({ waitlistOrigenId: 'w1', ...payload });
+      expect(r.ok).toBe(true);
+      delete b.estado.revision_waitlist.w1;
+      return { b, r };
+    };
+    const generar = {
+      origen: 'manual_backorder',
+      linesPrebuilt: [bo(10)],
+      boCarga: carga([dec(0, 55)]),
+    };
+    const confirmar = { boCarga: carga([dec(10, 35)]) };
+
+    it.each([
+      ['confirmar', confirmar],
+      ['Generar Backorder', generar],
+    ])(
+      '%s: otro equipo no la carga de nuevo; el mismo envío responde igual',
+      async (_q, payload) => {
+        const { b, r } = await procesada(payload);
+        expect(b.estado.pedido_draft_locks.orden_w1).toEqual({
+          tipo: 'orden_procesada',
+          waitlistId: 'w1',
+          pedidoId: r.pedidoId,
+          draftId: 'borrador-1',
+          createdAt: AT,
+        });
+        const despues = foto(b);
+        for (const otro of [confirmar, generar]) {
+          const rechazo = await b.confirmar({
+            waitlistOrigenId: 'w1',
+            ...otro,
+            draftId: 'borrador-2',
+          });
+          expect(rechazo).toMatchObject({ ok: false, errorCode: YA });
+          expect(rechazo.data).toEqual({});
+        }
+        expect(await b.confirmar({ waitlistOrigenId: 'w1', ...payload })).toMatchObject({
+          pedidoId: r.pedidoId,
+          idempotentHit: true,
+        });
+        expect(foto(b)).toBe(despues);
+        expect(b.nuevos()).toHaveLength(1);
+      }
+    );
+
+    it('sin pedido también deja la marca, y repetirlo responde igual', async () => {
+      const payload = { boCarga: carga([dec(0, 20)]) };
+      const { b } = await procesada(payload);
+      expect(b.estado.pedido_draft_locks.orden_w1).toMatchObject({ pedidoId: null });
+      const otro = { waitlistOrigenId: 'w1', boCarga: carga(), draftId: 'borrador-2' };
+      expect((await b.confirmar(otro)).errorCode).toBe(YA);
+      expect(await b.confirmar({ waitlistOrigenId: 'w1', ...payload })).toMatchObject({
+        sinPedido: true,
+        idempotentHit: true,
+      });
+    });
+
+    it('la marca de una orden que quedó vacía al cargar en espera también vale', async () => {
+      const b = armar({ modo: 'apagado' });
+      b.estado.pedido_draft_locks = {
+        orden_w1: { tipo: 'orden_procesada', waitlistId: 'w1', pedidoId: null, requestId: 'req-1' },
+      };
+      const r = await b.confirmar({ waitlistOrigenId: 'w1', boCarga: carga() });
+      expect(r.errorCode).toBe(YA);
+    });
+
+    it('sin boCarga, como hoy: no lee ni escribe la marca', async () => {
+      const { b } = await procesada(confirmar);
+      const marcaAntes = JSON.stringify(b.estado.pedido_draft_locks.orden_w1);
+      b.lecturas.length = 0;
+      const r = await b.confirmar({ waitlistOrigenId: 'w1', draftId: 'borrador-2' });
+      expect(r.ok).toBe(true);
+      expect(b.nuevos()).toHaveLength(2);
+      expect(b.lecturas).not.toContain('pedido_draft_locks/orden_w1');
+      expect(JSON.stringify(b.estado.pedido_draft_locks.orden_w1)).toBe(marcaAntes);
+
+      const sola = conOrden();
+      expect((await sola.confirmar({ waitlistOrigenId: 'w1' })).ok).toBe(true);
+      expect(Object.keys(sola.estado.pedido_draft_locks)).toEqual(['borrador-1']);
+    });
+
+    it('sin orden ni marca, como hoy: confirma y no deja marca', async () => {
+      const b = armar();
+      const r = await b.confirmar({ waitlistOrigenId: 'w1', ...confirmar });
+      expect(r.ok).toBe(true);
+      expect(Object.keys(b.estado.pedido_draft_locks)).toEqual(['borrador-1']);
+    });
+  });
+
+  it.each(['orden_w1', 'espera_req-00000001'])(
+    'un borrador %s no puede leer ni pisar una marca',
+    async (draftId) => {
+      const b = armar();
+      b.estado.pedido_draft_locks = { [draftId]: { sinPedido: true } };
+      const antes = foto(b);
+      const r = await b.confirmar({ draftId, boCarga: carga([dec(10, 35)]) });
+      expect(r).toMatchObject({ errorCode: 'VALIDATION_ERROR', data: { field: 'draftId' } });
+      expect(foto(b)).toBe(antes);
+      // Sin boCarga, como hoy.
+      expect(await b.confirmar({ draftId })).toMatchObject({ ok: true, sinPedido: true });
+    }
+  );
 });
 
 describe('reintentos', () => {
