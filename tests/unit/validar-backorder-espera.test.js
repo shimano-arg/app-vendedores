@@ -1,5 +1,6 @@
 // Conexión de las cargas en lista de espera con la función nueva y la pantalla.
 import { readFileSync } from 'node:fs';
+import vm from 'node:vm';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { guardarCargaEsperaCore } from '../../functions/core/guardar-carga-espera-core.js';
 import { crearCargaEspera } from '../../src/domains/validar-backorder-cargas.js';
@@ -39,6 +40,7 @@ const carga = (extra = {}) => ({
 
 let deps;
 let ids;
+let reloj;
 /** Respuestas de la función, en orden. Un Error es una caída. */
 const responder = (...respuestas) => {
   for (const r of respuestas) {
@@ -56,6 +58,7 @@ async function conModo(modo) {
 
 beforeEach(() => {
   ids = 0;
+  reloj = 0;
   deps = {
     leerModo: vi.fn(),
     actual: vi.fn(async () => ({ docRef: { id: 'viejo' }, unified: false, cancelled: false })),
@@ -73,6 +76,7 @@ beforeEach(() => {
     mostrarError: vi.fn(),
     registrarFallo: vi.fn(),
     refDe: (id) => ({ id, path: `revision_waitlist/${id}` }),
+    ahora: () => reloj,
     nuevoId: () => `envio-${String(++ids).padStart(6, '0')}`,
   };
 });
@@ -382,8 +386,8 @@ describe('errores y reintentos', () => {
   ])('si cambia %s es otro envío', async (_que, otra, origen, opts) => {
     const flujo = await conModo('pantalla');
     responder(caida(), GUARDADA);
-    await flujo.guardar(carga(), 'x', { excluirPedidoId: 'ped-1' });
-    await flujo.guardar(otra, origen, { excluirPedidoId: 'ped-1', ...opts });
+    await flujo.guardar(carga(), 'x');
+    await flujo.guardar(otra, origen, opts);
     expect(enviado(1).requestId).not.toBe(enviado(0).requestId);
   });
 
@@ -414,6 +418,153 @@ describe('errores y reintentos', () => {
   });
 });
 
+describe('carga repetida que ya se había guardado', () => {
+  const REPETIDA = { ...GUARDADA, repetida: true };
+  const con = (direccion, extra = {}) =>
+    carga({
+      deliveryMethod: 'SUCURSAL',
+      deliveryDetails: { sucursalDireccion: direccion },
+      observaciones: 'Llamar antes',
+      ...extra,
+    });
+
+  it('lo dice y nombra la orden del primer envío', async () => {
+    const flujo = await conModo('pantalla');
+    responder(caida(), REPETIDA);
+    await flujo.guardar(con('Calle 1'), 'x');
+    deps.mostrarError.mockClear();
+    expect(await flujo.guardar(con('Calle 1', { orderNumber: '802' }), 'x')).toMatchObject({
+      repetida: true,
+      entregaDistinta: false,
+      aviso: 'Este pedido ya se había guardado la primera vez (ORDEN 801)',
+    });
+    expect(deps.mostrarError).not.toHaveBeenCalled();
+  });
+
+  it('si se había unificado nombra la orden que lo recibió', async () => {
+    const flujo = await conModo('pantalla');
+    responder(caida(), { ...REPETIDA, unified: true, targetOrderNumber: 700 });
+    await flujo.guardar(carga(), 'x');
+    expect((await flujo.guardar(carga(), 'x')).aviso).toBe(
+      'Este pedido ya se había guardado la primera vez (ORDEN 700)'
+    );
+  });
+
+  it.each([
+    ['la entrega', con('Calle 2')],
+    ['las observaciones', con('Calle 1', { observaciones: 'Otra cosa' })],
+  ])('si cambió %s, avisa que quedó lo anterior', async (_que, otra) => {
+    const flujo = await conModo('pantalla');
+    responder(caida(), REPETIDA);
+    await flujo.guardar(con('Calle 1'), 'x');
+    deps.mostrarError.mockClear();
+    expect((await flujo.guardar(otra, 'x')).entregaDistinta).toBe(true);
+    expect(deps.mostrarError.mock.calls).toEqual([[T.FIJOS.entregaAnterior]]);
+  });
+
+  it('un envío del medio también cuenta', async () => {
+    const flujo = await conModo('pantalla');
+    responder(caida(), caida(), REPETIDA);
+    await flujo.guardar(con('Calle 1'), 'x');
+    await flujo.guardar(con('Calle 2'), 'x');
+    expect((await flujo.guardar(con('Calle 1'), 'x')).entregaDistinta).toBe(true);
+  });
+
+  it('un guardado nuevo no habla de repetidos', async () => {
+    const flujo = await conModo('pantalla');
+    responder(caida(), GUARDADA);
+    await flujo.guardar(con('Calle 1'), 'x');
+    expect(await flujo.guardar(con('Calle 2'), 'x')).toMatchObject({
+      repetida: false,
+      entregaDistinta: false,
+    });
+  });
+
+  it('el envío sin respuesta vence a los 15 minutos del último intento', async () => {
+    const flujo = await conModo('pantalla');
+    responder(caida(), caida(), GUARDADA);
+    await flujo.guardar(carga(), 'x');
+    reloj = 14 * 60_000;
+    await flujo.guardar(carga(), 'x');
+    expect(enviado(1).requestId).toBe(enviado(0).requestId);
+    reloj += 15 * 60_000;
+    await flujo.guardar(carga(), 'x');
+    expect(enviado(2).requestId).not.toBe(enviado(0).requestId);
+  });
+});
+
+describe('volver a espera', () => {
+  const opts = { excluirPedidoId: 'ped-1' };
+  const otros = { items: [{ code: 'CANA1', qty: 7 }] };
+  const REPETIDA = { ...GUARDADA, repetida: true };
+
+  it.each([
+    ['iguales', {}],
+    ['cambiados', otros],
+  ])('repetir después de guardar, con productos %s, es el mismo envío', async (_que, extra) => {
+    const flujo = await conModo('pantalla');
+    responder(GUARDADA, REPETIDA);
+    await flujo.guardar(carga(), 'x', opts);
+    reloj = 60 * 60_000;
+    const r = await flujo.guardar(carga({ orderNumber: '802', ...extra }), 'x', opts);
+    expect(enviado(1).requestId).toBe(enviado(0).requestId);
+    expect(r).toMatchObject({ repetida: true, cancelled: false });
+    expect(r.aviso).toBe(
+      extra.items ? T.movidaConCambios('801') : 'Pedido guardado en lista de espera (ORDEN 801)'
+    );
+    expect(deps.mostrarError).not.toHaveBeenCalled();
+  });
+
+  it('cancelar lo libera', async () => {
+    const flujo = await conModo('pantalla');
+    deps.confirmar.mockReturnValueOnce(false);
+    responder(UNIFICAR(), GUARDADA);
+    await flujo.guardar(carga(), 'x', opts);
+    await flujo.guardar(carga(), 'x', opts);
+    expect(enviado(1).requestId).not.toBe(enviado(0).requestId);
+  });
+});
+
+describe('sin permiso o sin sesión', () => {
+  it.each(['unauthenticated', 'functions/unauthenticated', 'functions/permission-denied'])(
+    '%s: no se guardó y no se habla de la conexión',
+    async (code) => {
+      const flujo = await conModo('pantalla');
+      responder(Object.assign(new Error('x'), { code }), GUARDADA);
+      expect((await flujo.guardar(carga(), 'x')).cancelled).toBe(true);
+      expect(deps.mostrarError.mock.calls).toEqual([[T.FIJOS.sinAcceso]]);
+      await flujo.guardar(carga(), 'x');
+      expect(enviado(1).requestId).not.toBe(enviado(0).requestId);
+    }
+  );
+
+  it('no olvida un envío anterior que pudo haberse guardado', async () => {
+    const flujo = await conModo('pantalla');
+    const negado = Object.assign(new Error('x'), { code: 'functions/permission-denied' });
+    responder(caida(), negado, GUARDADA);
+    for (let i = 0; i < 3; i++) await flujo.guardar(carga(), 'x');
+    expect(enviado(2).requestId).toBe(enviado(0).requestId);
+  });
+});
+
+describe('otra carga mientras se guarda', () => {
+  it('avisa si es distinta; la misma no dice nada', async () => {
+    const flujo = await conModo('pantalla');
+    let soltar;
+    deps.llamar.mockReturnValueOnce(new Promise((r) => (soltar = r)));
+    const primera = flujo.guardar(carga(), 'x');
+    await flujo.guardar(carga(), 'x');
+    expect(deps.avisar).not.toHaveBeenCalled();
+    const r = await flujo.guardar(carga({ clientCardCode: 'C200' }), 'x');
+    expect(r.cancelled).toBe(true);
+    expect(deps.avisar.mock.calls).toEqual([
+      ['Todavía se está guardando otro pedido. Esperá unos segundos.', 5000],
+    ]);
+    soltar(GUARDADA);
+    await primera;
+  });
+});
+
 describe('con la función real', () => {
   const bo = (qtyOpen) => ({ code: 'CANA1', state: 'BO', qty: qtyOpen, qtyOpen });
   const pedido = (mes, qty) => ({
@@ -437,7 +588,7 @@ describe('con la función real', () => {
       guardarCargaEsperaCore({ fbDb }, JSON.parse(JSON.stringify(p)), auth)
     );
     deps.abrirPantalla.mockImplementation(async (data) => ({
-      decisiones: [{ sku: 'CANA1', e: 0, q: 20, xVisto: data.repetidos[0].x }],
+      decisiones: [{ sku: data.repetidos[0].sku, e: 0, q: 20, xVisto: data.repetidos[0].x }],
       otros: [],
     }));
   });
@@ -482,9 +633,25 @@ describe('con la función real', () => {
     expect(ordenes[0][0]).toBe(r.docRef.id);
     expect(ordenes[0][1]).toMatchObject({ orderNumber: '801', source: 'crear-manual' });
     expect(ordenes[0][1].items.map((i) => [i.code, i.qty])).toEqual([['REEL1', 3]]);
+    expect(r).toMatchObject({ repetida: true });
     expect(r.aviso).toContain('ORDEN 801');
     expect(quedan()).toBe(20);
   });
+
+  it.each([10, 4])(
+    'volver a espera dos veces (segunda con %s) deja una sola orden',
+    async (qty) => {
+      const flujo = await conModo('pantalla');
+      const opts = { excluirPedidoId: 'devuelto' };
+      const reel = (n) => carga({ items: [{ code: 'REEL1', desc: 'Otro', qty: n }] });
+      const a = await flujo.guardar(reel(10), 'creacion_manual', opts);
+      const b = await flujo.guardar(reel(qty), 'creacion_manual', opts);
+      expect(b.docRef.id).toBe(a.docRef.id);
+      const ordenes = Object.values(estado.revision_waitlist);
+      expect(ordenes).toHaveLength(1);
+      expect(ordenes[0].items.map((i) => i.qty)).toEqual([10]);
+    }
+  );
 });
 
 describe('index.html', () => {
@@ -527,5 +694,180 @@ describe('index.html', () => {
     const desde = HTML.indexOf("_createOrUnifyWaitlistPayload)(payload, 'creacion_excel')");
     const tramo = HTML.slice(desde, HTML.indexOf('waitlist-excels/', desde));
     expect(tramo).toMatch(/if \(_uniRes\.sinOrden\) \{[\s\S]*?return;/);
+  });
+});
+
+describe('cargas de index.html en ejecución', () => {
+  const HTML = readFileSync('index.html', 'utf8');
+  const CLAVE_A = 'x|PROVINCIA|LOCALIDAD|CLIENTE A';
+  const CLAVE_B = 'x|PROVINCIA|LOCALIDAD|CLIENTE B';
+  const cliente = (name) => ({ name, province: 'PROVINCIA', locName: 'LOCALIDAD', stage: 'draft' });
+  const pausa = () => {
+    let soltar;
+    const espera = new Promise((r) => (soltar = r));
+    return { espera, soltar };
+  };
+
+  /** Corre la función tal como está en index.html, con lo de afuera simulado. */
+  function cargar(nombre, extra) {
+    const desde = HTML.indexOf(`window.${nombre} = async function`);
+    const codigo = HTML.slice(desde, HTML.indexOf('\n};', desde) + 3);
+    const campos = { 'rv-forma-entrega': 'SUCURSAL', 'rv-sucursal-direccion': 'Calle 1' };
+    const ctx = {
+      document: { getElementById: (id) => ({ value: campos[id] || '' }) },
+      firebase: { firestore: { FieldValue: { serverTimestamp: () => CENTINELA } } },
+      console: { error() {}, warn() {} },
+      currentUser: { uid: 'vde-1', email: 'vde@example.com' },
+      _revisionCanUse: () => true,
+      confirm: () => true,
+      alert: vi.fn(),
+      logOp: vi.fn(),
+      reserveNextOrderNumber: vi.fn(async () => '801'),
+      saveOrders: vi.fn(),
+      savePending: vi.fn(),
+      showSyncTag: vi.fn(),
+      closePedidoModal: vi.fn(),
+      _saveDefaultDeliveryFromWaitlist: vi.fn(),
+      _guardarCargaEspera: vi.fn(async () => ({ cancelled: false })),
+      ...extra,
+    };
+    ctx.window = ctx;
+    vm.runInNewContext(codigo, ctx);
+    return ctx;
+  }
+  const borradores = () => ({
+    [CLAVE_A]: [{ code: 'CANA1', desc: 'Producto', qty: 10 }],
+    [CLAVE_B]: [{ code: 'REEL1', desc: 'Otro', qty: 3 }],
+  });
+
+  describe.each(['reviewDejarEnEspera', 'enviarBorradorAListaEspera'])('%s', (nombre) => {
+    const abrir = (extra) =>
+      cargar(nombre, {
+        orders: borradores(),
+        currentOrderKey: CLAVE_A,
+        currentOrderClient: cliente('CLIENTE A'),
+        ...extra,
+      });
+
+    it('si se cambia de pedido mientras reserva el número, carga el que se tocó', async () => {
+      const { espera, soltar } = pausa();
+      const ctx = abrir({ reserveNextOrderNumber: () => espera });
+      const fin = ctx[nombre]();
+      ctx.orders[CLAVE_A].push({ code: 'TARDE', qty: 1 });
+      ctx.currentOrderKey = CLAVE_B;
+      ctx.currentOrderClient = cliente('CLIENTE B');
+      soltar('801');
+      await fin;
+      const [payload] = ctx._guardarCargaEspera.mock.calls[0];
+      expect(payload.clientName).toBe('CLIENTE A');
+      expect(payload.items.map((i) => i.code)).toEqual(['CANA1']);
+      expect(Object.keys(ctx.orders)).toEqual([CLAVE_B]);
+      expect(ctx.currentOrderKey).toBe(CLAVE_B);
+    });
+
+    it('si otro toque ya lo guardó mientras reservaba, no lo carga de nuevo', async () => {
+      const { espera, soltar } = pausa();
+      const ctx = abrir({ reserveNextOrderNumber: () => espera });
+      const fin = ctx[nombre]();
+      delete ctx.orders[CLAVE_A];
+      soltar('801');
+      await fin;
+      expect(ctx._guardarCargaEspera).not.toHaveBeenCalled();
+    });
+  });
+
+  it.each([
+    [true, 0],
+    [false, 1],
+  ])('a mano, entrega distinta %s: guarda la habitual %s veces', async (entregaDistinta, veces) => {
+    const ctx = cargar('reviewDejarEnEspera', {
+      orders: borradores(),
+      currentOrderKey: CLAVE_A,
+      currentOrderClient: cliente('CLIENTE A'),
+      _guardarCargaEspera: async () => ({ cancelled: false, repetida: true, entregaDistinta }),
+    });
+    await ctx.reviewDejarEnEspera();
+    expect(ctx._saveDefaultDeliveryFromWaitlist).toHaveBeenCalledTimes(veces);
+  });
+
+  it('Excel no guarda como habitual una entrega que no quedó en la orden', () => {
+    const desde = HTML.indexOf('window.revisionDejarRecalculando = async');
+    expect(HTML.slice(desde, HTML.indexOf('\n};', desde))).toContain(
+      'if (!_uniRes.entregaDistinta) _saveDefaultDeliveryFromWaitlist('
+    );
+  });
+
+  describe('volverAListaEspera', () => {
+    const KEY = 'x|PROVINCIA|LOCALIDAD|CLIENTE A';
+    const ped = (_fsId, extra) => ({
+      ...(_fsId && { _fsId }),
+      orderNumber: '500',
+      month: '12',
+      lines: [{ code: 'CANA1', qty: 10 }],
+      ...extra,
+    });
+    const abrir = (lista, extra = {}) => {
+      const borrar = vi.fn(async () => {});
+      const ctx = cargar('volverAListaEspera', {
+        pending: { [KEY]: lista },
+        currentOrderClient: { name: 'CLIENTE A', stage: 'pending', viewKey: KEY, viewIdx: 0 },
+        fbDb: { collection: () => ({ doc: (id) => ({ delete: () => borrar(id) }) }) },
+        ...extra,
+      });
+      return { ctx, borrar };
+    };
+
+    it('saca el pedido de la lista actual, no de la de antes', async () => {
+      const { espera, soltar } = pausa();
+      const { ctx } = abrir([ped('a'), ped('b')], { _guardarCargaEspera: () => espera });
+      const fin = ctx.volverAListaEspera();
+      ctx.pending[KEY] = [ped('nuevo'), ped('a')];
+      soltar({ cancelled: false });
+      await fin;
+      expect(ctx.pending[KEY].map((p) => p._fsId)).toEqual(['nuevo']);
+    });
+
+    it('sin _fsId sigue sacando por posición', async () => {
+      const { ctx } = abrir([ped(''), ped('b')]);
+      await ctx.volverAListaEspera();
+      expect(ctx.pending[KEY].map((p) => p._fsId)).toEqual(['b']);
+    });
+
+    it('un segundo toque que llega con el pedido ya movido no borra ni avisa', async () => {
+      const { espera, soltar } = pausa();
+      const { ctx, borrar } = abrir([ped('a', { orderNumber: null })], {
+        reserveNextOrderNumber: () => espera,
+        _guardarCargaEspera: async () => ({ cancelled: false, repetida: true }),
+      });
+      const fin = ctx.volverAListaEspera();
+      delete ctx.pending[KEY];
+      soltar('802');
+      await fin;
+      expect(borrar).not.toHaveBeenCalled();
+      expect(ctx.showSyncTag).not.toHaveBeenCalled();
+      expect(ctx.closePedidoModal).not.toHaveBeenCalled();
+    });
+
+    it('si el borrado falla porque el otro toque ya lo movió, no avisa', async () => {
+      const { ctx, borrar } = abrir([ped('a')], {
+        _guardarCargaEspera: async () => ({ cancelled: false, repetida: true }),
+      });
+      borrar.mockImplementation(async () => {
+        delete ctx.pending[KEY];
+        throw new Error('permission-denied');
+      });
+      await ctx.volverAListaEspera();
+      expect(ctx.alert).not.toHaveBeenCalled();
+    });
+
+    it('repetir después de un borrado fallido completa el movimiento', async () => {
+      const { ctx, borrar } = abrir([ped('a')], {
+        _guardarCargaEspera: async () => ({ cancelled: false, repetida: true }),
+      });
+      await ctx.volverAListaEspera();
+      expect(borrar).toHaveBeenCalledWith('a');
+      expect(ctx.pending[KEY]).toBeUndefined();
+      expect(ctx.closePedidoModal).toHaveBeenCalled();
+    });
   });
 });

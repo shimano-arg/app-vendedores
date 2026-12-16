@@ -806,7 +806,7 @@ describe('reintentos', () => {
     const payload = { decisiones: [dec(5, 20)] };
     const r1 = await guardar(payload);
     const despues = structuredClone(estado);
-    expect(await guardar(payload)).toEqual(r1);
+    expect(await guardar(payload)).toEqual({ ...r1, repetida: true });
     expect(estado).toEqual(despues);
     expect(estado.pedido_draft_locks[`espera_${REQ}`]).toMatchObject({
       uid: 'vde-1',
@@ -820,6 +820,13 @@ describe('reintentos', () => {
     expect(r).toMatchObject({ ok: false, errorCode: 'PERMISSION_DENIED' });
     expect(estado).toEqual(despues);
   });
+  it('la respuesta repetida se marca, pero la marca no se guarda', async () => {
+    const payload = { orden: orden([item('REEL1', 3)]) };
+    expect(await guardar(payload)).not.toHaveProperty('repetida');
+    expect(await guardar(payload)).toMatchObject({ ok: true, repetida: true });
+    expect(estado.pedido_draft_locks[`espera_${REQ}`].respuesta).not.toHaveProperty('repetida');
+  });
+
   it('un rechazo no queda guardado: se reenvía con el mismo requestId', async () => {
     await rechaza({}, 'BO_DECISION_REQUIRED');
     expect(await guardar({ decisiones: [dec(0, 45)] })).toMatchObject({ ok: true });

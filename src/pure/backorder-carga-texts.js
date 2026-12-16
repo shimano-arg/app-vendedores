@@ -46,11 +46,27 @@ export const FIJOS = {
     'No pudimos confirmar si el pedido se guardó. Tu carga sigue acá: revisá la conexión y volvé a guardarla. No se va a duplicar.',
   pedidoSinBorrar:
     'La lista de espera ya se actualizó, pero no se pudo borrar el pedido de Pendientes. Borralo desde ahí: si lo movés de nuevo, se carga dos veces.',
+  sinAcceso:
+    'No se guardó: tu sesión venció o no tenés permiso. Volvé a entrar o pedile ayuda a un administrador. Tu carga sigue acá.',
+  otraEnCurso: 'Todavía se está guardando otro pedido. Esperá unos segundos.',
+  entregaAnterior:
+    'Este pedido ya se había guardado antes. Quedaron la forma de entrega y las observaciones anteriores: los cambios que hiciste ahora corregilos en la orden.',
   noSeGuardo: 'No se pudo guardar el pedido. Tu carga sigue acá: volvé a intentar en un momento.',
 };
 
 /** @param {number} n */
 export const fusionadas = (n) => `Se fusionaron ${n} línea(s) con el mismo SKU`;
+
+/**
+ * "Volver a espera" repetido, con productos distintos a los que se guardaron.
+ * @param {unknown} orden
+ */
+export const movidaConCambios = (orden) =>
+  `El pedido ya se había movido${orden ? ` a la ORDEN ${orden}` : ''}. Lo que cambiaste después no entró: corregilo en la orden`;
+
+/** @param {unknown} orden */
+export const yaGuardada = (orden) =>
+  `Este pedido ya se había guardado la primera vez${orden ? ` (ORDEN ${orden})` : ''}`;
 
 /**
  * Aviso al terminar. Sin cantidades: la orden puede llevar menos de lo cargado.

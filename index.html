@@ -23827,7 +23827,7 @@ window.revisionDejarRecalculando = async function(){
     // v785 (2026-09-04): persistir datos de entrega como default del cliente
     // para que el proximo pedido/waitlist venga precargado (pedido Mariano).
     // Fire-and-forget, no bloquea el flow.
-    _saveDefaultDeliveryFromWaitlist(cli.provincia, cli.localidad, cli.nombre, deliveryMethod, deliveryDetails);
+    if (!_uniRes.entregaDistinta) _saveDefaultDeliveryFromWaitlist(cli.provincia, cli.localidad, cli.nombre, deliveryMethod, deliveryDetails);
     showSyncTag(_uniRes.aviso || ('Pedido guardado en espera: ' + cli.nombre + ' (Orden ' + ordenNum + ')'), _uniRes.avisoMs);
     closeRevisionModal();
   } catch(e) {
@@ -28321,6 +28321,10 @@ window.reviewDejarEnEspera = async function(){
   }
   // v913 (2026-09-13): reservar numero de orden atomicamente via counters/orderNumber.
   // Reemplaza el max(revisionWaitlist)+1 que colisionaba (ORDEN 131 y 144 dup en prod).
+  // Mientras se reserva o se guarda se puede cambiar de pedido: se carga y se limpia este.
+  const _clave = currentOrderKey, _cli = currentOrderClient;
+  const _items = items.map(l => Object.assign({}, l));
+  const _obs = _v('rv-observaciones').slice(0, 1000);
   let ordenNum;
   try {
     ordenNum = await reserveNextOrderNumber();
@@ -28329,18 +28333,19 @@ window.reviewDejarEnEspera = async function(){
     alert('No se pudo reservar el numero de orden. Refresca la pagina y reintentá.');
     return;
   }
+  if (!orders[_clave]) return; // otro toque ya lo guardó
   // Resolver cardCode + vendor del cliente (best-effort).
-  const cardCode = (typeof sapGetClienteCode === 'function') ? (sapGetClienteCode(currentOrderClient.name) || '') : '';
+  const cardCode = (typeof sapGetClienteCode === 'function') ? (sapGetClienteCode(_cli.name) || '') : '';
   const vendorAssigned = (typeof getEffectiveVendorForClient === 'function' && typeof POINTS !== 'undefined')
     ? (() => {
-        const p = (POINTS || []).find(x => (x.name || '') === currentOrderClient.locName && (x.province || '').toUpperCase() === (currentOrderClient.province || '').toUpperCase());
-        return p ? (getEffectiveVendorForClient(p, currentOrderClient.name) || '') : '';
+        const p = (POINTS || []).find(x => (x.name || '') === _cli.locName && (x.province || '').toUpperCase() === (_cli.province || '').toUpperCase());
+        return p ? (getEffectiveVendorForClient(p, _cli.name) || '') : '';
       })()
     : '';
   const payload = {
-    clientName: currentOrderClient.name,
-    clientProvince: currentOrderClient.province,
-    clientLocality: currentOrderClient.locName,
+    clientName: _cli.name,
+    clientProvince: _cli.province,
+    clientLocality: _cli.locName,
     clientCardCode: cardCode,
     vendorAssigned: vendorAssigned,
     ownerUid: currentUser.uid,
@@ -28350,8 +28355,8 @@ window.reviewDejarEnEspera = async function(){
     orderNumber: ordenNum,
     deliveryMethod: deliveryMethod,
     deliveryDetails: deliveryDetails,
-    observaciones: _v('rv-observaciones').slice(0, 1000),
-    items: items.map(l => ({
+    observaciones: _obs,
+    items: _items.map(l => ({
       code: l.code, desc: l.desc, qty: parseFloat(l.qty) || 0,
       firstStockTotal: null, firstBackorder: null, firstDisponible: null,
     })),
@@ -28361,14 +28366,12 @@ window.reviewDejarEnEspera = async function(){
   };
   try {
     // v1404 §42: helper decide create vs unify. Cancel aborta.
-    // Mientras se guarda se puede cerrar o cambiar de pedido: se limpia el que se cargó.
-    const _clave = currentOrderKey, _cli = currentOrderClient;
     const _uniRes = await (window._guardarCargaEspera || window._createOrUnifyWaitlistPayload)(payload, 'creacion_manual');
     if (_uniRes.cancelled) return;
     // v785 (2026-09-04): persistir datos de entrega como default del cliente
     // igual que en el flow Revision Excel — asi el proximo pedido/waitlist
     // viene precargado sin importar cual de los 2 paths se uso.
-    if (!_uniRes.sinOrden) _saveDefaultDeliveryFromWaitlist(_cli.province, _cli.locName, _cli.name, deliveryMethod, deliveryDetails);
+    if (!_uniRes.sinOrden && !_uniRes.entregaDistinta) _saveDefaultDeliveryFromWaitlist(_cli.province, _cli.locName, _cli.name, deliveryMethod, deliveryDetails);
     showSyncTag(_uniRes.aviso || (_uniRes.unified
       ? ('Unificado con ORDEN ' + _uniRes.targetOrderNumber)
       : ('Pedido dejado en Espera (ORDEN ' + ordenNum + ')')), _uniRes.avisoMs);
@@ -28389,7 +28392,7 @@ window.reviewDejarEnEspera = async function(){
         window._logClientWriteFailed('revision_waitlist', e, {
           handler: 'reviewDejarEnEspera',
           op: 'save_manual',
-          clientCardCode: currentOrderClient && currentOrderClient.cardCode ? currentOrderClient.cardCode : null,
+          clientCardCode: _cli.cardCode || null,
           orderNumber: typeof ordenNum !== 'undefined' ? ordenNum : null,
         });
       }
@@ -40654,18 +40657,24 @@ window.volverAListaEspera = async function(){
     alert('NO se pudo crear el pedido en la lista de espera: ' + (e.message || e) + '\n\nEl pedido pendiente NO se movio - sigue en Pendientes.');
     return;
   }
+  // Repetido: si otro toque ya lo movió, no queda nada por hacer.
+  const _yaMovido = () => _uniRes.repetida && !(pending[key] || []).some(p => p._fsId === entry._fsId);
+  if (_yaMovido()) return;
   // 2) Borrar el pedido de Firestore (los items ya estan en waitlist).
   if (entry._fsId && fbDb) {
     try {
       await fbDb.collection('pedidos').doc(entry._fsId).delete();
     } catch(e) {
+      if (_yaMovido()) return;
       console.error('volverAListaEspera Firestore delete pedido', e);
       alert(_uniRes.avisoSinBorrar || ('AVISO: se creo el waitlist pero NO se pudo borrar el pedido pendiente: ' + (e.message || e) + '\n\nRevisá manual - podés tener el pedido en 2 lados.'));
       return;
     }
   }
-  // 3) Limpiar local.
-  pending[key] = list.filter((_, i) => i !== idx);
+  // 3) Limpiar local. La lista pudo cambiar mientras se guardaba.
+  pending[key] = entry._fsId
+    ? (pending[key] || []).filter(p => p._fsId !== entry._fsId)
+    : list.filter((_, i) => i !== idx);
   if (!pending[key].length) delete pending[key];
   savePending();
   showSyncTag(_uniRes.aviso || 'Pedido movido a lista de espera', _uniRes.avisoMs);
@@ -40706,6 +40715,8 @@ window.enviarBorradorAListaEspera = async function(){
   // Pendientes) creaba el waitlist doc sin orderNumber -> la card no
   // mostraba el chip ORDEN N. Reportado por Mariano. Reserva post-confirm()
   // gate para no gastar contador si el user cancela.
+  // Mientras se reserva o se guarda se puede cambiar de pedido: se carga y se limpia este.
+  const _clave = currentOrderKey, _cli = currentOrderClient;
   let ordenNum;
   try {
     ordenNum = await reserveNextOrderNumber();
@@ -40714,7 +40725,8 @@ window.enviarBorradorAListaEspera = async function(){
     alert('No se pudo reservar el numero de orden. Refresca la pagina y reintenta.');
     return;
   }
-  const parts = currentOrderKey.split('|');
+  if (!orders[_clave]) return; // otro toque ya lo guardó
+  const parts = _clave.split('|');
   const prov = parts[1] || '';
   const locName = parts[2] || '';
   const clientName = parts[3] || '';
@@ -40732,7 +40744,7 @@ window.enviarBorradorAListaEspera = async function(){
     console.warn('enviarBorradorAListaEspera resolve vendor/cardCode', e);
   }
   try {
-    logOp('enviar_borrador_a_lista_espera', 'pedido', currentOrderClient.name, {key: currentOrderKey, items: items.length});
+    logOp('enviar_borrador_a_lista_espera', 'pedido', _cli.name, {key: _clave, items: items.length});
   } catch(_e){}
   const payload = {
     clientName, clientProvince: prov, clientLocality: locName,
@@ -40749,8 +40761,6 @@ window.enviarBorradorAListaEspera = async function(){
     createdAt: firebase.firestore.FieldValue.serverTimestamp(),
     updatedAt: firebase.firestore.FieldValue.serverTimestamp(),
   };
-  // Mientras se guarda se puede cerrar o cambiar de pedido: se limpia el que se cargó.
-  const _clave = currentOrderKey;
   let _uniRes;
   try {
     // v1404 §42: unificar si existe orden abierta.

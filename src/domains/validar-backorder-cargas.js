@@ -26,10 +26,22 @@ import { formatWaitlistForConfirm } from '../pure/waitlist-unique-per-client.js'
  *   registrarFallo: (e: unknown, sourceLabel: string) => void,
  *   refDe: (id: string) => any,
  *   nuevoId: () => string,
+ *   ahora: () => number,
  * }} Deps
  */
 
+/**
+ * Un envío que puede repetirse. `orderNumber` es el del primero: cada intento
+ * reserva otro. `entregas` y `productos`: todo lo que se mandó, porque no se
+ * sabe cuál de los intentos se guardó.
+ * @typedef {{ requestId: string, orderNumber: unknown, enviado: number, dudoso: boolean,
+ *   guardado: boolean, entregas: Set<string>, productos: Set<string> }} Envio
+ */
+
 const AVISO_MS = 5000;
+const VENCE_MS = 15 * 60_000;
+/** El servidor cortó antes de guardar. */
+const SIN_ACCESO = new Set(['unauthenticated', 'permission-denied']);
 
 /** Lo que acepta la función (ver `leerEntrada`); lo demás lo pone el servidor. */
 const CAMPOS_ORDEN = [
@@ -105,18 +117,30 @@ export async function decidirYReenviar(enviar, { abrirPantalla, avisar }, pregun
   }
 }
 
+/** @param {any} payload */
+const productosDe = (payload) =>
+  JSON.stringify(
+    dedupeLinesByCode(payload.items).lines.map((/** @type {any} */ it) => [it.code, it.qty])
+  );
+
+/** @param {any} payload */
+const entregaDe = ({ deliveryMethod, deliveryDetails, observaciones }) =>
+  JSON.stringify([deliveryMethod || '', deliveryDetails || {}, observaciones || '']);
+
 /**
- * Reconoce la misma carga al repetirla después de un corte.
+ * Reconoce la misma carga al repetirla. Un pedido que vuelve a espera es
+ * siempre la misma, aunque le cambien los productos: solo puede volver una vez.
  * @param {any} payload @param {string} sourceLabel @param {unknown} excluirPedidoId
  */
 const huella = (payload, sourceLabel, excluirPedidoId) =>
-  JSON.stringify([
-    payload.clientCardCode || '',
-    payload.clientName || '',
-    sourceLabel,
-    excluirPedidoId || '',
-    payload.items.map((/** @type {any} */ it) => [it.code, it.qty]),
-  ]);
+  excluirPedidoId
+    ? `pedido:${excluirPedidoId}`
+    : JSON.stringify([
+        payload.clientCardCode || '',
+        payload.clientName || '',
+        sourceLabel,
+        productosDe(payload),
+      ]);
 
 /** Nada guardado: quien llamó conserva la carga como está. */
 const cancelada = () => ({
@@ -135,13 +159,31 @@ const cancelada = () => ({
 export function crearCargaEspera(deps) {
   let activo = false;
   let sesion = 0;
-  let enCurso = false;
+  /** @type {string|null} huella de la carga que se está guardando */
+  let enCurso = null;
   /**
-   * Envíos sin respuesta. Se recuerda el número de orden porque cada intento
-   * reserva otro, y el que vale es el del primero.
-   * @type {Map<string, { requestId: string, orderNumber: unknown }>}
+   * Envíos sin respuesta, y los de "volver a espera" ya guardados: hasta que se
+   * borre el pedido, repetirlo tiene que dar la misma orden.
+   * @type {Map<string, Envio>}
    */
-  const sinConfirmar = new Map();
+  const envios = new Map();
+
+  /** @param {string} clave @param {any} payload @param {boolean} vence @returns {Envio} */
+  function envioDe(clave, payload, vence) {
+    const previo = envios.get(clave);
+    if (previo && !(vence && deps.ahora() - previo.enviado >= VENCE_MS)) return previo;
+    const nuevo = {
+      requestId: deps.nuevoId(),
+      orderNumber: payload.orderNumber,
+      enviado: deps.ahora(),
+      dudoso: false,
+      guardado: false,
+      entregas: new Set(),
+      productos: new Set(),
+    };
+    envios.set(clave, nuevo);
+    return nuevo;
+  }
 
   /** @param {{ waitlistId: string, orderNumber: unknown, otras: number }} data */
   async function unificar({ waitlistId, orderNumber, otras }) {
@@ -164,15 +206,15 @@ export function crearCargaEspera(deps) {
     if (dedupedCount > 0) deps.avisar(T.fusionadas(dedupedCount));
   }
 
-  /** @param {any} payload @param {string} sourceLabel @param {any} opts */
-  async function porServidor(payload, sourceLabel, { excluirPedidoId } = /** @type {any} */ ({})) {
+  /**
+   * @param {any} payload @param {string} sourceLabel @param {string} clave
+   * @param {string|undefined} excluirPedidoId
+   */
+  async function porServidor(payload, sourceLabel, clave, excluirPedidoId) {
     preparar(payload);
-    const clave = huella(payload, sourceLabel, excluirPedidoId);
-    const envio = sinConfirmar.get(clave) || {
-      requestId: deps.nuevoId(),
-      orderNumber: payload.orderNumber,
-    };
-    sinConfirmar.set(clave, envio);
+    const envio = envioDe(clave, payload, !excluirPedidoId);
+    envio.entregas.add(entregaDe(payload));
+    envio.productos.add(productosDe(payload));
     const base = {
       requestId: envio.requestId,
       sourceLabel,
@@ -185,6 +227,7 @@ export function crearCargaEspera(deps) {
 
     /** @param {Record<string, any>} extra */
     const enviar = async (extra) => {
+      envio.enviado = deps.ahora();
       const respuesta = await deps.llamar({ ...base, ...extra });
       if (typeof respuesta?.ok !== 'boolean') throw new Error('respuesta vacía');
       return respuesta;
@@ -193,16 +236,36 @@ export function crearCargaEspera(deps) {
     try {
       r = await decidirYReenviar(enviar, deps, { UNIFICAR_REQUERIDO: unificar });
     } catch (e) {
-      // Pudo haberse guardado: al repetir va el mismo envío y no se duplica.
       deps.registrarFallo(e, sourceLabel);
-      deps.mostrarError(T.FIJOS.sinRespuesta);
+      const codigo = String(/** @type {any} */ (e)?.code || '').replace('functions/', '');
+      if (SIN_ACCESO.has(codigo)) {
+        // Un intento anterior sin respuesta, o ya guardado, sigue valiendo.
+        if (!envio.dudoso && !envio.guardado) envios.delete(clave);
+        deps.mostrarError(T.FIJOS.sinAcceso);
+      } else {
+        // Pudo haberse guardado: al repetir va el mismo envío y no se duplica.
+        envio.dudoso = true;
+        deps.mostrarError(T.FIJOS.sinRespuesta);
+      }
       return cancelada();
     }
-    sinConfirmar.delete(clave);
+    if (r?.ok && excluirPedidoId) envio.guardado = true;
+    else envios.delete(clave);
     if (!r) return cancelada();
     if (!r.ok) {
       deps.mostrarError((CON_MENSAJE.has(r.errorCode) && r.message) || T.FIJOS.noSeGuardo);
       return cancelada();
+    }
+    const repetida = r.repetida === true;
+    // Sin orden no quedó ninguna entrega que corregir.
+    const entregaDistinta = repetida && !r.sinOrden && envio.entregas.size > 1;
+    if (entregaDistinta) deps.mostrarError(T.FIJOS.entregaAnterior);
+    const orden = r.unified ? r.targetOrderNumber : envio.orderNumber;
+    let aviso = T.cargaGuardada({ ...r, orderNumber: envio.orderNumber });
+    if (repetida && !r.sinOrden) {
+      // Al volver a espera, repetir solo termina el movimiento.
+      if (!excluirPedidoId) aviso = T.yaGuardada(orden);
+      else if (envio.productos.size > 1) aviso = T.movidaConCambios(orden);
     }
     return {
       docRef: r.waitlistId ? deps.refDe(r.waitlistId) : null,
@@ -212,7 +275,9 @@ export function crearCargaEspera(deps) {
       targetOrderNumber: r.targetOrderNumber,
       sinOrden: r.sinOrden,
       viaServidor: true,
-      aviso: T.cargaGuardada({ ...r, orderNumber: envio.orderNumber }),
+      repetida,
+      entregaDistinta,
+      aviso,
       avisoMs: AVISO_MS,
       // "Volver a espera": quien llamó todavía tiene que borrar el pedido.
       ...(excluirPedidoId && { avisoSinBorrar: T.FIJOS.pedidoSinBorrar }),
@@ -227,7 +292,7 @@ export function crearCargaEspera(deps) {
     async iniciarSesion(hayUsuario) {
       const propia = ++sesion;
       activo = false;
-      sinConfirmar.clear();
+      envios.clear();
       if (!hayUsuario) return;
       const modo = await deps.leerModo().catch(() => null);
       if (propia === sesion) activo = modo === 'pantalla' || modo === 'exigir';
@@ -240,13 +305,17 @@ export function crearCargaEspera(deps) {
      */
     async guardar(payload, sourceLabel, opts) {
       if (!activo || opts?.batch) return deps.actual(payload, sourceLabel, opts);
-      // Doble toque: sigue la primera.
-      if (enCurso) return cancelada();
-      enCurso = true;
+      const clave = huella(payload, sourceLabel, opts?.excluirPedidoId);
+      if (enCurso !== null) {
+        // Doble toque: sigue la primera, sin decir nada.
+        if (clave !== enCurso) deps.avisar(T.FIJOS.otraEnCurso, AVISO_MS);
+        return cancelada();
+      }
+      enCurso = clave;
       try {
-        return await porServidor(payload, sourceLabel, opts);
+        return await porServidor(payload, sourceLabel, clave, opts?.excluirPedidoId);
       } finally {
-        enCurso = false;
+        enCurso = null;
       }
     },
   };

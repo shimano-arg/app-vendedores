@@ -1007,6 +1007,7 @@ if (typeof window !== 'undefined') {
         op: sourceLabel,
       }),
     refDe: ordenEnEspera,
+    ahora: () => Date.now(),
     nuevoId: () => w.firebase.firestore().collection('revision_waitlist').doc().id,
   });
   w._iniciarCargaEspera = cargaEspera.iniciarSesion;

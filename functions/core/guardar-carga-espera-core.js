@@ -339,7 +339,7 @@ async function guardarEnTx(tx, ctx) {
   if (envio.exists) {
     const previo = envio.data() || {};
     return previo.uid === auth.uid
-      ? previo.respuesta
+      ? { ...previo.respuesta, repetida: true }
       : rechazo('PERMISSION_DENIED', 'Este envío es de otro usuario. Volvé a cargar el pedido.');
   }
   const abiertas = await leerAbiertas(tx, fbDb, cardCode);
@@ -393,7 +393,7 @@ async function guardarEnTx(tx, ctx) {
  * @param {any} payload `{ requestId, orden, sourceLabel, decisiones?, otros?, unificarCon?, excluirPedidoId? }`
  * @param {{ uid: string, email: string, role: string }} auth Rol leído en el servidor.
  * @returns {Promise<any>} `{ ok: true, waitlistId, unified, targetOrderNumber?, absorbedOrderNumbers, sinOrden }`
- *   o `{ ok: false, errorCode, message?, data? }`
+ *   (más `repetida: true` si ese envío ya se había guardado) o `{ ok: false, errorCode, message?, data? }`
  */
 export async function guardarCargaEsperaCore(deps, payload, auth) {
   const entrada = leerEntrada(payload);
