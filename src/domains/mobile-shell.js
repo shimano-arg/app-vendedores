@@ -501,6 +501,21 @@ function iniciar() {
     );
     return `<div class="m-solo m-stock ${clase}">${texto}</div>`;
   };
+  // Botón "Stock" de Consultar stock: un solo dato. En computadora devuelve
+  // false y sigue el detalle completo.
+  w.mvStockLibre = (/** @type {number} */ libre) => {
+    if (!esMovil()) return false;
+    const capa = document.createElement('div');
+    capa.className = 'modal-overlay open m-solo m-libre';
+    capa.innerHTML = `<div role="dialog" aria-modal="true" aria-label="Libre para la venta"><button type="button" class="modal-close" aria-label="Cerrar">&times;</button><p>Libre para la venta:</p><strong>${Number(libre).toLocaleString('es-AR')}</strong></div>`;
+    const cerrar = /** @type {HTMLElement} */ (capa.querySelector('.modal-close'));
+    capa.addEventListener('click', (e) => {
+      if (e.target === capa || e.target === cerrar) capa.remove();
+    });
+    document.body.append(capa);
+    cerrar.focus();
+    return true;
+  };
   prepararPlanner();
   w.mvRendirGasto = () => {
     w.setTab('rendiciones');
