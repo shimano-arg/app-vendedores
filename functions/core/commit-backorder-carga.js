@@ -46,7 +46,8 @@ import { makeGetRoleDoc } from './interno-scope.js';
  * @typedef {{ e: number, n: number, d: number }} Decidida `d`: sueltas confirmadas hasta ahora.
  * @typedef {{ decididas: Map<string, Decidida>, planes: Map<any, Plan>, tocados: Set<string>,
  *   pedidos: any[], bajas: { original: any, lines: any[], historial: any[] }[],
- *   sinLineasNuevas: boolean, cambios: any[], sinDecision: string[] }} Decision
+ *   frescas: Set<string>, sinLineasNuevas: boolean, cambios: any[], sinDecision: string[] }} Decision
+ * `frescas`: SKUs decididos en este envío, no por una marca guardada.
  * @typedef {{ error: { code: string, message: string, data: any } }} Rechazo
  */
 
@@ -306,9 +307,15 @@ export async function decidirBackorder(tx, { deps, payload, carga, orden, nowIso
         },
       },
     });
-    const skusOtros = otros.map((o) => normSku(o?.sku));
     // Acertar una cantidad de un cliente ajeno no puede responder distinto que errarla.
-    if (otros.length && (await esAjeno())) return rechazar('BO_DECISION_INVALID', skusOtros);
+    // Apagado no muestra los repetidos: ahí tampoco se responde por ellos.
+    const aCiegas = modo === 'apagado' ? [...decisiones, ...otros] : otros;
+    if (aCiegas.length && (await esAjeno())) {
+      return rechazar(
+        'BO_DECISION_INVALID',
+        aCiegas.map((o) => normSku(o?.sku))
+      );
+    }
 
     // Generar Backorder no entrega nada.
     const entregan = esGenerar ? decisiones.filter((d) => d?.e !== 0) : [];
@@ -352,6 +359,18 @@ export async function decidirBackorder(tx, { deps, payload, carga, orden, nowIso
   for (const [sku, { e, n }] of marcas) decididas.set(sku, { e, n, d: 0 });
   for (const { sku, e, n } of resueltas.repetidos) decididas.set(sku, { e, n, d: 0 });
   const { quitado, porPedido } = bajas;
+  // Al decidir, lo devuelto ya se vio como backorder (X): no se entrega también como asignado.
+  const frescas = new Set(resueltas.repetidos.map((d) => d.sku));
+  let porEntregar = renglones;
+  if (payload.origen === 'cpst' && frescas.size) {
+    const abiertos = pedidos.map((p) => ({ ...p, _fsId: p.id }));
+    const { devueltas, vigentes } = devueltasPorRenglon(renglones, abiertos);
+    porEntregar = renglones.map((r, i) => {
+      if (!frescas.has(r.sku)) return r;
+      const repetidas = Math.min(devueltas[i], Math.max(0, r.asignadas - vigentes[i]));
+      return { ...r, asignadas: r.asignadas - repetidas };
+    });
+  }
   const tocados = new Set([...decididas.keys(), ...resueltas.otros.map((o) => o.sku)]);
   // Las líneas viejas sin qtyOpen cuentan en X; la absorción las leería como 0.
   /** @param {any} l */
@@ -361,8 +380,9 @@ export async function decidirBackorder(tx, { deps, payload, carga, orden, nowIso
       : l;
   return {
     decididas,
-    planes: new Map([...decididas].flatMap(([sku, { e }]) => planear(renglones, sku, e))),
+    planes: new Map([...decididas].flatMap(([sku, { e }]) => planear(porEntregar, sku, e))),
     tocados,
+    frescas,
     // Con las bajas ya hechas: la entrega descuenta de lo que quedó.
     pedidos: pedidos.map((p) => ({
       ...p,
@@ -425,7 +445,8 @@ const NO_VOLVIERON = new Set(['rechazo_explicito', 'consumida_otro_pedido']);
  * un reintento da lo mismo.
  * @param {Renglon[]} renglones
  * @param {any[]} pedidos abiertos del cliente, con `_fsId`
- * @returns {number[]} por posición del renglón
+ * @returns {{ devueltas: number[], vigentes: number[] }} por posición del renglón; `vigentes`:
+ *   lo que sigue asignado
  */
 function devueltasPorRenglon(renglones, pedidos) {
   const origenes = new Map(
@@ -451,23 +472,28 @@ function devueltasPorRenglon(renglones, pedidos) {
       devueltas[i] += n;
     });
   }
-  return devueltas;
+  const vigentes = copia.lines.map(({ asigRefs }) =>
+    asigRefs.reduce((s, r) => s + Math.max(0, num(r?.qtyAsignada)), 0)
+  );
+  return { devueltas, vigentes };
 }
 
 /**
  * Suma al descuento del backorder viejo lo que volvió de asignado a backorder y
  * el pedido pide de nuevo. Lo ya descontado por entregado cuenta: nunca dos
- * veces. Modifica `porSku`.
+ * veces. Los SKUs decididos en este envío ya lo tienen en cuenta en su plan.
+ * Modifica `porSku`.
  * @param {{ renglones: Renglon[], pedidos: any[], decision: Decision|null,
  *   porSku: Record<string, number>, confirmadaPorLinea: Map<any, number>,
  *   asignadasVigentes: (linea: any, sku: string) => number }} a
  */
 export function descontarDevueltas(a) {
   const { renglones, decision, porSku, confirmadaPorLinea, asignadasVigentes } = a;
-  const devueltas = devueltasPorRenglon(renglones, a.pedidos);
+  const { devueltas } = devueltasPorRenglon(renglones, a.pedidos);
   /** @type {Map<string, { volvieron: number, descontadas: number }>} */
   const totales = new Map();
   renglones.forEach(({ linea, sku, asignadas }, i) => {
+    if (decision?.frescas.has(sku)) return;
     const decidido = !!decision?.decididas.has(sku);
     const clave = decidido ? sku : String(linea.sku).toUpperCase();
     const vigentes = asignadasVigentes(linea, clave);

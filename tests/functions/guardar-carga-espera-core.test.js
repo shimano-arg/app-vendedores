@@ -976,8 +976,9 @@ describe('qué filas se muestran', () => {
       });
       const r = await rechaza({ orden: carga, otros: inventado }, 'BO_DECISION_INVALID');
       expect(r.data).toBeUndefined();
+      // Tiene 30 y manda 1: responde lo mismo que si acertara.
       expect(
-        await rechaza({ decisiones: [dec(0, 20, 1)] }, 'BO_DECISION_STALE')
+        await rechaza({ decisiones: [dec(0, 20, 1)] }, 'BO_DECISION_INVALID')
       ).not.toHaveProperty('data');
       // Sin decisiones se guarda como hoy.
       expect((await guardar({})).ok).toBe(true);
@@ -1037,4 +1038,14 @@ describe('código de cliente', () => {
       expect(estado.revision_waitlist_locks).toBeUndefined();
     }
   );
+});
+
+it('apagado, cliente de otro vendedor: acertar lo que tiene responde igual que errarlo', async () => {
+  preparar({
+    modo: 'apagado',
+    pedidos: { sep: pedido('09', [bo('CANA1', 45)], { assignedVendorUid: 'vde-2' }) },
+  });
+  for (const d of [dec(0, 20, 45), dec(0, 20, 44), dec(0, 55, 45), dec(0, 1, 1, 'OTRO')]) {
+    expect(await rechaza({ decisiones: [d] }, 'BO_DECISION_INVALID')).not.toHaveProperty('data');
+  }
 });

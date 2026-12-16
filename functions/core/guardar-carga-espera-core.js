@@ -153,10 +153,12 @@ async function decidir(tx, { fbDb, auth, getRoleDoc, entrada, meta, modo }, abie
 
   const { decisiones, otros } = entrada;
   // Acertar una cantidad de un cliente ajeno no puede responder distinto que errarla.
-  if (otros.length && (await esAjeno())) {
+  // Apagado no muestra los repetidos: ahí tampoco se responde por ellos.
+  const aCiegas = modo === 'apagado' ? [...decisiones, ...otros] : otros;
+  if (aCiegas.length && (await esAjeno())) {
     return rechazar(
       'BO_DECISION_INVALID',
-      otros.map((/** @type {any} */ o) => normSku(o?.sku))
+      aCiegas.map((/** @type {any} */ o) => normSku(o?.sku))
     );
   }
   // Apagado no pregunta: solo se valida lo que el usuario llegó a decidir.
