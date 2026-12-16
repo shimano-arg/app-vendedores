@@ -406,6 +406,27 @@ describe('autoConfirmPendingPedidos', () => {
     expect(r.autoSplitProcessed[0]).toMatchObject({ id: 'short_stock', lostArs: 500 });
   });
 
+  it('STOCK: mismo producto en dos renglones se compara sumado', async () => {
+    const linea = { code: 'SKU-Y', qty: 3, qtyOpen: 3, state: 'confirmed', precio: 100 };
+    const fbDb = makeFbDbStub({
+      pedidos: [
+        pedidoDoc({
+          id: 'dos_renglones',
+          data: {
+            clientCardCode: 'C001',
+            confirmedAt: isoMinutesAgo(20),
+            lines: [{ ...linea }, { ...linea }],
+          },
+        }),
+      ],
+      stockSnapshot: { warehouseBreakdown: JSON.stringify({ 'SKU-Y': { 11: 3 } }) },
+    });
+    await autoConfirmPendingPedidos({ fbDb, FieldValue, now: nowFn });
+    const { lines } = fbDb._store.pedidos.find((p) => p.id === 'dos_renglones').data;
+    const suma = (st) => lines.filter((l) => l.state === st).reduce((a, l) => a + l.qty, 0);
+    expect({ confirmed: suma('confirmed'), bo: suma('BO') }).toEqual({ confirmed: 3, bo: 3 });
+  });
+
   it('STOCK: stock whs 11 consumido por reservas de OTRO pedido confirmed -> AUTO-SPLIT (v1170)', async () => {
     // 10 fisicos, otro pedido reserva 7 (confirmed abierto). Nuevo quiere 5 ->
     // disponible neto = 10 - 7 = 3 < 5. v1170: auto-split 3 confirmed + 2 BO.
