@@ -109,7 +109,7 @@ import {
   makeGetRoleDoc,
 } from './interno-scope.js';
 import { findOpenWaitlistsForClient as findOpenWaitlistsPure } from './open-waitlists.js';
-import { getStockBreakdown } from './pedido-snapshot-core.js';
+import { getStockBreakdown, lineReservesStock } from './pedido-snapshot-core.js';
 // v1491 §89 HOTFIX (2026-10-27): resolver UID server-side cuando el cliente
 // (típicamente VDE) no lo pudo resolver client-side por rules de `roles`.
 import { resolveClientVendorServerSide } from './resolve-client-vendor-core.js';
@@ -1281,6 +1281,7 @@ async function commitInTransaction(deps, tx, payload, now, nowIso, cargaBo) {
         enTransito: _l.enTransito,
         enDep11At: _l.enDep11At,
         closedReason: _l.closedReason,
+        splitFromLineIndex: _l.splitFromLineIndex,
       };
       _matchedCount++;
     }
@@ -1520,17 +1521,34 @@ async function commitInTransaction(deps, tx, payload, now, nowIso, cargaBo) {
     // para el siguiente: sin esto, cada uno se medía contra el stock completo.
     /** @type {Map<string, {libre: number, propio: number}>} */
     const tomadoPorSku = new Map();
+    /** @type {Map<any, number>} */
+    const sinUsar = new Map();
     /**
-     * Unidades asignadas de unas refs, sin las que están en tránsito: esas no
-     * reservan nada en el depósito 11.
+     * Unidades del depósito 11 que reservan hoy unas refs. Una asignación en
+     * tránsito, vencida, anulada o devuelta a backorder no reserva nada ahí; entre
+     * varias refs a la misma, vale una vez.
      * @param {any[]} refs
      * @returns {number}
      */
     const fisicoDeRefs = (refs) =>
       (Array.isArray(refs) ? refs : []).reduce((suma, r) => {
-        const l = pedidos.find((p) => p._fsId === r?.pedidoId)?.lines?.[r.lineIndex];
-        if (l?.enTransito === true) return suma;
-        return suma + Math.max(0, Number(r?.qtyAsignada) || 0);
+        const ped = pedidos.find((p) => p._fsId === r?.pedidoId);
+        let l = ped?.lines?.[r.lineIndex];
+        if (l?.state === 'cancelled' && typeof l.splitFromLineIndex === 'number') {
+          // Partida: la reemplaza su gemela, como en la corrección de refs (5.7b'').
+          l = ped.lines.find(
+            (/** @type {any} */ g) =>
+              g?.state === 'ASIG' && g.qtyOpen > 0 && g.splitFromLineIndex === r.lineIndex
+          );
+        }
+        if (l?.state !== 'ASIG' || l.enTransito === true || !lineReservesStock(l, now, ped)) {
+          return suma;
+        }
+        // Sin qtyOpen no reserva: getStockBreakdown tampoco la cuenta.
+        const quedan = sinUsar.get(l) ?? (Number(l.qtyOpen) || 0);
+        const n = Math.max(0, Math.min(Number(r?.qtyAsignada) || 0, quedan));
+        sinUsar.set(l, quedan - n);
+        return suma + n;
       }, 0);
     for (const payloadLine of payload.lines) {
       const sku = String(payloadLine.sku || '').toUpperCase();

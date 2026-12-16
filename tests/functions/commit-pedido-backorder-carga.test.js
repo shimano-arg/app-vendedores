@@ -1036,7 +1036,7 @@ describe('reintentos', () => {
   });
 
   it.each([0, 1, 2])(
-    'asignación que volvió a backorder, %i fallas: descuenta lo elegido más lo revertido',
+    'asignación que volvió a backorder, %i fallas: avisa, y confirma solo lo que hay',
     async (fallas) => {
       const revertida = { asigRevertidaReason: 'asig_sin_stock_revertida_a_bo' };
       const b = armar({
@@ -1048,20 +1048,28 @@ describe('reintentos', () => {
         espera: { w1: enEspera([{ code: 'CANA1', qty: 15, asigRefs: [ref(5)] }]) },
         stock: { CANA1: 14 },
       });
-      b.contencion.fallas = fallas;
-      const r = await b.confirmar({
+      const payload = () => ({
         origen: 'cpst',
         waitlistOrigenId: 'w1',
         lines: [deAsignado(15, [ref(5)])],
         boCarga: carga([dec(8, 42, 50)]),
       });
-      // Confirma 5 asignadas + 8 elegidas; de los 50 descuenta 5 revertidas + 8.
-      expect(r).toMatchObject({ ok: true, boAbsorbedTotal: 13 });
-      expect(confirmadas(b)).toBe(13);
-      expect(b.enBackorder()).toBe(37);
+      // 14 físicas menos las 4 que siguen asignadas: 10 para entregar, no 5 + 8.
+      const antes = foto(b);
+      expect(await b.confirmar(payload())).toMatchObject({ ok: false, errorCode: 'STOCK_CHANGED' });
+      expect(foto(b)).toBe(antes);
+
+      b.contencion.fallas = fallas;
+      const r = await b.confirmar({ ...payload(), autoAcceptStockChange: true });
+      expect(r).toMatchObject({ ok: true, boAbsorbedTotal: 10 });
+      expect(confirmadas(b)).toBe(10);
+      expect(b.lineas('sep')[2]).toEqual(['ASIG', 4]);
+      // Había 50. Las 10 salen de ahí: 5 son las revertidas, que ya estaban en los 50,
+      // y 5 de las 8 elegidas. Es lo elegido (42) + las 3 sin stock - las 5 revertidas.
+      expect(b.enBackorder()).toBe(40);
       expect(b.escriturasDe('sep')).toHaveLength(1);
       expect(b.nuevos()).toHaveLength(1);
-      expect(b.nuevos()[0].lines).toMatchObject([{ qty: 13, asigRefs: [ref(5)] }]);
+      expect(b.nuevos()[0].lines).toMatchObject([{ qty: 10, asigRefs: [ref(5)] }]);
       expect(b.registros('asig_ref_healed')).toMatchObject([{ totalHealed: 1 }]);
     }
   );
@@ -1288,9 +1296,16 @@ describe('no reservar ni confirmar más que el stock', () => {
     const confirmado = (n, extra = {}) =>
       pedido('12', [linea('CANA1', 'confirmed', n)], { confirmedAt: AT, ...extra });
     /** Confirma `lines` con 10 físicas; `sep` tiene lo asignado y `otro` lo ya confirmado. */
-    const probar = async ({ lines, sep = [asig(5)], otro = confirmado(5), ...opts }) => {
+    const probar = async ({
+      lines,
+      sep = [asig(5)],
+      cerrado = null,
+      otro = confirmado(5),
+      boCarga = carga(),
+      ...opts
+    }) => {
       const b = armar({
-        pedidos: { sep: pedido('09', sep), otro },
+        pedidos: { sep: pedido('09', sep, { closedAt: cerrado }), otro },
         espera: { w1: enEspera([{ code: 'CANA1', qty: 10, asigRefs: [ref(5)] }]) },
         stock: { CANA1: 10 },
         ...opts,
@@ -1299,7 +1314,7 @@ describe('no reservar ni confirmar más que el stock', () => {
         origen: 'cpst',
         waitlistOrigenId: 'w1',
         lines,
-        boCarga: carga(),
+        boCarga,
         autoAcceptStockChange: true,
       });
       return { b, r };
@@ -1340,6 +1355,51 @@ describe('no reservar ni confirmar más que el stock', () => {
       });
       expect(r).toMatchObject({ ok: false, errorCode: 'ASIG_REF_INVALID' });
       expect(b.nuevos()).toEqual([]);
+    });
+
+    const anulada = (closedReason) => linea('CANA1', 'cancelled', 5, { qtyOpen: 0, closedReason });
+    // 10 físicas, 5 confirmadas en otro pedido del cliente: quedan 5 para entregar.
+    it.each([
+      ['consumida por otro pedido', [anulada('waitlist-confirm')]],
+      ['rechazada', [anulada('cliente_rechazo_cpst')]],
+      ['vencida', [asig(5, { asigAt: '2026-12-01T00:00:00.000Z' })]],
+      // Sin qtyOpen no reserva en ningún cálculo: esas unidades ya cuentan como libres.
+      ['vieja, sin qtyOpen', [{ code: 'CANA1', state: 'ASIG', qty: 5, asigAt: AT }]],
+    ])('asignación %s: no usa lo confirmado en otro pedido', async (_q, sep) => {
+      const { b, r } = await probar({ sep, lines: [deAsignado(10, [ref(5)])] });
+      expect(r.ok).toBe(true);
+      expect(resultado(b)).toEqual([5, 5]);
+    });
+
+    it('asignación de un pedido cerrado: entrega solo lo libre', async () => {
+      const { b, r } = await probar({ cerrado: AT, lines: [deAsignado(10, [ref(5)])] });
+      expect(r.ok).toBe(true);
+      expect(resultado(b)).toEqual([5, 5]);
+    });
+
+    // Se asignaron 5 y 2 volvieron a backorder: quedan 3 asignadas y 2 libres.
+    const reducida = () => [
+      asig(3),
+      bo(2, { splitFromLineIndex: 0, asigRevertidaReason: 'asig_sin_stock_revertida_a_bo' }),
+    ];
+    it.each([
+      ['un renglón', [deAsignado(10, [ref(5)])], carga([dec(5, 2, 2)])],
+      ['dos con la misma', [deAsignado(5, [ref(5)]), deAsignado(5, [ref(5)])], carga()],
+    ])('asignación reducida, %s: vale una vez lo que queda', async (_q, lines, boCarga) => {
+      const { b, r } = await probar({ sep: reducida(), lines, boCarga });
+      expect(r.ok).toBe(true);
+      expect(confirmadas(b)).toBe(5);
+    });
+
+    it('asignación partida: vale la línea que la reemplaza', async () => {
+      const vieja = linea('CANA1', 'cancelled', 5, { qtyOpen: 0, splitFromLineIndex: 0 });
+      const { b, r } = await probar({
+        sep: [vieja, asig(5, { splitFromLineIndex: 0 })],
+        lines: [deAsignado(5, [ref(5)])],
+      });
+      expect(r.ok).toBe(true);
+      expect(resultado(b)).toEqual([5, 0]);
+      expect(b.lineas('sep')[1]).toEqual(['cancelled', 0]);
     });
 
     it('en tránsito: no entrega lo físico reservado para otro', async () => {
