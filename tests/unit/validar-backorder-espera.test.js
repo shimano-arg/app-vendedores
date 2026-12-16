@@ -535,6 +535,38 @@ describe('volver a espera', () => {
     expect((await flujo.guardar(carga(otros), 'x', opts)).cancelled).toBe(true);
   });
 
+  it('A sin respuesta, B guardada sin borrar el pedido, B otra vez: termina de moverse', async () => {
+    const flujo = await conModo('pantalla');
+    responder(caida(), GUARDADA, REPETIDA, REPETIDA);
+    await flujo.guardar(carga(), 'x', opts);
+    expect((await flujo.guardar(carga(otros), 'x', opts)).cancelled).toBe(false);
+    deps.mostrarError.mockClear();
+    expect((await flujo.guardar(carga(otros), 'x', opts)).cancelled).toBe(false);
+    expect(deps.mostrarError).not.toHaveBeenCalled();
+    // A ya no es lo guardado: borrarlo perdería cambios.
+    expect((await flujo.guardar(carga(), 'x', opts)).cancelled).toBe(true);
+  });
+
+  it('A guardada sin borrar el pedido, cantidad inválida, A otra vez: termina de moverse', async () => {
+    const flujo = await conModo('pantalla');
+    responder(GUARDADA, rechazo('VALIDATION_ERROR'), REPETIDA);
+    await flujo.guardar(carga(), 'x', opts);
+    await flujo.guardar(carga(otros), 'x', opts);
+    deps.mostrarError.mockClear();
+    expect((await flujo.guardar(carga(), 'x', opts)).cancelled).toBe(false);
+    expect(deps.mostrarError).not.toHaveBeenCalled();
+  });
+
+  it('trae el aviso por si el pedido cambia mientras se guarda', async () => {
+    const flujo = await conModo('pantalla');
+    responder(GUARDADA, { ...GUARDADA, waitlistId: null, sinOrden: true });
+    expect((await flujo.guardar(carga(), 'x', opts)).avisoConCambios).toBe(
+      T.movidaConCambios('801')
+    );
+    const r = await flujo.guardar(carga(), 'x', { excluirPedidoId: 'ped-2' });
+    expect(r.avisoConCambios).toBe(T.FIJOS.movidaSinOrdenConCambios);
+  });
+
   it('cancelar lo libera', async () => {
     const flujo = await conModo('pantalla');
     deps.confirmar.mockReturnValueOnce(false);
@@ -886,6 +918,43 @@ describe('cargas de index.html en ejecución', () => {
       await ctx.volverAListaEspera();
       expect(borrar).not.toHaveBeenCalled();
       expect(ctx.pending[KEY]).toHaveLength(1);
+    });
+
+    describe('si el pedido cambia mientras se guarda', () => {
+      const con = (lines, avisoConCambios) => async () => {
+        const { espera, soltar } = pausa();
+        const { ctx, borrar } = abrir([ped('a')], { _guardarCargaEspera: () => espera });
+        const fin = ctx.volverAListaEspera();
+        ctx.pending[KEY] = [ped('a', { lines })];
+        soltar({ cancelled: false, avisoConCambios });
+        await fin;
+        return { ctx, borrar };
+      };
+
+      it('otra cantidad: avisa y no lo borra', async () => {
+        const { ctx, borrar } = await con([{ code: 'CANA1', qty: 12 }], 'cambió')();
+        expect(borrar).not.toHaveBeenCalled();
+        expect(ctx.pending[KEY]).toHaveLength(1);
+        expect(ctx.alert.mock.calls).toEqual([['cambió']]);
+        expect(ctx.closePedidoModal).not.toHaveBeenCalled();
+      });
+
+      it.each([
+        [
+          'las mismas unidades repartidas en dos renglones',
+          [
+            { code: 'CANA1', qty: 4, state: 'ASIG' },
+            { code: 'CANA1', qty: 6, state: 'BO' },
+            { code: 'REEL1', qty: 0 },
+          ],
+          'cambió',
+        ],
+        ['función apagada', [{ code: 'CANA1', qty: 12 }], undefined],
+      ])('%s: lo borra como siempre', async (_que, lines, aviso) => {
+        const { ctx, borrar } = await con(lines, aviso)();
+        expect(borrar).toHaveBeenCalledWith('a');
+        expect(ctx.alert).not.toHaveBeenCalled();
+      });
     });
 
     it('sin _fsId sigue sacando por posición', async () => {

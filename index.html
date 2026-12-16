@@ -40647,6 +40647,11 @@ window.volverAListaEspera = async function(){
     createdAt: firebase.firestore.FieldValue.serverTimestamp(),
     updatedAt: firebase.firestore.FieldValue.serverTimestamp(),
   };
+  // Unidades por producto: así se nota si alguien lo cambia mientras se guarda.
+  const _unidades = (ls) => JSON.stringify(Object.entries((ls || []).reduce((a, l) => {
+    if (parseFloat(l.qty) > 0) a[l.code] = (a[l.code] || 0) + parseFloat(l.qty);
+    return a;
+  }, {})).sort());
   // 1) Crear doc en revision_waitlist (v1404 §42: unificar si existe orden abierta).
   let _uniRes;
   try {
@@ -40660,6 +40665,11 @@ window.volverAListaEspera = async function(){
   // Repetido: si otro toque ya lo movió, no queda nada por hacer.
   const _yaMovido = () => _uniRes.repetida && !(pending[key] || []).some(p => p._fsId === entry._fsId);
   if (_yaMovido()) return;
+  const _actual = entry._fsId && (pending[key] || []).find(p => p._fsId === entry._fsId);
+  if (_uniRes.avisoConCambios && _actual && _unidades(_actual.lines) !== _unidades(items)) {
+    alert(_uniRes.avisoConCambios);
+    return;
+  }
   // 2) Borrar el pedido de Firestore (los items ya estan en waitlist).
   if (entry._fsId && fbDb) {
     try {
