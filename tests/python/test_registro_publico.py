@@ -55,10 +55,23 @@ def datos_sin_ocultar(fuente):
             return any(PRIVADO.search(ast.unparse(a)) for a in nodo.args)
         return any(revisar(h) for h in ast.iter_child_nodes(nodo))
 
+    def importe_suelto(nodo):
+        """Un '$' pegado a un valor que no pasa por priv()."""
+        if not isinstance(nodo, ast.JoinedStr):
+            return any(importe_suelto(h) for h in ast.iter_child_nodes(nodo))
+        for antes, valor in zip(nodo.values, nodo.values[1:]):
+            if isinstance(antes, ast.Constant) and str(antes.value).rstrip().endswith('$'):
+                if isinstance(valor, ast.FormattedValue) and revisar_importe(valor.value):
+                    return True
+        return False
+
+    def revisar_importe(valor):
+        return not (isinstance(valor, ast.Call) and getattr(valor.func, 'id', '') == 'priv')
+
     malas = []
     for n in ast.walk(ast.parse(fuente)):
         if isinstance(n, ast.Call) and getattr(n.func, 'id', '') in ('print', 'log'):
-            if any(revisar(a) for a in n.args):
+            if any(revisar(a) or importe_suelto(a) for a in n.args):
                 malas.append(n.lineno)
     return malas
 
@@ -75,6 +88,7 @@ class RegistroPublico(unittest.TestCase):
         self.assertEqual(datos_sin_ocultar("log(f'x {cardname!r}')"), [1])
         self.assertEqual(datos_sin_ocultar("print(f'{p.get(\"clientName\")}')"), [1])
         self.assertEqual(datos_sin_ocultar("log(f'x {priv(cardname)}')"), [])
+        self.assertEqual(datos_sin_ocultar("log(f'mes: ${x:,.0f}')"), [1])
 
     def test_ningun_script_de_github_imprime_datos_privados(self):
         for nombre in scripts_de_workflows():

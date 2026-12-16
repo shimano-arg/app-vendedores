@@ -3007,7 +3007,7 @@ def sync_dashboard_visuales_to_firestore(bq_client: bigquery.Client,
     mes_label = _now.strftime('%Y-%m')
 
     log(f'[DASHBOARD_VIS] {len(top_skus)} SKUs top + {len(facturacion_diaria)} dias facturacion. '
-        f'Acumulado mes {mes_label}: ${running:,.0f}')
+        f'Acumulado mes {mes_label}: ${priv(running):,.0f}')
 
     if dry_run:
         log('[DASHBOARD_VIS] DRY-RUN: no escribo a Firestore')
