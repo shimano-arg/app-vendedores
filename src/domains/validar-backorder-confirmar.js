@@ -1,0 +1,337 @@
+// @ts-check
+/**
+ * Confirmar un pedido (directo o desde la lista de espera) y Generar Backorder
+ * con la validación de backorder del servidor.
+ *
+ * Todo lo externo llega por `deps`: importar el módulo no toca window ni
+ * document. Lo arma src/main.js y lo llama index.html solo si está activo.
+ */
+import { normSku, resolver, skuDe } from '../pure/backorder-carga.js';
+import * as T from '../pure/backorder-carga-texts.js';
+import { MENSAJES_VENDEDOR } from '../pure/mensajes-vendedor.js';
+import { dedupeLinesByCode } from '../pure/unificar-ordenes.js';
+import { decidirYReenviar } from './validar-backorder-cargas.js';
+
+/** @typedef {import('./validar-backorder.js').Datos} Datos */
+/** @typedef {import('./validar-backorder.js').Decision} Decision */
+/** @typedef {import('./validar-backorder.js').Salida} Salida */
+/**
+ * @typedef {{
+ *   activa: () => boolean,
+ *   enviar: (docData: any) => Promise<any>,
+ *   abrirPantalla: (data: Datos, opts: { sinEntrega: boolean, previas?: Salida }) => Promise<Salida|null>,
+ *   esperar: (texto: string|null) => void,
+ *   avisar: (texto: string, ms?: number) => void,
+ *   mostrarError: (texto: string) => void,
+ *   confirmar: (texto: string) => boolean,
+ *   recargar: () => void,
+ *   registrarFallo: (e: unknown) => void,
+ *   nuevoId: () => string,
+ * }} Deps
+ *
+ * Un pedido que se intentó y no se sabe guardado. `dudoso`: algún intento quedó
+ * sin respuesta. `productos` y `datos`: lo mandado en los intentos que pudieron
+ * guardarse.
+ * @typedef {{ draftId: string, orderNumber: unknown, waitlistOrigenId: string|null, source: unknown,
+ *   huella: string, dudoso: boolean, productos: Set<string>, datos: Set<string> }} Envio
+ *
+ * `no`: no se guardó y ya se avisó. `version`: la app ya pidió actualizar.
+ * `cambios`: se había guardado antes, con otros productos; el borrador se conserva.
+ * @typedef {{ estado: 'no'|'ocupado'|'version' }
+ *   | { estado: 'guardado'|'cambios', pedidoId: string|null, sinPedido: boolean, orderNumber: unknown,
+ *       lines: any[], absorptions: any[], boAbsorbedTotal: number }} Resultado
+ */
+
+const AVISO_MS = 5000;
+/** Pudo haberse guardado. El SDK informa un corte de red como `internal`. */
+const SIN_RESPUESTA = new Set([
+  'SIN_RESPUESTA',
+  'INTERNAL',
+  'UNKNOWN',
+  'CONTENTION_RETRY_EXHAUSTED',
+]);
+/**
+ * Rechazos posteriores a buscar el envío anterior: prueban que no se guardó. El
+ * resto (validación, permisos, versión) puede cortar antes de buscarlo.
+ */
+const YA_BUSCO = new Set([
+  'BO_DECISION_REQUIRED',
+  'BO_DECISION_STALE',
+  'BO_DECISION_INVALID',
+  'STOCK_CHANGED',
+  'SNAPSHOT_TOO_OLD',
+  'CLIENT_HAS_OPEN_WAITLIST',
+]);
+
+/**
+ * Renglones de Generar Backorder con lo decidido: los de cada SKU pasan a sumar
+ * `n`. Se saca primero de backorder y después de lo asignado; en 0 no van.
+ * @param {any[]} lineas
+ * @param {Decision[]} decisiones
+ * @param {Datos} datos las filas sobre las que se decidió
+ * @returns {any[]}
+ */
+export function recortarArmadas(lineas, decisiones, { repetidos, puedeBajar }) {
+  const filas = new Map(repetidos.map((f) => [f.sku, f]));
+  /** @type {Map<string, number>} */
+  const quedan = new Map();
+  for (const { sku, e, q } of decisiones) {
+    const f = filas.get(normSku(sku));
+    if (!f) continue;
+    const { p, w, y, libre } = f;
+    const r = resolver({ p, w, y, e, q, libre, puedeBajar: puedeBajar[f.sku] === true });
+    if (r.ok) quedan.set(f.sku, r.n);
+  }
+  /** @type {Map<any, number>} */
+  const cantidades = new Map();
+  for (const estado of ['ASIG', 'BO']) {
+    for (const l of lineas) {
+      const resto = quedan.get(skuDe(l));
+      if (l.state !== estado || resto === undefined) continue;
+      const qty = Math.min(Number(l.qty) || 0, resto);
+      quedan.set(skuDe(l), resto - qty);
+      cantidades.set(l, qty);
+    }
+  }
+  return lineas.flatMap((l) => {
+    const qty = cantidades.get(l);
+    if (qty === undefined) return [l];
+    return qty > 0 ? [{ ...l, qty, qtyOpen: qty }] : [];
+  });
+}
+
+/** @param {any} docData */
+const productosDe = ({ lines }) =>
+  JSON.stringify(
+    dedupeLinesByCode(lines)
+      .lines.map((/** @type {any} */ l) => [skuDe(l), l.qty])
+      .sort()
+  );
+
+/** Lo demás que se guarda con el pedido. @param {any} docData */
+const datosDe = ({ lines, formaEntrega, condicionPago, observaciones, month }) =>
+  JSON.stringify([
+    formaEntrega || null,
+    condicionPago || '',
+    observaciones || '',
+    month || '',
+    [
+      ...new Set(
+        lines.map((/** @type {any} */ l) =>
+          JSON.stringify([skuDe(l), l.precio ?? null, l.targetMonth || ''])
+        )
+      ),
+    ].sort(),
+  ]);
+
+/** @param {any} r @returns {any} la respuesta, siempre con `ok` */
+function normalizar(r) {
+  if (typeof r?.ok !== 'boolean') return { ok: false, errorCode: 'SIN_RESPUESTA' };
+  // Ya se guardó y además pasó a SAP: el servidor no lo deja editar.
+  if (r.errorCode === 'PERMISSION_DENIED' && r.data?.pedidoId) {
+    return { ok: true, pedidoId: r.data.pedidoId, idempotentHit: true };
+  }
+  return r;
+}
+
+/** @param {Deps} deps */
+export function crearConfirmacion(deps) {
+  /** @type {Map<string, Envio>} por cliente: lo que no se sabe guardado */
+  const envios = new Map();
+  let ocupado = false;
+  /** @type {{ clave: unknown }|null} */
+  let turno = null;
+
+  /**
+   * El mismo pedido sigue siendo el mismo envío; también uno cambiado, si un
+   * intento anterior pudo haberse guardado.
+   * @param {string} clave @param {any} docData @param {boolean} generar
+   * @param {string} productos @param {string} datos
+   */
+  function tomarEnvio(clave, docData, generar, productos, datos) {
+    const huella = productos + datos;
+    const orden = docData.waitlistOrigenId || null;
+    let envio = envios.get(clave);
+    const otraOrden = !!envio && orden !== null && orden !== envio.waitlistOrigenId;
+    if (!envio || otraOrden || !(envio.dudoso || envio.huella === huella)) {
+      const tipo = generar ? 'manual-backorder' : 'confirmacion';
+      envio = {
+        draftId: `${tipo}|${docData.orderNumber}|${deps.nuevoId()}`,
+        orderNumber: docData.orderNumber,
+        waitlistOrigenId: orden,
+        source: docData.source,
+        huella,
+        dudoso: false,
+        productos: new Set(),
+        datos: new Set(),
+      };
+      envios.set(clave, envio);
+    }
+    envio.huella = huella;
+    envio.productos.add(productos);
+    envio.datos.add(datos);
+    docData._draftId = envio.draftId;
+    docData.orderNumber = envio.orderNumber;
+    docData.waitlistOrigenId = envio.waitlistOrigenId;
+    docData.source = envio.source;
+    return envio;
+  }
+
+  /** @param {any} r @returns {Resultado} */
+  function rechazar(r) {
+    const codigo = String(r.errorCode);
+    const texto = MENSAJES_VENDEDOR[codigo]?.texto;
+    if (codigo === 'VERSION_OLD_CLIENT') return { estado: 'version' };
+    if (codigo === 'VERSION_OLD') {
+      if (deps.confirmar(texto)) deps.recargar();
+    } else if (SIN_RESPUESTA.has(codigo)) {
+      deps.mostrarError(T.FIJOS.confirmarSinRespuesta);
+    } else {
+      const propio = codigo === 'INTERNO_CLIENTE_FUERA_DE_PAREJA' && r.message;
+      deps.mostrarError(propio || texto || T.FIJOS.noSeGuardo);
+    }
+    return { estado: 'no' };
+  }
+
+  /** @param {any} r @param {Envio} envio @param {boolean} generar @returns {Resultado} */
+  function terminar(r, envio, generar) {
+    const sinPedido = r.sinPedido === true;
+    const orden = envio.orderNumber;
+    // Con un intento sin respuesta, esto puede ser lo que se guardó esa vez.
+    const deAntes = envio.dudoso && (r.idempotentHit === true || sinPedido);
+    const cambios = deAntes && envio.productos.size > 1;
+    if (cambios) {
+      deps.mostrarError(sinPedido ? T.FIJOS.ajusteConCambios : T.confirmadoConCambios(orden));
+    } else {
+      if (deAntes && !sinPedido && envio.datos.size > 1) {
+        deps.mostrarError(T.FIJOS.datosAnteriores);
+      }
+      let aviso = generar
+        ? T.backorderGuardado(orden)
+        : T.pedidoConfirmado(orden, !!r.diffVsClient);
+      if (sinPedido) aviso = T.cargaGuardada({ sinOrden: true, unified: false });
+      else if (deAntes) aviso = T.yaGuardada(orden);
+      deps.avisar(aviso, AVISO_MS);
+    }
+    return {
+      estado: cambios ? 'cambios' : 'guardado',
+      pedidoId: r.pedidoId || null,
+      sinPedido,
+      orderNumber: orden,
+      lines: r.lines || [],
+      absorptions: r.absorptions || [],
+      boAbsorbedTotal: r.boAbsorbedTotal || 0,
+    };
+  }
+
+  /** @param {any} docData @returns {Promise<Resultado>} */
+  async function conversar(docData) {
+    const generar = docData.origen === 'manual_backorder';
+    const clave = `${generar ? 'generar' : 'pedido'}|${docData.key}`;
+    const productos = productosDe(docData);
+    const datos = datosDe(docData);
+    const armadas = docData.linesPrebuilt;
+    const envio = tomarEnvio(clave, docData, generar, productos, datos);
+    /** @type {Datos|undefined} */
+    let vistos;
+
+    /** @param {Record<string, any>} extra */
+    const enviar = async ({ decisiones, otros, aceptarStock }) => {
+      docData._boCarga = { version: 1, decisiones: decisiones || [], otros: otros || [] };
+      if (aceptarStock) docData._autoAcceptStockChange = true;
+      if (generar && decisiones && vistos) {
+        docData.linesPrebuilt = recortarArmadas(armadas, decisiones, vistos);
+      }
+      let r;
+      deps.esperar(T.FIJOS.confirmando);
+      try {
+        r = normalizar(await deps.enviar(docData));
+      } catch (e) {
+        deps.registrarFallo(e);
+        r = normalizar(null);
+      } finally {
+        deps.esperar(null);
+      }
+      if (SIN_RESPUESTA.has(r.errorCode)) envio.dudoso = true;
+      else if (YA_BUSCO.has(r.errorCode)) {
+        envio.dudoso = false;
+        envio.productos = new Set([productos]);
+        envio.datos = new Set([datos]);
+      }
+      return r;
+    };
+
+    const r = await decidirYReenviar(
+      enviar,
+      {
+        avisar: deps.avisar,
+        abrirPantalla: (data, previas) => {
+          vistos = data;
+          return deps.abrirPantalla(data, { previas, sinEntrega: generar });
+        },
+      },
+      {
+        STOCK_CHANGED: async () =>
+          deps.confirmar(MENSAJES_VENDEDOR.STOCK_CHANGED.texto) ? { aceptarStock: true } : null,
+      }
+    );
+    if (!r) return { estado: 'no' };
+    if (!r.ok) return rechazar(r);
+    envios.delete(clave);
+    return terminar(r, envio, generar);
+  }
+
+  /** Error propio, no del servidor. @param {unknown} e */
+  function avisarFallo(e) {
+    deps.registrarFallo(e);
+    deps.mostrarError(T.FIJOS.noSeGuardo);
+  }
+
+  return {
+    activa: () => deps.activa(),
+    avisarFallo,
+    /** Al cambiar de usuario. */
+    olvidar: () => envios.clear(),
+    /**
+     * Cubre también lo previo al envío (preguntar, reservar el número). Corre
+     * `fn` en el acto: quien llama depende de eso.
+     * @template R
+     * @param {unknown} clave @param {() => Promise<R>} fn
+     * @returns {Promise<R|undefined>}
+     */
+    async deAUno(clave, fn) {
+      if (turno) {
+        // Doble toque sobre el mismo pedido: sigue el primero, sin decir nada.
+        if (turno.clave !== clave) deps.avisar(T.FIJOS.otraEnCurso, AVISO_MS);
+        return undefined;
+      }
+      turno = { clave };
+      try {
+        return await fn();
+      } finally {
+        turno = null;
+      }
+    },
+    /**
+     * Confirma y conversa con el usuario hasta terminar. Ya muestra todos los
+     * avisos; en `docData` quedan el envío y el número de orden usados.
+     * @param {any} docData
+     * @returns {Promise<Resultado>}
+     */
+    async confirmar(docData) {
+      if (ocupado) {
+        deps.avisar(T.FIJOS.otraEnCurso, AVISO_MS);
+        return { estado: 'ocupado' };
+      }
+      ocupado = true;
+      try {
+        return await conversar(docData);
+      } catch (e) {
+        avisarFallo(e);
+        return { estado: 'no' };
+      } finally {
+        ocupado = false;
+      }
+    },
+  };
+}

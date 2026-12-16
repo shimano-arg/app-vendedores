@@ -23,6 +23,7 @@ import {
 } from './domains/stock-cache.js';
 import { abrirValidarBackorder } from './domains/validar-backorder.js';
 import { crearCargaEspera } from './domains/validar-backorder-cargas.js';
+import { crearConfirmacion } from './domains/validar-backorder-confirmar.js';
 // E3 (e2b-perf 2026-07-28): loader para chunks lazy.
 import { installChunkStubs } from './loader.js';
 // §J (v1455 2026-10-25) — Absorción de BO al confirmar. Pure + espejo en functions/core.
@@ -1010,7 +1011,28 @@ if (typeof window !== 'undefined') {
     ahora: () => Date.now(),
     nuevoId: () => w.firebase.firestore().collection('revision_waitlist').doc().id,
   });
-  w._iniciarCargaEspera = cargaEspera.iniciarSesion;
+  // Confirmar pedidos y Generar Backorder: mismo interruptor.
+  const confirmacion = crearConfirmacion({
+    activa: cargaEspera.activa,
+    enviar: (docData) => w._tryCommitPedidoCF(docData),
+    abrirPantalla: abrirValidarBackorder,
+    esperar: (texto) => {
+      if (texto) w.showSyncTag(texto, 90000);
+      else document.getElementById('sync-tag')?.classList.remove('show');
+    },
+    avisar: (texto, ms) => w.showSyncTag(texto, ms),
+    mostrarError: (texto) => window.alert(texto),
+    confirmar: (texto) => window.confirm(texto),
+    recargar: () => window.location.reload(),
+    registrarFallo: (e) =>
+      w._logClientWriteFailed('pedidos', e, { handler: 'confirmarPedido', op: 'confirmar' }),
+    nuevoId: () => w.firebase.firestore().collection('pedidos').doc().id,
+  });
+  w._confirmacionBackorder = confirmacion;
+  w._iniciarCargaEspera = (/** @type {boolean} */ hayUsuario) => {
+    confirmacion.olvidar();
+    return cargaEspera.iniciarSesion(hayUsuario);
+  };
   w._cargaEsperaActiva = cargaEspera.activa;
   w._guardarCargaEspera = cargaEspera.guardar;
   // v1435 §58: textos autoexplicativos (leyenda, tooltips, etiqueta por fila)

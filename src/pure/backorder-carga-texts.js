@@ -53,6 +53,13 @@ export const FIJOS = {
   otraEnCurso: 'Todavía se está guardando otro pedido. Esperá unos segundos.',
   entregaAnterior:
     'Este pedido ya se había guardado antes. Quedaron la forma de entrega y las observaciones anteriores: los cambios que hiciste ahora corregilos en la orden.',
+  confirmando: 'Confirmando el pedido, esperá unos segundos…',
+  confirmarSinRespuesta:
+    'No pudimos saber si el pedido se guardó. Tu carga sigue acá: revisá la conexión y volvé a confirmarla ahora. Si recargaste la página, fijate antes si ya está en Pedidos.',
+  datosAnteriores:
+    'Este pedido ya se había guardado antes, con los datos de ese momento. Si después cambiaste precios, pago, entrega, mes u observaciones, corregilos en el pedido.',
+  ajusteConCambios:
+    'Esta carga ya se había guardado con los productos anteriores: el backorder se actualizó y no quedó nada para cargar. Lo que cambiaste después no entró y sigue acá: dejá solo lo que falta y volvé a confirmar.',
   noSeGuardo: 'No se pudo guardar el pedido. Tu carga sigue acá: volvé a intentar en un momento.',
 };
 
@@ -65,6 +72,23 @@ export const fusionadas = (n) => `Se fusionaron ${n} línea(s) con el mismo SKU`
  */
 export const movidaConCambios = (orden) =>
   `Este pedido ya se había movido a la ${orden ? `ORDEN ${orden}` : 'lista de espera'} con los productos anteriores. Lo que cambiaste después no entró y el pedido sigue en Pendientes: pasá los cambios a la orden y después borralo desde ahí.`;
+
+/** @param {unknown} orden */
+const entreParentesis = (orden) => (orden ? ` (ORDEN ${orden})` : '');
+
+/**
+ * Repetir una confirmación sin respuesta, con productos distintos.
+ * @param {unknown} orden
+ */
+export const confirmadoConCambios = (orden) =>
+  `Este pedido ya se había guardado${entreParentesis(orden)} con los productos anteriores. Lo que cambiaste después no entró y sigue acá: mirá el pedido guardado, dejá solo lo que falta y volvé a confirmar.`;
+
+/** Sin cantidades: puede guardarse menos de lo cargado. @param {unknown} orden @param {boolean} faltoStock */
+export const pedidoConfirmado = (orden, faltoStock) =>
+  `Pedido confirmado${entreParentesis(orden)}${faltoStock ? '. Una parte no tenía stock y quedó en backorder' : ''}`;
+
+/** @param {unknown} orden */
+export const backorderGuardado = (orden) => `Backorder guardado${entreParentesis(orden)}`;
 
 /** @param {unknown} orden */
 export const yaGuardada = (orden) =>

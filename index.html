@@ -18200,9 +18200,13 @@ window._tryCommitPedidoCF = async function(docData){
       // el modal review y había BO previo del mismo SKU+cliente, aquí viaja
       // la decisión. undefined = no había BO previo. null = pending (CF
       // rechazará con UNRESOLVED_BO_ENTRY_ROWS). 'same'/'additional' = OK.
+      ...(docData._boCarga ? {} : {
       boEntryResolved: l.boEntryResolved !== undefined ? l.boEntryResolved : undefined,
       boEntryPrevio: l.boEntryPrevio !== undefined ? Number(l.boEntryPrevio) : undefined,
+      }),
     })),
+    // Validar backorder: solo viaja con la función encendida.
+    ...(docData._boCarga ? { boCarga: docData._boCarga } : {}),
     clientVersion: _appVersion,
     // PR 4 §75 (v1477): mandar month al CF para que lo persista. Antes NO
     // viajaba → pedido quedaba con month=null → tarjeta "sin mes".
@@ -19432,6 +19436,7 @@ window._gbConfirmar = async function(){
     'Confirmar?';
   if (!confirm(confirmMsg)) return;
   if (btn) { btn.disabled = true; btn.textContent = 'Guardando...'; }
+  const _cb = (window._confirmacionBackorder && window._confirmacionBackorder.activa()) ? window._confirmacionBackorder : null;
   try {
     // 2) Reservar orderNumber.
     let orderNum;
@@ -19606,6 +19611,31 @@ window._gbConfirmar = async function(){
     docData.origen = 'manual_backorder';
     docData.skipSap = true;
     docData.linesPrebuilt = docData.lines;
+    if (_cb) {
+      // Con la validación: ya muestra los avisos; si no se guardó, todo queda como está.
+      const _res = await _cb.confirmar(docData);
+      if (_res.estado !== 'guardado') return;
+      if (_res.pedidoId) {
+        // Lo que se guardó, que puede ser menos de lo cargado.
+        const _precio = {};
+        validLines.forEach(l => { _precio[String(l.sku).toUpperCase()] = Number(l.precio) || 0; });
+        const _sumar = (f) => _res.lines.reduce((s, l) => s + f(l), 0);
+        try {
+          logOp('manual_backorder_create', 'pedidos/' + _res.pedidoId, r.nombre, {
+            cliente: r.nombre,
+            orderNumber: _res.orderNumber,
+            skus: new Set(_res.lines.map(l => l.sku)).size,
+            unidades: _sumar(l => l.qtyConfirmed + l.qtyBO),
+            totalArs: Math.round(_sumar(l => (l.qtyConfirmed + l.qtyBO) * (_precio[l.sku] || 0))),
+            asigU: _sumar(l => l.qtyConfirmed),
+            boU: _sumar(l => l.qtyBO),
+          });
+        } catch (_e) {}
+      }
+      closeGenerarBackorderModal();
+      try { renderBackordersTab(); } catch (_e) {}
+      return;
+    }
     const _gbCfResult = await (window._tryCommitPedidoCF
       ? window._tryCommitPedidoCF(docData)
       : Promise.resolve(null));
@@ -19661,7 +19691,8 @@ window._gbConfirmar = async function(){
     } catch (_e) {}
   } catch (e) {
     console.error('_gbConfirmar', e);
-    alert('Error guardando el backorder: ' + (e.message || e));
+    if (_cb) _cb.avisarFallo(e);
+    else alert('Error guardando el backorder: ' + (e.message || e));
   } finally {
     if (btn) { btn.disabled = false; btn.textContent = 'Guardar Backorder'; }
   }
@@ -25241,6 +25272,12 @@ window._boEntryGetState = function(w) {
  * @param {any} w
  */
 window._boEntryRenderInline = function(w) {
+  // Con la validación de backorder se decide en su pantalla, no acá.
+  if (window._confirmacionBackorder && window._confirmacionBackorder.activa()) {
+    const wrap = document.getElementById('bo-entry-counter-wrap');
+    if (wrap) wrap.style.display = 'none';
+    return;
+  }
   const tbody = document.getElementById('wcard-rows');
   if (!tbody || !w) return;
   const rows = window._boEntryGetState(w);
@@ -28724,7 +28761,9 @@ window.waitlistGenerarBackorder = async function(){
   // alguna razon no llega (race, error silenciado), este delete garantiza
   // que la card desaparezca de la Lista de Espera. Firestore delete es
   // idempotente — si ya se borro, este segundo intento es no-op silencioso.
-  if (_waitlistIdToDelete && typeof fbDb !== 'undefined' && fbDb) {
+  // Con la validación puede volver sin guardar: la orden la cierra el servidor.
+  const _cierraServidor = window._confirmacionBackorder && window._confirmacionBackorder.activa();
+  if (!_cierraServidor && _waitlistIdToDelete && typeof fbDb !== 'undefined' && fbDb) {
     // Pequenio delay para no correr en paralelo con el add() (evita rate limits).
     setTimeout(() => {
       try {
@@ -28869,6 +28908,7 @@ window._waitlistPasarAPendientesContinuar = function(w){
   // fallo silenciosamente. El path old (_pendingWaitlistDelete) queda como
   // fallback (defense in depth).
   window._pendingPedidoWaitlistId = w._id || null;
+  window._pendingPedidoKey = currentOrderKey;
   // v1209 (2026-10-08): propagar el source del waitlist al pedido para que
   // las cards de Pendientes/Confirmados muestren el chip "STOCK ASIG" si vino
   // de "Crear Pedido - ST" (source='stock-asignado-batch'). Pedido Mariano:
@@ -39209,6 +39249,10 @@ const _origDoConfirm = window.doConfirmPedido;
 // (type='client_confirm_exception', §70) y reportCriticalError (Sentry).
 window.doConfirmPedido = async function(){
   try {
+    const _cb = window._confirmacionBackorder;
+    if (_cb && _cb.activa()) {
+      return await _cb.deAUno(currentOrderKey, () => window._doConfirmPedidoImpl.apply(this, arguments));
+    }
     return await window._doConfirmPedidoImpl.apply(this, arguments);
   } catch (err) {
     const _msg = String((err && err.message) || err || 'sin detalle').slice(0, 500);
@@ -39239,7 +39283,8 @@ window.doConfirmPedido = async function(){
     const _base = (_mv && typeof _mv.getMensajeParaErrorCode === 'function')
       ? _mv.getMensajeParaErrorCode('CONFIRM_EXCEPTION').texto
       : 'No pudimos pasar el pedido a Pendientes por un error del sistema. Sacale una captura a este mensaje y mandásela a Mariano.';
-    alert(_base + '\n\nCódigo técnico: CONFIRM_EXCEPTION · ' + _msg.slice(0, 160));
+    const _sinCodigo = window._confirmacionBackorder && window._confirmacionBackorder.activa();
+    alert(_base + (_sinCodigo ? '' : '\n\nCódigo técnico: CONFIRM_EXCEPTION · ' + _msg.slice(0, 160)));
     return undefined;
   }
 };
@@ -39247,6 +39292,20 @@ window._doConfirmPedidoImpl = async function(){
   if (!currentOrderKey || currentOrderKey === '__readonly__') return;
   const ord = orders[currentOrderKey] || [];
   if (!ord.length) return;
+  const _cb = (window._confirmacionBackorder && window._confirmacionBackorder.activa()) ? window._confirmacionBackorder : null;
+  const _clave = currentOrderKey;
+  const _soltarHeredado = () => {
+    window._pendingPedidoOrderNumber = null;
+    window._pendingPedidoWaitlistId = null;
+    window._pendingPedidoSource = null;
+    window._pendingPedidoOrigenes = null;
+    window._pendingBypassAsigGate = null;
+  };
+  if (_cb) {
+    // Lo heredado de otro pedido que no se terminó no vale para este.
+    if (window._pendingPedidoKey && window._pendingPedidoKey !== _clave) _soltarHeredado();
+    window._pendingPedidoKey = _clave;
+  }
   // Validar forma de pago: campo obligatorio que se elige en el modal de
   // "Revisa tu pedido" (no aca). Mapea al UDF U_TipoGasto del header SAP.
   // Si el vendedor llego hasta aca sin elegir forma de pago, es probable
@@ -39330,6 +39389,8 @@ window._doConfirmPedidoImpl = async function(){
       return;
     }
   }
+  // Se cambió de pedido mientras se reservaba: no mezclar los productos de uno con el cliente del otro.
+  if (_cb && currentOrderKey !== _clave) return;
   const parts = currentOrderKey.split('|');
   const ownerUid = actingPartner ? actingPartner.uid : (currentUser ? currentUser.uid : null);
   const ownerEmail = actingPartner ? (actingPartner.email || '') : (currentUser ? currentUser.email : null);
@@ -39588,6 +39649,48 @@ window._doConfirmPedidoImpl = async function(){
     // v1406 §44: resolver vendor del cliente master y alinear ownerVendor +
     // vendorAssigned + assignedVendorUid + cargadoPor antes del persist.
     try { window._enrichPayloadWithClientVendor(docData); } catch (_eEnrich) { /* non-fatal */ }
+    if (_cb) {
+      // Validar backorder: el servidor decide y la fila roja vieja no corre.
+      // Los renglones van como se pidieron: partidos por stock, los que tienen
+      // unidades asignadas las contarían dos veces.
+      docData.lines = ord.map(l => Object.assign({}, l, { qty: parseFloat(l.qty) || 0, precio: parseFloat(l.precio) || 0 }));
+      const _campos = ['rv-forma-pago', 'rv-forma-entrega', 'rv-transp-nombre', 'rv-transp-direccion', 'rv-cliente-direccion', 'rv-sucursal-direccion', 'rv-retiro-nombre', 'rv-retiro-apellido', 'rv-retiro-dni', 'rv-retiro-patente', 'rv-observaciones']
+        .map(id => [id, (document.getElementById(id) || {}).value || '']);
+      const _res = await _cb.confirmar(docData);
+      if (_res.estado === 'ocupado') return;
+      if (_res.estado === 'version') { closeConfirmDialog(); return; }
+      const _sigueAbierto = currentOrderKey === _clave;
+      if (_res.estado !== 'no') {
+        // La lista la actualiza el listener: acá no se sabe cuánto se guardó.
+        if (_res.estado === 'guardado') { delete orders[_clave]; saveOrders(); }
+        // Sin pedido, la orden en espera ya quedó cerrada con su motivo.
+        if (_res.pedidoId && docData.waitlistOrigenId) {
+          fbDb.collection('revision_waitlist').doc(docData.waitlistOrigenId).delete().catch((_e) => {
+            console.warn('[§57] delete waitlist origen post-CF fallo (no bloquea):', _e && _e.message);
+          });
+        }
+        if (window._pendingPedidoKey === _clave) _soltarHeredado();
+        try { window._renderConfirmModalBoAbsorbed(_res.absorptions, _res.boAbsorbedTotal); } catch (_e) {}
+        try { renderPedidosTab(); } catch (_e) {}
+      }
+      if (!_sigueAbierto) return;
+      if (_res.estado === 'guardado') {
+        closeConfirmDialog();
+        closePedidoModal();
+        if (_res.pedidoId) setPedidoView('pendientes');
+        return;
+      }
+      // No se guardó: Revisar vuelve como estaba.
+      if (!(orders[_clave] || []).length) return;
+      openReviewDialog('crear');
+      _campos.forEach(([id, v]) => {
+        const el = document.getElementById(id);
+        if (el) el.value = v;
+        if (id === 'rv-forma-pago') onFormaPagoChange();
+        if (id === 'rv-forma-entrega') onFormaEntregaChange();
+      });
+      return;
+    }
     // Tarea L (v1457 2026-10-25): enriquecer docData.lines con boEntryResolved +
     // boEntryPrevio desde el estado del waitlist (si el pedido viene de ahí).
     // El CF rechaza con UNRESOLVED_BO_ENTRY_ROWS si falta decisión.
