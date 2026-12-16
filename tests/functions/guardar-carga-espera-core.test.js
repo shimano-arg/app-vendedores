@@ -330,6 +330,16 @@ describe('decisiones', () => {
         waitlistId: null,
         orderNumber: null,
         cambios: [{ sku: 'CANA1', x: 45, y: 10, e: 0, q: 20, quitado }],
+        // Lo que lee el panel de auditoría.
+        action: 'backorder_carga',
+        entityType: 'revision_waitlist',
+        entityName: '',
+        userEmail: VDE.email,
+        userRole: 'vendedor',
+        details: {
+          cliente: 'C100',
+          productos: ['CANA1: tenía 45, pidió 10, entregar ahora 0, queda 20'],
+        },
       },
     ]);
   });
@@ -342,7 +352,11 @@ describe('decisiones', () => {
       item('CANA1', 10, { boCarga: { v: 1, e: 10, n: 0, q: 35, qty: 10, requestId: REQ } }),
     ]);
     expect(registros()).toHaveLength(1);
-    expect(registros()[0]).toMatchObject({ waitlistId: r.waitlistId, orderNumber: 801 });
+    expect(registros()[0]).toMatchObject({
+      waitlistId: r.waitlistId,
+      orderNumber: 801,
+      entityName: 'ORDEN 801',
+    });
   });
 
   it('un repetido desestimado sale de la orden y el resto queda', async () => {

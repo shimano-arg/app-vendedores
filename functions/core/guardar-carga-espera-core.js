@@ -12,6 +12,7 @@ import { calcularFilas, marcaVigente, normSku, skuDe, sueltasDe } from './backor
 import {
   aplicarBajas,
   armarRegistro,
+  camposAuditoria,
   datosDeRechazo,
   esClienteAjeno,
   leerLibre,
@@ -19,6 +20,7 @@ import {
   leerPedidosCliente,
   puedeBajar,
   sinUndefined,
+  textoDeCambio,
   validarDecisiones,
 } from './backorder-carga-io.js';
 import { armarItems, itemsDeEspera, leerEntrada } from './carga-espera-items.js';
@@ -349,11 +351,21 @@ function registrar(
   if (decididas.length) {
     const cambios = decididas.map((d) => ({ ...d, quitado: quitado[d.sku] }));
     const creada = respuesta.sinOrden ? null : (orden.orderNumber ?? null);
+    // Si la orden abierta quedó vacía y se borró, igual se informa cuál era.
+    const orderNumber = target ? (target.orderNumber ?? null) : creada;
     tx.set(log(), {
       ...armarRegistro({ ...comun, via: 'lista_espera', cambios }),
-      // Si la orden abierta quedó vacía y se borró, igual se informa cuál era.
       waitlistId: target ? target._id : respuesta.waitlistId,
-      orderNumber: target ? (target.orderNumber ?? null) : creada,
+      orderNumber,
+      ...camposAuditoria({
+        action: 'backorder_carga',
+        entityType: 'revision_waitlist',
+        orderNumber,
+        userEmail: auth.email,
+        userRole: auth.role,
+        cardCode,
+        productos: cambios.map(textoDeCambio),
+      }),
     });
   }
   if (target) {

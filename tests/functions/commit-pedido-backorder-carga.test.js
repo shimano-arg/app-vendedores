@@ -153,6 +153,12 @@ describe('cuándo se pregunta', () => {
       clientVersion: 'v1600',
       skus: ['CANA1'],
       timestamp: AHORA,
+      action: 'backorder_carga_sin_decision',
+      entityType: 'pedidos',
+      entityName: '',
+      userEmail: 'vde@example.com',
+      userRole: 'vendedor',
+      details: { cliente: 'C100', productos: ['CANA1'] },
     };
     expect(b.registros('backorder_carga_sin_decision')).toEqual(modo === 'pantalla' ? [aviso] : []);
   });
@@ -554,6 +560,19 @@ describe('pedido directo', () => {
           { ...deCana, quitado: [{ pedidoId: 'nov', unidades: 15 }] },
           { ...deReel, quitado: [{ pedidoId: 'dic', unidades: 3 }] },
         ],
+        // Lo que lee el panel de auditoría.
+        action: 'backorder_carga',
+        entityType: 'pedidos',
+        entityName: 'ORDEN 801',
+        userEmail: 'vde@example.com',
+        userRole: 'vendedor',
+        details: {
+          cliente: 'C100',
+          productos: [
+            'CANA1: tenía 45, pidió 10, entregar ahora 10, queda 20',
+            'REEL1: tenía 4, pidió 0, entregar ahora 0, queda 1',
+          ],
+        },
       },
     ]);
     expect(b.enBackorder('REEL1')).toBe(1);

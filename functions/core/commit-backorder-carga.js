@@ -21,12 +21,14 @@ import {
 import {
   aplicarBajas,
   armarRegistro,
+  camposAuditoria,
   datosDeRechazo,
   esClienteAjeno,
   leerLibre,
   leerModo,
   leerPedidosCliente,
   puedeBajar,
+  textoDeCambio,
   validarDecisiones,
 } from './backorder-carga-io.js';
 import { makeGetRoleDoc } from './interno-scope.js';
@@ -496,7 +498,18 @@ export function registrarDecision(tx, { deps, payload, decision, pedidoId, now }
   const log = () => deps.fbDb.collection('operations_log').doc();
   const userUid = String(deps.callerUid || payload.ownerUid || '');
   const timestamp = new Date(now);
-  const { origen, cardCode } = payload;
+  const { origen, cardCode, orderNumber } = payload;
+  /** @param {string} action @param {string[]} productos */
+  const auditoria = (action, productos) =>
+    camposAuditoria({
+      action,
+      entityType: 'pedidos',
+      orderNumber,
+      userEmail: payload.ownerEmail,
+      userRole: deps.callerRole,
+      cardCode,
+      productos,
+    });
   if (decision.cambios.length) {
     tx.set(log(), {
       ...armarRegistro({
@@ -509,7 +522,8 @@ export function registrarDecision(tx, { deps, payload, decision, pedidoId, now }
       }),
       pedidoId,
       waitlistId: payload.waitlistOrigenId || null,
-      orderNumber: payload.orderNumber ?? null,
+      orderNumber: orderNumber ?? null,
+      ...auditoria('backorder_carga', decision.cambios.map(textoDeCambio)),
     });
   }
   if (decision.sinDecision.length) {
@@ -521,6 +535,7 @@ export function registrarDecision(tx, { deps, payload, decision, pedidoId, now }
       clientVersion: payload.clientVersion,
       skus: decision.sinDecision,
       timestamp,
+      ...auditoria('backorder_carga_sin_decision', decision.sinDecision),
     });
   }
 }

@@ -13828,6 +13828,8 @@ async function logOp(action, entityType, entityName, details){
 let auditLogCache = []; // entradas del operations_log ordenadas por timestamp desc
 
 const AUDIT_ACTION_LABELS = {
+  backorder_carga: 'Decidir backorder',
+  backorder_carga_sin_decision: 'Backorder sin decidir',
   dtw_export: 'Export ZIP DTW',
   role_change: 'Cambio de rol',
   role_create: 'Alta de rol',

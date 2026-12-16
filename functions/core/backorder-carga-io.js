@@ -341,6 +341,25 @@ export function aplicarBajas({ pedidos, bajas, meta }) {
 }
 
 /**
+ * Campos que lee el panel de auditoría, para sumar a un registro.
+ * @param {{ action: string, entityType: string, orderNumber: unknown, userEmail: unknown,
+ *   userRole: unknown, cardCode: unknown, productos: string[] }} a
+ */
+export function camposAuditoria({ orderNumber, userEmail, userRole, cardCode, productos, ...a }) {
+  return {
+    ...a,
+    entityName: orderNumber ? `ORDEN ${orderNumber}` : '',
+    userEmail: String(userEmail || ''),
+    userRole: String(userRole || ''),
+    details: { cliente: String(cardCode ?? '').trim(), productos },
+  };
+}
+
+/** @param {{ sku: string, x: number, y: number, e: number, q: number }} c */
+export const textoDeCambio = ({ sku, x, y, e, q }) =>
+  `${sku}: tenía ${x}, pidió ${y}, entregar ahora ${e}, queda ${q}`;
+
+/**
  * Documento de `operations_log` de un ajuste. Sin undefined; sin nombres ni
  * correos de clientes.
  * @param {{ userUid: string, cardCode: string, via?: string, requestId?: string, timestamp?: any,
