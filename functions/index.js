@@ -22,6 +22,7 @@ import {
 import { getApps, initializeApp } from 'firebase-admin/app';
 import { getAuth } from 'firebase-admin/auth';
 import { FieldValue, getFirestore } from 'firebase-admin/firestore';
+import { getStorage } from 'firebase-admin/storage';
 import { defineSecret } from 'firebase-functions/params';
 import { onDocumentCreated, onDocumentWritten } from 'firebase-functions/v2/firestore';
 import { HttpsError, onCall } from 'firebase-functions/v2/https';
@@ -98,6 +99,7 @@ import { handleLineMutationObservation } from './core/line-mutation-observer-cor
 import { movePedidoToWaitlistCore } from './core/move-pedido-to-waitlist-core.js';
 // v774 (2026-09-02): notif email al enviar oferta a SAP (pedido Mariano).
 import { buildEmailContent, sendEmail, shouldNotify } from './core/notify-quotation-sent-core.js';
+import { notifyWaitlistCreated } from './core/notify-waitlist-created-core.js';
 import { extractAffectedSkus, recalcSnapshotForSkus } from './core/pedido-snapshot-core.js';
 import { pedidosDelMesCore } from './core/pedidos-del-mes-core.js';
 import { plannerFastSync } from './core/planner-fast-sync-core.js';
@@ -4058,6 +4060,54 @@ export const onWaitlistWriteValidate = onDocumentWritten(
     } catch (e) {
       // Fail-open: el trigger NUNCA bloquea el write (ya ocurrió).
       console.error('[waitlist-validate] unexpected error (swallowed)', e);
+    }
+  }
+);
+
+/**
+ * Aviso por mail cuando un vendedor externo carga un pedido en Lista de espera.
+ * Lógica y motivo en core/notify-waitlist-created-core.js. El workflow
+ * notify-waitlist.yml queda como respaldo y no repite lo ya avisado.
+ *
+ * Timeout 180s: hasta 45s esperando el Excel más 3 intentos de envío.
+ */
+export const onWaitlistCreatedNotify = onDocumentCreated(
+  {
+    region: REGION,
+    document: 'revision_waitlist/{waitlistId}',
+    retry: false,
+    memory: '256MiB',
+    timeoutSeconds: 180,
+    secrets: [GMAIL_APP_PASSWORD],
+  },
+  async (event) => {
+    const waitlistId = event.params.waitlistId;
+    const gmailUser = 'bot.shimano.pesca@gmail.com';
+    try {
+      const r = await notifyWaitlistCreated(waitlistId, {
+        db: getFirestore(),
+        gerente: 'pablo.gonzalez@shimano.com.ar',
+        enviar: (mail) =>
+          nodemailer
+            .createTransport({
+              service: 'gmail',
+              auth: { user: gmailUser, pass: GMAIL_APP_PASSWORD.value() },
+              connectionTimeout: 10_000,
+              greetingTimeout: 10_000,
+              socketTimeout: 15_000,
+            })
+            .sendMail({ from: gmailUser, ...mail, to: mail.to.join(', ') }),
+        bajarExcel: async (ruta) => (await getStorage().bucket().file(ruta).download())[0],
+        sleep: (ms) => new Promise((ok) => setTimeout(ok, ms)),
+        now: () => Date.now(),
+        serverTimestamp: () => FieldValue.serverTimestamp(),
+        log: (msg, extra) => console.log(msg, extra || {}),
+      });
+      if (r.result === 'fallo_envio') {
+        console.error('[notify-waitlist] sin enviar, queda para el respaldo', { waitlistId });
+      }
+    } catch (e) {
+      console.error('[notify-waitlist] error', { waitlistId, code: e?.code || e?.name });
     }
   }
 );
