@@ -17,7 +17,7 @@
 // Cuando se cambie la version, bumpear CACHE_VERSION para invalidar cache viejo.
 // El activate event borra caches con nombres distintos al vigente.
 
-const CACHE_VERSION = 'v1673';
+const CACHE_VERSION = 'v1674';
 const STATIC_CACHE = 'shimano-static-' + CACHE_VERSION;
 const HTML_CACHE = 'shimano-html-' + CACHE_VERSION;
 
@@ -42,6 +42,7 @@ const STATIC_ASSETS = [
   './styles/apple-design.css',
   './styles/apple-global.css',
   './styles/mobile.css',
+  './styles/validar-backorder.css',
   // v333+ (E3 code splitting): chunks lazy cargados on-demand por
   // window.loadChunk(name). Cachearlos aquí garantiza offline funcional
   // para exports + admin panel después de la primera apertura online.

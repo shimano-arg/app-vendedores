@@ -21,6 +21,9 @@ import {
   getStockCacheStats,
   STOCK_CACHE_TTL_MS,
 } from './domains/stock-cache.js';
+import { abrirValidarBackorder } from './domains/validar-backorder.js';
+import { crearCargaEspera } from './domains/validar-backorder-cargas.js';
+import { crearConfirmacion } from './domains/validar-backorder-confirmar.js';
 // E3 (e2b-perf 2026-07-28): loader para chunks lazy.
 import { installChunkStubs } from './loader.js';
 // §J (v1455 2026-10-25) — Absorción de BO al confirmar. Pure + espejo en functions/core.
@@ -29,6 +32,8 @@ import {
   buildBackfillUpdate,
   computeBoAbsorption,
 } from './pure/absorb-bo-on-confirm.js';
+// Validar backorder al cargar. Pure + espejo en functions/core.
+import * as backorderCarga from './pure/backorder-carga.js';
 import {
   computeBackorderExportRows,
   formatBackorderFiltrosHeader,
@@ -741,6 +746,8 @@ const phase0 = {
       buildCatalogDescMapFromProducts,
       hasDesc,
     },
+    // Validar backorder al cargar. Pure + espejo.
+    backorderCarga,
     // §J (v1455 2026-10-25) — BO absorb al confirmar. Pure + espejo.
     absorbBoOnConfirm: {
       computeBoAbsorption,
@@ -967,6 +974,69 @@ if (typeof window !== 'undefined') {
   // v1346: motor sugerencias expuesto al inline (modal Sugerencias).
   // @ts-expect-error — augmentation runtime-only
   window.suggestForSku = suggestForSku;
+  // Pantalla "validar backorder al cargar": la abren las cargas del inline.
+  // @ts-expect-error — augmentation runtime-only
+  window.abrirValidarBackorder = abrirValidarBackorder;
+  // Guardar en lista de espera. `firebase` y las funciones del inline se
+  // resuelven al usarlas: todavía no existen cuando carga el bundle.
+  const w = /** @type {any} */ (window);
+  const ordenEnEspera = (/** @type {string} */ id) =>
+    w.firebase.firestore().collection('revision_waitlist').doc(id);
+  const cargaEspera = crearCargaEspera({
+    leerModo: async () => {
+      const snap = await w.firebase
+        .firestore()
+        .collection('app_config')
+        .doc('backorder_carga')
+        .get();
+      return snap.exists ? snap.data().modo : null;
+    },
+    actual: (payload, sourceLabel, opts) =>
+      w._createOrUnifyWaitlistPayload(payload, sourceLabel, opts),
+    llamar: async (envio) => {
+      const fns = w.firebase.app().functions('southamerica-east1');
+      return (await fns.httpsCallable('guardarCargaEsperaCF')(envio)).data;
+    },
+    abrirPantalla: (data, previas) => abrirValidarBackorder(data, { previas }),
+    enriquecer: (payload) => w._enrichPayloadWithClientVendor(payload),
+    leerOrden: async (id) => (await ordenEnEspera(id).get()).data(),
+    preguntaUnificar: (orden, otras) => w._textoUnificarEspera(orden, otras),
+    confirmar: (texto) => window.confirm(texto),
+    avisar: (texto, ms) => w.showSyncTag(texto, ms),
+    mostrarError: (texto) => window.alert(texto),
+    registrarFallo: (e, sourceLabel) =>
+      w._logClientWriteFailed('revision_waitlist', e, {
+        handler: 'guardarCargaEspera',
+        op: sourceLabel,
+      }),
+    refDe: ordenEnEspera,
+    ahora: () => Date.now(),
+    nuevoId: () => w.firebase.firestore().collection('revision_waitlist').doc().id,
+  });
+  // Confirmar pedidos y Generar Backorder: mismo interruptor.
+  const confirmacion = crearConfirmacion({
+    activa: cargaEspera.activa,
+    enviar: (docData) => w._tryCommitPedidoCF(docData),
+    abrirPantalla: abrirValidarBackorder,
+    esperar: (texto) => {
+      if (texto) w.showSyncTag(texto, 90000);
+      else document.getElementById('sync-tag')?.classList.remove('show');
+    },
+    avisar: (texto, ms) => w.showSyncTag(texto, ms),
+    mostrarError: (texto) => window.alert(texto),
+    confirmar: (texto) => window.confirm(texto),
+    recargar: () => window.location.reload(),
+    registrarFallo: (e) =>
+      w._logClientWriteFailed('pedidos', e, { handler: 'confirmarPedido', op: 'confirmar' }),
+    nuevoId: () => w.firebase.firestore().collection('pedidos').doc().id,
+  });
+  w._confirmacionBackorder = confirmacion;
+  w._iniciarCargaEspera = (/** @type {boolean} */ hayUsuario) => {
+    confirmacion.olvidar();
+    return cargaEspera.iniciarSesion(hayUsuario);
+  };
+  w._cargaEsperaActiva = cargaEspera.activa;
+  w._guardarCargaEspera = cargaEspera.guardar;
   // v1435 §58: textos autoexplicativos (leyenda, tooltips, etiqueta por fila)
   // expuestos a los handlers inline del modal Sugerencias.
   // @ts-expect-error — augmentation runtime-only
