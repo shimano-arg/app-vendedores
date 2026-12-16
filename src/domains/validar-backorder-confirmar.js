@@ -40,8 +40,9 @@ import { decidirYReenviar } from './validar-backorder-cargas.js';
  *
  * `no`: no se guardó y ya se avisó. `version`: la app ya pidió actualizar.
  * `cambios`: se había guardado antes, con otros productos; el borrador se conserva.
- * `suelto`: mientras se enviaba, el borrador se borró o se reemplazó.
- * @typedef {{ suelto?: true } & ({ estado: 'no'|'ocupado'|'version' }
+ * `suelto`: mientras se enviaba, el borrador se borró o se reemplazó. `ordenCerrada`:
+ * la orden en espera ya se había procesado.
+ * @typedef {{ suelto?: true, ordenCerrada?: true } & ({ estado: 'no'|'ocupado'|'version' }
  *   | { estado: 'guardado'|'cambios', pedidoId: string|null, sinPedido: boolean, orderNumber: unknown,
  *       lines: any[], absorptions: any[], boAbsorbedTotal: number })} Resultado
  */
@@ -65,6 +66,7 @@ const YA_BUSCO = new Set([
   'STOCK_CHANGED',
   'SNAPSHOT_TOO_OLD',
   'CLIENT_HAS_OPEN_WAITLIST',
+  'WAITLIST_YA_CERRADA',
 ]);
 
 /**
@@ -119,7 +121,7 @@ function tieneAlgoDe(lineas, productos) {
 const productosDe = ({ lines }) =>
   JSON.stringify(
     dedupeLinesByCode(lines)
-      .lines.map((/** @type {any} */ l) => [skuDe(l), l.qty])
+      .lines.map((/** @type {any} */ l) => [skuDe(l), Number(l.qty) || 0])
       .sort()
   );
 
@@ -153,6 +155,8 @@ function normalizar(r) {
 export function crearConfirmacion(deps) {
   /** @type {Map<string, Envio>} por cliente: lo que no se sabe guardado */
   const envios = new Map();
+  /** @type {Map<string, { orden: unknown, productos: string[]|null|undefined }>} borradores cuya orden ya se procesó */
+  const procesadas = new Map();
   let ocupado = false;
   /** @type {Envio|null} el que se está enviando */
   let enCurso = null;
@@ -205,20 +209,22 @@ export function crearConfirmacion(deps) {
     return envio;
   }
 
-  /** @param {any} r @returns {Resultado} */
-  function rechazar(r) {
+  /** @param {any} r @param {Envio} envio @returns {Resultado} */
+  function rechazar(r, envio) {
     const codigo = String(r.errorCode);
     const texto = MENSAJES_VENDEDOR[codigo]?.texto;
     if (codigo === 'VERSION_OLD_CLIENT') return { estado: 'version' };
     if (codigo === 'VERSION_OLD') {
       if (deps.confirmar(texto)) deps.recargar();
+    } else if (envio.suelto) {
+      deps.mostrarError(T.FIJOS.envioDejado);
     } else if (SIN_RESPUESTA.has(codigo)) {
       deps.mostrarError(T.FIJOS.confirmarSinRespuesta);
     } else {
       const propio = codigo === 'INTERNO_CLIENTE_FUERA_DE_PAREJA' && r.message;
       deps.mostrarError(propio || texto || T.FIJOS.noSeGuardo);
     }
-    return { estado: 'no' };
+    return { estado: 'no', ...(codigo === 'WAITLIST_YA_CERRADA' && { ordenCerrada: true }) };
   }
 
   /** @param {any} r @param {Envio} envio @param {boolean} generar @returns {Resultado} */
@@ -314,38 +320,74 @@ export function crearConfirmacion(deps) {
     if (r?.ok || (envio.suelto && !envio.dudoso)) envios.delete(clave);
     /** @type {Resultado} */
     let resultado = { estado: 'no' };
-    if (r) resultado = r.ok ? terminar(r, envio, generar) : rechazar(r);
+    if (r) resultado = r.ok ? terminar(r, envio, generar) : rechazar(r, envio);
     return envio.suelto ? { ...resultado, suelto: true } : resultado;
   }
 
   /** Error propio, no del servidor. @param {unknown} e */
   function avisarFallo(e) {
     deps.registrarFallo(e);
-    deps.mostrarError(T.FIJOS.noSeGuardo);
+    deps.mostrarError(enCurso?.suelto ? T.FIJOS.envioDejado : T.FIJOS.noSeGuardo);
   }
 
   return {
     activa: () => deps.activa(),
     avisarFallo,
     /** Al cambiar de usuario. */
-    olvidar: () => envios.clear(),
+    olvidar() {
+      envios.clear();
+      procesadas.clear();
+    },
     /**
      * El borrador se borró, pasó a espera o se reemplazó. Si un intento pudo
-     * guardarse, o se está enviando, se recuerda el envío, sin la orden: el próximo pedido del
-     * cliente lo descubre en vez de cargarse dos veces.
+     * guardarse, o se está enviando, se recuerda el envío, sin la orden: el
+     * próximo pedido del cliente lo descubre en vez de cargarse dos veces.
      * @param {string} key
      */
     soltar(key) {
       const envio = envios.get(`pedido|${key}`);
       if (envio && (envio.dudoso || envio === enCurso)) envio.suelto = true;
       else envios.delete(`pedido|${key}`);
+      procesadas.delete(key);
+    },
+    /** Si esa orden en espera se está confirmando, avisa. @param {unknown} orden su id */
+    avisarSiSeEnvia(orden) {
+      if (!orden || enCurso?.waitlistOrigenId !== orden) return false;
+      deps.avisar(T.FIJOS.otraEnCurso, AVISO_MS);
+      return true;
+    },
+    /** @param {any[]} a @param {any[]} b */
+    mismosProductos: (a, b) => productosDe({ lines: a }) === productosDe({ lines: b }),
+    /** El borrador cambió mientras se guardaba: lo nuevo no entró. @param {Resultado & { sinPedido?: boolean, orderNumber?: unknown }} r */
+    avisarCambiosAfuera: (r) =>
+      deps.mostrarError(
+        r.sinPedido ? T.FIJOS.ajusteConCambios : T.confirmadoConCambios(r.orderNumber)
+      ),
+    /**
+     * Ese borrador ya no lleva su orden, pero sus productos quizás ya se cargaron.
+     * @param {string} key @param {any} docData
+     */
+    recordarProcesada(key, { orderNumber, _productosOrden }) {
+      procesadas.set(key, { orden: orderNumber, productos: _productosOrden });
+    },
+    /** Antes de cargarlos como un pedido nuevo. @param {string} key @param {any[]} lineas */
+    puedeConfirmarse(key, lineas) {
+      const p = procesadas.get(key);
+      if (!p || !tieneAlgoDe(lineas, p.productos)) return true;
+      return deps.confirmar(T.ordenYaProcesada(p.orden));
     },
     /**
-     * Antes de pasar a espera un borrador que pudo haberse guardado como pedido.
+     * Antes de pasar a espera un borrador que se está confirmando, o que pudo
+     * haberse guardado como pedido.
      * @param {string} key
      */
     puedeIrAEspera(key) {
       const envio = envios.get(`pedido|${key}`);
+      const enviando = turno?.clave === key || (!!envio && envio === enCurso);
+      if (enviando && !envio?.suelto) {
+        deps.avisar(T.FIJOS.otraEnCurso, AVISO_MS);
+        return false;
+      }
       return !envio?.sinBuscar || envio.suelto || deps.confirmar(T.FIJOS.esperaDudosa);
     },
     tieneAlgoDe,

@@ -724,6 +724,56 @@ it('sin pedido: guarda el ajuste, cierra la espera y repetirlo no cambia nada', 
   expect([b.escriturasDe('sep').length, b.escriturasDe('nov').length]).toEqual([1, 1]);
 });
 
+describe('orden en espera ya cerrada', () => {
+  const YA = 'WAITLIST_YA_CERRADA';
+  const conOrden = (extra, opts) =>
+    armar({ espera: { w1: enEspera([{ code: 'CANA1', qty: 10 }], extra) }, ...opts });
+
+  it.each([
+    ['consumida', { stage: 'consumed' }, 'pantalla'],
+    ['cerrada', { closedAt: AT }, 'pantalla'],
+    ['cerrada, con la validación apagada en el servidor', { closedAt: AT }, 'apagado'],
+  ])('%s: no la carga otra vez ni muestra el backorder', async (_q, extra, modo) => {
+    const b = conOrden(extra, { modo });
+    const antes = foto(b);
+    const r = await b.confirmar({ waitlistOrigenId: 'w1', boCarga: carga() });
+    expect(r).toMatchObject({ ok: false, errorCode: YA, data: {} });
+    expect(r.data).toEqual({});
+    expect(r.message).toMatch(/Pedidos/);
+    expect(foto(b)).toBe(antes);
+  });
+
+  it('sin acceso a la orden, avisa eso y no que ya se cerró', async () => {
+    const ajena = { ownerUid: 'otro', assignedVendorUid: 'otro', closedAt: AT };
+    for (const modo of ['pantalla', 'apagado']) {
+      const b = conOrden(ajena, { modo });
+      const r = await b.confirmar({ waitlistOrigenId: 'w1', boCarga: carga() });
+      expect(r.errorCode).toBe('VENDEDOR_WAITLIST_FUERA_CLIENTE');
+    }
+  });
+
+  it('dos envíos distintos de la misma orden: entra uno; repetir el primero responde igual', async () => {
+    const b = conOrden();
+    const payload = { waitlistOrigenId: 'w1', boCarga: carga([dec(10, 35)]) };
+    const r = await b.confirmar(payload);
+    expect(r.ok).toBe(true);
+    const despues = foto(b);
+    expect((await b.confirmar({ ...payload, draftId: 'borrador-2' })).errorCode).toBe(YA);
+    expect(await b.confirmar(payload)).toMatchObject({
+      pedidoId: r.pedidoId,
+      idempotentHit: true,
+    });
+    expect(foto(b)).toBe(despues);
+    expect(b.nuevos()).toHaveLength(1);
+  });
+
+  it('sin boCarga, como hoy', async () => {
+    const b = conOrden({ stage: 'consumed', closedAt: AT });
+    expect((await b.confirmar({ waitlistOrigenId: 'w1' })).ok).toBe(true);
+    expect(b.nuevos()).toHaveLength(1);
+  });
+});
+
 describe('reintentos', () => {
   it('si otro intento terminó sin pedido mientras este reintentaba, lo dice', async () => {
     const b = armar();

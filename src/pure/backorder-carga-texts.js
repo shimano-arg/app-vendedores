@@ -62,6 +62,8 @@ export const FIJOS = {
     'Esta carga ya se había guardado con los productos anteriores: el backorder se actualizó y no quedó nada para cargar. Lo que cambiaste después no entró y sigue acá: dejá solo lo que falta y volvé a confirmar.',
   esperaDudosa:
     'El último intento de confirmar este pedido quedó sin respuesta y puede haberse guardado. Fijate antes en Pedidos: si ya está y lo pasás a la lista de espera, queda cargado dos veces.\n\n¿Pasarlo igual?',
+  envioDejado:
+    'No pudimos terminar de confirmar el pedido que dejaste. Fijate en Pedidos antes de volver a cargarlo.',
   cambioDePedido: 'Cambiaste de pedido antes de terminar. El anterior no se confirmó.',
   noSeGuardo: 'No se pudo guardar el pedido. Tu carga sigue acá: volvé a intentar en un momento.',
 };
@@ -89,6 +91,10 @@ export const confirmadoConCambios = (orden) =>
 /** @param {unknown} orden */
 export const ordenSigueEnEspera = (orden) =>
   `Este pedido ya no tiene ningún producto de la ${orden ? `ORDEN ${orden}` : 'orden en espera'}. Esa orden queda en la lista de espera tal como estaba.`;
+
+/** @param {unknown} orden */
+export const ordenYaProcesada = (orden) =>
+  `Estos productos eran de la ${orden ? `ORDEN ${orden}` : 'orden en espera'}, que ya se procesó. Si ya están en Pedidos, quedan cargados dos veces.\n\n¿Confirmarlos igual como un pedido nuevo?`;
 
 /** Sin cantidades: puede guardarse menos de lo cargado. @param {unknown} orden @param {boolean} faltoStock */
 export const pedidoConfirmado = (orden, faltoStock) =>

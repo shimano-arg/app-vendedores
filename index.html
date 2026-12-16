@@ -28707,7 +28707,7 @@ window.waitlistGenerarBackorder = async function(){
   // Marcar bandera para que el continuar NO abra Revisar.
   window._boSkipReview = true;
   try {
-    window._waitlistPasarAPendientesContinuar(w);
+    if (window._waitlistPasarAPendientesContinuar(w) === false) return;
   } finally {
     window._boSkipReview = false;
   }
@@ -28829,6 +28829,9 @@ window._usarBorrador = function(clave){
 // funcion aparte para que el gate ASIG pueda invocarlo tras resolver el modal.
 window._waitlistPasarAPendientesContinuar = function(w){
   if (!w) return;
+  // Validar backorder: si esta orden se está confirmando, otro borrador la cargaría dos veces.
+  const _cb = window._confirmacionBackorder;
+  if (_cb && _cb.activa() && _cb.avisarSiSeEnvia(w._id)) return false;
   // v573 (2026-08-21): pasar TODOS los items al pedido nuevo con qty exacta.
   // - Items con dispSap >= qty -> pedidos.add() les marca state='confirmed'
   // y van a la Oferta SAP.
@@ -39406,6 +39409,7 @@ window._doConfirmPedidoImpl = async function(){
     if (!confirm('Confirmar pedido de "' + currentOrderClient.name + '" para ' + monthLabel + '?\nForma de pago: ' + condicionVal + onBehalfBanner)) return;
   }
   if (_cb) {
+    if (!_cb.puedeConfirmarse(_clave, ord)) return;
     window._usarBorrador(_clave);
     // Sin ningún producto de la orden en espera, no se la puede cerrar.
     if (window._pendingPedidoWaitlistId && !_cb.tieneAlgoDe(ord, window._pendingPedidoProductos)) {
@@ -39700,23 +39704,38 @@ window._doConfirmPedidoImpl = async function(){
       const _res = await _cb.confirmar(docData);
       if (_res.estado === 'ocupado') return;
       if (_res.estado === 'version') { closeConfirmDialog(); return; }
-      // Si se canceló mientras se enviaba, lo que haya ahora es otro borrador.
-      const _sigueAbierto = currentOrderKey === _clave && !_res.suelto;
+      // Si se canceló mientras se enviaba, lo que haya ahora es otro borrador. Pero si
+      // salió de la misma orden en espera es el mismo: ya se guardó.
+      const _orden = docData.waitlistOrigenId;
+      let _guardado = _res.estado === 'guardado', _esEste = !_res.suelto;
+      if (!_esEste && _orden && _res.estado !== 'no') {
+        window._usarBorrador(_clave);
+        _esEste = window._pendingPedidoWaitlistId === _orden;
+      }
+      if (_guardado && _esEste && orders[_clave] && !_cb.mismosProductos(orders[_clave], docData.lines)) {
+        _cb.avisarCambiosAfuera(_res);
+        _guardado = false;
+      }
+      if (_res.ordenCerrada && _esEste) {
+        window._soltarOrdenEspera(_clave);
+        _cb.recordarProcesada(_clave, docData);
+      }
+      const _sigueAbierto = currentOrderKey === _clave && _esEste;
       if (_res.estado !== 'no') {
         // La lista la actualiza el listener: acá no se sabe cuánto se guardó.
-        if (_res.estado === 'guardado' && !_res.suelto) { delete orders[_clave]; saveOrders(); }
+        if (_guardado && _esEste) { delete orders[_clave]; saveOrders(); }
         // Sin pedido, la orden en espera ya quedó cerrada con su motivo.
         if (_res.pedidoId && docData.waitlistOrigenId) {
           fbDb.collection('revision_waitlist').doc(docData.waitlistOrigenId).delete().catch((_e) => {
             console.warn('[§57] delete waitlist origen post-CF fallo (no bloquea):', _e && _e.message);
           });
         }
-        if (!_res.suelto) window._soltarOrdenEspera(_clave);
+        if (_esEste) window._soltarOrdenEspera(_clave);
         try { window._renderConfirmModalBoAbsorbed(_res.absorptions, _res.boAbsorbedTotal); } catch (_e) {}
         try { renderPedidosTab(); } catch (_e) {}
       }
       if (!_sigueAbierto) return;
-      if (_res.estado === 'guardado') {
+      if (_guardado) {
         closeConfirmDialog();
         closePedidoModal();
         if (_res.pedidoId) setPedidoView('pendientes');

@@ -99,6 +99,10 @@ export const MENSAJES_VENDEDOR = Object.freeze({
     texto:
       'Este cliente ya tiene otra orden abierta esperando. Primero cerrá o unificá esa orden y después volvé.',
   },
+  WAITLIST_YA_CERRADA: {
+    texto:
+      'Esta orden en espera ya se procesó, quizás desde otro lado. Fijate en Pedidos antes de volver a cargarla.',
+  },
   SNAPSHOT_TOO_OLD: {
     texto:
       'El pedido no se puede confirmar ahora porque los datos de stock están viejos. Queda en espera; cuando se actualicen lo volvemos a intentar solos.',

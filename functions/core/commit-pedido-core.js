@@ -42,6 +42,7 @@
  *              | 'VALIDATION_ERROR' | 'PERMISSION_DENIED'
  *              | 'UNRESOLVED_BO_ENTRY_ROWS'  // tarea L v1457: filas rojas sin resolver
  *              | 'BO_DECISION_REQUIRED' | 'BO_DECISION_STALE' | 'BO_DECISION_INVALID'
+ *              | 'WAITLIST_YA_CERRADA'  // con boCarga: la orden en espera ya se procesó
  *
  * GARANTÍAS:
  * - Idempotencia por draftId.
@@ -1325,8 +1326,25 @@ async function commitInTransaction(deps, tx, payload, now, nowIso, cargaBo) {
 
   // Nadie ve el backorder del cliente sin acceso a la orden que usa. Si no se
   // van a mostrar filas, el acceso se valida solo en 5.7b', como siempre.
-  if (puedeMostrarFilas(cargaBo)) {
+  // Otro envío ya procesó la orden: cargarla de nuevo la duplicaría. Repetir el
+  // mismo envío ya se respondió arriba.
+  const origen = waitlistOrigenSnap?.data;
+  const yaCerrada =
+    !!payload.boCarga && !!origen && (origen.closedAt != null || origen.stage === 'consumed');
+  if (yaCerrada || puedeMostrarFilas(cargaBo)) {
     await exigirAccesoOrigen(deps, payload, waitlistOrigenSnap, new Map());
+  }
+  if (yaCerrada) {
+    throwError(
+      'WAITLIST_YA_CERRADA',
+      'La orden en espera ya se procesó. Fijate en Pedidos antes de volver a cargarla.',
+      {
+        _logExtra: {
+          conflictingWaitlistId: payload.waitlistOrigenId,
+          conflictingOrderNumber: origen.orderNumber || null,
+        },
+      }
+    );
   }
 
   // 5.5c Backorder que el cliente ya tiene de estos SKUs: qué se eligió entregar,

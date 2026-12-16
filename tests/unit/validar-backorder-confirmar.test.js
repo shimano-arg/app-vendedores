@@ -947,6 +947,20 @@ describe('Generar Backorder desde una orden en espera', () => {
     return borrar.mock.calls.length;
   };
 
+  it('si la orden ya se está enviando, no confirma', async () => {
+    const ctx = {
+      confirm: () => true,
+      _wcardCurrent: { _id: 'w1', items: [{ code: 'CANA1', qty: 1 }] },
+      _waitlistPasarAPendientesContinuar: () => false,
+      doConfirmPedido: vi.fn(),
+      document: { getElementById: () => null },
+    };
+    ctx.window = ctx;
+    vm.runInNewContext(extraer('window.waitlistGenerarBackorder = async function'), ctx);
+    await ctx.waitlistGenerarBackorder();
+    expect(ctx.doConfirmPedido).not.toHaveBeenCalled();
+  });
+
   it('con la validación no borra la orden por su cuenta: puede volver sin guardar', async () => {
     expect(await correr(true)).toBe(0);
     expect(await correr(false)).toBe(1);
@@ -1339,6 +1353,119 @@ describe('una orden en espera por borrador', () => {
     expect(a.payloads.at(-1)).toMatchObject({ waitlistOrigenId: 'w1', orderNumber: 700 });
   });
 
+  /** Confirma A desde la ORDEN 700 y, antes de llegar al servidor, hace `mientras`. */
+  const enviando = async (a, mientras) => {
+    a.pasar('w1');
+    const real = a.ctx._tryCommitPedidoCF;
+    a.ctx._tryCommitPedidoCF = async (d) => {
+      a.ctx._tryCommitPedidoCF = real;
+      await mientras();
+      return real(d);
+    };
+    await a.revisar(A);
+  };
+  const OCUPADO = [T.FIJOS.otraEnCurso, 5000];
+
+  it('volver a pasar la orden mientras se envía: avisa y no arma otro borrador', async () => {
+    const a = dos();
+    await enviando(a, () => {
+      const antes = a.ctx.orders[A];
+      expect(a.pasar('w1')).toBe(false);
+      expect(a.ctx.orders[A]).toBe(antes);
+      expect(a.ctx.showSyncTag).toHaveBeenLastCalledWith(...OCUPADO);
+      // Otra orden sí se puede pasar.
+      a.pasar('w2');
+      expect(a.ctx.orders[B]).toHaveLength(1);
+    });
+    expect(a.nuevos()).toEqual([[['REEL1', 'confirmed', 8]]]);
+    expect(a.ctx.orders[A]).toBeUndefined();
+    await a.hasta(B);
+    expect(a.payloads.at(-1)).toMatchObject({ waitlistOrigenId: 'w2', orderNumber: 710 });
+  });
+
+  /** Como si el primer control no estuviera. */
+  const pasarIgual = (a) => {
+    a.ctx._confirmacionBackorder.avisarSiSeEnvia = () => false;
+    a.pasar('w1');
+  };
+
+  it('llega guardada y quedó otro borrador igual de la misma orden: se limpia', async () => {
+    const a = dos();
+    await enviando(a, () => pasarIgual(a));
+    expect(a.ctx.orders[A]).toBeUndefined();
+    expect(a.ctx._pendingPedidoWaitlistId).toBeNull();
+    expect(a.ctx.closePedidoModal).toHaveBeenCalled();
+    expect(a.errores).not.toHaveBeenCalled();
+    expect(a.nuevos()).toHaveLength(1);
+  });
+
+  it('lo mismo, con otro pedido abierto: limpia el borrador y no toca el abierto', async () => {
+    const a = dos();
+    await enviando(a, () => {
+      pasarIgual(a);
+      a.pasar('w2');
+    });
+    expect(Object.keys(a.ctx.orders)).toEqual([B]);
+    expect(a.ctx.closePedidoModal).not.toHaveBeenCalled();
+    await a.hasta(B);
+    expect(a.payloads.at(-1)).toMatchObject({ waitlistOrigenId: 'w2', orderNumber: 710 });
+  });
+
+  it.each([
+    ['otro borrador de la misma orden', true],
+    ['el mismo borrador', false],
+  ])('llega guardada y %s ya es distinto: queda sin la orden y lo dice', async (_q, otro) => {
+    const a = dos();
+    await enviando(a, () => {
+      if (otro) pasarIgual(a);
+      a.ctx.orders[A] = [...a.ctx.orders[A], { ...CANA, qty: 1 }];
+    });
+    expect(a.errores.mock.calls).toEqual([[T.confirmadoConCambios(700)]]);
+    expect(a.ctx.orders[A]).toHaveLength(2);
+    expect(a.ctx._pendingPedidoWaitlistId).toBeNull();
+    expect(a.nuevos()).toHaveLength(1);
+  });
+
+  it('la orden ya se procesó en otro lado: avisa, conserva, y pregunta antes de cargarla', async () => {
+    const a = dos();
+    a.pasar('w1');
+    a.estado.revision_waitlist.w1.stage = 'consumed';
+    await a.revisar(A);
+    expect(a.nuevos()).toEqual([]);
+    expect(a.errores.mock.calls).toEqual([[MENSAJES_VENDEDOR.WAITLIST_YA_CERRADA.texto]]);
+    expect(a.ctx.orders[A]).toHaveLength(1);
+    expect(a.ctx._pendingPedidoWaitlistId).toBeNull();
+    const pregunta = T.ordenYaProcesada(700);
+    a.ctx.confirm.mockClear().mockImplementation((t) => t !== pregunta);
+    await a.revisar(A);
+    expect(a.ctx.confirm).toHaveBeenLastCalledWith(pregunta);
+    expect(a.payloads).toHaveLength(1);
+    a.ctx.confirm.mockImplementation(() => true);
+    await a.revisar(A);
+    expect(a.payloads.at(-1).waitlistOrigenId).toBeNull();
+    expect(a.nuevos()).toHaveLength(1);
+    // Ya resuelto: no vuelve a preguntar.
+    a.ctx.confirm.mockClear();
+    a.ctx.orders[A] = [{ ...REEL, qty: 1, precio: 100 }];
+    await a.revisar(A);
+    expect(a.ctx.confirm).not.toHaveBeenCalledWith(pregunta);
+  });
+
+  it.each(['reviewDejarEnEspera', 'enviarBorradorAListaEspera'])(
+    '%s mientras se confirma: avisa y no lo mueve',
+    async (nombre) => {
+      const a = dos();
+      await enviando(a, async () => {
+        a.ctx.confirm.mockClear();
+        await a.ctx[nombre]();
+        expect(a.ctx.showSyncTag).toHaveBeenLastCalledWith(...OCUPADO);
+        expect(a.ctx.confirm).not.toHaveBeenCalled();
+      });
+      expect(a.ctx._guardarCargaEspera).not.toHaveBeenCalled();
+      expect(a.nuevos()).toHaveLength(1);
+    }
+  );
+
   it('cancelar mientras se envía: lo nuevo del mismo cliente no se borra ni pierde su orden', async () => {
     const a = dos({ espera: { w1: structuredClone(W1) } });
     a.ctx.orders[A] = [{ ...CANA, qty: 2 }];
@@ -1393,6 +1520,17 @@ describe('soltar un borrador mientras se envía', () => {
     expect(await terminar(r)).toMatchObject({ suelto: true });
     await flujo.confirmar(pedido());
     expect(distintos()).toBe(2);
+  });
+
+  it.each([
+    ['sin respuesta', null],
+    ['error', rechazo('ALGO_RARO')],
+    ['rechazo', rechazo('SNAPSHOT_TOO_OLD')],
+  ])('%s: no dice que la carga sigue acá', async (_q, r) => {
+    const terminar = lento();
+    await terminar(r);
+    expect(deps.mostrarError.mock.calls).toEqual([[T.FIJOS.envioDejado]]);
+    expect(T.FIJOS.envioDejado).not.toMatch(/sigue acá/);
   });
 
   it('si el servidor pregunta, no abre la pantalla de un pedido que ya no está', async () => {
