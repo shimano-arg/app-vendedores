@@ -2763,6 +2763,22 @@ body.can-revision .pm-back-to-waitlist{display:inline-flex}
 .planner-card.state-cobrado-parcial { background: #FFE0B8; border-left: 3px solid #FF9500; }
 .planner-card.state-cobrado-full { background: #C8F0D4; border-left: 3px solid #34C759; }
 .planner-card.state-sin-factura { background: #EBDCFB; border-left: 3px solid #8E44CE; }
+.planner-card.state-listo-facturar { background: #C8F0D4; border-left: 3px solid #34C759; }
+.planner-listo {
+  display: flex; align-items: center; gap: 8px; margin-top: 8px; padding: 4px 0;
+  font-size: 12px; font-weight: 600; cursor: pointer;
+}
+.planner-listo input { width: 18px; height: 18px; margin: 0; flex: none; accent-color: #1B7A35; cursor: pointer; }
+.planner-obs {
+  margin-top: 8px; padding: 6px 8px; border-radius: 6px;
+  background: #FFF6D6; color: #713f12; font-size: 12px; line-height: 1.4;
+  white-space: pre-wrap; overflow-wrap: anywhere;
+}
+/* En la tarjeta entran 4 renglones; el texto completo está al abrirla. */
+.planner-card .planner-obs {
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4;
+  padding-bottom: 0; border-bottom: 6px solid #FFF6D6; overflow: hidden;
+}
 .planner-badge.planner-badge-sin-factura { background: #6B2FA0; color: #fff; font-weight: 700; }
 .planner-kanban-empty { padding: 48px; text-align: center; opacity: 0.55; font-size: 13px; }
 .planner-card-toggles {
@@ -6484,7 +6500,7 @@ _logT('script start');
 // Se loguea apenas arranca el script asi en F12 -> Console se ve clarito
 // que version esta corriendo. Tambien chequeamos contra la version del SW
 // para detectar desync (HTML nuevo + SW viejo o viceversa).
-const APP_VERSION = 'v1676';
+const APP_VERSION = 'v1677';
 window.APP_VERSION = APP_VERSION;
 
 // v1581 (2026-11-25): helper debounce global para buscadores pesados.
@@ -37384,6 +37400,52 @@ function onPlannerColDragLeave(ev) {
   ev.currentTarget.classList.remove('drop-target', 'drop-blocked');
 }
 
+// Única escritura de la etapa manual. `evento` es lo que queda en el historial.
+function _plannerGuardarEtapa(pedidoId, plannerStage, evento) {
+  const auth = firebase.auth().currentUser;
+  return fbDb.collection('pedidos').doc(pedidoId).update({
+    plannerStage,
+    plannerHistory: firebase.firestore.FieldValue.arrayUnion({
+      stage: evento,
+      movedAt: firebase.firestore.Timestamp.now(),
+      movedBy: auth?.uid || 'unknown',
+      movedByEmail: auth?.email || 'unknown',
+    }),
+    updatedAt: firebase.firestore.FieldValue.serverTimestamp(),
+  });
+}
+
+// Pendiente de facturar: el vendedor tilda los pedidos que ya se pueden
+// facturar. No cambia la columna: esa la sigue decidiendo SAP.
+const PLANNER_LISTO = 'listo_facturar';
+const PLANNER_EVENTOS = {
+  [PLANNER_LISTO]: 'Marcado para facturar',
+  no_facturar: 'Desmarcado: todavía no facturar',
+};
+
+async function togglePlannerListoFacturar(input) {
+  const id = input.closest('.planner-card')?.dataset.pedidoId;
+  if (!id) return;
+  const listo = input.checked;
+  input.disabled = true;
+  try {
+    await _plannerGuardarEtapa(id, listo ? PLANNER_LISTO : null, listo ? PLANNER_LISTO : 'no_facturar');
+  } catch (err) {
+    console.error('[planner] listo para facturar:', err);
+    input.checked = !listo;
+    alert(err?.code === 'permission-denied'
+      ? 'No podés marcar este pedido: es de otro vendedor.'
+      : 'No se pudo guardar la marca. Probá de nuevo en un momento.');
+  } finally {
+    input.disabled = false;
+  }
+}
+
+function _plannerObservacionesHtml(pedido) {
+  const texto = String(pedido.observaciones || '').trim();
+  return texto ? '<div class="planner-obs"><b>Obs.:</b> ' + escapeHtml(texto) + '</div>' : '';
+}
+
 async function onPlannerColDrop(ev) {
   ev.preventDefault();
   const col = ev.currentTarget;
@@ -37403,17 +37465,7 @@ async function onPlannerColDrop(ev) {
   if (!plannerStage) return;
 
   try {
-    const auth = firebase.auth().currentUser;
-    await fbDb.collection('pedidos').doc(draggedId).update({
-      plannerStage,
-      plannerHistory: firebase.firestore.FieldValue.arrayUnion({
-        stage: plannerStage,
-        movedAt: firebase.firestore.Timestamp.now(),
-        movedBy: auth?.uid || 'unknown',
-        movedByEmail: auth?.email || 'unknown',
-      }),
-      updatedAt: firebase.firestore.FieldValue.serverTimestamp(),
-    });
+    await _plannerGuardarEtapa(draggedId, plannerStage, plannerStage);
 
     // Spring feedback on the moved card (best-effort — motion may not be loaded yet).
     requestAnimationFrame(() => {
@@ -37905,7 +37957,13 @@ function renderPlannerCard(pedido, column) {
   // v1169 (2026-10-07): botones "Cargado"/"Confirmado" en cards de Lista de espera
   // REMOVIDOS por pedido Mariano. Cards quedan limpias — el toggle sigue
   // disponible abriendo la card (modal detalle).
-  const togglesHtml = '';
+  const togglesHtml = column === 'ordenes'
+    ? '<label class="planner-listo" onclick="event.stopPropagation()">' +
+        '<input type="checkbox" onchange="togglePlannerListoFacturar(this)"' +
+          (pedido.plannerStage === PLANNER_LISTO ? ' checked' : '') + '>' +
+        'Listo para facturar' +
+      '</label>'
+    : '';
 
   return (
     '<div class="planner-card ' + stateClass + '"' +
@@ -37919,6 +37977,7 @@ function renderPlannerCard(pedido, column) {
       '<div class="planner-card-total">' + escapeHtml(total) + '</div>' +
       _transitoLineHtml +
       '<div class="planner-card-badges">' + badgesHtml + '</div>' +
+      _plannerObservacionesHtml(pedido) +
       togglesHtml +
     '</div>'
   );
@@ -37944,6 +38003,7 @@ function computePlannerCardStateClass(pedido, column) {
   if (column === 'facturar') return 'state-fact-pendiente';
   if (column === 'cobrado') return 'state-cobrado-full';
   if (_plannerOfertaSinFactura(pedido, column)) return 'state-sin-factura';
+  if (column === 'ordenes' && pedido.plannerStage === 'listo_facturar') return 'state-listo-facturar';
   return '';
 }
 
@@ -38145,7 +38205,7 @@ function renderPlannerModal() {
   title.textContent = clienteLabel;
 
   if (_plannerModalTab === 'lineas') {
-    body.innerHTML = renderPlannerModalLineas(pedido);
+    body.innerHTML = _plannerObservacionesHtml(pedido) + renderPlannerModalLineas(pedido);
   } else if (_plannerModalTab === 'adjuntos') {
     body.innerHTML = renderPlannerModalAdjuntos(pedido);
   } else if (_plannerModalTab === 'historial') {
@@ -38593,14 +38653,15 @@ function renderPlannerModalHistorial(pedido) {
 
   const timelineHtml = history.length
     ? history.map(h => {
-        const stageLabel = (PLANNER_COLUMNS.find(c => c.key === h.stage) || {}).label || h.stage;
+        const stageLabel = PLANNER_EVENTOS[h.stage]
+          || 'Movido a ' + ((PLANNER_COLUMNS.find(c => c.key === h.stage) || {}).label || h.stage);
         const who = escapeHtml(h.movedByEmail || h.movedBy || '?');
         const when = _plannerFmtDateTime(h.movedAt);
         return (
           '<div style="display:flex;gap:12px;padding:10px 0;border-bottom:1px solid rgba(0,0,0,0.06);">' +
             '<div style="width:8px;height:8px;border-radius:50%;background:#007AFF;margin-top:6px;flex-shrink:0;"></div>' +
             '<div>' +
-              '<div style="font-size:13px;font-weight:600;">Movido a ' + escapeHtml(stageLabel) + '</div>' +
+              '<div style="font-size:13px;font-weight:600;">' + escapeHtml(stageLabel) + '</div>' +
               '<div style="font-size:11px;opacity:.6;margin-top:2px;">' + who + ' · ' + escapeHtml(when) + '</div>' +
             '</div>' +
           '</div>'
