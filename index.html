@@ -6531,7 +6531,7 @@ _logT('script start');
 // Se loguea apenas arranca el script asi en F12 -> Console se ve clarito
 // que version esta corriendo. Tambien chequeamos contra la version del SW
 // para detectar desync (HTML nuevo + SW viejo o viceversa).
-const APP_VERSION = 'v1683';
+const APP_VERSION = 'v1684';
 window.APP_VERSION = APP_VERSION;
 
 // v1581 (2026-11-25): helper debounce global para buscadores pesados.
@@ -34346,6 +34346,9 @@ window.queryStockLive = function(code, btn){
       const _bkFn = window.__phase0 && window.__phase0.pure && window.__phase0.pure.getStockBreakdown;
       const _labels = (window.__phase0 && window.__phase0.pure && window.__phase0.pure.STOCK_LABELS) || {};
       let _bk = null;
+      // El vendedor solo carga los pedidos de sus clientes: las reservas de
+      // los demás salen de los totales del servidor.
+      const _agregados = _stockAgregadosDepsVistaParcial();
       if (_bkFn) {
         try {
           const _bkGP = (typeof globalPedidos !== 'undefined' && Array.isArray(globalPedidos)) ? globalPedidos : [];
@@ -34361,6 +34364,7 @@ window.queryStockLive = function(code, btn){
             pedidos: _bkGP,
             waitlistEntries: _bkWL,
             ingresosRepartoActivos: _bkIR,
+            ..._agregados,
           });
         } catch (_bkErr) {
           console.warn('[stock-modal] getStockBreakdown fallo:', _bkErr);
@@ -34381,7 +34385,10 @@ window.queryStockLive = function(code, btn){
         const _renderFn = window.__phase0 && window.__phase0.pure
           && window.__phase0.pure.renderPopupStockSkuPlainText;
         if (typeof _renderMulti === 'function') {
-          status = _renderMulti(_bk, { dep12FlagOn: _flagOn });
+          status = _renderMulti(_bk, { dep12FlagOn: _flagOn, agregados: _agregados });
+          if (_stockReservasDesactualizadas()) {
+            status += '\n\nOJO: reservas de otros vendedores sin actualizar. El libre puede ser menor.';
+          }
         } else if (typeof _renderFn === 'function') {
           status = _renderFn(_bk);
         } else {

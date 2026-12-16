@@ -121,20 +121,44 @@ export function renderPopupStockSkuPlainText(breakdown) {
 }
 
 /**
+ * Lleva los totales del servidor a los renglones de reservas, con el mismo
+ * criterio que `libre` en getStockBreakdown (gana el mayor). Sin esto, a un
+ * vendedor se le descontaban del libre unidades que ningún renglón mostraba.
+ *
+ * @param {any} b
+ * @param {any} [agregados]
+ */
+function conTotalesDelServidor(b, agregados) {
+  if (!b || !agregados || agregados.snapshotAgregados !== true) return b;
+  /** @param {any} reservas @param {number} delServidor */
+  const ajustar = (reservas, delServidor) => {
+    const propias = Number(reservas?.totalFisico) || 0;
+    const totalFisico = Math.max(propias, Number(delServidor) || 0);
+    const total = (Number(reservas?.total) || 0) + totalFisico - propias;
+    return { ...reservas, total, totalFisico };
+  };
+  return {
+    ...b,
+    asignadas: ajustar(b.asignadas, agregados.getAsignadaBySku(b.sku)),
+    confirmadasSinFacturar: ajustar(b.confirmadasSinFacturar, agregados.getConfirmadaBySku(b.sku)),
+  };
+}
+
+/**
  * v1562 reparto-dep12 §E4.1: popup con DOS bloques (físico + tránsito) cuando
  * el feature flag dep12 está activo Y hay unidades en tránsito. Fuera de ese
  * caso, cae al render §103 de 1 bloque (compat).
  *
  * @param {import('./stock-breakdown.js').StockBreakdown} breakdown
- * @param {{dep12FlagOn?: boolean}} [opts]
+ * @param {{dep12FlagOn?: boolean, agregados?: any}} [opts]
  * @returns {string}
  */
 export function renderPopupStockSkuPlainTextMultiBlock(breakdown, opts) {
   const flagOn = opts && opts.dep12FlagOn === true;
-  const b = breakdown || /** @type {any} */ ({});
+  const b = conTotalesDelServidor(breakdown, opts?.agregados) || /** @type {any} */ ({});
   const transitoDep12 = Number(b.transitoDep12) || 0;
   if (!flagOn || transitoDep12 === 0) {
-    return renderPopupStockSkuPlainText(breakdown);
+    return renderPopupStockSkuPlainText(b);
   }
   const fisico = Number(b.fisicoDep11) || 0;
   const asigFisico = Number(b.asignadas && b.asignadas.totalFisico) || 0;
