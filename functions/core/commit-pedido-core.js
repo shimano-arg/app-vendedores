@@ -1440,6 +1440,31 @@ async function commitInTransaction(deps, tx, payload, now, nowIso, cargaBo) {
         field: 'linesPrebuilt',
       });
     }
+    // Con la validación, lo armado en pantalla no puede reservar más que lo libre:
+    // cada renglón se midió contra el stock completo. Lo que no entra queda en BO.
+    /** @type {Map<string, number>} */
+    const reservado = new Map();
+    /** @param {any} l @param {number} q */
+    const entraEnStock = (l, q) => {
+      if (!payload.boCarga || reservationLedger.enabled) return q;
+      const sku = String(l.code).toUpperCase();
+      const dep = l.enTransito === true ? '12' : '11';
+      const { libre, libreTransito } = getStockBreakdown(
+        sku,
+        {
+          getStockFisico: () => Number(warehouseBreakdown[sku]?.['11'] || 0),
+          getStockTransito: () => Number(warehouseBreakdown[sku]?.['12'] || 0),
+          pedidos,
+          ingresosRepartoActivos: repartosActivos,
+        },
+        { now }
+      );
+      const clave = `${sku}|${dep}`;
+      const tomado = reservado.get(clave) || 0;
+      const entra = Math.min(q, Math.max(0, (dep === '12' ? libreTransito : libre) - tomado));
+      reservado.set(clave, tomado + entra);
+      return entra;
+    };
     for (const l of prebuilt) {
       if (!l || !l.code) continue;
       const q = Number(l.qty) || 0;
@@ -1456,6 +1481,19 @@ async function commitInTransaction(deps, tx, payload, now, nowIso, cargaBo) {
             { sku: String(l.code).toUpperCase(), warehouse, requested: q, available: granted }
           );
         }
+      }
+      const entra = state === 'ASIG' ? entraEnStock(l, q) : q;
+      if (entra < q) {
+        const { asigReserva, asigCliTipo, enTransito, ...resto } = l;
+        if (entra > 0) docLines.push({ ...l, qty: entra, qtyOpen: entra, state });
+        docLines.push({ ...resto, qty: q - entra, qtyOpen: q - entra, state: 'BO', asigAt: null });
+        lineasResultado.push({
+          sku: String(l.code).toUpperCase(),
+          qtyConfirmed: entra,
+          qtyBO: q - entra,
+          reason: 'manual_backorder_sin_stock',
+        });
+        continue;
       }
       docLines.push({ ...l, qty: q, qtyOpen: Number(l.qtyOpen) || q, state });
       lineasResultado.push({
@@ -1517,9 +1555,12 @@ async function commitInTransaction(deps, tx, payload, now, nowIso, cargaBo) {
       const tomado = tomadoPorSku.get(sku) || { libre: 0, propio: 0 };
       const libreRestante = Math.max(0, breakdown.libre - tomado.libre);
       // Reserva propia del cliente: solo la usan los renglones stock-asignado.
-      const propioRestante = esStockAsignado
+      const propio = esStockAsignado
         ? Math.max(0, breakdown.utilizablePara(payload.cardCode) - breakdown.libre - tomado.propio)
         : 0;
+      // Con la validación, solo lo asignado en este renglón: el resto de la reserva
+      // propia es de otros pedidos del cliente, que la siguen necesitando.
+      const propioRestante = plan && payload.boCarga ? Math.min(propio, plan.asignadas) : propio;
       const utilizableLegacy = libreRestante + propioRestante;
       // CPST replaces an ASIG already counted in the same ledger.  Its refs
       // are validated later in this transaction; here they are only a

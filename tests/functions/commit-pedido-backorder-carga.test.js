@@ -1204,3 +1204,82 @@ it('una carga marcada en rojo sin revisar se sigue rechazando', async () => {
   });
   expect(r.errorCode).toBe('UNRESOLVED_BO_ENTRY_ROWS');
 });
+
+describe('no reservar ni confirmar más que el stock', () => {
+  const armada = (state, n, extra = {}) =>
+    linea('CANA1', state, n, {
+      manualBackorder: true,
+      precio: 100,
+      asigAt: state === 'ASIG' ? AT : null,
+      ...(state === 'ASIG' && { asigReserva: true, asigCliTipo: 'manual-backorder' }),
+      ...extra,
+    });
+  const suma = (b, state) =>
+    b
+      .nuevos()
+      .flatMap((p) => p.lines)
+      .filter((l) => l.state === state)
+      .reduce((s, l) => s + l.qtyOpen, 0);
+  const generar = (linesPrebuilt, boCarga) => ({
+    origen: 'manual_backorder',
+    lines: linesPrebuilt.map((l) => cana(l.qty)),
+    linesPrebuilt,
+    boCarga,
+  });
+
+  it.each([
+    ['dos renglones medidos contra el mismo stock', [5, 5], 6, 6, 4],
+    ['el primero se lleva todo', [6, 4], 6, 6, 4],
+    ['alcanza para los dos', [5, 5], 10, 10, 0],
+    ['sin stock', [5, 5], 0, 0, 10],
+  ])('Generar Backorder, %s', async (_q, qtys, libre, reservadas, resto) => {
+    const b = armar({ stock: { CANA1: libre } });
+    const r = await b.confirmar(
+      generar(
+        qtys.map((n) => armada('ASIG', n)),
+        carga([dec(0, 55)])
+      )
+    );
+    expect(r.ok).toBe(true);
+    expect([suma(b, 'ASIG'), suma(b, 'BO')]).toEqual([reservadas, resto]);
+    const enBo = b.nuevos()[0].lines.filter((l) => l.state === 'BO');
+    for (const l of enBo) {
+      expect(l).toMatchObject({ asigAt: null, manualBackorder: true, precio: 100 });
+      expect(l).not.toHaveProperty('asigReserva');
+      expect(l).not.toHaveProperty('asigCliTipo');
+    }
+    expect(r.lines.reduce((s, l) => s + l.qtyConfirmed, 0)).toBe(reservadas);
+    expect(r.lines.reduce((s, l) => s + l.qtyBO, 0)).toBe(resto);
+  });
+
+  it('Generar Backorder sin boCarga, como hoy', async () => {
+    const b = armar({ stock: { CANA1: 6 } });
+    expect((await b.confirmar(generar([armada('ASIG', 5), armada('ASIG', 5)]))).ok).toBe(true);
+    expect([suma(b, 'ASIG'), suma(b, 'BO')]).toEqual([10, 0]);
+  });
+
+  // 15 físicas: 5 asignadas que se entregan y 5 en otro pedido confirmado del mismo cliente.
+  it.each([
+    ['en un renglón', [deAsignado(15, [ref(5)])]],
+    ['en dos', [deAsignado(9, [ref(5)]), cana(6)]],
+  ])('lo confirmado en otro pedido del cliente no se entrega dos veces, %s', async (_q, lines) => {
+    const b = armar({
+      pedidos: {
+        sep: pedido('09', [asig(5), bo(45)]),
+        dic: pedido('12', [linea('CANA1', 'confirmed', 5)], { confirmedAt: AT }),
+      },
+      espera: { w1: enEspera([{ code: 'CANA1', qty: 15, asigRefs: [ref(5)] }]) },
+      stock: { CANA1: 15 },
+    });
+    const r = await b.confirmar({
+      origen: 'cpst',
+      waitlistOrigenId: 'w1',
+      lines,
+      boCarga: carga([dec(10, 45)]),
+      autoAcceptStockChange: true,
+    });
+    expect(r.ok).toBe(true);
+    expect(confirmadas(b)).toBe(10); // 5 asignadas + 5 libres
+    expect(b.enBackorder()).toBe(50);
+  });
+});
