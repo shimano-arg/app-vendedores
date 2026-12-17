@@ -85,6 +85,10 @@ export const ACCESOS = {
     accion: 'mvVerPedidos',
     arg: 'confirmados',
   }),
+  recomendados: acceso('Pedidos recomendados', 'estrella', 'verde', {
+    detalle: 'Qué ofrecerle hoy a cada cliente',
+    origen: '#pedidos-recomendados-btn',
+  }),
   deposito: acceso('Depósito', 'camion', 'gris', {
     detalle: 'En preparación o despachados',
     origen: '#deposito-home-btn',
@@ -146,7 +150,10 @@ const ATAJOS = ['tomarPedido', 'consultarStock', 'cargarVisita', 'rendirGasto'];
 
 /** @type {Array<{ titulo: string, ids: string[] }>} */
 const GRUPOS_INICIO = [
-  { titulo: 'Para revisar', ids: ['planner', 'enEspera', 'asignado', 'backorder', 'cartera'] },
+  {
+    titulo: 'Para revisar',
+    ids: ['recomendados', 'planner', 'enEspera', 'asignado', 'backorder', 'cartera'],
+  },
   {
     titulo: 'Todas las secciones',
     ids: [

@@ -151,6 +151,7 @@ export const RATE_LIMITS = /** @type {const} */ ({
   // el core lo rechazan), el rate limit es defensa en profundidad.
   dashboardVentasCF: { threshold: 60, windowMs: 60 * 60 * 1000 }, // 60/hr
   pedidosDelMesCF: { threshold: 120, windowMs: 60 * 60 * 1000 }, // 120/hr
+  pedidosRecomendadosCF: { threshold: 300, windowMs: 60 * 60 * 1000 }, // 300/hr (consulta SL)
   closeSqsManuallyCF: { threshold: 20, windowMs: 60 * 60 * 1000 }, // 20/hr (SL)
   generateVentasReportCF: { threshold: 10, windowMs: 24 * 60 * 60 * 1000 }, // 10/day (1GiB)
   // S-7 P0-A Fase 2 (2026-11-25): directory de users sin secretos. Usado por

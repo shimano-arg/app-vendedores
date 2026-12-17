@@ -17,6 +17,8 @@
 // SEGURIDAD: todos los strings user-supplied (email, action, entityName) van
 // por escapeHtml() antes de innerHTML — mismo patron que el resto del inline.
 
+import { activarPanelRecomendados, htmlPanelRecomendados } from './recomendados-panel.js';
+
 const _pure = () => (window.__phase0 && window.__phase0.pure) || {};
 
 // escapeHtml del inline (window.escapeHtml). Fallback local si el bundle
@@ -1031,6 +1033,7 @@ window.renderPanelControl = function () {
   body.innerHTML = html;
   if (_isMarianoEmail()) {
     _hydrateDep12FlagToggle();
+    activarPanelRecomendados({ db: window.fbDb, vendedores: VENDORS });
   }
 };
 
@@ -1053,7 +1056,7 @@ function _renderFeaturesExperimentalesSection() {
   out += '</div>';
   out +=
     '<button id="dep12-flag-toggle" class="btn-zonas" data-enabled="false" data-loading="true">Cargando…</button>';
-  out += '</div></div></div>';
+  out += `</div></div>${htmlPanelRecomendados()}</div>`;
   return out;
 }
 

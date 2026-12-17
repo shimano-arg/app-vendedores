@@ -120,6 +120,7 @@ import {
   RATE_LIMITS,
   recordAuthGateResult,
 } from './core/rate-limit-core.js';
+import { consultarRecomendados } from './core/recomendados-consulta-core.js';
 import { correrRecomendados, ESQUEMA_HISTORIAL } from './core/recomendados-nocturno-core.js';
 import { pedirTexto } from './core/recomendados-textos-core.js';
 // (incidente Federico 2026-11-20, v1568+): reconcile pedidos app_only con
@@ -4882,6 +4883,104 @@ export const calcularRecomendadosCF = onSchedule(
       log: (msg, extra) => console.log(msg, extra || {}),
     });
   })
+);
+
+/**
+ * Físico del depósito 11 en este momento, o null si hay que usar la última foto.
+ * @param {any} db
+ * @param {string[]} skus
+ */
+async function _fisicoEnVivo(db, skus) {
+  const [flag, cfg] = await Promise.all([
+    db.doc('app_config/live_sl').get(),
+    db.doc('app_config/sap_integration').get(),
+  ]);
+  const sl = (cfg.data() || {}).serviceLayer || {};
+  if (!(flag.data() || {}).enabled || !sl.enabled || !sl.url || !sl.companyDB) return null;
+  const sapConfig = {
+    url: sl.url,
+    companyDB: sl.companyDB,
+    userName: sl.username || sl.userName,
+    password: SAP_SL_PASSWORD.value(),
+    fetch: globalThis.fetch,
+  };
+  /** @type {any} */
+  let sesion = null;
+  const r = await fetchStockLiveCore(
+    {
+      sapConfig,
+      fbDb: db,
+      acquireSlCookie: async () => {
+        sesion = await acquireSession(sapConfig);
+        return sesion.cookie;
+      },
+      releaseSlCookie: (_cookie, ok) => {
+        if (sesion) releaseSession(sesion, ok);
+      },
+      log: (msg, extra) => console.log(msg, extra || {}),
+    },
+    { skus }
+  );
+  return r.ok && !r.snapshotFallback ? r.fisicoDep11 : null;
+}
+
+/**
+ * Pedidos recomendados para la pantalla: lista de la cartera y detalle de un
+ * cliente. El rol y el alcance se leen acá; el navegador no elige vendedor.
+ */
+export const pedidosRecomendadosCF = onCall(
+  {
+    region: REGION,
+    cors: true,
+    enforceAppCheck: false,
+    memory: '512MiB',
+    timeoutSeconds: 30,
+    secrets: [SAP_SL_PASSWORD],
+  },
+  async (req) => {
+    const auth = req.auth;
+    if (!auth?.uid) throw new HttpsError('unauthenticated', 'login requerido');
+    const db = getFirestore();
+    const rl = await checkAndIncrementRateLimit(
+      { fbDb: db, log: (m, extra) => console.log(m, extra || {}) },
+      auth.uid,
+      'pedidosRecomendadosCF',
+      RATE_LIMITS.pedidosRecomendadosCF.threshold,
+      RATE_LIMITS.pedidosRecomendadosCF.windowMs
+    );
+    if (!rl.allowed) throw new HttpsError('resource-exhausted', 'Demasiadas consultas seguidas');
+    try {
+      return await consultarRecomendados(
+        {
+          db,
+          getUserRole: async (uid) => {
+            const d = (await db.collection('roles').doc(uid).get()).data() || {};
+            if (String(d.role || '').toLowerCase() !== 'interno') return d;
+            const parejas = await db
+              .collection('roles')
+              .where('internalPartnerUid', '==', uid)
+              .get();
+            return {
+              ...d,
+              partnerVendors: parejas.docs.map((/** @type {any} */ x) => x.data().vendor),
+            };
+          },
+          stockEnVivo: (skus) => _fisicoEnVivo(db, skus),
+          log: (msg, extra) => console.log(msg, extra || {}),
+        },
+        { auth, data: req.data || {} }
+      );
+    } catch (e) {
+      const code = /** @type {any} */ (e)?.code;
+      if (
+        ['unauthenticated', 'permission-denied', 'invalid-argument', 'not-found'].includes(code)
+      ) {
+        throw new HttpsError(code, /** @type {any} */ (e).message);
+      }
+      console.error('pedidosRecomendadosCF unexpected error', e);
+      throw new HttpsError('internal', 'pedidos recomendados fallo');
+    }
+  }
 );
 
 // v1350: trigger manual (callable) — admin/gerente only. Util para el first compute

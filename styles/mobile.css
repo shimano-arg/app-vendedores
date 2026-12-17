@@ -534,6 +534,9 @@
   :where(.modal-box, .tab-pane, .qmodal-box) :where([style*='font-size:8'], [style*='font-size:9'], [style*='font-size:10'], [style*='font-size:11'], [style*='font-size:12'], [style*='font-size: 8'], [style*='font-size: 9'], [style*='font-size: 10'], [style*='font-size: 11'], [style*='font-size: 12']):where(:not(input, select, textarea, button)) { font-size: 14px !important; }
   :where(.modal-box, .tab-pane, .qmodal-box) :where(button, label, h3, h4, h5, summary, [style*='uppercase']) { text-transform: none !important; letter-spacing: 0 !important; }
   :where(.modal-box, .tab-pane, .qmodal-box) :where(button:not(.modal-close)) { min-height: 44px !important; border-radius: 12px !important; font-size: 15px !important; font-weight: 600 !important; box-shadow: none !important; }
+  /* Pedidos recomendados: filas pegadas y flecha de volver legible. */
+  #rec-cuerpo .rec-fila { border-radius: 0 !important; }
+  #pedidos-recomendados-modal #rec-volver { font-size: 30px !important; }
   :where(.modal-box, .tab-pane, .qmodal-box) :where(input:not([type='checkbox'], [type='radio'], [type='hidden'], [type='file'], [type='range'], [type='color']), select, textarea) { border: 0 !important; border-radius: 12px !important; background-color: #fff !important; color: #1c1c1e !important; }
   :where(.modal-box, .tab-pane) :where(textarea) { min-height: 88px !important; padding: 12px !important; font-size: 16px !important; }
   :where(.users-wrap, .modal-body, .visita-body, .sap-body, .targets-modal-body) { padding: 4px 16px calc(24px + env(safe-area-inset-bottom, 0px)) !important; background: transparent !important; }
