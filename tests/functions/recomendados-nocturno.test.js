@@ -126,6 +126,18 @@ describe('correrRecomendados', () => {
     expect(deps.redactar).not.toHaveBeenCalled();
   });
 
+  it('repetirla en el día no borra que ya se envió; al otro día arranca de nuevo', async () => {
+    const b = base();
+    await correr(b);
+    const ruta = Object.keys(b.estado).find((r) => r.startsWith('pedidos_recomendados/'));
+    const enviado = { at: 'x', orderNumber: '801', sumado: false };
+    b.estado[ruta].enviado = enviado;
+    await correr(b);
+    expect(b.estado[ruta].enviado).toEqual(enviado);
+    b.estado[ruta].recId = 'rec-20261214-otro';
+    await correr(b);
+    expect(b.estado[ruta].enviado).toBeUndefined();
+  });
   it('si la IA falla quedan los pedidos con su texto fijo y deja de insistir', async () => {
     const b = base();
     const redactar = vi.fn(async () => {

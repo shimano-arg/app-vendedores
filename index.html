@@ -6544,7 +6544,7 @@ _logT('script start');
 // Se loguea apenas arranca el script asi en F12 -> Console se ve clarito
 // que version esta corriendo. Tambien chequeamos contra la version del SW
 // para detectar desync (HTML nuevo + SW viejo o viceversa).
-const APP_VERSION = 'v1686';
+const APP_VERSION = 'v1687';
 window.APP_VERSION = APP_VERSION;
 
 // v1581 (2026-11-25): helper debounce global para buscadores pesados.
@@ -9005,6 +9005,7 @@ function _rebuildPendingConfirmedFromGlobal(){
       month: p.month, monthIdx: p.monthIdx, year: p.year,
       orderNumber: p.orderNumber || null,
       source: p.source || null,
+      recomendados: p.recomendados || null,
       confirmedAt: p.confirmedAt, finalizedAt: p.finalizedAt || null,
       lines: p.lines || [],
       discountSnapshot: p.discountSnapshot || null,
@@ -21670,6 +21671,7 @@ function _renderWaitlistSidebar(){
     cliName.className = 'slft-wl-cli-name';
     cliName.textContent = w.clientName || 'sin nombre';
     cli.appendChild(cliName);
+    cli.insertAdjacentHTML('beforeend', (window.chipRecomendado ? window.chipRecomendado(w) : ''));
     // v1192 + v1204 (2026-10-08): chip "STOCK ASIG" antes del ORDEN cuando viene
     // de Crear Pedido-ST. Estilo pill amarillo, replica el chip "BACKORDER"
     // de las cards Confirmados pero en el schema warm (naranja/amarillo).
@@ -23172,6 +23174,7 @@ function _renderEstadoEspera(content, arr){
     name.style.cssText = 'flex:1 1 auto;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis';
     name.textContent = w.clientName || 'sin nombre';
     row1.appendChild(name);
+    row1.insertAdjacentHTML('beforeend', (window.chipRecomendado ? window.chipRecomendado(w) : ''));
     // v1388 (2026-10-21, D5): fallback "legacy" cuando falta orderNumber.
     {
       const chip = document.createElement('span');
@@ -23252,6 +23255,7 @@ function _renderEstadoPedidos(content, arr, tipo){
     name.style.cssText = 'flex:1 1 auto;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis';
     name.textContent = p.clientName || 'sin cliente';
     row1.appendChild(name);
+    row1.insertAdjacentHTML('beforeend', (window.chipRecomendado ? window.chipRecomendado(p) : ''));
     // v1209 (2026-10-08): chip "STOCK ASIG" si el pedido vino de "Crear Pedido - ST".
     if (p.source === 'stock-asignado-batch') {
       const chipSA = document.createElement('span');
@@ -24348,6 +24352,7 @@ function _renderWaitlistRows(){
     // v499: incluir ORDEN N en el nombre si esta.
     const _ord = w.orderNumber ? ' — ORDEN ' + w.orderNumber : ' — ORDEN legacy';
     cli.textContent = w.clientName + _ord + ' (' + (w.clientLocality || 's/loc') + ', ' + (w.clientProvince || 's/prov') + ')';
+    cli.insertAdjacentHTML('beforeend', (window.chipRecomendado ? window.chipRecomendado(w) : ''));
     left.appendChild(cli);
     const meta = document.createElement('div');
     meta.className = 'wl-meta';
@@ -26768,6 +26773,13 @@ function _renderWaitlistCard(){
         _badge.className = 'badge-stock-asignado';
         _badge.textContent = '🔒 STOCK ASIGNADO';
         _tdSku.appendChild(_badge);
+      }
+      if (window.skusRecomendados && window.skusRecomendados(w).has(String(r.code || '').trim().toUpperCase())) {
+        const _rec = document.createElement('span');
+        _rec.className = 'badge-stock-asignado badge-recomendado';
+        _rec.textContent = 'RECOMENDADO';
+        _rec.title = 'Vino de Pedidos recomendados';
+        _tdSku.appendChild(_rec);
       }
       tr.appendChild(_tdSku);
     }
@@ -30175,6 +30187,7 @@ function renderConfirmadosList(){
     if (it.conf.source === 'stock-asignado-batch') {
       _ordChip = '<span style="display:inline-block;background:#d97706;color:#fff;font-size:10px;font-weight:800;padding:2px 9px;border-radius:10px;letter-spacing:.4px;margin-left:6px;text-transform:uppercase" title="Pedido generado desde Stock Asignado">STOCK ASIG</span>' + _ordChip;
     }
+    _ordChip = (window.chipRecomendado ? window.chipRecomendado(it.conf) : '') + _ordChip;
     // v944: chip mes muestra "BACKORDER" cuando 100% BO (los auto-confirmados
     // v607 no tienen month/year seteados en algunos paths — antes salia
     // "undefined" como label).
@@ -39381,6 +39394,7 @@ function attachFirebaseListeners(){
         // si vino de "Crear Pedido - ST") para mostrar chip "STOCK ASIG"
         // en las cards de Pendientes/Confirmados.
         source: d.source || null,
+        recomendados: d.recomendados || null,
         confirmedAt: d.confirmedAt, finalizedAt: d.finalizedAt || null,
         lines: d.lines || [],
         // Snapshot del descuento al confirmar - dashboard y targets usan
@@ -39481,6 +39495,7 @@ function attachFirebaseListeners(){
         // v1209: source (ej 'stock-asignado-batch') se muestra como chip 'STOCK ASIG'.
         orderNumber: d.orderNumber || null,
         source: d.source || null,
+        recomendados: d.recomendados || null,
         confirmedAt: d.confirmedAt, finalizedAt: d.finalizedAt || null,
         // v739 (2026-08-30): agregados a la proyeccion para que exportBackorderAll
         // y exportStockAsigAll (v737) puedan leerlos. Antes daban vacio los

@@ -32,6 +32,7 @@ import {
   makeGetRoleDoc,
 } from './interno-scope.js';
 import { findOpenWaitlistsForClient } from './open-waitlists.js';
+import { unirRecomendados } from './recomendados-marca.js';
 
 /** @typedef {import('./carga-espera-items.js').Decidida} Decidida */
 
@@ -210,7 +211,7 @@ function unirOrigenes(ordenes) {
  * @param {any[]} abiertas
  * @param {any[]} items
  */
-function cambiosUnificada({ entrada, meta, ahora }, abiertas, items) {
+function cambiosUnificada({ entrada, meta, ahora, recomendados }, abiertas, items) {
   const [target, ...otras] = abiertas;
   const { orden, sourceLabel } = entrada;
   const origenes = unirOrigenes(abiertas);
@@ -230,6 +231,7 @@ function cambiosUnificada({ entrada, meta, ahora }, abiertas, items) {
       ...otras.map((o) => aporte(o, 'unificacion_absorbida')),
     ],
     updatedAt: ahora,
+    ...unirRecomendados([...abiertas, { recomendados }]),
     ...(origenes.length && {
       pedidosOrigenes: origenes,
       ...(!target.source && { source: 'stock-asignado-batch' }),
@@ -296,6 +298,7 @@ function escribirOrden(tx, ctx, { abiertas, items, decididas, lockSnap }) {
       cargadoPorUid: auth.uid,
       cargadoPorEmail: auth.email || '',
       items,
+      ...unirRecomendados([{ recomendados: ctx.recomendados }]),
       createdAt: ahora,
       updatedAt: ahora,
     };
@@ -450,7 +453,8 @@ async function guardarEnTx(tx, ctx) {
 }
 
 /**
- * @param {{ fbDb: any, now?: () => Date, getRoleDoc?: (uid: string) => Promise<any> }} deps
+ * @param {{ fbDb: any, now?: () => Date, getRoleDoc?: (uid: string) => Promise<any>, recomendados?: any[] }} deps
+ *   `recomendados`: marca de Pedidos recomendados. Va por acá y no en el payload: no la elige el navegador.
  * @param {any} payload `{ requestId, orden, sourceLabel, decisiones?, otros?, unificarCon?, excluirPedidoId? }`
  * @param {{ uid: string, email: string, role: string }} auth Rol leído en el servidor.
  * @returns {Promise<any>} `{ ok: true, waitlistId, unified, targetOrderNumber?, absorbedOrderNumbers, sinOrden }`
@@ -466,6 +470,7 @@ export async function guardarCargaEsperaCore(deps, payload, auth) {
     auth,
     entrada,
     ahora,
+    recomendados: deps.recomendados,
     getRoleDoc: deps.getRoleDoc || makeGetRoleDoc(fbDb),
     modo: await leerModo(fbDb),
     meta: {

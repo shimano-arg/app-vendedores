@@ -114,6 +114,7 @@ import { findOpenWaitlistsForClient as findOpenWaitlistsPure } from './open-wait
 import { getStockBreakdown, lineReservesStock } from './pedido-snapshot-core.js';
 // v1491 §89 HOTFIX (2026-10-27): resolver UID server-side cuando el cliente
 // (típicamente VDE) no lo pudo resolver client-side por rules de `roles`.
+import { unirRecomendados } from './recomendados-marca.js';
 import { resolveClientVendorServerSide } from './resolve-client-vendor-core.js';
 import {
   applyReservationLedgerDeltas,
@@ -2021,7 +2022,13 @@ async function commitInTransaction(deps, tx, payload, now, nowIso, cargaBo) {
   // 5.8 Escribir pedido nuevo.
   // Sin líneas (solo posible con una decisión) no hay pedido: queda el ajuste.
   const sinPedido = decisionBo !== null && docLines.length === 0;
-  if (!sinPedido) tx.set(pedidoRef, buildPedidoDocData(payload, docLines, nowIso, deps));
+  // La marca "Recomendado" sale de la orden en espera, nunca del navegador.
+  if (!sinPedido) {
+    tx.set(pedidoRef, {
+      ...buildPedidoDocData(payload, docLines, nowIso, deps),
+      ...unirRecomendados([waitlistOrigenSnap?.data]),
+    });
+  }
 
   // §64.3 (2026-10-25): escribir el draftLock atómicamente junto al pedido.
   // Previene duplicados por doble-click concurrente. Ver tx.get del lock

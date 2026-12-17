@@ -4934,13 +4934,22 @@ export const pedidosRecomendadosCF = onCall(
     cors: true,
     enforceAppCheck: false,
     memory: '512MiB',
-    timeoutSeconds: 30,
+    timeoutSeconds: 60,
     secrets: [SAP_SL_PASSWORD],
   },
   async (req) => {
     const auth = req.auth;
     if (!auth?.uid) throw new HttpsError('unauthenticated', 'login requerido');
     const db = getFirestore();
+    const getUserRole = async (/** @type {string} */ uid) => {
+      const d = (await db.collection('roles').doc(uid).get()).data() || {};
+      if (String(d.role || '').toLowerCase() !== 'interno') return d;
+      const parejas = await db.collection('roles').where('internalPartnerUid', '==', uid).get();
+      return {
+        ...d,
+        partnerVendors: parejas.docs.map((/** @type {any} */ x) => x.data().vendor),
+      };
+    };
     const rl = await checkAndIncrementRateLimit(
       { fbDb: db, log: (m, extra) => console.log(m, extra || {}) },
       auth.uid,
@@ -4953,19 +4962,21 @@ export const pedidosRecomendadosCF = onCall(
       return await consultarRecomendados(
         {
           db,
-          getUserRole: async (uid) => {
-            const d = (await db.collection('roles').doc(uid).get()).data() || {};
-            if (String(d.role || '').toLowerCase() !== 'interno') return d;
-            const parejas = await db
-              .collection('roles')
-              .where('internalPartnerUid', '==', uid)
-              .get();
-            return {
-              ...d,
-              partnerVendors: parejas.docs.map((/** @type {any} */ x) => x.data().vendor),
-            };
-          },
+          getUserRole,
           stockEnVivo: (skus) => _fisicoEnVivo(db, skus),
+          facturadoDelMes: (mes) =>
+            pedidosDelMesCore(
+              {
+                runQuery: async (q) => {
+                  const { BigQuery } = await import('@google-cloud/bigquery');
+                  const bq = new BigQuery({ projectId: 'app-vendedores-shimano' });
+                  return (await bq.query({ ...q, location: 'southamerica-east1' }))[0];
+                },
+                getUserRole,
+                cache: _pedidosDelMesCache,
+              },
+              { auth, data: mes }
+            ),
           log: (msg, extra) => console.log(msg, extra || {}),
         },
         { auth, data: req.data || {} }

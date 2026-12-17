@@ -172,11 +172,14 @@ export async function correrRecomendados(deps) {
     const { vendedor, ...resto } = p;
     const huella = huellaTexto(p.lineas);
     const previo = previos.get(p.cardCode);
+    const recId = idRecomendacion(p.cardCode, datos.hoy);
     const sirve = previo?.textoOrigen === 'ia' && previo.textoHuella === huella;
     return {
       ...resto,
       assignedVendor: vendedor,
-      recId: idRecomendacion(p.cardCode, datos.hoy),
+      recId,
+      // Repetir la corrida en el día no borra que ya se envió.
+      ...(previo?.recId === recId && previo.enviado ? { enviado: previo.enviado } : {}),
       fecha: datos.hoy,
       calculadoAt: new Date(inicio).toISOString(),
       texto: sirve ? previo.texto : textoFijo(p.lineas),

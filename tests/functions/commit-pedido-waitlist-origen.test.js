@@ -168,6 +168,36 @@ describe('v<X> §57 commitPedidoCore con waitlistOrigenId', () => {
     expect(wlUpdate.data.closedReason).toBe('consumed_by_commitPedidoCF');
   });
 
+  it('la marca de Pedidos recomendados pasa de la orden al pedido, no del navegador', async () => {
+    const recomendados = [{ recId: 'r1', sku: 'SKU-A', qty: 3, at: 'x' }];
+    for (const deLaOrden of [recomendados, null]) {
+      const state = baseStateWithStock('SKU-A', 10, []);
+      state.revision_waitlist.wl_X = {
+        clientCardCode: 'C001',
+        orderNumber: 445,
+        items: [{ code: 'SKU-A', qty: 3 }],
+        closedAt: null,
+        stage: 'pending',
+        ...(deLaOrden && { recomendados }),
+      };
+      const { fbDb } = makeMockDb(state);
+      const r = await commitPedidoCore(
+        { fbDb, now: () => nowRef },
+        {
+          draftId: 'd_rec',
+          cardCode: 'C001',
+          origen: 'cpst',
+          lines: [{ sku: 'SKU-A', cantidad: 3, precio: 100 }],
+          clientVersion: 'v1430',
+          waitlistOrigenId: 'wl_X',
+          recomendados: [{ recId: 'inventado', sku: 'SKU-A' }],
+        }
+      );
+      expect(r.ok).toBe(true);
+      expect(state.pedidos[r.pedidoId].recomendados).toEqual(deLaOrden || undefined);
+    }
+  });
+
   it('T2 — confirmar origen=cpst SIN waitlistOrigenId → VALIDATION_ERROR', async () => {
     const state = baseStateWithStock('SKU-A', 10, []);
     const { fbDb } = makeMockDb(state);

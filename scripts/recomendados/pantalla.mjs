@@ -62,6 +62,9 @@ function simular() {
   }));
   const sim = { modo: 'ok', llamadas: [] };
   window.__sim = sim;
+  sim.olvidarEnvios = () => {
+    for (const p of TODOS) delete p.orden;
+  };
   const error = (code) => Object.assign(new Error(code), { code: `functions/${code}` });
   const responder = (nombre, datos) => {
     sim.llamadas.push({ nombre, datos });
@@ -73,8 +76,19 @@ function simular() {
       const pedidos = sim.modo === 'vacio' ? [] : TODOS.filter(mios);
       return { calculadoAt: new Date().toISOString(), pedidos };
     }
+    if (datos.accion === 'resumen') {
+      const enviados = TODOS.filter((x) => x.orden).length;
+      return { enviados, montoEnviado: enviados * total, pedidosFacturados: 1, facturado: 1500000, totalDelMes: 40000000 };
+    }
     const p = TODOS.find((x) => x.cardCode === datos.cardCode && mios(x));
     if (!p) throw error('not-found');
+    if (datos.accion === 'enviar') {
+      if (sim.modo === 'ok') {
+        p.orden = '801';
+        return { ok: true, orden: '801', sumado: false };
+      }
+      if (sim.modo === 'cruzado') return { ok: false, mensaje: 'El cliente ya pidió alguno de estos artículos.' };
+    }
     const lineas = sim.modo === 'agotado' ? [] : sim.modo === 'poco' ? LINEAS.slice(0, 2) : LINEAS;
     return {
       ...p,
@@ -82,8 +96,9 @@ function simular() {
       texto: ['El Modelo Uno 4000 ya se trabaja en la zona.', 'Buen momento para reponer el Modelo Dos 2500.'],
       lineas,
       total: lineas.reduce((s, l) => s + l.importe, 0),
-      bajoElMinimo: sim.modo !== 'ok',
+      bajoElMinimo: ['poco', 'agotado'].includes(sim.modo),
       stockEnVivo: true,
+      cambio: datos.accion === 'enviar',
     };
   };
 
@@ -241,11 +256,41 @@ async function recorrer(nombre, medidas) {
   controlar(!(await desborde(page)), 'el pedido entra a lo ancho');
   await page.foto(`${nombre}-2-pedido`);
 
+  const ENVIAR = '[data-rec="enviar"]';
+  const alEnviar = async (modo, contiene) => {
+    await page.evaluate((m) => {
+      window.__sim.modo = m;
+    }, modo);
+    await page.click(ENVIAR);
+    await page.waitForFunction((t) => document.getElementById('rec-cuerpo').innerText.includes(t), { timeout: 5000 }, contiene).catch(() => {});
+    return (await page.texto('#rec-cuerpo')).includes(contiene);
+  };
+  controlar((await page.texto(ENVIAR)) === 'Enviar pedido a la lista de espera', 'está el botón para enviar a la lista de espera');
+  controlar(!detalle.includes('Compartir'), 'ya no está "Compartir con el cliente"');
+  await page.$eval(ENVIAR, (e) => e.scrollIntoView());
+  controlar(await page.visible(ENVIAR), 'el botón se puede tocar');
+  controlar(await alEnviar('error', 'no se duplica'), 'sin señal: lo explica y deja reintentar');
+  controlar(await alEnviar('cruzado', 'ya pidió alguno'), 'si el servidor no lo acepta, dice por qué');
+  controlar(await alEnviar('poco', 'El stock cambió recién'), 'si cambió el stock, avisa antes de enviar');
+  controlar((await page.$$('.rec-lineas li')).length === 2, 'y muestra cómo quedó');
+  await page.foto(`${nombre}-2b-cambio`);
+  controlar(await alEnviar('ok', 'como orden 801'), 'al enviar dice en qué orden quedó');
+  controlar(!(await page.$(ENVIAR)), 'y no se puede enviar otra vez');
+  controlar(!(await desborde(page)), 'el aviso entra a lo ancho');
+  await page.foto(`${nombre}-2c-enviado`);
+
   if (medidas.movil) await page.evaluate(() => history.back());
   else await page.click('#rec-volver');
   await espera(page, '.rec-fila');
   controlar(!(await page.$('#rec-volver')), 'volver lleva a la lista');
   controlar((await page.$eval('#rec-q', (e) => e.value)) === 'ejemplo 10', 'y conserva la búsqueda');
+  controlar((await page.texto('.rec-fila')).includes('Orden 801'), 'la lista marca el que ya se envió');
+  controlar(!(await page.$('.rec-medicion')), 'el resumen no le aparece a un vendedor');
+  await page.click('.rec-fila');
+  await espera(page, '.rec-listo');
+  controlar(!(await page.$(ENVIAR)), 'al reabrirlo sigue como enviado');
+  await page.click('#rec-volver');
+  await page.evaluate(() => window.__sim.olvidarEnvios());
 
   for (const [modo, contiene] of [['poco', 'el pedido bajó a'], ['agotado', 'ya no tienen stock'], ['error', 'Reintentar']]) {
     await page.evaluate((m) => {
@@ -276,7 +321,7 @@ async function recorrer(nombre, medidas) {
   const propios = page.errores.filter((e) => /rec-|recomendad/i.test(e));
   controlar(propios.length === 0, `sin errores de la sección${propios.length ? `: ${propios[0]}` : ''}`);
   const enviado = await page.evaluate(() => window.__sim.llamadas.filter((l) => l.nombre === 'pedidosRecomendadosCF').map((l) => Object.keys(l.datos).join()));
-  controlar(enviado.length > 0 && enviado.every((k) => k === 'accion' || k === 'accion,cardCode'), 'no manda rol ni vendedor al servidor');
+  controlar(enviado.length > 0 && enviado.every((k) => ['accion', 'accion,cardCode', 'accion,cardCode,total'].includes(k)), 'no manda rol ni vendedor al servidor');
   await page.close();
 }
 
@@ -296,7 +341,32 @@ try {
   await jefe.select('#rec-vendedor', 'BETO');
   controlar((await jefe.$$('.rec-fila')).length === 8, 'gerencia ve todo y filtra por vendedor');
   controlar((await jefe.texto('#rec-cuantos')) === '8 clientes', 'el contador acompaña al filtro');
+  await espera(jefe, '.rec-medicion');
+  controlar((await jefe.texto('.rec-medicion')).includes('$ 1.500.000'), 'gerencia ve lo enviado y lo facturado');
   await jefe.foto('gerencia');
+
+  console.log('\nmarca en la lista de espera');
+  await jefe.evaluate(() => {
+    window.closePedidosRecomendados();
+    const orden = (id, n, extra) => ({
+      _id: id, clientName: `CASA EJEMPLO ${n}`, clientCardCode: `C${n}`, clientLocality: 'Prueba', clientProvince: 'Prueba', orderNumber: String(800 + n),
+      createdAt: { toDate: () => new Date() },
+      items: [{ code: 'ART-1', desc: 'REEL MODELO UNO', qty: 4 }, { code: 'ART-9', desc: 'OTRO', qty: 1 }],
+      ...extra,
+    });
+    revisionWaitlist = [orden('w1', 1, { recomendados: [{ recId: 'r', sku: 'ART-1', qty: 4 }] }), orden('w2', 2, {})];
+    _renderWaitlistRows();
+  });
+  const marcadas = await jefe.$$eval('#waitlist-rows .waitlist-item', (es) => es.map((e) => !!e.querySelector('.chip-recomendado')));
+  controlar(marcadas.join() === 'true,false', 'la lista de espera marca solo la recomendada');
+  await jefe.evaluate(() => window.openWaitlistCardModal('w1'));
+  await espera(jefe, '#wcard-rows .badge-recomendado').catch(() => {});
+  controlar((await jefe.$$('#wcard-rows .badge-recomendado')).length === 1, 'la orden abierta marca solo el artículo recomendado');
+  controlar(await jefe.visible('#wcard-rows .badge-recomendado'), 'y la marca se ve');
+  await jefe.foto('orden-en-espera');
+  await jefe.evaluate(() => {
+    document.getElementById('waitlist-card-modal').classList.remove('open');
+  });
   await jefe.evaluate(async () => {
     window.__sim.docs['app_config/feature_flags'] = { pedidos_recomendados_enabled: false };
     await window.mostrarBotonRecomendados({ db: window.fbDb, rol: 'gerente', vendedor: null });

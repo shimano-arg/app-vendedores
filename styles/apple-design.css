@@ -7427,6 +7427,16 @@
 .rec-total b { font-size: 22px; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
 .rec-btn { min-height: 44px; margin-top: 12px; padding: 10px 20px; border: 0; border-radius: 12px; background: #e3e3e8; color: #1c1c1e; font-size: 15px; font-weight: 600; cursor: pointer; }
 .rec-btn-ppal { width: 100%; background: #0f4c81; color: #ffffff; }
+.rec-btn:disabled { opacity: 0.6; cursor: default; }
+.rec-listo { margin-top: 12px !important; background: #e3f5e8; color: #14532d; }
+.rec-quien em.rec-enviado { background: #e3f5e8; color: #14532d; }
+.rec-medicion { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0; }
+.rec-medicion div { flex: 1 1 240px; padding: 10px 14px; border-radius: 12px; background: #ffffff; }
+.rec-medicion dt { color: #636368; font-size: 13px; }
+.rec-medicion dd { margin: 2px 0 0; color: #1d1d1f; font-weight: 600; font-variant-numeric: tabular-nums; }
+/* Marca de Pedidos recomendados en la lista de espera y en los pedidos. */
+.chip-recomendado { display: inline-block; flex-shrink: 0; margin-left: 6px; padding: 2px 9px; border-radius: 10px; background: #0f766e !important; color: #ffffff !important; font-size: 10px; font-weight: 800; letter-spacing: 0.4px; white-space: nowrap; }
+#waitlist-card-modal tbody tr td .badge-stock-asignado.badge-recomendado { background: #ccfbf1 !important; color: #115e59 !important; }
 .rec-msg { padding: 48px 16px; color: #636368; font-size: 16px; text-align: center; }
 .rec-giro { display: block; width: 24px; height: 24px; margin: 0 auto 12px; border: 3px solid #d2d2d7; border-top-color: #0f4c81; border-radius: 50%; animation: rec-gira 0.8s linear infinite; }
 @keyframes rec-gira { to { transform: rotate(360deg); } }
