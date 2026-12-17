@@ -4,14 +4,15 @@
  * libre. Lista de la cartera y detalle de cada pedido.
  *
  * Los datos vienen solo de `pedidosRecomendadosCF`, que decide el alcance y
- * revisa stock y precio al abrir. Esta pantalla no reserva ni carga nada.
+ * revisa stock y precio al abrir y al enviar. Enviar deja el pedido en la lista
+ * de espera; no reserva stock.
  */
 import { fmtArs } from '../pure/pedidos-del-mes-view.js';
 import {
   filtrarPedidos,
   textoArmado,
-  textoCompartir,
   textoObjetivo,
+  textoResumen,
 } from '../pure/recomendados-vista.js';
 
 const state = {
@@ -22,6 +23,9 @@ const state = {
   cliente: '', // abierto en el detalle
   detalle: null,
   objetivo: '',
+  resumen: null,
+  enviando: false,
+  aviso: '', // lo que pasó al enviar
   error: '',
   seq: 0,
 };
@@ -63,11 +67,18 @@ function htmlFilas() {
     .map((p) => {
       const lugar = [p.localidad, conVendedor && p.vendedor].filter(Boolean).join(' · ');
       return `<button type="button" class="rec-fila" data-rec="abrir" data-cc="${esc(p.cardCode)}">
-        <span class="rec-quien"><b>${esc(p.nombre)}</b>${p.clienteNuevo ? '<em>Cliente nuevo</em>' : ''}<small>${esc(lugar)}</small></span>
+        <span class="rec-quien"><b>${esc(p.nombre)}</b>${p.clienteNuevo ? '<em>Cliente nuevo</em>' : ''}${p.orden ? `<em class="rec-enviado">Enviado · Orden ${esc(p.orden)}</em>` : ''}<small>${esc(lugar)}</small></span>
         <span class="rec-monto"><b>${esc(fmtArs(p.total))}</b><small>${articulos(p.articulos)}</small></span>
         <span class="rec-ir" aria-hidden="true">›</span></button>`;
     })
     .join('');
+}
+
+/** Solo admin y gerente: cuánto de lo recomendado se facturó. */
+function htmlResumen() {
+  if (!state.resumen) return '';
+  const t = textoResumen(state.resumen);
+  return `<dl class="rec-medicion"><div><dt>Enviados a espera este mes</dt><dd>${esc(t.enviados)}</dd></div><div><dt>Facturado este mes de recomendados</dt><dd>${esc(t.facturado)}</dd></div></dl>`;
 }
 
 function htmlLista() {
@@ -85,9 +96,13 @@ function htmlLista() {
           .join('')}</select>`
       : '';
   return `<p class="rec-resumen"><b id="rec-cuantos">${cuantosClientes(visiblesAhora().length)}</b> con pedido armado ${esc(textoArmado(calculadoAt, Date.now()))}<span id="rec-objetivo">${esc(state.objetivo)}</span></p>
+    <div id="rec-medicion">${htmlResumen()}</div>
     <div class="rec-filtros"><input id="rec-q" type="search" placeholder="Buscar cliente o localidad" aria-label="Buscar cliente o localidad" value="${esc(state.q)}">${filtro}</div>
     <div id="rec-filas" class="rec-filas">${htmlFilas()}</div>`;
 }
+
+const htmlAviso = () =>
+  state.aviso ? `<p class="rec-aviso" role="alert">${esc(state.aviso)}</p>` : '';
 
 function htmlDetalle() {
   if (state.error) return htmlError();
@@ -96,7 +111,7 @@ function htmlDetalle() {
   const razon = p.razonSocial && p.razonSocial !== p.nombre ? `${p.razonSocial} · ` : '';
   const cabeza = `<div class="rec-cliente"><h3>${esc(p.nombre)}</h3><small>${esc(razon + p.localidad)}</small></div>`;
   if (!p.lineas.length) {
-    return `${cabeza}<div class="rec-msg"><p>Los artículos de este pedido ya no tienen stock o el cliente ya los pidió.</p><p>Mañana a la mañana se arma uno nuevo.</p></div>`;
+    return `${cabeza}${htmlAviso()}<div class="rec-msg"><p>Los artículos de este pedido ya no tienen stock o el cliente ya los pidió.</p><p>Mañana a la mañana se arma uno nuevo.</p></div>`;
   }
   const aviso = p.bajoElMinimo
     ? `<p class="rec-aviso">Quedó menos stock que a la mañana: el pedido bajó a ${esc(fmtArs(p.total))}.</p>`
@@ -108,14 +123,21 @@ function htmlDetalle() {
         <div class="rec-importe">${esc(fmtArs(l.importe))}</div></li>`
     )
     .join('');
-  return `${cabeza}<p class="rec-texto">${p.texto.map(esc).join('<br>')}</p>${aviso}
+  const arriba = p.orden
+    ? `<p class="rec-aviso rec-listo" role="status">${p.sumado ? `Listo. Lo sumamos a la orden ${esc(p.orden)}, que el cliente ya tenía en la lista de espera.` : `Listo. Quedó en la lista de espera como orden ${esc(p.orden)}.`}</p>`
+    : `<p class="rec-texto">${p.texto.map(esc).join('<br>')}</p>${htmlAviso() || aviso}`;
+  const boton = state.enviando
+    ? '<button type="button" class="rec-btn rec-btn-ppal" disabled>Enviando…</button>'
+    : '<button type="button" class="rec-btn rec-btn-ppal" data-rec="enviar">Enviar pedido a la lista de espera</button>';
+  return `${cabeza}${arriba}
     <ul class="rec-lineas">${filas}</ul>
     <div class="rec-pie"><div class="rec-total"><span>Total sin IVA · ${articulos(p.lineas.length)}</span><b>${esc(fmtArs(p.total))}</b></div>
-      <p>Estos artículos no quedan reservados.${p.stockEnVivo ? '' : ' El stock es el de la última actualización.'}</p>
-      <button type="button" class="rec-btn rec-btn-ppal" data-rec="compartir">Compartir con el cliente</button></div>`;
+      <p>Estos artículos no quedan reservados.${p.orden || p.stockEnVivo ? '' : ' El stock es el de la última actualización.'}</p>
+      ${p.orden ? '' : boton}</div>`;
 }
 
-function pintar() {
+/** @param {boolean} [quieto] no vuelve arriba */
+function pintar(quieto) {
   const cuerpo = $('rec-cuerpo');
   if (!cuerpo) return;
   // Se agrega y se saca, no se oculta: en el celular "atrás" toca el primero que encuentra.
@@ -129,7 +151,7 @@ function pintar() {
     volver?.remove();
   }
   cuerpo.innerHTML = state.cliente ? htmlDetalle() : htmlLista();
-  cuerpo.scrollTop = 0;
+  if (!quieto) cuerpo.scrollTop = 0;
 }
 
 /** Corre una consulta y descarta la respuesta si mientras tanto se pidió otra cosa. */
@@ -172,6 +194,20 @@ async function traerObjetivo() {
   }
 }
 
+async function traerResumen() {
+  if (!['admin', 'gerente'].includes(window.userRole)) return;
+  const uid = state.uid;
+  try {
+    const r = await llamar('pedidosRecomendadosCF', { accion: 'resumen' });
+    if (uid !== state.uid) return;
+    state.resumen = r;
+    const lugar = $('rec-medicion');
+    if (lugar) lugar.innerHTML = htmlResumen();
+  } catch (e) {
+    console.warn('[recomendados] sin resumen', e?.code || e);
+  }
+}
+
 const traerLista = () => {
   state.lista = null;
   return pedir({ accion: 'lista' }, (r) => {
@@ -181,24 +217,52 @@ const traerLista = () => {
 const traerDetalle = (cardCode) => {
   state.cliente = cardCode;
   state.detalle = null;
+  state.aviso = '';
   return pedir({ accion: 'detalle', cardCode }, (r) => {
     state.detalle = r;
   });
 };
 
-async function compartir(boton) {
-  const text = textoCompartir(state.detalle);
+/** El servidor vuelve a revisar el stock; acá solo se manda el total que se vio. */
+async function enviar() {
+  if (state.enviando) return;
+  const { cliente, detalle } = state;
+  const seq = state.seq;
+  state.enviando = true;
+  state.aviso = '';
+  pintar(true);
+  let aviso = '';
+  let nuevo = detalle;
   try {
-    if (navigator.share && window.matchMedia('(pointer: coarse)').matches) {
-      await navigator.share({ text });
-      return;
-    }
-    await navigator.clipboard.writeText(text);
-    boton.textContent = 'Copiado. Pegalo en WhatsApp o en un mail';
+    const r = await llamar('pedidosRecomendadosCF', {
+      accion: 'enviar',
+      cardCode: cliente,
+      total: detalle.total,
+    });
+    if (r.ok) {
+      nuevo = { ...detalle, ...r };
+      const fila = state.lista?.pedidos.find((p) => p.cardCode === cliente);
+      if (fila) fila.orden = r.orden;
+      traerResumen();
+    } else if (r.cambio) {
+      nuevo = r;
+      aviso = 'El stock cambió recién. Mirá cómo quedó el pedido y volvé a tocar el botón.';
+    } else aviso = r.mensaje;
   } catch (e) {
-    if (e?.name === 'AbortError') return; // cerró el menú de compartir
-    boton.textContent = 'No se pudo copiar. Probá de nuevo';
+    console.error('[recomendados] falló el envío', e?.code || e);
+    aviso = String(e?.code || '').includes('not-found')
+      ? mensajeError(e)
+      : 'No pudimos confirmar el envío. Fijate si tenés señal y volvé a tocar el botón: no se duplica.';
   }
+  state.enviando = false;
+  // Si mientras tanto abrió otro pedido, no se pisa lo que está mirando.
+  if (seq !== state.seq) {
+    if (!state.cliente && state.lista) pintar(true);
+    return;
+  }
+  state.detalle = nuevo;
+  state.aviso = aviso;
+  pintar();
 }
 
 function alTocar(e) {
@@ -206,7 +270,7 @@ function alTocar(e) {
   if (!b) return;
   const accion = b.dataset.rec;
   if (accion === 'abrir') traerDetalle(b.dataset.cc);
-  else if (accion === 'compartir') compartir(b);
+  else if (accion === 'enviar') enviar();
   else if (accion === 'reintentar') {
     if (state.cliente) traerDetalle(state.cliente);
     else traerLista();
@@ -236,9 +300,18 @@ window.openPedidosRecomendados = () => {
     modal.addEventListener('input', alFiltrar);
   }
   const uid = window.currentUser?.uid || null;
-  Object.assign(state, { uid, q: '', vendedor: '', cliente: '', detalle: null, objetivo: '' });
+  Object.assign(state, {
+    uid,
+    q: '',
+    vendedor: '',
+    cliente: '',
+    detalle: null,
+    objetivo: '',
+    resumen: null,
+  });
   modal.classList.add('open');
   traerObjetivo();
+  traerResumen();
   return traerLista();
 };
 

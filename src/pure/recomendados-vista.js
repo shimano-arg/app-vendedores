@@ -54,17 +54,15 @@ export function textoObjetivo(objetivo, facturado) {
     : 'Ya llegaste a tu objetivo del mes';
 }
 
-/** Para mandarle al cliente: sin motivos, puntajes ni datos de otras casas. */
-export function textoCompartir(/** @type {any} */ pedido) {
-  const lineas = pedido.lineas.map(
-    (/** @type {any} */ l) => `• ${l.cantidad} x ${l.desc} (${l.sku}): ${fmtArs(l.importe)}`
-  );
-  return [
-    '¡Hola! Te paso una propuesta de pedido de Shimano:',
-    '',
-    ...lineas,
-    '',
-    `Total sin IVA: ${fmtArs(pedido.total)}`,
-    'Sujeto a disponibilidad al momento de confirmar.',
-  ].join('\n');
+/** Lo enviado a la lista de espera y lo facturado este mes. */
+export function textoResumen(/** @type {any} */ r) {
+  const n = (/** @type {number} */ x) => (x === 1 ? '1 pedido' : `${x} pedidos`);
+  const parte = r.totalDelMes > 0 ? (r.facturado / r.totalDelMes) * 100 : 0;
+  const pct = parte.toLocaleString('es-AR', { maximumFractionDigits: 1 });
+  return {
+    enviados: r.enviados ? `${n(r.enviados)} por ${fmtArs(r.montoEnviado)}` : 'Ninguno todavía',
+    facturado: r.facturado
+      ? `${fmtArs(r.facturado)} de ${n(r.pedidosFacturados)} (${pct}% de lo facturado)`
+      : 'Nada todavía',
+  };
 }

@@ -4,18 +4,20 @@
  *
  *   lista    los pedidos vigentes de la cartera de quien consulta
  *   detalle  un pedido, con el stock y el precio de este momento
+ *   enviar   lo pasa a la lista de espera, revisado otra vez
+ *   resumen  lo enviado y lo facturado este mes
  *
  * El alcance lo decide el servidor con el rol guardado, nunca el navegador.
- * Solo lee, salvo la marca de "visto". No reserva stock ni escribe en SAP.
+ * No reserva stock ni escribe en SAP.
  */
 import { resolveAlcance } from './pedidos-del-mes-core.js';
 import { puedeVerRecomendados } from './recomendados-acceso.js';
 import { diasEntre, normalizarConfig } from './recomendados-core.js';
 import { hoyArgentina, mapa, prepararPendientes, prepararPrecios } from './recomendados-datos.js';
+import { COLECCION_EVENTOS, enviarRecomendado } from './recomendados-enviar-core.js';
+import { medirRecomendados } from './recomendados-medicion-core.js';
 import { COLECCION, DIAS_VIGENCIA } from './recomendados-nocturno-core.js';
 import { textoFijo } from './recomendados-textos-core.js';
-
-export const COLECCION_EVENTOS = 'pedidos_recomendados_eventos';
 
 /** @typedef {import('./recomendados-core.js').Linea} Linea */
 
@@ -60,6 +62,7 @@ export function ponerAlDia({ lineas, suplentes, libre, precio, pendientes, minim
  *   db: any,
  *   getUserRole: (uid: string) => Promise<any>,
  *   stockEnVivo: (skus: string[]) => Promise<Record<string, number>|null>,
+ *   facturadoDelMes: (data: { anio: number, mes: number }) => Promise<any>,
  *   now?: () => number,
  *   log?: (msg: string, extra?: any) => void,
  * }} deps
@@ -105,17 +108,60 @@ export async function consultarRecomendados(deps, { auth, data }) {
         clienteNuevo: p.clienteNuevo === true,
         total: p.total,
         articulos: p.lineas.length,
+        orden: p.enviado?.orderNumber ?? null,
       })),
     };
   }
 
-  if (data?.accion !== 'detalle') throw mkErr('invalid-argument', 'acción desconocida');
+  if (data?.accion === 'resumen') {
+    const [anio, mes] = hoy.split('-').map(Number);
+    const anterior = mes === 1 ? { anio: anio - 1, mes: 12 } : { anio, mes: mes - 1 };
+    const envios = (
+      await db.collection(COLECCION_EVENTOS).where('tipo', '==', 'enviado').get()
+    ).docs
+      .map((/** @type {any} */ d) => d.data())
+      .filter(
+        (/** @type {any} */ e) =>
+          e.estado === 'enviado' && (alcance.nacional || carteras.includes(e.assignedVendor))
+      );
+    if (!envios.length) return { enviados: 0, montoEnviado: 0, pedidosFacturados: 0, facturado: 0 };
+    // El mes anterior también: un pedido pudo facturarse en dos partes.
+    const [actual, previo] = await Promise.all([
+      deps.facturadoDelMes({ anio, mes }),
+      deps.facturadoDelMes(anterior),
+    ]);
+    return {
+      ...medirRecomendados({
+        envios,
+        clientes: [...actual.clientes, ...previo.clientes],
+        mes: hoy.slice(0, 7),
+      }),
+      totalDelMes: actual.kpis.ars,
+    };
+  }
+
+  if (data?.accion !== 'detalle' && data?.accion !== 'enviar')
+    throw mkErr('invalid-argument', 'acción desconocida');
   const cardCode = String(data.cardCode || '').trim();
   if (!/^[\w.-]{1,30}$/.test(cardCode)) throw mkErr('invalid-argument', 'cliente inválido');
   const p = (await db.doc(`${COLECCION}/${cardCode}`).get()).data();
   // La misma respuesta si no existe o es de otro: no revela carteras ajenas.
   if (!p || !vigente(p) || !(alcance.nacional || carteras.includes(p.assignedVendor))) {
     throw mkErr('not-found', 'no hay un pedido recomendado para este cliente');
+  }
+  const cabeza = {
+    cardCode,
+    recId: p.recId,
+    nombre: p.nombre,
+    razonSocial: p.razonSocial,
+    localidad: p.localidad,
+    vendedor: p.assignedVendor,
+    clienteNuevo: p.clienteNuevo === true,
+  };
+  if (p.enviado) {
+    const { lineas, total } = await leer(`${COLECCION_EVENTOS}/${p.recId}-enviado`);
+    const { orderNumber: orden, sumado } = p.enviado;
+    return { ...cabeza, ok: true, orden, sumado, lineas, total };
   }
   const deCliente = async (/** @type {any} */ q) =>
     (await q.where('clientCardCode', '==', cardCode).get()).docs.map((/** @type {any} */ d) =>
@@ -149,6 +195,15 @@ export async function consultarRecomendados(deps, { auth, data }) {
     minimoArs: normalizarConfig(config).minimoArs,
   });
 
+  if (data.accion === 'enviar') {
+    const rolActual = String(rol.role).toLowerCase();
+    const enviado = await enviarRecomendado(
+      { db, now: ahora },
+      { auth, rol: rolActual, pedido: p, actual: r, visto: data.total, fecha: hoy }
+    );
+    if (enviado.ok || !('cambio' in enviado)) return enviado;
+  }
+
   try {
     await db.doc(`${COLECCION_EVENTOS}/${p.recId}-vista-${auth.uid}`).set({
       tipo: 'vista',
@@ -164,13 +219,7 @@ export async function consultarRecomendados(deps, { auth, data }) {
   }
 
   return {
-    cardCode,
-    recId: p.recId,
-    nombre: p.nombre,
-    razonSocial: p.razonSocial,
-    localidad: p.localidad,
-    vendedor: p.assignedVendor,
-    clienteNuevo: p.clienteNuevo === true,
+    ...cabeza,
     // Si cambió la lista, el texto guardado puede nombrar algo que ya no está.
     texto: r.quitados > 0 ? textoFijo(r.lineas) : p.texto,
     lineas: r.lineas.map((l) => ({
@@ -185,5 +234,7 @@ export async function consultarRecomendados(deps, { auth, data }) {
     total: r.total,
     bajoElMinimo: r.total < normalizarConfig(config).minimoArs,
     stockEnVivo: vivo !== null,
+    // Solo al enviar: lo que veía ya no es lo que hay, se muestra de nuevo.
+    cambio: data.accion === 'enviar',
   };
 }

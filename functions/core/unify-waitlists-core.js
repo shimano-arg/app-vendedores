@@ -45,6 +45,7 @@ import {
   INTERNO_FUERA_DE_PAREJA_MESSAGE,
   makeGetRoleDoc,
 } from './interno-scope.js';
+import { unirRecomendados } from './recomendados-marca.js';
 import { mergeLinesFromOrders } from './unificar-ordenes.js';
 
 /**
@@ -650,6 +651,7 @@ export async function unifyWaitlistsCore(deps, params) {
         items: mergedItems,
         pedidosOrigenes: dedupedOrigenes,
         unifiedFrom: unifiedFromAcc,
+        ...unirRecomendados([targetData, ...absorbedSnaps.map((abs) => abs.data)]),
         updatedAt: nowIso,
       };
       // Hereda source='stock-asignado-batch' §42 v1404.

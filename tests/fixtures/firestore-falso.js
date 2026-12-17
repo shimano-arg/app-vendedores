@@ -15,22 +15,41 @@ export function makeDb(estado) {
   const consultas = [];
   let autoId = 0;
   let transacciones = 0;
+  let cola = Promise.resolve();
   const leer = (col, id) => {
     const d = estado[col]?.[id];
     const copia = d === undefined ? undefined : structuredClone(d);
     return { id, exists: d !== undefined, data: () => copia, ref: refDe(col, id) };
   };
-  const refDe = (col, id) => ({ id, col, get: async () => leer(col, id) });
+  const refDe = (col, id) => ({
+    id,
+    col,
+    get: async () => leer(col, id),
+    set: async (data) => {
+      exigirSinUndefined(data, `${col}/${id}`);
+      estado[col] ||= {};
+      estado[col][id] = structuredClone(data);
+    },
+    update: async (data) => {
+      if (!estado[col]?.[id]) throw new Error('NOT_FOUND');
+      estado[col][id] = { ...estado[col][id], ...structuredClone(data) };
+    },
+    delete: async () => {
+      delete estado[col]?.[id];
+    },
+  });
   /** Fuera de la transacción también se puede leer: `where(...).limit(n).get()`. */
-  const consulta = (col, campo, valor) => {
+  const consulta = (col, campo, valor, previos = []) => {
+    const filtros = [...previos, ...(campo ? [[campo, valor]] : [])];
     const q = {
       col,
       campo,
       valor,
       limit: () => q,
+      where: (c, _op, v) => consulta(col, c, v, filtros),
       async get() {
         const docs = Object.keys(estado[col] || {})
-          .filter((id) => estado[col][id][campo] === valor)
+          .filter((id) => filtros.every(([c, v]) => (estado[col][id][c] ?? null) === v))
           .map((id) => leer(col, id));
         return { docs, empty: !docs.length, forEach: (f) => docs.forEach(f) };
       },
@@ -41,8 +60,16 @@ export function makeDb(estado) {
     collection: (col) => ({
       doc: (id) => refDe(col, id ?? `auto-${++autoId}`),
       where: (campo, _op, valor) => consulta(col, campo, valor),
+      get: () => consulta(col).get(),
     }),
-    async runTransaction(fn) {
+    doc: (ruta) => refDe(...ruta.split('/')),
+    /** De a una: Firestore reintenta la que leyó algo que otra cambió. */
+    runTransaction(fn) {
+      const r = cola.then(() => this.correrTransaccion(fn));
+      cola = r.catch(() => {});
+      return r;
+    },
+    async correrTransaccion(fn) {
       transacciones++;
       const pendientes = [];
       const escribir = (tipo) => (ref, data) => {

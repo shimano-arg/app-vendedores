@@ -2,6 +2,7 @@
 // Lo llama applyRolePermissions. La pantalla es un chunk aparte
 // (pedidos-recomendados.js) y el permiso real lo controla el servidor.
 import { puedeVerRecomendados } from '../pure/recomendados-acceso.js';
+import { skusRecomendados } from '../pure/recomendados-marca.js';
 
 let consulta = 0;
 
@@ -26,4 +27,12 @@ export async function mostrarBotonRecomendados({ db, rol, vendedor }) {
   }
 }
 
-if (typeof window !== 'undefined') Object.assign(window, { mostrarBotonRecomendados });
+/** Marca para las tarjetas de órdenes y pedidos, o '' si no vino de acá. */
+const chipRecomendado = (/** @type {any} */ doc) =>
+  skusRecomendados(doc).size
+    ? '<span class="chip-recomendado" title="Trae artículos de Pedidos recomendados">RECOMENDADO</span>'
+    : '';
+
+if (typeof window !== 'undefined') {
+  Object.assign(window, { mostrarBotonRecomendados, skusRecomendados, chipRecomendado });
+}

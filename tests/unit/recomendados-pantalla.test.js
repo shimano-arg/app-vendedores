@@ -3,8 +3,8 @@ import { describe, expect, it } from 'vitest';
 import {
   filtrarPedidos,
   textoArmado,
-  textoCompartir,
   textoObjetivo,
+  textoResumen,
 } from '../../src/pure/recomendados-vista.js';
 
 const leer = (f) => readFileSync(f, 'utf8');
@@ -39,13 +39,22 @@ describe('textos y filtros', () => {
     expect(textoObjetivo(10, 10)).toBe('Ya llegaste a tu objetivo del mes');
     expect(textoObjetivo(null, 5)).toBe('');
   });
-  it('lo que se comparte no lleva motivos ni datos de otras casas', () => {
-    const t = textoCompartir({
-      total: 300000,
-      lineas: [{ sku: 'A', desc: 'REEL A', cantidad: 3, importe: 300000, motivo: 'Lo llevan 6' }],
+  it('resumen de lo enviado y facturado', () => {
+    const r = {
+      enviados: 3,
+      montoEnviado: 4500000,
+      pedidosFacturados: 1,
+      facturado: 1500000,
+      totalDelMes: 40000000,
+    };
+    expect(textoResumen(r)).toEqual({
+      enviados: '3 pedidos por $ 4.500.000',
+      facturado: '$ 1.500.000 de 1 pedido (3,8% de lo facturado)',
     });
-    expect(t).toContain('3 x REEL A (A): $ 300.000');
-    expect(t).not.toContain('Lo llevan');
+    expect(textoResumen({ enviados: 0, facturado: 0 })).toEqual({
+      enviados: 'Ninguno todavía',
+      facturado: 'Nada todavía',
+    });
   });
 });
 
