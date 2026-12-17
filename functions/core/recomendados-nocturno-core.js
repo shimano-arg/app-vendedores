@@ -11,7 +11,7 @@
  */
 import { calcularRecomendados, diasEntre, normalizarConfig } from './recomendados-core.js';
 import { leerDatos } from './recomendados-datos.js';
-import { huellaTexto, textoFijo, validarTexto, vocabulario } from './recomendados-textos-core.js';
+import { huellaTexto, textoFijo, validarTexto } from './recomendados-textos-core.js';
 
 /** @typedef {import('./recomendados-core.js').Pedido} Pedido */
 
@@ -110,10 +110,10 @@ async function guardar(db, cambios) {
 }
 
 /**
- * @param {{ db: any, pendientes: any[], catalogo: Set<string>, limiteMs: number,
+ * @param {{ db: any, pendientes: any[], limiteMs: number,
  *   now: () => number, redactar: (lineas: any[]) => Promise<any> }} x
  */
-async function redactarTextos({ db, pendientes, catalogo, limiteMs, now, redactar }) {
+async function redactarTextos({ db, pendientes, limiteMs, now, redactar }) {
   const cuenta = { escritos: 0, descartados: 0, fallidos: 0 };
   const cola = [...pendientes];
   let seguidas = 0;
@@ -121,7 +121,10 @@ async function redactarTextos({ db, pendientes, catalogo, limiteMs, now, redacta
     while (cola.length > 0 && seguidas < FALLAS_SEGUIDAS && now() < limiteMs) {
       const p = cola.shift();
       try {
-        const texto = validarTexto(await redactar(p.lineas), p.lineas, catalogo);
+        // Si lo que escribió no pasa el control, una segunda oportunidad.
+        const texto =
+          validarTexto(await redactar(p.lineas), p.lineas) ||
+          validarTexto(await redactar(p.lineas), p.lineas);
         seguidas = 0;
         if (!texto) {
           cuenta.descartados++;
@@ -198,7 +201,6 @@ export async function correrRecomendados(deps) {
   const textos = await redactarTextos({
     db,
     pendientes: docs.filter((d) => d.textoOrigen === 'fijo'),
-    catalogo: vocabulario(datos.articulos.map((a) => a.desc)),
     limiteMs: inicio + (deps.maximoMs ?? 360000),
     now,
     redactar: deps.redactar,

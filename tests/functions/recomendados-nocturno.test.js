@@ -75,7 +75,8 @@ function datos() {
   return { hoy: HOY, clientes, articulos, ventas, pendientes: new Map(), centros: [] };
 }
 
-const IA = { lineas: ['Los reels Alfa ya se mueven en la zona.', 'Sumá Bravo para completar.'] };
+// Acá cada cliente tiene un solo grupo de artículos: una línea.
+const IA = { lineas: ['Los reels Alfa son buena opción para la zona.'] };
 const correr = (b, extra = {}) => {
   const deps = {
     db: b.db,
@@ -139,8 +140,22 @@ describe('correrRecomendados', () => {
 
   it('descarta lo que la IA inventa', async () => {
     const b = base();
-    await correr(b, { redactar: async () => ({ lineas: ['Llevá 99 reels Alfa hoy.', 'Dale.'] }) });
+    await correr(b, { redactar: async () => ({ lineas: ['Puede sumar 99 reels Alfa.'] }) });
     expect(pedido(b, 'C1').textoOrigen).toBe('fijo');
+  });
+
+  it('si la primera frase no sirve pide otra, una sola vez', async () => {
+    const b = base();
+    const redactar = vi
+      .fn(async () => IA)
+      .mockResolvedValueOnce({ lineas: ['Llegó el reel Alfa.'] });
+    await correr(b, { redactar });
+    expect(redactar).toHaveBeenCalledTimes(5);
+    expect(Object.keys(b.estado).filter((k) => b.estado[k].textoOrigen === 'ia')).toHaveLength(4);
+
+    const siempreMal = vi.fn(async () => ({ lineas: ['Llegó el reel Alfa.'] }));
+    await correr(base(), { redactar: siempreMal });
+    expect(siempreMal).toHaveBeenCalledTimes(8);
   });
 
   it('no pide textos si ya se acabó el tiempo', async () => {
