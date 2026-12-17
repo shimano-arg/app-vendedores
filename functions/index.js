@@ -120,6 +120,8 @@ import {
   RATE_LIMITS,
   recordAuthGateResult,
 } from './core/rate-limit-core.js';
+import { correrRecomendados, ESQUEMA_HISTORIAL } from './core/recomendados-nocturno-core.js';
+import { pedirTexto } from './core/recomendados-textos-core.js';
 // (incidente Federico 2026-11-20, v1568+): reconcile pedidos app_only con
 // reason='sap_item_not_found_all_lines' cuando Mariano crea el alta SAP.
 import { reconcileAppOnlyCore } from './core/reconcile-app-only-core.js';
@@ -4825,6 +4827,60 @@ export const recomputeClientBuyerStats = onSchedule(
       's'
     );
     return { detalle: `${written} clientes` };
+  })
+);
+
+/**
+ * Pedidos recomendados: cálculo de cada noche, después de las tareas de las
+ * 03:00 a 04:30. Solo lee ventas y stock; no escribe en SAP.
+ */
+export const calcularRecomendadosCF = onSchedule(
+  {
+    region: REGION,
+    schedule: '0 5 * * *',
+    timeZone: 'America/Argentina/Buenos_Aires',
+    retryCount: 1,
+    maxInstances: 1,
+    memory: '1GiB',
+    timeoutSeconds: 540,
+    secrets: [GEMINI_API_KEY],
+  },
+  conEstado('recomendados', async () => {
+    const { BigQuery } = await import('@google-cloud/bigquery');
+    const fs = await import('node:fs/promises');
+    const os = await import('node:os');
+    const path = await import('node:path');
+    const bq = new BigQuery({
+      projectId: 'app-vendedores-shimano',
+      location: 'southamerica-east1',
+    });
+    return correrRecomendados({
+      db: getFirestore(),
+      bq,
+      // Reemplaza la partición del día: repetir la corrida no duplica filas.
+      guardarHistorial: async (fecha, filas) => {
+        const file = path.join(os.tmpdir(), `recomendados-${Date.now()}.ndjson`);
+        await fs.writeFile(file, filas.map((f) => JSON.stringify(f)).join('\n'));
+        try {
+          await bq
+            .dataset('shimano_app')
+            .table(`recomendados_historial$${fecha.replace(/-/g, '')}`)
+            .load(file, {
+              sourceFormat: 'NEWLINE_DELIMITED_JSON',
+              writeDisposition: 'WRITE_TRUNCATE',
+              createDisposition: 'CREATE_IF_NEEDED',
+              timePartitioning: { type: 'DAY', field: 'fecha' },
+              schema: { fields: ESQUEMA_HISTORIAL },
+              location: 'southamerica-east1',
+            });
+        } finally {
+          await fs.rm(file, { force: true });
+        }
+      },
+      redactar: (lineas) =>
+        pedirTexto({ fetch: globalThis.fetch, apiKey: GEMINI_API_KEY.value() }, lineas),
+      log: (msg, extra) => console.log(msg, extra || {}),
+    });
   })
 );
 

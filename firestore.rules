@@ -1652,6 +1652,15 @@ service cloud.firestore {
       allow write: if false;
     }
 
+    // Pedidos recomendados: el navegador no accede. Los entrega una funcion que
+    // filtra por la cartera de quien consulta; los escribe el calculo nocturno.
+    match /pedidos_recomendados/{cardCode} {
+      allow read, write: if false;
+    }
+    match /pedidos_recomendados_eventos/{eventoId} {
+      allow read, write: if false;
+    }
+
     // v1346 Telemetria del modal de sugerencias. Cada apertura crea un doc;
     // acciones se appendean mientras el modal esta abierto; cierra con closedAt.
     // Create/update solo del propio vendedor (email match). Read admin/gerente.
