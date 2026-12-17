@@ -41,7 +41,7 @@
  */
 
 const SHIMANO_DOMAINS = ['shimano.com.ar', 'shimano.uy'];
-const GEMINI_MODEL = 'gemini-2.5-flash';
+export const GEMINI_MODEL = 'gemini-2.5-flash';
 const DEFAULT_TIMEOUT_MS = 45000;
 
 // Extraido verbatim del frontend v550 (rendiciones.js:51-87). Cambios de
