@@ -4,7 +4,6 @@ import {
   pedirTexto,
   textoFijo,
   validarTexto,
-  vocabulario,
 } from '../../functions/core/recomendados-textos-core.js';
 
 const linea = (desc, razones = {}) => ({
@@ -22,38 +21,47 @@ const LINEAS = [
   linea('REEL FX 2500', { recompra: 1 }),
   linea('BOLSO BALTICA GRANDE', { vecinos: 0.5 }),
 ];
-const CATALOGO = vocabulario([...LINEAS.map((l) => l.desc), 'REEL NEXAVE 4000', 'CAÑA CATANA']);
-const BIEN = 'Los reels Sienna 4000 ya se mueven en la zona, es buen momento.';
-const validar = (a, b = 'Sumá el bolso Baltica para completar la vidriera.') =>
-  validarTexto({ lineas: [a, b] }, LINEAS, CATALOGO);
+const REPONER = 'Ya trabaja el reel FX 2500: buen momento para reponerlo.';
+const SUMAR = 'Puede sumar el Sienna 4000 y el bolso Baltica, que llevan otras casas de la zona.';
+const validar = (a = REPONER, b = SUMAR) => validarTexto({ lineas: [a, b] }, LINEAS);
 
 describe('validarTexto', () => {
-  it('acepta dos líneas respaldadas por el pedido', () => {
-    expect(validar(BIEN)).toHaveLength(2);
-    expect(validar('Reponé los reels FX 2500, que ya los conoce.')).toHaveLength(2);
+  it('acepta una línea por grupo, respaldada por el pedido', () => {
+    expect(validar()).toEqual([REPONER, SUMAR]);
+    const soloReponer = [LINEAS[1]];
+    expect(validarTexto({ lineas: [REPONER] }, soloReponer)).toEqual([REPONER]);
+    expect(validarTexto({ lineas: [REPONER, SUMAR] }, soloReponer)).toBeNull();
   });
 
   it.each([
-    ['una cantidad que no es del modelo', 'Llevá 7 reels Sienna para la zona.'],
-    ['un modelo con el número de otro', 'El reel Sienna 2500 camina muy bien.'],
-    ['un número suelto al principio', '4000 motivos para llevar el Sienna.'],
+    ['una cantidad que no es del modelo', 'Puede sumar 7 reels Sienna.'],
+    ['un modelo con el número de otro', 'Puede sumar el reel Sienna 2500.'],
+    ['un número suelto al principio', '4000 opciones para sumar el Sienna.'],
     ['una cantidad en letras', 'Seis casas ya trabajan el Sienna 4000.'],
-    ['un artículo que no está en el pedido', 'Sumá el Nexave, que sale mucho.'],
-    ['otro tipo de artículo', 'Sumá unas cañas para acompañar.'],
+    ['un artículo que no está en el pedido', 'Puede sumar el Nexave.'],
+    ['otro tipo de artículo', 'Puede sumar cañas para acompañar el Sienna.'],
+    ['algo para reponer como si fuera nuevo', 'Puede sumar el reel FX.'],
     ['un precio', 'El Sienna 4000 sale $ 53.000 nomás.'],
-    ['una promesa', 'Te hacemos un descuento en el Sienna 4000.'],
-    ['jerga', 'El SKU del Sienna 4000 anda muy bien.'],
-    ['un enlace', 'Mirá el Sienna en https://ejemplo.com ahora.'],
-    ['una línea larga', `Sienna 4000 ${'muy bueno '.repeat(12)}`],
+    ['una promesa', 'Con descuento puede sumar el Sienna 4000.'],
+    ['jerga', 'El SKU del Sienna 4000 es buena opción.'],
+    ['un enlace', 'Puede sumar el Sienna en https://ejemplo.com'],
+    ['una línea larga', `Sienna 4000 ${'buena opción '.repeat(12)}`],
     ['una línea vacía', ''],
+    ['una línea que no nombra ningún artículo', 'Buen momento para sumar variedad.'],
+    // Salieron en la primera corrida real.
+    ['hablarle como a un pescador', 'Sumá el reel Sienna para tus salidas.'],
+    ['otra forma de hablar', 'Reponed el reel Sienna.'],
+    ['una marca mal escrita', 'Puede sumar el Siena y el bolso Baltica.'],
+    ['una novedad inventada', 'Llegó el reel Sienna 4000 para sumar.'],
+    ['una seguridad inventada', 'Reposición asegurada con el Sienna 4000.'],
   ])('rechaza %s', (_n, texto) => {
-    expect(validar(texto)).toBeNull();
+    expect(validar(undefined, texto)).toBeNull();
   });
 
-  it.each([null, {}, { lineas: 'x' }, { lineas: [BIEN] }, { lineas: [BIEN, 3] }])(
+  it.each([null, {}, { lineas: 'x' }, { lineas: [REPONER] }, { lineas: [REPONER, 3] }])(
     'rechaza una respuesta con otra forma: %j',
     (r) => {
-      expect(validarTexto(r, LINEAS, CATALOGO)).toBeNull();
+      expect(validarTexto(r, LINEAS)).toBeNull();
     }
   );
 });
@@ -78,7 +86,7 @@ describe('pedirTexto', () => {
     json: async () => ({ candidates: [{ content: { parts: [{ text: texto }] } }] }),
   });
 
-  it('manda solo nombres y motivos, y la clave no va en la dirección', async () => {
+  it('manda solo nombres por grupo, y la clave no va en la dirección', async () => {
     const fetch = vi.fn(async () => respuesta('{"lineas":["a","b"]}'));
     expect(await pedirTexto({ fetch, apiKey: 'clave-falsa' }, LINEAS)).toEqual({
       lineas: ['a', 'b'],
@@ -86,8 +94,10 @@ describe('pedirTexto', () => {
     const [url, req] = fetch.mock.calls[0];
     expect(url).not.toContain('clave-falsa');
     const enviado = JSON.parse(JSON.parse(req.body).contents[0].parts[0].text);
-    expect(enviado).toHaveLength(3);
-    for (const x of enviado) expect(Object.keys(x)).toEqual(['articulo', 'motivo']);
+    expect(enviado).toEqual({
+      reponer: ['REEL FX 2500'],
+      sumar: ['REEL SIENNA 4000 FG', 'BOLSO BALTICA GRANDE'],
+    });
   });
 
   it('falla si el servicio responde mal o no devuelve JSON', async () => {
