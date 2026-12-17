@@ -431,6 +431,7 @@ import './domains/sap-service-layer.js'; // sapSL objeto usado por sap-auto-send
 import './domains/sap-auto-send-listener.js'; // ensureSapAutoSendListener reactivo
 import './domains/sap-admin-panel.js'; // listenSapMaps + ensureSapConfigListener al login
 // Stack S-2 T4 (fire-and-forget, 20% sampling, no behavior change).
+import './domains/recomendados-boton.js'; // botón de Pedidos recomendados según permiso
 import './domains/mobile-shell.js'; // Inicio + barra inferior del celular (v1660)
 import './domains/instrumentation.js'; // initInstrumentation (Web Vitals + cache + timing)
 
@@ -518,6 +519,7 @@ installChunkStubs('panel-control', ['openPanelControl', 'closePanelControl', 're
 installChunkStubs('dashboard-ventas', ['openDashboardVentas', 'closeDashboardVentas']);
 // v1540 APP-06: Pedidos del mes (facturación por cliente/SKU).
 installChunkStubs('pedidos-del-mes', ['openPedidosDelMes', 'closePedidosDelMes']);
+installChunkStubs('pedidos-recomendados', ['openPedidosRecomendados', 'closePedidosRecomendados']);
 // v1283 (2026-10-20): reemplazo de 'seguimiento' chunk por 'cartera-vendor'.
 // El modal viejo (6 tabs) fue tirado; el nuevo es dashboard de analisis de
 // cartera por vendedor. Ver docs/superpowers/specs/2026-10-20-cartera-vendor-analisis-design.md

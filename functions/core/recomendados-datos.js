@@ -28,9 +28,25 @@ const codigo = (/** @type {unknown} */ s) =>
     .toUpperCase();
 
 /** Varios mapas de la foto de stock se guardan como texto JSON. */
-function mapa(/** @type {any} */ v) {
+export function mapa(/** @type {any} */ v) {
   const o = typeof v === 'string' ? JSON.parse(v) : v;
   return o && typeof o === 'object' ? o : {};
+}
+
+/**
+ * Precio por artículo. La lista vigente le gana a la temporal.
+ * @param {any} precios
+ * @param {any} temporales
+ */
+export function prepararPrecios(precios, temporales) {
+  /** @type {Map<string, number>} */
+  const lista = new Map();
+  for (const fuente of [temporales, precios]) {
+    for (const [k, v] of Object.entries(fuente || {})) {
+      if (Number(v) > 0) lista.set(codigo(k), Number(v));
+    }
+  }
+  return lista;
 }
 
 /** Fecha de hoy en Argentina, AAAA-MM-DD. */
@@ -82,13 +98,7 @@ export function prepararArticulos({
 }) {
   const reservas = collectAsignadasConfirmadasFromPedidos(pedidos, ahora);
   const bloqueados = new Set(Object.keys(mapa(snapshot.preLanzamientoBySku)).map(codigo));
-  /** @type {Map<string, number>} */
-  const lista = new Map();
-  for (const fuente of [preciosTemporales, precios]) {
-    for (const [k, v] of Object.entries(fuente || {})) {
-      if (Number(v) > 0) lista.set(codigo(k), Number(v));
-    }
-  }
+  const lista = prepararPrecios(precios, preciosTemporales);
   const fichas = new Map(catalogo.map((c) => [codigo(c.code), c]));
   /** @type {Map<string, { sku: string, desc: string, precio: number, libre: number }>} */
   const out = new Map();

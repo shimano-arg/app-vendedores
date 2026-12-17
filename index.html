@@ -3311,6 +3311,9 @@ body.can-revision .pm-back-to-waitlist{display:inline-flex}
          Visible para admin, gerente y vendedor (applyRolePermissions); solo
          desktop: el CSS #pedidos-mes-btn lo oculta en tablet y mobile. -->
     <button class="btn-zonas" id="pedidos-mes-btn" onclick="openPedidosDelMes()" title="Pedidos del mes: lo facturado a cada cliente, por SKU" style="background:#0f4c81;color:#fff;display:none">Pedidos del mes</button>
+    <!-- Pedidos recomendados: lo muestra mostrarBotonRecomendados() a quien tenga
+         la sección habilitada. En el celular se entra desde Inicio. -->
+    <button class="btn-zonas" id="pedidos-recomendados-btn" onclick="openPedidosRecomendados()" title="Un pedido sugerido para cada cliente, con stock libre" style="display:none">Pedidos recomendados</button>
     <!-- v451 (2026-08-11): boton REVISION Excel. Cargar Excel del cliente y ver
          backorder + disponible + pedido por SKU. Solo lectura, no persiste. CSS
          .revision-btn oculto por default; body.can-revision lo muestra
@@ -4499,6 +4502,16 @@ body.can-revision .pm-back-to-waitlist{display:inline-flex}
       <div id="pdm-filtros" class="pdm-filtros"></div>
       <div id="pdm-kpis" class="pdm-kpis"></div>
       <div id="pdm-list" class="pdm-list"></div>
+    </div>
+  </div>
+  <!-- Pedidos recomendados: el contenido lo arma el chunk src/domains/pedidos-recomendados.js. -->
+  <div class="modal-overlay" id="pedidos-recomendados-modal" onclick="if(event.target===this)closePedidosRecomendados()">
+    <div class="modal-box" role="dialog" aria-modal="true" aria-labelledby="rec-titulo">
+      <div class="modal-head">
+        <h2 id="rec-titulo">Pedidos recomendados</h2>
+        <button class="modal-close" onclick="closePedidosRecomendados()" aria-label="Cerrar">&times;</button>
+      </div>
+      <div id="rec-cuerpo"></div>
     </div>
   </div>
   <div class="modal-overlay" id="dashboard-ventas-modal" onclick="if(event.target===this)closeDashboardVentas()">
@@ -6531,7 +6544,7 @@ _logT('script start');
 // Se loguea apenas arranca el script asi en F12 -> Console se ve clarito
 // que version esta corriendo. Tambien chequeamos contra la version del SW
 // para detectar desync (HTML nuevo + SW viejo o viceversa).
-const APP_VERSION = 'v1685';
+const APP_VERSION = 'v1686';
 window.APP_VERSION = APP_VERSION;
 
 // v1581 (2026-11-25): helper debounce global para buscadores pesados.
@@ -33249,6 +33262,7 @@ function applyRolePermissions(){
     const _pdmOk = userRole === 'admin' || userRole === 'gerente' || userRole === 'vendedor' || userRole === 'interno';
     pedidosMesBtnEl.style.display = _pdmOk ? '' : 'none';
   }
+  window.mostrarBotonRecomendados?.({ db: fbDb, rol: userRole, vendedor: assignedVendor });
   document.getElementById('campaigns-btn').style.display = isAdminOrGerente ? '' : 'none';
   // v1545: Master Clientes para admin/gerente (edición) + vendedor/interno
   // (solo lectura, solo sus clientes; ver src/pure/master-clientes-scope.js).
