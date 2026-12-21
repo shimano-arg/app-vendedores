@@ -75,7 +75,12 @@ if (!articulos.length) {
     if (vk === vendedores[0] && n > 0 && (ventas6.get(`${vendedores[1]}__${sku}`) || 0) > 0)
       candidatos.add(sku);
   }
-  articulos = [...candidatos].sort((a, b) => pendienteOC(b) - pendienteOC(a)).slice(0, 3);
+  const juntos = (sku) =>
+    (ventas6.get(`${vendedores[0]}__${sku}`) || 0) + (ventas6.get(`${vendedores[1]}__${sku}`) || 0);
+  // Primero los que tienen órdenes de compra abiertas; a igualdad, los que más vendieron los dos.
+  articulos = [...candidatos]
+    .sort((a, b) => pendienteOC(b) - pendienteOC(a) || juntos(b) - juntos(a) || a.localeCompare(b))
+    .slice(0, 3);
 }
 
 // Por artículo: stock, plazo, órdenes, referencia, plan de prueba y sugerencia.
@@ -263,7 +268,7 @@ WHERE is_pesca = TRUE AND doc_date >= PARSE_DATE('%Y-%m-%d', @desde)
   const comparadas = casos.reduce((s, c) => s + c.ordenes.length, 0);
   controlar(
     '7. Órdenes de compra en la misma unidad que las ventas',
-    distintas.length === 0,
+    comparadas > 0 && distintas.length === 0,
     distintas.length
       ? distintas.slice(0, 5).join(', ')
       : comparadas
