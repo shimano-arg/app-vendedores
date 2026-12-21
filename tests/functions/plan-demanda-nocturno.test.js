@@ -139,6 +139,35 @@ describe('correrReferenciaPlan', () => {
     expect(estado.plan_demanda_articulos.B2).toEqual({ itemCode: 'B2', plazoSugerido: 1 });
     expect(estado.plan_demanda_articulos.ZZ).toBeUndefined();
   });
+  it('si falla la consulta de plazos, la referencia se actualiza igual y la corrida avisa', async () => {
+    const { estado, correr, bq } = armar();
+    const original = bq.query.getMockImplementation();
+    bq.query.mockImplementation(async (/** @type {any} */ q) => {
+      if (String(q.query).includes('planDemanda:plazos')) throw new Error('tope de bytes');
+      return original(q);
+    });
+    const r = await correr();
+    expect(r.ok).toBe(false);
+    expect(r.detalle).toContain('plazos sugeridos fallaron');
+    expect(estado.plan_demanda_referencia.VENDEDOR_UNO__A1.porMes).toEqual({
+      '2026-03': 4,
+      '2026-04': 2,
+    });
+    expect(estado.plan_demanda_referencia._stock).toBeDefined();
+  });
+  it('saltea los códigos del catálogo que no sirven como id', async () => {
+    const { estado, correr } = armar({
+      plazos: [
+        { sku: 'A1', doc_date: '2026-01-10', req: '2026-03-10' },
+        { sku: 'X/Y', doc_date: '2026-01-10', req: '2026-03-10' },
+      ],
+    });
+    estado.product_catalog.chunk_0.items.push({ code: 'X/Y', desc: 'Raro' });
+    const r = await correr();
+    expect(r.ok).toBe(true);
+    expect(estado.plan_demanda_articulos.A1.plazoSugerido).toBe(2);
+    expect(Object.keys(estado.plan_demanda_articulos)).toEqual(['A1']);
+  });
   it('en pausa no consulta nada', async () => {
     const { correr, bq } = armar({ config: { pausado: true } });
     expect(await correr()).toEqual({ ok: true, detalle: 'en pausa' });

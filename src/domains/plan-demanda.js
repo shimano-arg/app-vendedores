@@ -463,7 +463,12 @@ async function aplicarFamilia(b) {
       `Listo: ${r.cambiados} ${r.cambiados === 1 ? 'artículo cambiado' : 'artículos cambiados'}.`
     );
   } catch (e) {
-    avisoFamilia(mensajeError(e));
+    // Puede haber quedado aplicado a una parte: se recarga la lista y el botón
+    // vuelve a pedir confirmación.
+    reiniciarFamilia();
+    state.plazos = null;
+    await cargarPlazos();
+    avisoFamilia(`${mensajeError(e)} Puede haber quedado aplicado a una parte: revisá la lista.`);
   } finally {
     const nuevo = $('pd-fam-aplicar');
     if (nuevo) nuevo.disabled = false;

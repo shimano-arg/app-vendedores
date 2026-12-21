@@ -131,3 +131,10 @@ export function calcularSugerencia({ meses, planeado, stockLibre, llegadas, hoy,
   });
   return { filas, total, sinFecha };
 }
+
+/**
+ * Código de artículo que sirve como parte de un id: sin '_' al principio o al
+ * final ni '__', porque el id del plan es `${clave}__${código}` y no puede
+ * quedar ambiguo con la clave de otro vendedor. Tampoco '/', que cortaría la ruta.
+ */
+export const CODIGO_ARTICULO = /^(?!_)(?!.*__)(?!.*_$)[A-Z0-9._-]{1,40}$/;

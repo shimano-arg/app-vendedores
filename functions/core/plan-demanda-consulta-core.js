@@ -6,7 +6,7 @@
  * La clave del vendedor sale siempre de roles/{uid}, nunca de lo que manda la app.
  */
 import { accesoPlanDemanda, normalizarConfigPlan } from './plan-demanda-acceso.js';
-import { mesesHorizonte, normalizarVendorKey } from './plan-demanda-core.js';
+import { CODIGO_ARTICULO, mesesHorizonte, normalizarVendorKey } from './plan-demanda-core.js';
 import { accionPlazos } from './plan-demanda-plazos-core.js';
 import { hoyArgentina } from './recomendados-datos.js';
 
@@ -14,9 +14,7 @@ const PLAN = 'plan_demanda';
 const CAMBIOS = 'plan_demanda_cambios';
 const REFERENCIA = 'plan_demanda_referencia';
 const ARTICULOS = 'plan_demanda_articulos';
-// Sin '_' al principio o al final ni '__': el id es `${clave}__${código}` y no
-// puede quedar ambiguo con la clave de otro vendedor.
-const CODIGO = /^(?!_)(?!.*__)(?!.*_$)[A-Z0-9._-]{1,40}$/;
+const CODIGO = CODIGO_ARTICULO;
 const TOPE = 99999;
 
 /** @param {string} code @param {string} message */

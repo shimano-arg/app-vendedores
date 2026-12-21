@@ -5,7 +5,7 @@
  * planDemandaCF para mostrarlo en la grilla. No escribe en BigQuery ni en SAP.
  */
 import { normalizarConfigPlan } from './plan-demanda-acceso.js';
-import { plazoSugerido, sumarMeses } from './plan-demanda-core.js';
+import { CODIGO_ARTICULO, plazoSugerido, sumarMeses } from './plan-demanda-core.js';
 import {
   CONSULTA_PLAZOS,
   CONSULTA_REFERENCIA,
@@ -28,7 +28,7 @@ export async function correrReferenciaPlan({ db, bq, ahora }) {
   const cfg = normalizarConfigPlan((await db.doc('app_config/plan_demanda_config').get()).data());
   if (cfg.pausado) return { ok: true, detalle: 'en pausa' };
   const desde = `${sumarMeses(hoyArgentina(ahora).slice(0, 7), -12)}-01`;
-  const [filas, snapshot, pedidos, previos, filasPlazos, trozos, articulos] = await Promise.all([
+  const [filas, snapshot, pedidos, previos] = await Promise.all([
     bq
       .query({
         query: CONSULTA_REFERENCIA,
@@ -50,11 +50,6 @@ export async function correrReferenciaPlan({ db, bq, ahora }) {
       .collection(COL)
       .get()
       .then((/** @type {any} */ s) => s.docs.map((/** @type {any} */ d) => d.id)),
-    bq
-      .query({ query: CONSULTA_PLAZOS, maximumBytesBilled: TOPE_BYTES })
-      .then((/** @type {any[]} */ r) => r[0]),
-    db.collection('product_catalog').get(),
-    db.collection(ARTICULOS).get(),
   ]);
   const referencia = prepararReferencia(filas);
   const anteriores = previos.filter((/** @type {string} */ id) => id !== STOCK);
@@ -79,15 +74,6 @@ export async function correrReferenciaPlan({ db, bq, ahora }) {
     );
   }
   ops.push((b) => b.set(db.collection(COL).doc(STOCK), { porSku: stock, calculadoAt: ahora }));
-  const sugeridos = cambiosDePlazo({ filasPlazos, trozos, articulos });
-  for (const [itemCode, valor] of sugeridos)
-    ops.push((b) =>
-      b.set(
-        db.collection(ARTICULOS).doc(itemCode),
-        { itemCode, plazoSugerido: valor },
-        { merge: true }
-      )
-    );
   const borrados = anteriores.filter((/** @type {string} */ id) => !referencia.has(id));
   for (const id of borrados) ops.push((b) => b.delete(db.collection(COL).doc(id)));
   for (let i = 0; i < ops.length; i += LOTE) {
@@ -95,10 +81,46 @@ export async function correrReferenciaPlan({ db, bq, ahora }) {
     for (const op of ops.slice(i, i + LOTE)) op(b);
     await b.commit();
   }
-  return {
-    ok: true,
-    detalle: `${referencia.size} pares, ${Object.keys(stock).length} artículos con stock, ${borrados.length} borrados, ${sugeridos.size} plazos sugeridos`,
-  };
+  const resumen = `${referencia.size} pares, ${Object.keys(stock).length} artículos con stock, ${borrados.length} borrados`;
+  // El plazo sugerido va aparte y después: si falla, la referencia ya quedó al día.
+  try {
+    const n = await escribirPlazosSugeridos({ db, bq });
+    return { ok: true, detalle: `${resumen}, ${n} plazos sugeridos` };
+  } catch (e) {
+    return {
+      ok: false,
+      detalle: `${resumen}; plazos sugeridos fallaron: ${String(/** @type {any} */ (e)?.message || e).slice(0, 120)}`,
+    };
+  }
+}
+
+/**
+ * Lee las órdenes de compra y escribe el plazo sugerido de cada artículo del
+ * catálogo que cambió, con merge (no toca el plazo que carga compras).
+ * @param {{ db: any, bq: any }} x
+ * @returns {Promise<number>} cuántos artículos cambiaron
+ */
+async function escribirPlazosSugeridos({ db, bq }) {
+  const [filasPlazos, trozos, articulos] = await Promise.all([
+    bq
+      .query({ query: CONSULTA_PLAZOS, maximumBytesBilled: TOPE_BYTES })
+      .then((/** @type {any[]} */ r) => r[0]),
+    db.collection('product_catalog').get(),
+    db.collection(ARTICULOS).get(),
+  ]);
+  const sugeridos = cambiosDePlazo({ filasPlazos, trozos, articulos });
+  const lista = [...sugeridos];
+  for (let i = 0; i < lista.length; i += LOTE) {
+    const b = db.batch();
+    for (const [itemCode, valor] of lista.slice(i, i + LOTE))
+      b.set(
+        db.collection(ARTICULOS).doc(itemCode),
+        { itemCode, plazoSugerido: valor },
+        { merge: true }
+      );
+    await b.commit();
+  }
+  return sugeridos.size;
 }
 
 /**
@@ -126,7 +148,7 @@ function cambiosDePlazo({ filasPlazos, trozos, articulos }) {
       const code = String(it.code ?? '')
         .trim()
         .toUpperCase();
-      if (!code) continue;
+      if (!CODIGO_ARTICULO.test(code)) continue; // no sirve como id de documento
       const nuevo = lineas.has(code) ? plazoSugerido(lineas.get(code) || []) : null;
       const previo = guardados.get(code)?.plazoSugerido;
       const antes = Number.isInteger(previo) ? previo : null;

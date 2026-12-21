@@ -86,7 +86,10 @@ function simular(flag) {
         ],
       };
     if (datos.accion === 'guardarPlazo') return { ok: true, actualizadoAt: Date.now() };
-    if (datos.accion === 'plazoFamilia') return { ok: true, cambiados: 2 };
+    if (datos.accion === 'plazoFamilia') {
+      if (sim.modo === 'familiaFalla') throw error('deadline-exceeded');
+      return { ok: true, cambiados: 2 };
+    }
     if (datos.accion === 'quitar') {
       delete PLAN[datos.itemCode];
       return { ok: true };
@@ -400,9 +403,22 @@ try {
   const sigue4b = await com.$eval(filaPlazo, (e) => e.value).catch(() => '');
   await dormir(1300);
   const gp4 = (await llamadasDe(com, 'guardarPlazo')).at(-1);
+  // Si el plazo por familia falla, el botón vuelve a pedir confirmación y la lista se recarga.
+  await com.evaluate(() => { window.__sim.modo = 'familiaFalla'; });
+  const plazosAntes = (await llamadasDe(com, 'plazos')).length;
+  await com.select('#pd-fam', 'REELES');
+  await com.type('#pd-fam-plazo', '3');
+  await com.click('#pd-fam-aplicar');
+  await com.click('#pd-fam-aplicar');
+  await dormir(500);
+  const trasFalla = await com.texto('#pd-fam-aplicar');
+  const recargo = (await llamadasDe(com, 'plazos')).length > plazosAntes;
+  const msgFalla = await com.texto('#pd-fam-msg');
+  await com.evaluate(() => { window.__sim.modo = 'ok'; });
   controlar(
     textoPaso.includes('Aplicar a 2 artículos') && antesDeConfirmar === 0 && fam.length === 1 && fam[0].fam === 'REELES' && fam[0].plazoMeses === 2 &&
-      sigue4 === '4' && sigue4b === '4' && gp4?.plazoMeses === 4,
+      sigue4 === '4' && sigue4b === '4' && gp4?.plazoMeses === 4 &&
+      trasFalla.trim() === 'Aplicar' && recargo && msgFalla.includes('parte'),
     '13. el plazo por familia pide un segundo toque, se manda una vez y no borra lo que se estaba escribiendo'
   );
   await com.foto('computadora-5-plazos');
