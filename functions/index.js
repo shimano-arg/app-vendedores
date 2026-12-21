@@ -82,6 +82,7 @@ import { fetchStockLiveCore } from './core/fetch-stock-live-core.js';
 // v1277 dual mode → v1278 FIFO disabled → v1279 FIFO deleted.
 import { runGeminiOcr, toClientOcrError } from './core/gemini-ocr-core.js';
 import { guardarCargaEsperaCore } from './core/guardar-carga-espera-core.js';
+import { conHorario } from './core/horario-habil.js';
 import { makeGetRoleDoc } from './core/interno-scope.js';
 import { syncSapInvoices } from './core/invoice-sync-core.js';
 // v1564+ (HARDENING6 line-inflation observer): shadow mode 4 semanas
@@ -405,48 +406,53 @@ export const plannerFastSyncToApp = onSchedule(
     timeoutSeconds: 55,
     secrets: [SAP_SL_PASSWORD],
   },
-  conEstado('plannerRapido', async () => {
-    const db = getFirestore();
-    const sl = ((await db.doc('app_config/sap_integration').get()).data() || {}).serviceLayer || {};
-    if (!sl.url || !sl.companyDB) {
-      console.warn('plannerFastSyncToApp: sap_integration.serviceLayer incompleto, skip');
-      return { ok: false, error: 'sin configurar' };
-    }
-    const r = await plannerFastSync({
-      fetch: globalThis.fetch,
-      sapConfig: {
-        url: sl.url,
-        companyDB: sl.companyDB,
-        userName: sl.username || sl.userName,
-        password: SAP_SL_PASSWORD.value(),
-      },
-      fbDb: db,
-      FieldValue,
-      log: (msg, extra) => console.log(msg, extra || {}),
-    });
-    const leidas = r.facturas?.invoicesRead || 0;
-    // Mismo registro que la revisión completa, solo si hubo facturas.
-    if (leidas) {
-      const ranAt = new Date().toISOString();
-      await db
-        .collection('sap_sync_log')
-        .doc(ranAt.replace(/[:.]/g, '-'))
-        .set({ ranAt, rapida: true, ...r.facturas });
-    }
-    if (r.ordenes || r.sugeridas || leidas || r.cobros || r.errores.length) {
-      console.log('plannerFastSyncToApp summary', {
-        ordenes: r.ordenes,
-        sugeridas: r.sugeridas,
-        facturas: leidas,
-        cobros: r.cobros,
-        errores: r.errores,
+  // Mejora de velocidad 7: de noche y los domingos, cada 15 min (horario-habil.js).
+  conHorario(
+    { getDb: getFirestore, clave: 'plannerRapido', cadaMinFuera: 15 },
+    conEstado('plannerRapido', async () => {
+      const db = getFirestore();
+      const sl =
+        ((await db.doc('app_config/sap_integration').get()).data() || {}).serviceLayer || {};
+      if (!sl.url || !sl.companyDB) {
+        console.warn('plannerFastSyncToApp: sap_integration.serviceLayer incompleto, skip');
+        return { ok: false, error: 'sin configurar' };
+      }
+      const r = await plannerFastSync({
+        fetch: globalThis.fetch,
+        sapConfig: {
+          url: sl.url,
+          companyDB: sl.companyDB,
+          userName: sl.username || sl.userName,
+          password: SAP_SL_PASSWORD.value(),
+        },
+        fbDb: db,
+        FieldValue,
+        log: (msg, extra) => console.log(msg, extra || {}),
       });
-    }
-    return {
-      errores: r.errores.length,
-      detalle: `${r.ordenes || 0} órdenes, ${leidas} facturas, ${r.cobros || 0} cobros`,
-    };
-  })
+      const leidas = r.facturas?.invoicesRead || 0;
+      // Mismo registro que la revisión completa, solo si hubo facturas.
+      if (leidas) {
+        const ranAt = new Date().toISOString();
+        await db
+          .collection('sap_sync_log')
+          .doc(ranAt.replace(/[:.]/g, '-'))
+          .set({ ranAt, rapida: true, ...r.facturas });
+      }
+      if (r.ordenes || r.sugeridas || leidas || r.cobros || r.errores.length) {
+        console.log('plannerFastSyncToApp summary', {
+          ordenes: r.ordenes,
+          sugeridas: r.sugeridas,
+          facturas: leidas,
+          cobros: r.cobros,
+          errores: r.errores,
+        });
+      }
+      return {
+        errores: r.errores.length,
+        detalle: `${r.ordenes || 0} órdenes, ${leidas} facturas, ${r.cobros || 0} cobros`,
+      };
+    })
+  )
 );
 
 /**
@@ -641,80 +647,85 @@ export const syncSapCatalogStockCF = onSchedule(
     timeoutSeconds: 300,
     secrets: [SAP_SL_PASSWORD, GMAIL_APP_PASSWORD],
   },
-  conEstado('stock', async () => {
-    const db = getFirestore();
-    const sapCfgSnap = await db.doc('app_config/sap_integration').get();
-    const sapCfg = sapCfgSnap.data() || {};
-    const sl = sapCfg.serviceLayer || {};
-    if (!sl.enabled) {
-      console.warn('syncSapCatalogStockCF: serviceLayer.enabled=false, skip');
-      return { ok: false, error: 'sin configurar' };
-    }
-    if (!sl.url || !sl.companyDB) {
-      console.warn('syncSapCatalogStockCF: sap_integration.serviceLayer incompleto, skip');
-      return { ok: false, error: 'sin configurar' };
-    }
-    const sapConfig = {
-      url: sl.url,
-      companyDB: sl.companyDB,
-      userName: sl.username || sl.userName,
-      password: SAP_SL_PASSWORD.value(),
-      fetch: globalThis.fetch,
-    };
-    const result = await syncSapCatalogStockCore({
-      fbDb: db,
-      sapConfig,
-      log: (msg, extra) => console.log(msg, extra || {}),
-      source: 'cf-scheduled',
-      FieldValue, // v1502 §60: para serverTimestamp en sync-bp-pesca-core.
-    });
-    console.log('syncSapCatalogStockCF summary', {
-      ok: result.ok,
-      itemsSynced: result.itemsSynced,
-      withStock: result.withStock,
-      durationMs: result.durationMs,
-      slRequests: result.slRequests,
-      backorderComputedByCF: result.backorderComputedByCF,
-      backorderSkuCount: result.backorderSkuCount,
-      backorderSlRequests: result.backorderSlRequests,
-      errors: result.errors,
-    });
-
-    // Alerta si stale (típicamente no dispara acá porque recién escribimos).
-    // Útil cuando esta corrida FALLÓ: la alerta leerá el updatedAt viejo.
-    try {
-      const nodemailerMod = await import('nodemailer');
-      const nodemailer = nodemailerMod.default || nodemailerMod;
-      await checkStockSyncStale({
+  // Mejora de velocidad 7: de noche y los domingos, cada 20 min. No más: si SAP no
+  // responde al confirmar, commitPedidoCF usa esta foto solo si tiene menos de 30 min.
+  conHorario(
+    { getDb: getFirestore, clave: 'stock', cadaMinFuera: 20 },
+    conEstado('stock', async () => {
+      const db = getFirestore();
+      const sapCfgSnap = await db.doc('app_config/sap_integration').get();
+      const sapCfg = sapCfgSnap.data() || {};
+      const sl = sapCfg.serviceLayer || {};
+      if (!sl.enabled) {
+        console.warn('syncSapCatalogStockCF: serviceLayer.enabled=false, skip');
+        return { ok: false, error: 'sin configurar' };
+      }
+      if (!sl.url || !sl.companyDB) {
+        console.warn('syncSapCatalogStockCF: sap_integration.serviceLayer incompleto, skip');
+        return { ok: false, error: 'sin configurar' };
+      }
+      const sapConfig = {
+        url: sl.url,
+        companyDB: sl.companyDB,
+        userName: sl.username || sl.userName,
+        password: SAP_SL_PASSWORD.value(),
+        fetch: globalThis.fetch,
+      };
+      const result = await syncSapCatalogStockCore({
         fbDb: db,
-        now: () => Date.now(),
-        log: (msg) => console.log('[alert]', msg),
-        sendEmail: async ({ to, subject, text }) => {
-          const transporter = nodemailer.createTransport({
-            service: 'gmail',
-            auth: {
-              user: 'bot.shimano.pesca@gmail.com',
-              pass: GMAIL_APP_PASSWORD.value(),
-            },
-          });
-          await transporter.sendMail({
-            from: 'bot.shimano.pesca@gmail.com',
-            to,
-            subject,
-            text,
-          });
-        },
+        sapConfig,
+        log: (msg, extra) => console.log(msg, extra || {}),
+        source: 'cf-scheduled',
+        FieldValue, // v1502 §60: para serverTimestamp en sync-bp-pesca-core.
       });
-    } catch (e) {
-      console.warn('syncSapCatalogStockCF alert check fallo', (e && e.message) || e);
-    }
-    return {
-      ok: result.ok,
-      error: result.errors[0],
-      errores: result.errors.length,
-      detalle: `${result.itemsSynced} artículos, ${result.withStock} con stock`,
-    };
-  })
+      console.log('syncSapCatalogStockCF summary', {
+        ok: result.ok,
+        itemsSynced: result.itemsSynced,
+        withStock: result.withStock,
+        durationMs: result.durationMs,
+        slRequests: result.slRequests,
+        backorderComputedByCF: result.backorderComputedByCF,
+        backorderSkuCount: result.backorderSkuCount,
+        backorderSlRequests: result.backorderSlRequests,
+        errors: result.errors,
+      });
+
+      // Alerta si stale (típicamente no dispara acá porque recién escribimos).
+      // Útil cuando esta corrida FALLÓ: la alerta leerá el updatedAt viejo.
+      try {
+        const nodemailerMod = await import('nodemailer');
+        const nodemailer = nodemailerMod.default || nodemailerMod;
+        await checkStockSyncStale({
+          fbDb: db,
+          now: () => Date.now(),
+          log: (msg) => console.log('[alert]', msg),
+          sendEmail: async ({ to, subject, text }) => {
+            const transporter = nodemailer.createTransport({
+              service: 'gmail',
+              auth: {
+                user: 'bot.shimano.pesca@gmail.com',
+                pass: GMAIL_APP_PASSWORD.value(),
+              },
+            });
+            await transporter.sendMail({
+              from: 'bot.shimano.pesca@gmail.com',
+              to,
+              subject,
+              text,
+            });
+          },
+        });
+      } catch (e) {
+        console.warn('syncSapCatalogStockCF alert check fallo', (e && e.message) || e);
+      }
+      return {
+        ok: result.ok,
+        error: result.errors[0],
+        errores: result.errors.length,
+        detalle: `${result.itemsSynced} artículos, ${result.withStock} con stock`,
+      };
+    })
+  )
 );
 
 /**
@@ -3289,34 +3300,45 @@ export const checkSapSlHealthCF = onSchedule(
     memory: '256MiB',
     timeoutSeconds: 60,
   },
-  async () => {
-    const db = getFirestore();
-    const sapCfgSnap = await db.doc('app_config/sap_integration').get();
-    const sapCfg = sapCfgSnap.data() || {};
-    const sl = sapCfg.serviceLayer || {};
-    if (!sl.url || !sl.companyDB) {
-      console.warn('checkSapSlHealthCF skip: sap_integration.serviceLayer no configurado');
-      return;
+  // Mejora de velocidad 7: de noche y los domingos, cada 30 min. No anota en
+  // sync_status: la última corrida sale de su propio documento.
+  conHorario(
+    {
+      getDb: getFirestore,
+      clave: 'saludSap',
+      cadaMinFuera: 30,
+      leerUltima: async (db) =>
+        (await db.doc('app_config/sap_sl_health').get()).data()?.lastCheckAt || null,
+    },
+    async () => {
+      const db = getFirestore();
+      const sapCfgSnap = await db.doc('app_config/sap_integration').get();
+      const sapCfg = sapCfgSnap.data() || {};
+      const sl = sapCfg.serviceLayer || {};
+      if (!sl.url || !sl.companyDB) {
+        console.warn('checkSapSlHealthCF skip: sap_integration.serviceLayer no configurado');
+        return;
+      }
+      try {
+        await runSapSlHealthCheck({
+          fbDb: db,
+          fetch: globalThis.fetch,
+          sapConfig: {
+            url: sl.url,
+            companyDB: sl.companyDB,
+            userName: sl.username || sl.userName,
+            password: SAP_SL_PASSWORD.value(),
+          },
+          log: (msg, extra) => console.log(msg, extra || {}),
+        });
+      } catch (e) {
+        // No hacer throw: si el health check falla, el propio error queda escrito
+        // en el doc por runSapSlHealthCheck. Un throw solo llenaria CF errors log
+        // sin agregar valor.
+        console.warn('checkSapSlHealthCF unexpected error:', e);
+      }
     }
-    try {
-      await runSapSlHealthCheck({
-        fbDb: db,
-        fetch: globalThis.fetch,
-        sapConfig: {
-          url: sl.url,
-          companyDB: sl.companyDB,
-          userName: sl.username || sl.userName,
-          password: SAP_SL_PASSWORD.value(),
-        },
-        log: (msg, extra) => console.log(msg, extra || {}),
-      });
-    } catch (e) {
-      // No hacer throw: si el health check falla, el propio error queda escrito
-      // en el doc por runSapSlHealthCheck. Un throw solo llenaria CF errors log
-      // sin agregar valor.
-      console.warn('checkSapSlHealthCF unexpected error:', e);
-    }
-  }
+  )
 );
 
 export const dailyFirestoreBackup = onSchedule(
