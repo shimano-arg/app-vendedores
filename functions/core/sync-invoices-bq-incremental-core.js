@@ -267,6 +267,29 @@ export async function rangoDeBorrado(bq, target, filas) {
 }
 
 /**
+ * Parámetros para createQueryJob del cliente de BigQuery. Las fechas van con
+ * BigQuery.date(): como texto con tipo DATE, @google-cloud/bigquery 9.x las
+ * manda vacías (NULL) y el borrado por rango no borra nada (21/12/2026).
+ * @param {any} BigQuery la clase del cliente (para BigQuery.date)
+ * @param {Record<string, any> | undefined} params ids (INT64[]), desde/hasta ('AAAA-MM-DD')
+ * @returns {{params?: Record<string, any>, types?: Record<string, any>}}
+ */
+export function parametrosBorrado(BigQuery, params) {
+  if (!params) return {};
+  /** @type {Record<string, any>} */
+  const tipos = { ids: ['INT64'], desde: 'DATE', hasta: 'DATE' };
+  /** @type {Record<string, any>} */
+  const valores = { ...params };
+  for (const k of ['desde', 'hasta']) {
+    if (typeof valores[k] === 'string') valores[k] = BigQuery.date(valores[k]);
+  }
+  return {
+    params: valores,
+    types: Object.fromEntries(Object.keys(params).map((k) => [k, tipos[k]])),
+  };
+}
+
+/**
  * Arma el script SQL transaccional DELETE + INSERT.
  * @param {string} target `proyecto.dataset.tabla`
  * @param {string} staging `proyecto.dataset.tabla_stage`

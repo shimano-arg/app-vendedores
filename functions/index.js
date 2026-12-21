@@ -175,7 +175,10 @@ import { checkStockSyncStale } from './core/stock-sync-alert-core.js';
 // (Cloud Scheduler via onSchedule, confiable vs GHA cron que saltea).
 import { syncClientesAuto } from './core/sync-clientes-auto-core.js';
 import { syncClientesSapCore } from './core/sync-clientes-sap-core.js';
-import { syncInvoicesBqIncrementalCore } from './core/sync-invoices-bq-incremental-core.js';
+import {
+  parametrosBorrado,
+  syncInvoicesBqIncrementalCore,
+} from './core/sync-invoices-bq-incremental-core.js';
 import { syncSapCatalogStockCore } from './core/sync-sap-catalog-stock-core.js';
 import { handleSyncSapDocTotals } from './core/sync-sap-doc-totals-core.js';
 import { syncSapOrders } from './core/sync-sap-orders-core.js';
@@ -827,17 +830,11 @@ export const syncInvoicesBqIncrementalCF = onSchedule(
        * @param {Record<string, any>} [params] ids (INT64[]), desde/hasta (DATE)
        */
       async query(sql, params) {
-        /** @type {Record<string, any>} */
-        const tipos = { ids: ['INT64'], desde: 'DATE', hasta: 'DATE' };
         const [job] = await bqClient.createQueryJob({
           query: sql,
           location: BQ_LOCATION,
-          ...(params
-            ? {
-                params,
-                types: Object.fromEntries(Object.keys(params).map((k) => [k, tipos[k]])),
-              }
-            : {}),
+          // Fechas con BigQuery.date(): como texto viajaban vacías (ver parametrosBorrado).
+          ...parametrosBorrado(BigQuery, params),
         });
         const [rows] = await job.getQueryResults();
         const bytes = Number(job.metadata?.statistics?.totalBytesBilled || 0);

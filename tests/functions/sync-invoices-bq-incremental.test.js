@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { describe, expect, it, vi } from 'vitest';
 import {
   buildDeltaFilter,
@@ -485,9 +486,47 @@ describe('wiring en functions/index.js', () => {
   it('el adaptador manda los parámetros con su tipo y registra los bytes facturados', () => {
     const i = src.indexOf('export const syncInvoicesBqIncrementalCF = onSchedule(');
     const block = src.slice(i, i + 6000);
-    expect(block).toContain("ids: ['INT64']");
-    expect(block).toContain("desde: 'DATE'");
-    expect(block).toContain("hasta: 'DATE'");
+    // Los tipos (ids INT64[], desde/hasta DATE con BigQuery.date) los arma
+    // parametrosBorrado; su serialización se prueba con el cliente real abajo.
+    expect(block).toContain('...parametrosBorrado(BigQuery, params)');
     expect(block).toContain('totalBytesBilled');
+  });
+});
+
+// El cliente está instalado en functions/ (lo usa la función en producción).
+const clienteBigQuery = () =>
+  createRequire(new URL('../../functions/package.json', import.meta.url))('@google-cloud/bigquery');
+
+describe('parámetros del borrado por rango con el cliente real de BigQuery', () => {
+  // Con @google-cloud/bigquery, una fecha como texto con tipo DATE se manda
+  // vacía (NULL) y el borrado no borra nada. Esta prueba usa la serialización
+  // real del cliente, no un falso.
+  it('desde y hasta llegan con valor', async () => {
+    const { BigQuery } = clienteBigQuery();
+    const { parametrosBorrado } = await import(
+      '../../functions/core/sync-invoices-bq-incremental-core.js'
+    );
+    const { params, types } = parametrosBorrado(BigQuery, {
+      ids: [36664, 36665],
+      desde: '2026-12-21',
+      hasta: '2026-12-21',
+    });
+    const enviado = Object.fromEntries(
+      Object.entries(params).map(([k, v]) => [k, BigQuery.valueToQueryParameter_(v, types[k])])
+    );
+    expect(enviado.desde.parameterValue.value).toBe('2026-12-21');
+    expect(enviado.hasta.parameterValue.value).toBe('2026-12-21');
+    expect(enviado.ids.parameterValue.arrayValues.map((x) => Number(x.value))).toEqual([
+      36664, 36665,
+    ]);
+    expect(enviado.ids.parameterType).toEqual({ type: 'ARRAY', arrayType: { type: 'INT64' } });
+  });
+
+  it('sin parámetros no agrega nada', async () => {
+    const { BigQuery } = clienteBigQuery();
+    const { parametrosBorrado } = await import(
+      '../../functions/core/sync-invoices-bq-incremental-core.js'
+    );
+    expect(parametrosBorrado(BigQuery, undefined)).toEqual({});
   });
 });
