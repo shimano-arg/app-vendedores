@@ -18,7 +18,7 @@ describe('error 2: client_applications_view no revive altas borradas', () => {
 
   it('el ROW_NUMBER se calcula sin filtrar DELETE antes', () => {
     const cte = sql.slice(sql.indexOf('ROW_NUMBER'), sql.indexOf(')\nSELECT'));
-    expect(cte).not.toMatch(/operation\s*!=\s*'DELETE'/);
+    expect(cte).not.toMatch(/operation\s*(!=|<>|NOT\s+IN)/i);
   });
 
   it('el DELETE se descarta después de quedarse con la última versión', () => {
