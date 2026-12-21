@@ -178,3 +178,33 @@ describe('error 9: dim_intercompany completa', () => {
     expect(sql).toMatch(/STRUCT\('[^']+'\s+AS card_code,\s*'[^']+'\s+AS card_name\)/);
   });
 });
+
+// Error 10: en pesca, un producto sin familia en el maestro se rotulaba
+// "NO PESCA / S.C." (el rótulo de bike y de lo que no es pesca). Pasa a
+// "SIN FAMILIA", que se agrega a v_dim_familia para que la relación no quede huérfana.
+describe('error 10: familia vacía de pesca', () => {
+  const producto = nueva('v_dim_producto');
+  const familia = nueva('v_dim_familia');
+  const cte = (/** @type {string} */ s, /** @type {string} */ nombre) =>
+    s.slice(s.indexOf(`${nombre} AS (`), s.indexOf('\n),', s.indexOf(`${nombre} AS (`)));
+
+  it('pesca rotula la familia vacía como SIN FAMILIA', () => {
+    expect(cte(producto, 'pesca')).toMatch(
+      /COALESCE\(NULLIF\(TRIM\(i\.familia_norm\), ''\), 'SIN FAMILIA'\) AS familia/
+    );
+    expect(cte(producto, 'pesca')).not.toMatch(/NO PESCA/);
+  });
+
+  it('bike y los productos sin maestro no cambian', () => {
+    expect(cte(producto, 'bike')).toEqual(cte(respaldo('v_dim_producto'), 'bike'));
+    expect(producto.slice(producto.indexOf('huerfanos AS ('))).toEqual(
+      respaldo('v_dim_producto').slice(respaldo('v_dim_producto').indexOf('huerfanos AS ('))
+    );
+  });
+
+  it("v_dim_familia agrega ('SIN FAMILIA', 98) y conserva las demás", () => {
+    expect(familia).toMatch(/STRUCT\('SIN FAMILIA',\s*98\)/);
+    for (const f of ['REEL', 'CAÑAS', 'LINEAS', 'FG', 'COMBO', 'NO PESCA / S.C.'])
+      expect(familia).toContain(`'${f}'`);
+  });
+});
