@@ -828,19 +828,52 @@ function aggregateManySkus(pedidos, affectedSkus, nowMs) {
 async function writePerSkuShadowSnapshot(deps, perSku, nowIso) {
   if (!perSku.size) return { written: 0 };
   const col = deps.fbDb.collection('stock_snapshot');
-  let written = 0;
+  /** @type {Array<[string, Record<string, any>]>} */
+  const docs = [];
   for (const [sku, agg] of perSku) {
     const asigByClient = Object.fromEntries(agg.asigByClient);
     const boByClient = Object.fromEntries(agg.boByClient);
-    const docData = {
+    docs.push([
       sku,
-      asignadas: { total: agg.asig, byClient: asigByClient },
-      backorderApp: { total: agg.bo, byClient: boByClient },
-      // confirmadasSinFacturar: {} // TODO sesión 2 — incluir en aggregate
-      _version: 'app_v8_shadow_e1',
-      _computedAt: nowIso,
-      _source: 'onPedidoWriteRecalcSnapshot',
-    };
+      {
+        sku,
+        asignadas: { total: agg.asig, byClient: asigByClient },
+        backorderApp: { total: agg.bo, byClient: boByClient },
+        // confirmadasSinFacturar: {} // TODO sesión 2 — incluir en aggregate
+        _version: 'app_v8_shadow_e1',
+        _computedAt: nowIso,
+        _source: 'onPedidoWriteRecalcSnapshot',
+      },
+    ]);
+  }
+
+  // Mejora de velocidad 6: en lotes de hasta 400 (Firestore admite 500) en vez
+  // de uno por uno. Mismos documentos y mismos datos. Si un lote falla, ese
+  // lote se guarda uno por uno como antes, para que un artículo con error no
+  // frene a los demás. Interruptor: feature_flags.recalc_escritura_lote_disabled.
+  let written = 0;
+  /** @type {Array<[string, Record<string, any>]>} */
+  let pendientes = docs;
+  if (typeof deps.fbDb.batch === 'function' && !(await loteDesactivado(deps))) {
+    pendientes = [];
+    for (let i = 0; i < docs.length; i += LOTE_STOCK_SNAPSHOT) {
+      const tanda = docs.slice(i, i + LOTE_STOCK_SNAPSHOT);
+      const lote = deps.fbDb.batch();
+      for (const [sku, docData] of tanda) lote.set(col.doc(sku), docData, { merge: true });
+      try {
+        await lote.commit();
+        written += tanda.length;
+      } catch (e) {
+        if (deps.log)
+          deps.log('writePerSkuShadowSnapshot lote FAIL, uno por uno', {
+            docs: tanda.length,
+            err: (e && /** @type {any} */ (e).message) || String(e),
+          });
+        pendientes.push(...tanda);
+      }
+    }
+  }
+  for (const [sku, docData] of pendientes) {
     try {
       await col.doc(sku).set(docData, { merge: true });
       written++;
@@ -851,6 +884,21 @@ async function writePerSkuShadowSnapshot(deps, perSku, nowIso) {
     }
   }
   return { written };
+}
+
+const LOTE_STOCK_SNAPSHOT = 400;
+
+/**
+ * Interruptor de la escritura en lote. Si no se puede leer, se usa el lote.
+ * @param {SnapshotDeps} deps
+ */
+async function loteDesactivado(deps) {
+  try {
+    const snap = await deps.fbDb.doc('app_config/feature_flags').get();
+    return (snap?.data?.() || {}).recalc_escritura_lote_disabled === true;
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -948,6 +996,7 @@ export async function recalcSnapshotForSkus(deps, affectedSkus) {
   if (!affectedSkus.size) {
     return { mode: 'shadow', skusRecalculated: 0, snapshotDoc: '', totals: {} };
   }
+  const inicio = Date.now();
   const mode = await readSyncMode(deps);
   const snapshotDoc = mode === 'active' ? SNAPSHOT_DOC_ACTIVE : SNAPSHOT_DOC_SHADOW;
   const pedidos = await loadOpenPedidos(deps);
@@ -973,6 +1022,9 @@ export async function recalcSnapshotForSkus(deps, affectedSkus) {
     skus: affectedSkus.size,
     snapshotDoc,
     perSkuShadowWritten: shadowResult.written,
+    // Mejora de velocidad 6: para medir.
+    pedidosLeidos: pedidos.length,
+    durMs: Date.now() - inicio,
   });
   return {
     mode,
