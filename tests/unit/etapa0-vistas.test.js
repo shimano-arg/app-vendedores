@@ -111,3 +111,29 @@ for (const vista of ['v_rentabilidad_pesca', 'v_rentabilidad_bike', 'v_dim_clien
     });
   });
 }
+
+// Error 6: `x NOT IN (..., NULL)` nunca es verdadero, así que la rama de
+// respaldo de la provincia (maestro de clientes) no devolvía ninguna fila.
+for (const vista of [
+  'v_ventas_lineas',
+  'v_backorder_dashboard',
+  'v_backorder_reconstruido_mensual',
+]) {
+  describe(`error 6: ${vista} usa la provincia de respaldo del maestro`, () => {
+    const sql = nueva(vista);
+    it('ningún NOT IN incluye NULL', () => {
+      expect(sql).not.toMatch(/NOT\s+IN\s*\((?:'[^']*'|[^)'])*\bNULL\b/i);
+    });
+    it('la rama del maestro filtra la provincia vacía con IS NOT NULL', () => {
+      const rama = sql.slice(sql.indexOf('client_master_raw_raw_latest'));
+      expect(rama).toMatch(
+        /JSON_VALUE\(data, '\$\.provincia'\) IS NOT NULL\s+AND JSON_VALUE\(data, '\$\.provincia'\) NOT IN \('\(sin provincia\)', ''\)/
+      );
+    });
+    it('el resto de la vista no cambia', () => {
+      const sinFiltro = (/** @type {string} */ s) =>
+        s.replace(/\s*AND JSON_VALUE\(data, '\$\.provincia'\)[^\n]*/g, '');
+      expect(sinFiltro(sql)).toEqual(sinFiltro(respaldo(vista)));
+    });
+  });
+}
