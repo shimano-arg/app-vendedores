@@ -3316,7 +3316,7 @@ body.can-revision .pm-back-to-waitlist{display:inline-flex}
     <button class="btn-zonas" id="pedidos-recomendados-btn" onclick="openPedidosRecomendados()" title="Un pedido sugerido para cada cliente, con stock libre" style="display:none">Pedidos recomendados</button>
     <!-- v1688 Plan de demanda: lo muestra mostrarBotonPlanDemanda() si el
          interruptor esta prendido. En el celular se entra desde Inicio. -->
-    <button class="btn-zonas" id="plan-demanda-btn" onclick="openPlanDemanda()" title="Cuántas unidades pensás vender por artículo y por mes" style="display:none">Plan de demanda</button>
+    <button class="btn-zonas" id="plan-demanda-btn" onclick="openPlanDemanda()" title="Cuántas unidades querés tener disponibles para vender, por artículo y por mes" style="display:none">Plan de demanda</button>
     <!-- v451 (2026-08-11): boton REVISION Excel. Cargar Excel del cliente y ver
          backorder + disponible + pedido por SKU. Solo lectura, no persiste. CSS
          .revision-btn oculto por default; body.can-revision lo muestra
@@ -6557,7 +6557,7 @@ _logT('script start');
 // Se loguea apenas arranca el script asi en F12 -> Console se ve clarito
 // que version esta corriendo. Tambien chequeamos contra la version del SW
 // para detectar desync (HTML nuevo + SW viejo o viceversa).
-const APP_VERSION = 'v1688';
+const APP_VERSION = 'v1690';
 window.APP_VERSION = APP_VERSION;
 
 // v1581 (2026-11-25): helper debounce global para buscadores pesados.

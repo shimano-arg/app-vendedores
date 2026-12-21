@@ -238,6 +238,7 @@ try {
   controlar((await page.$$('.pd-tarjeta')).length === 2 && meses?.length === 12 && meses[0] === esperados, '2. muestra los 2 artículos con 12 meses desde el mes siguiente');
   controlar((await page.texto('#pd-cuerpo')).includes('MODELO UNO 4000 <b>'), '   los textos se muestran tal cual, sin interpretarse');
   controlar((await page.texto('.pd-tarjeta[data-item="ART-1"]')).includes('Libre hoy: 18'), '   muestra el stock libre de hoy');
+  controlar((await page.texto('.pd-ayuda')).includes('querés tener disponibles para vender') && !(await page.texto('#pd-cuerpo')).includes('pensás vender'), '   explica que se carga lo que se quiere tener disponible para vender');
   await page.foto('computadora-1-grilla');
 
   const celda = (mes) => `.pd-tarjeta[data-item="ART-2"] input.pd-celda[data-mes="${mes}"]`;

@@ -113,7 +113,7 @@ function pintar() {
     : '';
   cuerpo.innerHTML = `<div class="pd-barra">${selector}${buscador}<button type="button" id="pd-estado" data-pd="estado" data-estado="quieto"></button></div>
     <p id="pd-aviso" class="pd-aviso" role="alert" hidden></p>
-    <p class="pd-ayuda">${d.puedeEditar ? 'Unidades que pensás vender cada mes. Se guarda solo. "Año ant." es lo que vendiste el mismo mes del año pasado.' : 'Unidades que este vendedor piensa vender cada mes. "Año ant." es lo que vendió el mismo mes del año pasado.'}</p>
+    <p class="pd-ayuda">${d.puedeEditar ? 'Unidades que querés tener disponibles para vender cada mes. Compras lo usa para sus pedidos. Se guarda solo. "Año ant." es lo que vendiste el mismo mes del año pasado.' : 'Unidades que este vendedor quiere tener disponibles para vender cada mes. "Año ant." es lo que vendió el mismo mes del año pasado.'}</p>
     <div id="pd-lista">${htmlLista()}</div>`;
   if (state.error) avisar(state.error);
 }
