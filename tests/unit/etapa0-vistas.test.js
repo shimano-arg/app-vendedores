@@ -9,6 +9,18 @@ const nueva = (/** @type {string} */ vista) =>
 const respaldo = (/** @type {string} */ vista) =>
   readFileSync(new URL(`../../bigquery/etapa0/respaldo/${vista}.sql`, import.meta.url), 'utf8');
 
+/** Saca las líneas que agrega el arreglo del error 7 (todas mencionan fecha_cierre). */
+const sinError7 = (/** @type {string} */ sql) =>
+  sql
+    .split('\n')
+    .filter((l) => !l.includes('fecha_cierre'))
+    .join('\n');
+const respaldoError7 = (/** @type {string} */ vista) =>
+  readFileSync(
+    new URL(`../../bigquery/etapa0/respaldo_error7/${vista}.sql`, import.meta.url),
+    'utf8'
+  );
+
 /** Nombres de columna de la SELECT final (lo que va después del último FROM latest). */
 const columnasFinales = (/** @type {string} */ sql) =>
   [...sql.matchAll(/\bAS\s+([a-z_0-9]+)\s*,?\s*$/gim)].map((m) => m[1]);
@@ -138,7 +150,9 @@ for (const vista of [
     it('el resto de la vista no cambia', () => {
       const sinFiltro = (/** @type {string} */ s) =>
         s.replace(/\s*AND JSON_VALUE\(data, '\$\.provincia'\)[^\n]*/g, '');
-      expect(sinFiltro(sql)).toEqual(sinFiltro(respaldo(vista)));
+      expect(sinFiltro(sinError7(sql)).replace(/\r/g, '')).toEqual(
+        sinFiltro(respaldo(vista)).replace(/\r/g, '')
+      );
     });
   });
 }
@@ -209,5 +223,38 @@ describe('error 10: familia vacía de pesca', () => {
     expect(familia).toMatch(/STRUCT\('SIN FAMILIA',\s*98\)/);
     for (const f of ['REEL', 'CAÑAS', 'LINEAS', 'FG', 'COMBO', 'NO PESCA / S.C.'])
       expect(familia).toContain(`'${f}'`);
+  });
+});
+
+// Error 7: la reconstrucción mensual del backorder contaba como pendiente para
+// siempre toda línea de oferta cerrada sin pasar entera a orden de venta. Una
+// línea cerrada deja de estar pendiente desde su fecha de cierre (la última
+// modificación de la oferta, porque SAP no guarda una fecha de cierre).
+describe('error 7: v_backorder_reconstruido_mensual descuenta las ofertas cerradas', () => {
+  const sql = nueva('v_backorder_reconstruido_mensual');
+  const antes = respaldoError7('v_backorder_reconstruido_mensual');
+  const cte = (/** @type {string} */ s, /** @type {string} */ nombre) =>
+    s.slice(s.indexOf(`${nombre} AS (`), s.indexOf('\n),', s.indexOf(`${nombre} AS (`)));
+
+  it('cada línea de oferta sabe si está cerrada y desde cuándo', () => {
+    expect(cte(sql, 'sq_lineas')).toMatch(
+      /IF\(q\.document_status = 'bost_Close' OR JSON_VALUE\(line, '\$\.LineStatus'\) = 'bost_Close',\s*q\.update_date, NULL\)\s+AS fecha_cierre,/
+    );
+  });
+
+  it('a fin de mes solo cuentan las líneas abiertas o cerradas después', () => {
+    expect(cte(sql, 'pendiente_linea')).toMatch(
+      /ON s\.sq_doc_date <= m\.mes_fin\s+AND \(s\.fecha_cierre IS NULL OR s\.fecha_cierre > m\.mes_fin\)/
+    );
+  });
+
+  it('solo agrega líneas: el resto queda igual a producción', () => {
+    expect(sinError7(sql).replace(/\r/g, '')).toEqual(antes.replace(/\r/g, ''));
+  });
+
+  it('las columnas de salida no cambian', () => {
+    const selectFinal = (/** @type {string} */ s) => s.slice(s.lastIndexOf('\nSELECT'));
+    expect(columnasFinales(selectFinal(sql))).toEqual(columnasFinales(selectFinal(antes)));
+    expect(columnasFinales(selectFinal(sql))).toContain('pendiente_ars');
   });
 });

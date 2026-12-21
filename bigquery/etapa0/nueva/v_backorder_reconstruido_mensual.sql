@@ -21,6 +21,9 @@ sq_lineas AS (
     COALESCE(SAFE_CAST(JSON_VALUE(line, '$.LineNum') AS INT64), off)   AS sq_line_num,
     JSON_VALUE(line, '$.ItemCode')                                     AS item_code,
     SAFE_CAST(JSON_VALUE(line, '$.Quantity') AS FLOAT64)               AS qty,
+    -- Etapa 0, error 7 (fecha_cierre): oferta o linea cerrada = ultima modificacion;
+    -- SAP no guarda la fecha de cierre. Antes quedaba pendiente para siempre (fecha_cierre).
+    IF(q.document_status = 'bost_Close' OR JSON_VALUE(line, '$.LineStatus') = 'bost_Close', q.update_date, NULL) AS fecha_cierre,
     SAFE_CAST(JSON_VALUE(line, '$.Price') AS FLOAT64)                  AS precio_unitario
   FROM `app-vendedores-shimano.shimano_app.sap_quotations_raw` q,
   UNNEST(JSON_EXTRACT_ARRAY(q.lines_json)) AS line WITH OFFSET off
@@ -89,6 +92,7 @@ pendiente_linea AS (
   FROM sq_lineas s
   JOIN meses m
     ON s.sq_doc_date <= m.mes_fin
+   AND (s.fecha_cierre IS NULL OR s.fecha_cierre > m.mes_fin)  -- error 7: fecha_cierre
   LEFT JOIN pasado_a_so ps
     ON ps.sq_doc_entry = s.sq_doc_entry
     AND ps.sq_line_num = s.sq_line_num
