@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# Uso: bash aplicar.sh <nueva|respaldo> <vista>
+# Uso: bash aplicar.sh <nueva|respaldo|respaldo_errorN> <vista>
 # Valida la DDL con dry-run y, si pasa, la aplica.
 # Volver atrás: bash aplicar.sh respaldo <vista>
 set -euo pipefail
-case "${1:-}" in nueva|respaldo) ;; *) echo "carpeta invalida: '${1:-}' (nueva|respaldo)" >&2; exit 2 ;; esac
+case "${1:-}" in nueva|respaldo|respaldo_error[0-9]*) ;; *) echo "carpeta invalida: '${1:-}' (nueva|respaldo|respaldo_errorN)" >&2; exit 2 ;; esac
 [ -n "${2:-}" ] || { echo "falta la vista" >&2; exit 2; }
 if [ -z "${CLOUDSDK_PYTHON:-}" ]; then py="$(cygpath -w "$(which python)")"; export CLOUDSDK_PYTHON="$py"; fi
 dir="$(cd "$(dirname "$0")" && pwd)"
