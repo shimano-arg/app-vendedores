@@ -13,7 +13,10 @@ function conLotes(/** @type {any} */ fbDb) {
     /** @type {(() => Promise<void>)[]} */
     const ops = [];
     return {
-      set: (/** @type {any} */ ref, /** @type {any} */ d) => ops.push(() => ref.set(d)),
+      set: (/** @type {any} */ ref, /** @type {any} */ d, /** @type {any} */ opc) =>
+        ops.push(async () =>
+          ref.set(opc?.merge ? { ...((await ref.get()).data() || {}), ...d } : d)
+        ),
       delete: (/** @type {any} */ ref) => ops.push(() => ref.delete()),
       commit: async () => {
         for (const f of ops) await f();
@@ -23,8 +26,8 @@ function conLotes(/** @type {any} */ fbDb) {
   return fbDb;
 }
 
-/** @param {{ filas?: any[], previos?: Record<string, any>, config?: any }} o */
-function armar({ filas, previos = {}, config = {} } = {}) {
+/** @param {{ filas?: any[], previos?: Record<string, any>, config?: any, plazos?: any[], articulos?: Record<string, any> }} o */
+function armar({ filas, previos = {}, config = {}, plazos = [], articulos = {} } = {}) {
   /** @type {Record<string, Record<string, any>>} */
   const estado = {
     app_config: {
@@ -33,10 +36,20 @@ function armar({ filas, previos = {}, config = {} } = {}) {
     },
     pedidos: {},
     plan_demanda_referencia: { ...previos },
+    plan_demanda_articulos: { ...articulos },
+    product_catalog: {
+      chunk_0: {
+        items: [
+          { code: 'A1', desc: 'Reel uno' },
+          { code: 'B2', desc: 'Caña dos' },
+        ],
+      },
+    },
   };
   const db = conLotes(makeDb(estado).fbDb);
   const bq = {
     query: vi.fn(async (/** @type {any} */ q) => {
+      if (String(q.query).includes('planDemanda:plazos')) return [plazos];
       if (!String(q.query).includes('planDemanda:referencia'))
         throw new Error('consulta inesperada');
       return [
@@ -100,6 +113,31 @@ describe('correrReferenciaPlan', () => {
     const r = await correr();
     expect(r.ok).toBe(false);
     expect(estado.plan_demanda_referencia.V__S1).toBeDefined();
+  });
+  it('calcula el plazo sugerido sin pisar el plazo de compras', async () => {
+    const plazos = [
+      { sku: 'A1', doc_date: '2026-01-10', req: '2026-03-10' },
+      { sku: 'A1', doc_date: '2026-02-01', req: '2026-06-01' },
+      { sku: 'B2', doc_date: '2026-01-10', req: '2026-02-10' },
+      { sku: 'ZZ', doc_date: '2026-01-10', req: '2026-05-10' },
+    ];
+    const { estado, correr } = armar({
+      plazos,
+      articulos: {
+        A1: { itemCode: 'A1', plazoMeses: 6 },
+        B2: { itemCode: 'B2', plazoSugerido: 1 },
+      },
+    });
+    const r = await correr();
+    expect(r.ok).toBe(true);
+    expect(r.detalle).toContain('1 plazos sugeridos');
+    expect(estado.plan_demanda_articulos.A1).toEqual({
+      itemCode: 'A1',
+      plazoMeses: 6,
+      plazoSugerido: 3,
+    });
+    expect(estado.plan_demanda_articulos.B2).toEqual({ itemCode: 'B2', plazoSugerido: 1 });
+    expect(estado.plan_demanda_articulos.ZZ).toBeUndefined();
   });
   it('en pausa no consulta nada', async () => {
     const { correr, bq } = armar({ config: { pausado: true } });

@@ -1,11 +1,15 @@
 // @ts-check
 import { describe, expect, it } from 'vitest';
 import {
+  avisoTarde,
   buscarArticulos,
   mensajeError,
+  mesesTarde,
   nombreMes,
+  sumarMesesVista,
   textoEstado,
   validarCantidad,
+  validarPlazo,
 } from '../../src/pure/plan-demanda-vista.js';
 
 describe('validarCantidad', () => {
@@ -69,5 +73,35 @@ describe('textos', () => {
       'Ese artículo no está en el catálogo'
     );
     expect(mensajeError(new Error('x'))).toBe('No se pudo conectar. Probá de nuevo');
+  });
+});
+
+describe('plazo y meses tarde', () => {
+  const H = (desde) => Array.from({ length: 12 }, (_, k) => sumarMesesVista(desde, k));
+  it('suma meses cruzando el año', () => {
+    expect(sumarMesesVista('2027-11', 3)).toBe('2028-02');
+    expect(sumarMesesVista('2027-11', -12)).toBe('2026-11');
+  });
+  it('meses a los que ya no se llega', () => {
+    expect([...mesesTarde('2026-12-20', 2, H('2027-01'))]).toEqual(['2027-01']);
+    expect([...mesesTarde('2027-11-30', 3, H('2027-12'))]).toEqual(['2027-12', '2028-01']);
+    expect([...mesesTarde('2027-01-31', 1, H('2027-02'))]).toEqual([]);
+    expect([...mesesTarde('2026-12-20', null, H('2027-01'))]).toEqual([]);
+  });
+  it('texto del aviso', () => {
+    expect(avisoTarde(4, '2026-12-20')).toBe(
+      '⚠ Este artículo tarda 4 meses en llegar: lo que pongas antes de Abr 27 puede no llegar.'
+    );
+  });
+  it('con un mes, en singular', () => {
+    expect(avisoTarde(1, '2026-12-20')).toBe(
+      '⚠ Este artículo tarda 1 mes en llegar: lo que pongas antes de Ene 27 puede no llegar.'
+    );
+  });
+  it('valida el plazo', () => {
+    expect(validarPlazo('')).toEqual({ ok: true, valor: null });
+    expect(validarPlazo(' 4 ')).toEqual({ ok: true, valor: 4 });
+    for (const t of ['0', '25', '2.5', 'x'])
+      expect(validarPlazo(t)).toEqual({ ok: false, mensaje: 'Poné meses enteros, de 1 a 24' });
   });
 });

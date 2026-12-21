@@ -7,11 +7,13 @@
  */
 import { accesoPlanDemanda, normalizarConfigPlan } from './plan-demanda-acceso.js';
 import { mesesHorizonte, normalizarVendorKey } from './plan-demanda-core.js';
+import { accionPlazos } from './plan-demanda-plazos-core.js';
 import { hoyArgentina } from './recomendados-datos.js';
 
 const PLAN = 'plan_demanda';
 const CAMBIOS = 'plan_demanda_cambios';
 const REFERENCIA = 'plan_demanda_referencia';
+const ARTICULOS = 'plan_demanda_articulos';
 // Sin '_' al principio o al final ni '__': el id es `${clave}__${código}` y no
 // puede quedar ambiguo con la clave de otro vendedor.
 const CODIGO = /^(?!_)(?!.*__)(?!.*_$)[A-Z0-9._-]{1,40}$/;
@@ -38,6 +40,8 @@ function codigoArticulo(v) {
 export async function consultarPlanDemanda(deps, { auth, data }) {
   if (!auth?.uid) throw mkErr('unauthenticated', 'login requerido');
   const { db } = deps;
+  /** @type {Promise<{ code: string, desc: string, fam: string }[]> | null} */
+  let catalogoLeido = null;
   const ahora = (deps.now || Date.now)();
   const leer = async (/** @type {string} */ ruta) => (await db.doc(ruta).get()).data() || {};
   const [flags, configDoc, rol] = await Promise.all([
@@ -54,6 +58,21 @@ export async function consultarPlanDemanda(deps, { auth, data }) {
   const accion = data?.accion;
 
   if (accion === 'mio') return verPlan();
+  if (['plazos', 'guardarPlazo', 'plazoFamilia'].includes(accion)) {
+    if (!acceso.compras) throw mkErr('permission-denied', 'solo compras');
+    return accionPlazos(
+      {
+        db,
+        ahora,
+        uid: auth.uid,
+        rol: String(rol?.role || ''),
+        pausado: cfg.pausado,
+        catalogo: leerCatalogo,
+        codigo: codigoArticulo,
+      },
+      data
+    );
+  }
   if (!['agregar', 'quitar', 'guardarCelda'].includes(accion))
     throw mkErr('invalid-argument', 'acción desconocida');
   if (!acceso.carga) throw mkErr('permission-denied', 'solo lectura');
@@ -100,11 +119,12 @@ export async function consultarPlanDemanda(deps, { auth, data }) {
       );
       return doc;
     });
-    const [refDoc, stock] = await Promise.all([
+    const [refDoc, stock, fichaArt] = await Promise.all([
       leer(`${REFERENCIA}/${propia}__${itemCode}`),
       leer(`${REFERENCIA}/_stock`),
+      leer(`${ARTICULOS}/${itemCode}`),
     ]);
-    return articulo(guardado, refDoc, stock);
+    return articulo(guardado, refDoc, stock, fichaArt);
   }
 
   if (accion === 'quitar') {
@@ -170,14 +190,17 @@ export async function consultarPlanDemanda(deps, { auth, data }) {
             .get()
         ).docs.map((/** @type {any} */ d) => d.data())
       : [];
-    const [refs, stock] = await Promise.all([
+    const [refs, fichas, stock] = await Promise.all([
       Promise.all(
         docs.map((/** @type {any} */ d) => leer(`${REFERENCIA}/${clave}__${d.itemCode}`))
       ),
+      Promise.all(docs.map((/** @type {any} */ d) => leer(`${ARTICULOS}/${d.itemCode}`))),
       leer(`${REFERENCIA}/_stock`),
     ]);
     const articulos = docs
-      .map((/** @type {any} */ d, /** @type {number} */ i) => articulo(d, refs[i], stock))
+      .map((/** @type {any} */ d, /** @type {number} */ i) =>
+        articulo(d, refs[i], stock, fichas[i])
+      )
       .sort((/** @type {any} */ a, /** @type {any} */ b) => a.desc.localeCompare(b.desc, 'es'));
     return {
       hoy,
@@ -190,9 +213,10 @@ export async function consultarPlanDemanda(deps, { auth, data }) {
     };
   }
 
-  /** @param {any} d @param {any} refDoc @param {any} stock */
-  function articulo(d, refDoc, stock) {
+  /** @param {any} d @param {any} refDoc @param {any} stock @param {any} [ficha] */
+  function articulo(d, refDoc, stock, ficha) {
     const libre = stock?.porSku?.[d.itemCode];
+    const plazo = ficha?.plazoMeses;
     return {
       itemCode: d.itemCode,
       desc: String(d.desc ?? ''),
@@ -200,20 +224,31 @@ export async function consultarPlanDemanda(deps, { auth, data }) {
       referencia: refDoc?.porMes || {},
       stockLibre: typeof libre === 'number' ? libre : null,
       actualizadoAt: typeof d.actualizadoAt === 'number' ? d.actualizadoAt : null,
+      plazoMeses: Number.isInteger(plazo) ? plazo : null,
     };
+  }
+
+  /** El catálogo de la app (trozos de product_catalog), leído una vez por llamada. */
+  function leerCatalogo() {
+    catalogoLeido ||= db
+      .collection('product_catalog')
+      .get()
+      .then((/** @type {any} */ trozos) => {
+        const out = [];
+        for (const t of trozos.docs)
+          for (const it of t.data()?.items || []) {
+            const code = String(it.code ?? '')
+              .trim()
+              .toUpperCase();
+            if (code) out.push({ code, desc: String(it.desc ?? ''), fam: String(it.fam ?? '') });
+          }
+        return out;
+      });
+    return /** @type {Promise<{ code: string, desc: string, fam: string }[]>} */ (catalogoLeido);
   }
 
   /** @param {string} code */
   async function buscarEnCatalogo(code) {
-    const trozos = await db.collection('product_catalog').get();
-    for (const t of trozos.docs)
-      for (const it of t.data()?.items || [])
-        if (
-          String(it.code ?? '')
-            .trim()
-            .toUpperCase() === code
-        )
-          return it;
-    return null;
+    return (await leerCatalogo()).find((it) => it.code === code) || null;
   }
 }

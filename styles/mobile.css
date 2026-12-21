@@ -957,6 +957,10 @@
   #plan-demanda-modal .pd-celda.pd-mal { background: #fdecea !important; box-shadow: inset 0 0 0 1.5px #c62828 !important; }
   #plan-demanda-modal .pd-celda:disabled { background: #f7f7f9 !important; }
   #plan-demanda-modal #pd-q { border: 0 !important; background: #fff !important; }
+  #plan-demanda-modal .pd-celda.pd-tarde { background: #fff3cd !important; }
+  #plan-demanda-modal .pd-plazo, #plan-demanda-modal #pd-fam-plazo { width: 64px !important; height: 40px !important; padding: 0 !important; border: 0 !important; border-radius: 10px !important; background: #f2f2f7 !important; text-align: center !important; font-size: 16px !important; }
+  #plan-demanda-modal .pd-plazo.pd-mal { background: #fdecea !important; box-shadow: inset 0 0 0 1.5px #c62828 !important; }
+  #plan-demanda-modal #pd-plazo-q, #plan-demanda-modal #pd-fam { border: 0 !important; background: #fff !important; }
   #targets-modal .tgt-input { width: 100% !important; min-width: 0 !important; padding: 0 8px !important; border: 0 !important; border-radius: 10px !important; background: #f2f2f7 !important; text-align: right !important; }
   #targets-modal .targets-modal-body > div:last-child button { border: 0 !important; border-radius: 14px !important; background: #fff !important; color: var(--ap-fill) !important; }
   #targets-modal #tgt-save-btn { background: var(--ap-fill) !important; color: #fff !important; }

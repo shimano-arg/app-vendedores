@@ -5,11 +5,17 @@
  * planDemandaCF para mostrarlo en la grilla. No escribe en BigQuery ni en SAP.
  */
 import { normalizarConfigPlan } from './plan-demanda-acceso.js';
-import { sumarMeses } from './plan-demanda-core.js';
-import { CONSULTA_REFERENCIA, prepararReferencia, stockLibrePorSku } from './plan-demanda-datos.js';
+import { plazoSugerido, sumarMeses } from './plan-demanda-core.js';
+import {
+  CONSULTA_PLAZOS,
+  CONSULTA_REFERENCIA,
+  prepararReferencia,
+  stockLibrePorSku,
+} from './plan-demanda-datos.js';
 import { hoyArgentina } from './recomendados-datos.js';
 
 const COL = 'plan_demanda_referencia';
+const ARTICULOS = 'plan_demanda_articulos';
 const STOCK = '_stock';
 const LOTE = 400;
 const TOPE_BYTES = String(5 * 1024 ** 3);
@@ -22,7 +28,7 @@ export async function correrReferenciaPlan({ db, bq, ahora }) {
   const cfg = normalizarConfigPlan((await db.doc('app_config/plan_demanda_config').get()).data());
   if (cfg.pausado) return { ok: true, detalle: 'en pausa' };
   const desde = `${sumarMeses(hoyArgentina(ahora).slice(0, 7), -12)}-01`;
-  const [filas, snapshot, pedidos, previos] = await Promise.all([
+  const [filas, snapshot, pedidos, previos, filasPlazos, trozos, articulos] = await Promise.all([
     bq
       .query({
         query: CONSULTA_REFERENCIA,
@@ -44,6 +50,11 @@ export async function correrReferenciaPlan({ db, bq, ahora }) {
       .collection(COL)
       .get()
       .then((/** @type {any} */ s) => s.docs.map((/** @type {any} */ d) => d.id)),
+    bq
+      .query({ query: CONSULTA_PLAZOS, maximumBytesBilled: TOPE_BYTES })
+      .then((/** @type {any[]} */ r) => r[0]),
+    db.collection('product_catalog').get(),
+    db.collection(ARTICULOS).get(),
   ]);
   const referencia = prepararReferencia(filas);
   const anteriores = previos.filter((/** @type {string} */ id) => id !== STOCK);
@@ -68,6 +79,15 @@ export async function correrReferenciaPlan({ db, bq, ahora }) {
     );
   }
   ops.push((b) => b.set(db.collection(COL).doc(STOCK), { porSku: stock, calculadoAt: ahora }));
+  const sugeridos = cambiosDePlazo({ filasPlazos, trozos, articulos });
+  for (const [itemCode, valor] of sugeridos)
+    ops.push((b) =>
+      b.set(
+        db.collection(ARTICULOS).doc(itemCode),
+        { itemCode, plazoSugerido: valor },
+        { merge: true }
+      )
+    );
   const borrados = anteriores.filter((/** @type {string} */ id) => !referencia.has(id));
   for (const id of borrados) ops.push((b) => b.delete(db.collection(COL).doc(id)));
   for (let i = 0; i < ops.length; i += LOTE) {
@@ -77,6 +97,40 @@ export async function correrReferenciaPlan({ db, bq, ahora }) {
   }
   return {
     ok: true,
-    detalle: `${referencia.size} pares, ${Object.keys(stock).length} artículos con stock, ${borrados.length} borrados`,
+    detalle: `${referencia.size} pares, ${Object.keys(stock).length} artículos con stock, ${borrados.length} borrados, ${sugeridos.size} plazos sugeridos`,
   };
+}
+
+/**
+ * Plazo sugerido (mediana de meses entre la orden y la fecha pedida) de cada
+ * artículo del catálogo, solo los que cambiaron contra lo guardado.
+ * @param {{ filasPlazos: any[], trozos: any, articulos: any }} x
+ * @returns {Map<string, number|null>}
+ */
+function cambiosDePlazo({ filasPlazos, trozos, articulos }) {
+  /** @type {Map<string, { docDate: string, reqDate: string|null }[]>} */
+  const lineas = new Map();
+  for (const f of filasPlazos || []) {
+    const k = String(f.sku ?? '')
+      .trim()
+      .toUpperCase();
+    if (!lineas.has(k)) lineas.set(k, []);
+    lineas.get(k)?.push({ docDate: String(f.doc_date ?? ''), reqDate: f.req ?? null });
+  }
+  /** @type {Map<string, any>} */
+  const guardados = new Map(articulos.docs.map((/** @type {any} */ d) => [d.id, d.data()]));
+  /** @type {Map<string, number|null>} */
+  const out = new Map();
+  for (const t of trozos.docs)
+    for (const it of t.data()?.items || []) {
+      const code = String(it.code ?? '')
+        .trim()
+        .toUpperCase();
+      if (!code) continue;
+      const nuevo = lineas.has(code) ? plazoSugerido(lineas.get(code) || []) : null;
+      const previo = guardados.get(code)?.plazoSugerido;
+      const antes = Number.isInteger(previo) ? previo : null;
+      if (nuevo !== antes && !(nuevo === null && !guardados.has(code))) out.set(code, nuevo);
+    }
+  return out;
 }
