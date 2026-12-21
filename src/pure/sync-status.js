@@ -123,13 +123,6 @@ export const SINCRONIZACIONES = Object.freeze([
     frecuencia: 'lun a vie 17:00',
   },
   {
-    clave: 'ghCorreoCobertura',
-    nombre: 'Correo de cobertura',
-    ruta: 'Correo',
-    cadaMin: 10080,
-    frecuencia: 'lunes 9:00',
-  },
-  {
     clave: 'ghCorreoRendiciones',
     nombre: 'Correo de rendiciones',
     ruta: 'Correo',

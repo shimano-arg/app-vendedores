@@ -105,11 +105,6 @@ export const TRABAJOS = Object.freeze([
     horario: { horas: ['17:00'], dias: HABILES },
   },
   {
-    clave: 'ghCorreoCobertura',
-    workflow: 'send-pachi-coverage.yml',
-    horario: { horas: ['09:00'], dias: [1] },
-  },
-  {
     clave: 'ghCorreoRendiciones',
     workflow: 'send-rendiciones-email.yml',
     horario: { horas: ['09:00'], dias: [1, 3] },

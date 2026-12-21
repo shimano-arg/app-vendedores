@@ -68,6 +68,12 @@ const corrida = (workflow, extra = {}) => ({
   ...extra,
 });
 
+describe('trabajos', () => {
+  it('ya no manda el correo semanal de cobertura PACHI', () => {
+    expect(TRABAJOS.some((t) => t.workflow === 'send-pachi-coverage.yml')).toBe(false);
+  });
+});
+
 describe('ultimoTurno', () => {
   // 2026-01-07 es miércoles.
   it.each([
