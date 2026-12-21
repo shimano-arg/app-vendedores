@@ -22,11 +22,12 @@ function sentencia(/** @type {string} */ texto, /** @type {string} */ vista) {
   for (let i = inicio; i < texto.length; i++) {
     const c = texto[i];
     const sig = texto[i + 1];
-    if (c === '-' && sig === '-') {
+    if ((c === '-' && sig === '-') || c === '#') {
       const fin = texto.indexOf('\n', i);
       i = fin < 0 ? texto.length : fin;
     } else if (c === '/' && sig === '*') {
-      i = texto.indexOf('*/', i + 2) + 1;
+      const fin = texto.indexOf('*/', i + 2);
+      i = fin < 0 ? texto.length : fin + 1;
     } else if (c === "'" || c === '"' || c === '`') {
       for (i++; i < texto.length && texto[i] !== c; i++) if (texto[i] === '\\') i++;
     } else if (c === '(') profundidad++;
@@ -59,6 +60,9 @@ const SENTENCIAS = {
     'v_backorder_dashboard',
     'v_backorder_reconstruido_mensual',
   ],
+  // Salida de deploy_slp_asignado.py, que la reescribe desde la DDL viva de
+  // producción. Si al regenerarla este test falla, la vista de producción ya no
+  // es la de etapa0/nueva: revisar la diferencia antes de actualizar una u otra.
   'bigquery/slp_asignado/generated/01_v_ventas_lineas.sql': ['v_ventas_lineas'],
   'bigquery/views/v_ventas_lineas_pre_es_bike.sql': ['v_ventas_lineas'],
 };
@@ -79,6 +83,8 @@ describe('etapa 0: copias del repo alineadas con bigquery/etapa0/nueva', () => {
   for (const [archivo, vistas] of Object.entries(SENTENCIAS)) {
     for (const vista of vistas) {
       it(`${archivo} crea ${vista} igual que etapa0/nueva`, () => {
+        const marca = `CREATE OR REPLACE VIEW \`app-vendedores-shimano.shimano_app.${vista}\``;
+        expect(leer(archivo).split(marca)).toHaveLength(2);
         expect(cuerpo(sentencia(leer(archivo), vista))).toEqual(canonico(vista));
       });
     }
@@ -95,6 +101,12 @@ describe('etapa 0: copias del repo alineadas con bigquery/etapa0/nueva', () => {
       expect(leer(script)).toMatch(fuente);
     });
   }
+
+  it('el extractor no se cuelga con un comentario /* sin cerrar', () => {
+    const sql =
+      'CREATE OR REPLACE VIEW `app-vendedores-shimano.shimano_app.x` AS\nSELECT 1 /* sin cerrar';
+    expect(sentencia(sql, 'x')).toBe(sql);
+  });
 
   it('el extractor se detiene en el ; final y no en uno de un comentario', () => {
     const sql =
