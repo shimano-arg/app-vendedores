@@ -92,6 +92,15 @@ describe('correrReferenciaPlan', () => {
     expect(Object.keys(estado.plan_demanda_referencia)).toHaveLength(100);
     expect(estado.plan_demanda_referencia.V__N0).toBeUndefined();
   });
+  it('si BigQuery no trae nada, no borra la referencia anterior', async () => {
+    const { estado, correr } = armar({
+      previos: { V__S1: { porMes: { '2026-01': 1 } } },
+      filas: [],
+    });
+    const r = await correr();
+    expect(r.ok).toBe(false);
+    expect(estado.plan_demanda_referencia.V__S1).toBeDefined();
+  });
   it('en pausa no consulta nada', async () => {
     const { correr, bq } = armar({ config: { pausado: true } });
     expect(await correr()).toEqual({ ok: true, detalle: 'en pausa' });

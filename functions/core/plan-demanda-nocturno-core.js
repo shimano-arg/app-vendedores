@@ -47,6 +47,11 @@ export async function correrReferenciaPlan({ db, bq, ahora }) {
   ]);
   const referencia = prepararReferencia(filas);
   const anteriores = previos.filter((/** @type {string} */ id) => id !== STOCK);
+  if (referencia.size === 0 && anteriores.length > 0)
+    return {
+      ok: false,
+      detalle: `BigQuery no trajo filas; quedan las ${anteriores.length} anteriores`,
+    };
   if (anteriores.length >= 50 && referencia.size < anteriores.length / 2)
     return {
       ok: false,

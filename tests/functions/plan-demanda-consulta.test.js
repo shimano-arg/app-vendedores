@@ -238,3 +238,33 @@ describe('mio', () => {
     expect(r.referenciaAl).toBeNull();
   });
 });
+
+describe('dueño del documento', () => {
+  it('rechaza códigos que empiezan o terminan con guion bajo o tienen dos seguidos', async () => {
+    for (const itemCode of ['_X', 'X_', 'A__B'])
+      await expect(armar().pedir('ana', { accion: 'agregar', itemCode })).rejects.toMatchObject({
+        code: 'invalid-argument',
+      });
+  });
+  it('no toca un documento de otra clave aunque el id coincida', async () => {
+    const { estado, pedir } = armar({
+      extra: {
+        plan_demanda: {
+          VENDEDOR_UNO__A1: {
+            vendorKey: 'OTRA',
+            itemCode: 'A1',
+            meses: { '2027-09': 4 },
+            activo: true,
+          },
+        },
+      },
+    });
+    await expect(
+      pedir('ana', { accion: 'guardarCelda', itemCode: 'A1', mes: '2027-09', cantidad: 1 })
+    ).rejects.toMatchObject({ code: 'not-found' });
+    await expect(pedir('ana', { accion: 'quitar', itemCode: 'A1' })).rejects.toMatchObject({
+      code: 'not-found',
+    });
+    expect(estado.plan_demanda.VENDEDOR_UNO__A1.meses).toEqual({ '2027-09': 4 });
+  });
+});

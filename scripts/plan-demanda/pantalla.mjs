@@ -47,7 +47,7 @@ function simular(flag) {
     'ART-1': { itemCode: 'ART-1', desc: 'REEL MODELO UNO 4000 <b>', meses: { [MESES[2]]: 5 }, referencia: { [atras(MESES[0])]: 7 }, stockLibre: 18, actualizadoAt: null },
     'ART-2': { itemCode: 'ART-2', desc: 'CAÑA MODELO DOS 2,10 M', meses: {}, referencia: {}, stockLibre: null, actualizadoAt: null },
   };
-  const sim = { modo: 'ok', llamadas: [] };
+  const sim = { modo: 'ok', llamadas: [], plan: PLAN };
   window.__sim = sim;
   const error = (code) => Object.assign(new Error(code), { code: `functions/${code}` });
   const responder = (nombre, datos) => {
@@ -102,7 +102,22 @@ function simular(flag) {
     construct: () => nada,
   });
   const db = Object.assign(ref(''), { settings() {}, enablePersistence: async () => {}, batch: () => nada, runTransaction: async () => {} });
-  const funciones = { httpsCallable: (n) => async (d) => ({ data: responder(n, d) }) };
+  // Demoras por llamada (sim.demoras): permiten que dos guardados se crucen.
+  sim.enVuelo = 0;
+  sim.maxEnVuelo = 0;
+  const funciones = {
+    httpsCallable: (n) => async (d) => {
+      sim.enVuelo++;
+      sim.maxEnVuelo = Math.max(sim.maxEnVuelo, sim.enVuelo);
+      try {
+        const ms = sim.demoras?.shift() ?? 0;
+        if (ms) await new Promise((ok) => setTimeout(ok, ms));
+        return { data: responder(n, d) };
+      } finally {
+        sim.enVuelo--;
+      }
+    },
+  };
   window.firebase = {
     initializeApp: () => nada,
     app: () => ({ functions: () => funciones }),
@@ -189,7 +204,8 @@ const guardados = (page) =>
   page.evaluate(() => window.__sim.llamadas.filter((l) => l.datos.accion === 'guardarCelda').map((l) => l.datos));
 /** Escribe en una celda como lo haría una persona: borra y teclea. */
 const escribir = async (page, sel, texto) => {
-  await page.click(sel, { clickCount: 3 });
+  await page.click(sel);
+  await page.$eval(sel, (e) => e.select());
   await page.keyboard.press('Backspace');
   if (texto) await page.type(sel, texto);
 };
@@ -249,16 +265,43 @@ try {
   await page.foto('computadora-2-error-celda');
 
   await escribir(page, celda(m1), '');
+  await dormir(1300);
+  // Dos guardados de la misma casilla: el primero tarda, el segundo no.
+  await page.evaluate(() => {
+    window.__sim.maxEnVuelo = 0;
+    window.__sim.demoras = [2500, 100];
+  });
+  const m4 = meses[4];
+  await escribir(page, celda(m4), '5');
+  await dormir(1200);
+  await escribir(page, celda(m4), '7');
+  await dormir(4500);
+  const cruce = await page.evaluate(
+    (mes) => ({ max: window.__sim.maxEnVuelo, valor: window.__sim.plan['ART-2'].meses[mes] }),
+    m4
+  );
+  controlar(cruce.max <= 1 && cruce.valor === 7 && (await page.texto('#pd-estado')).includes('✓ Guardado'), '9. dos guardados seguidos de una casilla llegan en orden y gana el último');
+
+  // Escribir en una tarjeta y quitar otra enseguida no borra lo escrito.
+  const m5 = meses[5];
+  const celdaUno = `.pd-tarjeta[data-item="ART-1"] input.pd-celda[data-mes="${m5}"]`;
+  await escribir(page, celdaUno, '4');
+  await page.click('.pd-tarjeta[data-item="ART-2"] [data-pd="quitar"]');
+  await dormir(1500);
+  const sigue = await page.$eval(celdaUno, (e) => e.value).catch(() => '');
+  const guardo = await page.evaluate((mes) => window.__sim.plan['ART-1'].meses[mes], m5);
+  controlar(sigue === '4' && guardo === 4, '10. quitar un artículo no borra lo que se estaba escribiendo en otro');
+
   await page.evaluate(() => {
     window.__sim.modo = 'denegado';
   });
-  await escribir(page, celda(meses[3]), '9');
+  await escribir(page, `.pd-tarjeta[data-item="ART-1"] input.pd-celda[data-mes="${meses[3]}"]`, '9');
   await dormir(1300);
   controlar((await page.texto('#pd-cuerpo')).includes('La sección está apagada por ahora'), '6. si el servidor lo rechaza, dice que la sección está apagada');
   const propios = page.errores.filter((e) => /pd-|plan.?demanda/i.test(e));
   controlar(propios.length === 0, `   sin errores de la sección${propios.length ? `: ${propios[0]}` : ''}`);
   const claves = await page.evaluate(() => window.__sim.llamadas.filter((l) => l.nombre === 'planDemandaCF').map((l) => Object.keys(l.datos).sort().join()));
-  controlar(claves.every((k) => ['accion', 'accion,cantidad,itemCode,mes'].includes(k)), '   no manda rol ni vendedor al servidor');
+  controlar(claves.every((k) => ['accion', 'accion,itemCode', 'accion,cantidad,itemCode,mes'].includes(k)), '   no manda rol ni vendedor al servidor');
   await page.close();
 
   console.log('\ncelular, vendedor');
@@ -296,8 +339,8 @@ try {
   await browser.close();
 }
 console.log(`\nconexiones externas cortadas: ${[...externas].join(', ') || 'ninguna'}`);
-const total = 8;
-const malos = new Set(fallas.map((f) => f.match(/^(\d)\./)?.[1] || 'extra'));
+const total = 10;
+const malos = new Set(fallas.map((f) => f.match(/^(\d+)\./)?.[1] || 'extra'));
 console.log(`Pantalla: ${total - [...malos].filter((x) => x !== 'extra').length} de ${total} bien`);
 if (fallas.length) {
   console.error(`GATE: FALLÓ (${fallas.length})`);

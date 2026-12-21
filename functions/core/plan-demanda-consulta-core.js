@@ -12,7 +12,9 @@ import { hoyArgentina } from './recomendados-datos.js';
 const PLAN = 'plan_demanda';
 const CAMBIOS = 'plan_demanda_cambios';
 const REFERENCIA = 'plan_demanda_referencia';
-const CODIGO = /^[A-Z0-9._-]{1,40}$/;
+// Sin '_' al principio o al final ni '__': el id es `${clave}__${código}` y no
+// puede quedar ambiguo con la clave de otro vendedor.
+const CODIGO = /^(?!_)(?!.*__)(?!.*_$)[A-Z0-9._-]{1,40}$/;
 const TOPE = 99999;
 
 /** @param {string} code @param {string} message */
@@ -75,6 +77,8 @@ export async function consultarPlanDemanda(deps, { auth, data }) {
     const guardado = await db.runTransaction(async (/** @type {any} */ tx) => {
       const actual = await tx.get(ref);
       const previo = actual.exists ? actual.data() : null;
+      if (previo && previo.vendorKey !== propia)
+        throw mkErr('not-found', 'ese artículo no está en tu plan');
       const doc = previo
         ? { ...previo, desc, activo: true, actualizadoAt: ahora, actualizadoPor: auth.uid }
         : {
@@ -106,8 +110,7 @@ export async function consultarPlanDemanda(deps, { auth, data }) {
   if (accion === 'quitar') {
     await db.runTransaction(async (/** @type {any} */ tx) => {
       const actual = await tx.get(ref);
-      if (!actual.exists || actual.data().activo !== true)
-        throw mkErr('not-found', 'ese artículo no está en tu plan');
+      if (!esMio(actual)) throw mkErr('not-found', 'ese artículo no está en tu plan');
       tx.update(ref, { activo: false, actualizadoAt: ahora, actualizadoPor: auth.uid });
       tx.set(
         db.collection(CAMBIOS).doc(),
@@ -130,8 +133,7 @@ export async function consultarPlanDemanda(deps, { auth, data }) {
     throw mkErr('invalid-argument', 'cantidad inválida');
   return db.runTransaction(async (/** @type {any} */ tx) => {
     const actual = await tx.get(ref);
-    if (!actual.exists || actual.data().activo !== true)
-      throw mkErr('not-found', 'ese artículo no está en tu plan');
+    if (!esMio(actual)) throw mkErr('not-found', 'ese artículo no está en tu plan');
     const previo = actual.data();
     const antes = Number(previo.meses?.[mes]) || 0;
     if (antes === cantidad) return { ok: true, sinCambios: true };
@@ -142,6 +144,11 @@ export async function consultarPlanDemanda(deps, { auth, data }) {
     tx.set(db.collection(CAMBIOS).doc(), fila({ mes, antes, despues: cantidad, tipo: 'celda' }));
     return { ok: true, actualizadoAt: ahora };
   });
+
+  /** Existe, está activo y es de quien pide (no solo por el id). @param {any} d */
+  function esMio(d) {
+    return d.exists && d.data().activo === true && d.data().vendorKey === propia;
+  }
 
   async function verPlan() {
     /** @type {string[] | undefined} */

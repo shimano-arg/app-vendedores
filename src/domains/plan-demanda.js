@@ -22,7 +22,8 @@ const state = {
   error: '',
   seq: 0,
   timers: {},
-  seqCelda: {},
+  enVuelo: {}, // clave -> true mientras su guardado está en camino
+  siguiente: {}, // clave -> último valor que espera su turno
   fallidas: {}, // clave -> { itemCode, mes, cantidad }
 };
 
@@ -159,17 +160,35 @@ function marcarCelda(input, mal, mensaje) {
   }
 }
 
-async function guardar(itemCode, mes, cantidad) {
-  const clave = claveCelda(itemCode, mes);
-  const mia = (state.seqCelda[clave] || 0) + 1;
-  state.seqCelda[clave] = mia;
-  ponerEstado('guardando');
-  const input = document.querySelector(
+/** Estado general: guardando mientras haya algo pendiente o en camino. */
+function estadoGeneral(ms) {
+  if (Object.keys(state.timers).length || Object.keys(state.enVuelo).length)
+    return ponerEstado('guardando');
+  if (Object.keys(state.fallidas).length) return ponerEstado('error');
+  ponerEstado('guardado', ms);
+}
+
+const inputDe = (itemCode, mes) =>
+  document.querySelector(
     `input.pd-celda[data-item="${CSS.escape(itemCode)}"][data-mes="${CSS.escape(mes)}"]`
   );
+
+/**
+ * Los guardados de una casilla salen de a uno, en orden: si llega otro valor
+ * mientras uno está en camino, se manda el último cuando vuelve la respuesta.
+ */
+async function guardar(itemCode, mes, cantidad) {
+  const clave = claveCelda(itemCode, mes);
+  if (state.enVuelo[clave]) {
+    state.siguiente[clave] = cantidad;
+    return estadoGeneral();
+  }
+  state.enVuelo[clave] = true;
+  estadoGeneral();
+  let ms;
   try {
     const r = await llamar({ accion: 'guardarCelda', itemCode, mes, cantidad });
-    if (state.seqCelda[clave] !== mia) return;
+    ms = r?.actualizadoAt || Date.now();
     delete state.fallidas[clave];
     const art = state.datos?.articulos.find((a) => a.itemCode === itemCode);
     if (art) {
@@ -177,19 +196,25 @@ async function guardar(itemCode, mes, cantidad) {
       if (cantidad) art.meses[mes] = cantidad;
       else delete art.meses[mes];
     }
-    if (input) marcarCelda(input, false, '');
-    avisar('');
-    ponerEstado(
-      Object.keys(state.fallidas).length ? 'error' : 'guardado',
-      r?.actualizadoAt || Date.now()
-    );
+    const input = inputDe(itemCode, mes);
+    if (input && !input.classList.contains('pd-mal-valor')) marcarCelda(input, false, '');
+    if (!Object.keys(state.fallidas).length) avisar('');
   } catch (e) {
-    if (state.seqCelda[clave] !== mia) return;
-    state.fallidas[clave] = { itemCode, mes, cantidad };
-    if (input) marcarCelda(input, true, '');
-    avisar(mensajeError(e));
-    ponerEstado('error');
+    if (!(clave in state.siguiente)) {
+      state.fallidas[clave] = { itemCode, mes, cantidad };
+      const input = inputDe(itemCode, mes);
+      if (input) marcarCelda(input, true, '');
+      avisar(mensajeError(e));
+    }
+  } finally {
+    delete state.enVuelo[clave];
   }
+  if (clave in state.siguiente) {
+    const c = state.siguiente[clave];
+    delete state.siguiente[clave];
+    return guardar(itemCode, mes, c);
+  }
+  estadoGeneral(ms);
 }
 
 function alEscribir(ev) {
@@ -205,15 +230,17 @@ function alEscribir(ev) {
   clearTimeout(state.timers[clave]);
   const v = validarCantidad(t.value);
   if (!v.ok) {
-    state.seqCelda[clave] = (state.seqCelda[clave] || 0) + 1; // descarta lo que esté en vuelo
+    t.classList.add('pd-mal-valor');
     marcarCelda(t, true, v.mensaje);
-    return;
+    return estadoGeneral();
   }
+  t.classList.remove('pd-mal-valor');
   marcarCelda(t, false, '');
   state.timers[clave] = setTimeout(() => {
     delete state.timers[clave];
     guardar(item, mes, v.valor);
   }, ESPERA_MS);
+  estadoGeneral();
 }
 
 async function alTocar(ev) {
@@ -229,8 +256,12 @@ async function alTocar(ev) {
     const itemCode = que === 'agregar' ? b.dataset.code : b.dataset.item;
     b.disabled = true;
     try {
+      // Solo se agrega o se saca esa tarjeta: las demás conservan lo que se
+      // está escribiendo.
+      const lista = $('pd-lista');
       if (que === 'agregar') {
         const a = await llamar({ accion: 'agregar', itemCode });
+        const yaEstaba = state.datos.articulos.some((x) => x.itemCode === a.itemCode);
         state.datos.articulos = [
           ...state.datos.articulos.filter((x) => x.itemCode !== a.itemCode),
           a,
@@ -239,12 +270,28 @@ async function alTocar(ev) {
         const q = $('pd-q');
         if (q) q.value = '';
         pintarResultados();
+        if (!yaEstaba) {
+          if (state.datos.articulos.length === 1) lista.innerHTML = '';
+          lista.insertAdjacentHTML(
+            'beforeend',
+            htmlTarjeta(a, state.datos.meses, state.datos.puedeEditar)
+          );
+        }
       } else {
         await llamar({ accion: 'quitar', itemCode });
+        for (const k of Object.keys(state.timers))
+          if (k.startsWith(`${itemCode}|`)) {
+            clearTimeout(state.timers[k]);
+            delete state.timers[k];
+          }
+        for (const k of Object.keys(state.fallidas))
+          if (k.startsWith(`${itemCode}|`)) delete state.fallidas[k];
         state.datos.articulos = state.datos.articulos.filter((x) => x.itemCode !== itemCode);
+        lista.querySelector(`.pd-tarjeta[data-item="${CSS.escape(itemCode)}"]`)?.remove();
+        if (!state.datos.articulos.length) lista.innerHTML = htmlLista();
+        estadoGeneral();
       }
       avisar('');
-      $('pd-lista').innerHTML = htmlLista();
     } catch (e) {
       b.disabled = false;
       avisar(mensajeError(e));
