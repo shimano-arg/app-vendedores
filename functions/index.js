@@ -121,6 +121,8 @@ import {
   recordAuthGateResult,
 } from './core/rate-limit-core.js';
 import { consultarRecomendados } from './core/recomendados-consulta-core.js';
+import { consultarPlanDemanda } from './core/plan-demanda-consulta-core.js';
+import { correrReferenciaPlan } from './core/plan-demanda-nocturno-core.js';
 import { correrRecomendados, ESQUEMA_HISTORIAL } from './core/recomendados-nocturno-core.js';
 import { pedirTexto } from './core/recomendados-textos-core.js';
 // (incidente Federico 2026-11-20, v1568+): reconcile pedidos app_only con
@@ -4923,6 +4925,62 @@ async function _fisicoEnVivo(db, skus) {
   );
   return r.ok && !r.snapshotFallback ? r.fisicoDep11 : null;
 }
+
+/**
+ * Plan de demanda: la grilla de cada vendedor (ver, agregar, quitar, guardar
+ * celda). La clave del vendedor se lee de roles/{uid}; nada va a SAP.
+ */
+export const planDemandaCF = onCall(
+  { region: REGION, cors: true, enforceAppCheck: false, memory: '512MiB', timeoutSeconds: 60 },
+  async (req) => {
+    const auth = req.auth;
+    if (!auth?.uid) throw new HttpsError('unauthenticated', 'login requerido');
+    const db = getFirestore();
+    const getUserRole = async (/** @type {string} */ uid) =>
+      (await db.collection('roles').doc(uid).get()).data() || {};
+    const rl = await checkAndIncrementRateLimit(
+      { fbDb: db, log: (m, extra) => console.log(m, extra || {}) },
+      auth.uid,
+      'planDemandaCF',
+      RATE_LIMITS.planDemandaCF.threshold,
+      RATE_LIMITS.planDemandaCF.windowMs
+    );
+    if (!rl.allowed) throw new HttpsError('resource-exhausted', 'Demasiados cambios seguidos');
+    try {
+      return await consultarPlanDemanda({ db, getUserRole }, { auth, data: req.data || {} });
+    } catch (e) {
+      const code = /** @type {any} */ (e)?.code;
+      if (
+        ['unauthenticated', 'permission-denied', 'invalid-argument', 'not-found'].includes(code)
+      ) {
+        throw new HttpsError(code, /** @type {any} */ (e).message);
+      }
+      console.error('planDemandaCF unexpected error', e);
+      throw new HttpsError('internal', 'plan de demanda fallo');
+    }
+  }
+);
+
+/** Plan de demanda: referencia del año anterior y stock libre, cada noche. */
+export const calcularReferenciaPlanDemandaCF = onSchedule(
+  {
+    region: REGION,
+    schedule: '30 4 * * *',
+    timeZone: 'America/Argentina/Buenos_Aires',
+    retryCount: 1,
+    maxInstances: 1,
+    memory: '1GiB',
+    timeoutSeconds: 540,
+  },
+  conEstado('plan_demanda', async () => {
+    const { BigQuery } = await import('@google-cloud/bigquery');
+    return correrReferenciaPlan({
+      db: getFirestore(),
+      bq: new BigQuery({ projectId: 'app-vendedores-shimano', location: 'southamerica-east1' }),
+      ahora: Date.now(),
+    });
+  })
+);
 
 /**
  * Pedidos recomendados para la pantalla: lista de la cartera y detalle de un

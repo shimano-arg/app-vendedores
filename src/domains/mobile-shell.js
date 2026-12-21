@@ -89,6 +89,10 @@ export const ACCESOS = {
     detalle: 'Qué ofrecerle hoy a cada cliente',
     origen: '#pedidos-recomendados-btn',
   }),
+  planDemanda: acceso('Plan de demanda', 'grafico', 'azul', {
+    detalle: 'Cuánto pensás vender de cada artículo',
+    origen: '#plan-demanda-btn',
+  }),
   deposito: acceso('Depósito', 'camion', 'gris', {
     detalle: 'En preparación o despachados',
     origen: '#deposito-home-btn',
@@ -152,7 +156,7 @@ const ATAJOS = ['tomarPedido', 'consultarStock', 'cargarVisita', 'rendirGasto'];
 const GRUPOS_INICIO = [
   {
     titulo: 'Para revisar',
-    ids: ['recomendados', 'planner', 'enEspera', 'asignado', 'backorder', 'cartera'],
+    ids: ['recomendados', 'planDemanda', 'planner', 'enEspera', 'asignado', 'backorder', 'cartera'],
   },
   {
     titulo: 'Todas las secciones',

@@ -134,6 +134,9 @@ const LAZY_CHUNKS = {
   'pedidos-del-mes': ['openPedidosDelMes', 'closePedidosDelMes'],
   // Un pedido sugerido por cliente. Lee la callable pedidosRecomendadosCF.
   'pedidos-recomendados': ['openPedidosRecomendados', 'closePedidosRecomendados'],
+  'plan-demanda': ['openPlanDemanda', 'closePlanDemanda'],
+  // El permiso del botón va en un chunk chico: el paquete principal casi no tiene lugar (ADR-0011).
+  'plan-demanda-boton': ['mostrarBotonPlanDemanda'],
   // v1283 (2026-10-20): reemplazo de 'seguimiento' por 'cartera-vendor'.
   // El modal viejo (6 tabs visitas/pedidos/pendientes/oportunidades/duplas) fue
   // tirado completo. El nuevo chunk es un dashboard de analisis de cartera por

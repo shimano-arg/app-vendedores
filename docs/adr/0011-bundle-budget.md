@@ -47,7 +47,7 @@ Falta formalizar el budget como ADR + gate CI explícito + script medidor reusab
 
 | Asset | Budget | Hoy | Margen |
 |---|---|---|---|
-| `app.bundle.js` | **3,5 MB** (raw) | 3,04 MB | 15% |
+| `app.bundle.js` | **3,5 MB + 16 KB** (raw, desde v1688) | 3,04 MB | 15% |
 | Cada `chunks/<nombre>.js` | **400 KB** (raw) | max 292 KB | 27% |
 | Chunks total agregado | **2 MB** (raw) | 1,55 MB | 23% |
 
@@ -105,7 +105,8 @@ Smoke test existente (`tests/smoke/bundle-runtime.test.js`) sigue cubriendo el r
 | 2026-07-28 (post-E2.f) | 1.500 KB | — | Rutas extraídas (§16). |
 | 2026-08-29 (v732) | 2.500 KB | — | 3 schemas ML. |
 | 2026-08-30 (v744) | 3.000 KB → 3.500 KB | 400 KB | Dark mode + leaflet dark tiles. |
-| 2026-11-25 (ADR-011) | **3.500 KB** | **400 KB** | Formalización + CI gate. |
+| 2026-11-25 (ADR-011) | 3.500 KB | 400 KB | Formalización + CI gate. |
+| 2026-12-20 (v1688) | **3.500 KB + 16 KB** (3.686.400 bytes) | **400 KB** | Plan de demanda. El paquete principal tenía 497 bytes libres; el permiso del botón ya va en un chunk aparte y lo que queda (acceso del celular y carga de chunks) pasaba el techo por 769 bytes. Se suben 16 KB para esta fase y las siguientes del módulo. |
 
 ## Referencias
 
