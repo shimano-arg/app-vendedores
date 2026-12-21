@@ -1,5 +1,5 @@
 // Consulta rápida del Planner: pide a SAP solo lo nuevo y toca solo esos pedidos.
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { correr, ESTADO, FACTURAS, firestore, listo, orden, sap } from './planner-sync-fakes.js';
 
 describe('consulta rápida del Planner', () => {
@@ -191,5 +191,45 @@ describe('consulta rápida del Planner', () => {
     expect(s.pedidos).toHaveLength(5);
     expect(db.escritos).toEqual([]);
     expect(db.leidos()).toBeLessThanOrEqual(4);
+  });
+});
+
+describe('consulta rápida del Planner con sesión reusada (mejora de velocidad 4)', () => {
+  const sesion = (opts = {}) => {
+    const devueltas = [];
+    return {
+      devueltas,
+      tomar: vi.fn(async () => {
+        if (opts.falla) throw new Error('SL login failed status=401');
+        return { cookie: 'B1SESSION=g; ROUTEID=.n1', nueva: false };
+      }),
+      devolver: vi.fn(async (s, ok) => devueltas.push(ok)),
+    };
+  };
+  const llamadas = (s, fin) => s.pedidos.filter((u) => u.endsWith(fin)).length;
+
+  it('no hace Login ni Logout y devuelve la sesión sana', async () => {
+    const db = firestore({ [ESTADO]: listo });
+    const s = sap();
+    const ses = sesion();
+    await correr(db, s, { sesion: ses });
+    expect(llamadas(s, '/Login')).toBe(0);
+    expect(llamadas(s, '/Logout')).toBe(0);
+    expect(ses.devueltas).toEqual([true]);
+  });
+
+  it('si hubo errores con SAP, la devuelve para descartar', async () => {
+    const db = firestore({ [ESTADO]: listo });
+    const ses = sesion();
+    const r = await correr(db, sap({ estado: { Orders: 401 } }), { sesion: ses });
+    expect(r.errores.length).toBeGreaterThan(0);
+    expect(ses.devueltas).toEqual([false]);
+  });
+
+  it('si no puede abrir sesión, sigue aplicando el freno esperarHasta', async () => {
+    const db = firestore({ [ESTADO]: listo });
+    const r = await correr(db, sap(), { sesion: sesion({ falla: true }) });
+    expect(r.errores[0]).toContain('401');
+    expect(db.datos.get(ESTADO).esperarHasta).toBeGreaterThan(Date.parse('2026-12-15T15:00:00Z'));
   });
 });

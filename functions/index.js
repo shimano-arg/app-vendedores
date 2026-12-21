@@ -163,6 +163,7 @@ import {
 // cowork — ~1570 lineas sin cliente_code en v_pedidos_lines).
 import { handleResolvePedidoCardCode } from './core/resolve-pedido-cardcode-core.js';
 import { handleSapProxy } from './core/sap-proxy-core.js';
+import { sesionReusada } from './core/sap-sesion-reusada.js';
 import { sapGet, sapLogin, sapLogout, sapPost } from './core/sap-sl-client.js';
 import { runSapSlHealthCheck } from './core/sap-sl-health-core.js';
 import { acquireSession, releaseSession } from './core/sap-sl-session.js';
@@ -282,16 +283,24 @@ export const sapProxy = onCall(
         );
       }
     }
-    const sapCfgSnap = await db.doc('app_config/sap_integration').get();
+    // Mejora de velocidad 4: las tres lecturas en paralelo (después del límite,
+    // que sigue primero).
+    const [sapCfgSnap, flagsSnap, rolSnap] = await Promise.all([
+      db.doc('app_config/sap_integration').get(),
+      db.doc('app_config/feature_flags').get(),
+      request.auth ? db.doc(`roles/${request.auth.uid}`).get() : Promise.resolve(null),
+    ]);
     const sapCfg = sapCfgSnap.data() || {};
     const sl = sapCfg.serviceLayer || {};
+    const sesionLectura =
+      (flagsSnap.data() || {}).sap_session_pool_disabled === true
+        ? undefined
+        : sesionReusada('sapProxyLectura');
 
     try {
       return await handleSapProxy(request.data, request.auth ? { uid: request.auth.uid } : null, {
-        getUserRole: async (uid) => {
-          const snap = await db.doc(`roles/${uid}`).get();
-          return (snap.data() || {}).role || null;
-        },
+        getUserRole: async () => ((rolSnap && rolSnap.data()) || {}).role || null,
+        sesionLectura,
         fetch: globalThis.fetch,
         sapConfig: {
           url: sl.url,
@@ -411,8 +420,16 @@ export const plannerFastSyncToApp = onSchedule(
     { getDb: getFirestore, clave: 'plannerRapido', cadaMinFuera: 15 },
     conEstado('plannerRapido', async () => {
       const db = getFirestore();
-      const sl =
-        ((await db.doc('app_config/sap_integration').get()).data() || {}).serviceLayer || {};
+      const [sapSnap, flagsSnap] = await Promise.all([
+        db.doc('app_config/sap_integration').get(),
+        db.doc('app_config/feature_flags').get(),
+      ]);
+      const sl = (sapSnap.data() || {}).serviceLayer || {};
+      // Mejora de velocidad 4: una sesión de SAP reusada entre vueltas.
+      const sesion =
+        (flagsSnap.data() || {}).sap_session_pool_disabled === true
+          ? undefined
+          : sesionReusada('planner');
       if (!sl.url || !sl.companyDB) {
         console.warn('plannerFastSyncToApp: sap_integration.serviceLayer incompleto, skip');
         return { ok: false, error: 'sin configurar' };
@@ -428,6 +445,7 @@ export const plannerFastSyncToApp = onSchedule(
         fbDb: db,
         FieldValue,
         log: (msg, extra) => console.log(msg, extra || {}),
+        sesion,
       });
       const leidas = r.facturas?.invoicesRead || 0;
       // Mismo registro que la revisión completa, solo si hubo facturas.
