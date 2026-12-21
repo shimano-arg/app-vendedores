@@ -724,6 +724,8 @@ export const syncSapCatalogStockCF = onSchedule(
  * sigue haciendo el full sync del resto de las tablas; ver el JSDoc del core.
  *
  * Interruptor: app_config/feature_flags.invoices_bq_incremental_disabled=true
+ * Borrado por rango (mejora 2): feature_flags.invoices_bq_borrado_rango_disabled=true
+ * vuelve al borrado con subconsulta, sin redeploy.
  * hace que la corrida no haga nada.
  * Estado de la última corrida: app_config/invoices_bq_sync.
  * Requiere que la cuenta de servicio de runtime tenga BigQuery Data Editor
@@ -746,7 +748,8 @@ export const syncInvoicesBqIncrementalCF = onSchedule(
   conEstado('facturasBq', async () => {
     const db = getFirestore();
     const flagsSnap = await db.doc('app_config/feature_flags').get();
-    if ((flagsSnap.data() || {}).invoices_bq_incremental_disabled === true) {
+    const flags = flagsSnap.data() || {};
+    if (flags.invoices_bq_incremental_disabled === true) {
       console.log('syncInvoicesBqIncrementalCF: interruptor apagado, skip');
       return { ok: false, error: 'apagada a mano' };
     }
@@ -790,9 +793,32 @@ export const syncInvoicesBqIncrementalCF = onSchedule(
           await fs.rm(file, { force: true });
         }
       },
-      /** @param {string} sql */
-      async query(sql) {
-        await bqClient.query({ query: sql, location: BQ_LOCATION });
+      /**
+       * @param {string} sql
+       * @param {Record<string, any>} [params] ids (INT64[]), desde/hasta (DATE)
+       */
+      async query(sql, params) {
+        /** @type {Record<string, any>} */
+        const tipos = { ids: ['INT64'], desde: 'DATE', hasta: 'DATE' };
+        const [job] = await bqClient.createQueryJob({
+          query: sql,
+          location: BQ_LOCATION,
+          ...(params
+            ? {
+                params,
+                types: Object.fromEntries(Object.keys(params).map((k) => [k, tipos[k]])),
+              }
+            : {}),
+        });
+        const [rows] = await job.getQueryResults();
+        const bytes = Number(job.metadata?.statistics?.totalBytesBilled || 0);
+        if (/^\s*BEGIN TRANSACTION/.test(sql))
+          console.log('syncInvoicesBqIncrementalCF upsert', {
+            porRango: !!params,
+            totalBytesBilled: bytes,
+            mib: Math.round(bytes / 1048576),
+          });
+        return rows;
       },
     };
     const estadoRef = db.doc('app_config/invoices_bq_sync');
@@ -808,6 +834,7 @@ export const syncInvoicesBqIncrementalCF = onSchedule(
       acquireSession,
       releaseSession,
       bq,
+      borradoPorRango: flags.invoices_bq_borrado_rango_disabled !== true,
       log: (msg, extra) => console.log(msg, extra || {}),
     });
     const nowIso = new Date().toISOString();

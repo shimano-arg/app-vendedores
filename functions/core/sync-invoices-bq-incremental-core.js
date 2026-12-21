@@ -20,7 +20,16 @@
  *
  * Por qué DELETE+INSERT y no MERGE: un MERGE con UPDATE SET de todas las
  * columnas factura la lectura de la tabla entera (~420 MB por corrida, sobre
- * todo lines_json). El DELETE solo lee doc_entry y el INSERT solo la staging.
+ * todo lines_json). El INSERT solo lee la staging.
+ *
+ * El DELETE también factura la tabla entera si no puede saltear bloques: en
+ * una tabla sin partición, BigQuery cobra todas las columnas (medido: ~409 MiB
+ * por borrado). Por eso borra con la lista de documentos y el rango de
+ * fechas como parámetros: con la tabla particionada por mes de doc_date y
+ * agrupada por doc_entry (bigquery/mejoras-velocidad/02_particionar_facturas.sql)
+ * lee solo esas particiones y bloques. El rango suma las fechas que ya tiene
+ * la tabla para esos documentos, así un cambio de fecha en SAP no deja una
+ * fila vieja. Interruptor: feature_flags.invoices_bq_borrado_rango_disabled.
  *
  * Convivencia con el full sync: el Python sigue haciendo WRITE_TRUNCATE de
  * las mismas tablas. Si pisa una fila que esta CF acababa de traer, la
@@ -232,17 +241,46 @@ export function huella(row) {
   return createHash('sha1').update(JSON.stringify(resto)).digest('hex').slice(0, 16);
 }
 
+/** Fecha 'AAAA-MM-DD' de lo que devuelve BigQuery (string u objeto {value}). */
+const fechaBq = (/** @type {any} */ v) => {
+  const x = v && typeof v === 'object' ? v.value : v;
+  return typeof x === 'string' && /^\d{4}-\d{2}-\d{2}/.test(x) ? x.slice(0, 10) : null;
+};
+
+/**
+ * Parámetros del borrado: ids del lote y el rango de fechas que cubre tanto
+ * las fechas nuevas como las que la tabla tiene hoy para esos documentos.
+ * null si alguna fila viene sin fecha (se usa el borrado de antes).
+ * @param {BqAdapter} bq @param {string} target @param {Record<string, any>[]} filas
+ */
+export async function rangoDeBorrado(bq, target, filas) {
+  const ids = filas.map((r) => Number(r.doc_entry));
+  const fechas = filas.map((r) => fechaBq(r.doc_date));
+  if (fechas.some((f) => !f)) return null;
+  const previas = await bq.query(
+    `SELECT MIN(doc_date) AS desde, MAX(doc_date) AS hasta FROM \`${target}\` WHERE doc_entry IN UNNEST(@ids)`,
+    { ids }
+  );
+  const p = Array.isArray(previas) && previas[0] ? previas[0] : {};
+  const todas = [...fechas, fechaBq(p.desde), fechaBq(p.hasta)].filter(Boolean).sort();
+  return { ids, desde: todas[0], hasta: todas[todas.length - 1] };
+}
+
 /**
  * Arma el script SQL transaccional DELETE + INSERT.
  * @param {string} target `proyecto.dataset.tabla`
  * @param {string} staging `proyecto.dataset.tabla_stage`
  * @param {string[]} columns columnas del schema destino
+ * @param {{ porRango?: boolean }} [opts] porRango: borrar con @ids/@desde/@hasta
  */
-export function buildUpsertSql(target, staging, columns) {
+export function buildUpsertSql(target, staging, columns, { porRango = true } = {}) {
   const cols = columns.map((c) => `\`${c}\``).join(', ');
+  const borrado = porRango
+    ? `DELETE FROM \`${target}\` WHERE doc_entry IN UNNEST(@ids) AND doc_date BETWEEN @desde AND @hasta;`
+    : `DELETE FROM \`${target}\` WHERE doc_entry IN (SELECT doc_entry FROM \`${staging}\`);`;
   return [
     'BEGIN TRANSACTION;',
-    `DELETE FROM \`${target}\` WHERE doc_entry IN (SELECT doc_entry FROM \`${staging}\`);`,
+    borrado,
     `INSERT INTO \`${target}\` (${cols}) SELECT ${cols} FROM \`${staging}\`;`,
     'COMMIT TRANSACTION;',
   ].join('\n');
@@ -253,7 +291,7 @@ export function buildUpsertSql(target, staging, columns) {
  * @property {(table: string) => Promise<Array<{name: string, type: string, mode?: string}>>} getSchema
  * @property {(table: string) => Promise<string>} [getVersion] cambia cada vez que alguien escribe la tabla
  * @property {(table: string, schema: any[], rows: any[]) => Promise<void>} loadTruncate
- * @property {(sql: string) => Promise<void>} query
+ * @property {(sql: string, params?: Record<string, any>) => Promise<any[]|void>} query
  *
  * @typedef {{version: string, repasoMs: number, huellas: Record<string, string>}} MemoriaEntidad
  *
@@ -268,6 +306,7 @@ export function buildUpsertSql(target, staging, columns) {
  * @property {() => number} [now]
  * @property {(msg: string, extra?: Record<string, unknown>) => void} [log]
  * @property {boolean} [dryRun]
+ * @property {boolean} [borradoPorRango] false = borrado de antes (interruptor)
  */
 
 /**
@@ -336,7 +375,10 @@ export async function syncInvoicesBqIncrementalCore(deps) {
           return o;
         });
         await deps.bq.loadTruncate(ent.stagingTable, schema, cleanRows);
-        await deps.bq.query(buildUpsertSql(target, staging, columns));
+        const rango =
+          deps.borradoPorRango === false ? null : await rangoDeBorrado(deps.bq, target, cleanRows);
+        if (rango) await deps.bq.query(buildUpsertSql(target, staging, columns), rango);
+        else await deps.bq.query(buildUpsertSql(target, staging, columns, { porRango: false }));
         perEntity[ent.name].merged = cleanRows.length;
         if (deps.bq.getVersion) {
           memoria[ent.name] = {

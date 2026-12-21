@@ -196,8 +196,17 @@ describe('fetchDeltaDocs', () => {
 });
 
 describe('buildUpsertSql', () => {
-  it('DELETE + INSERT dentro de una transacción, sin MERGE', () => {
+  it('borra por lista de documentos y rango de fechas, sin subconsulta', () => {
     const sql = buildUpsertSql('p.d.t', 'p.d.s', ['doc_entry', 'doc_num']);
+    expect(sql).toContain(
+      'DELETE FROM `p.d.t` WHERE doc_entry IN UNNEST(@ids) AND doc_date BETWEEN @desde AND @hasta;'
+    );
+    expect(sql).not.toMatch(/IN \(SELECT/);
+    expect(sql).toContain('BEGIN TRANSACTION;');
+    expect(sql).toContain('COMMIT TRANSACTION;');
+  });
+  it('con porRango false queda el borrado de antes', () => {
+    const sql = buildUpsertSql('p.d.t', 'p.d.s', ['doc_entry', 'doc_num'], { porRango: false });
     expect(sql).toContain('BEGIN TRANSACTION;');
     expect(sql).toContain(
       'DELETE FROM `p.d.t` WHERE doc_entry IN (SELECT doc_entry FROM `p.d.s`);'
@@ -207,6 +216,89 @@ describe('buildUpsertSql', () => {
     );
     expect(sql).toContain('COMMIT TRANSACTION;');
     expect(sql).not.toMatch(/MERGE/);
+  });
+});
+
+/** Llamadas a query que son el upsert (no la lectura de fechas previas). */
+const upserts = (bq) => bq.query.mock.calls.filter((c) => c[0].includes('BEGIN TRANSACTION'));
+/** Falla solo la transacción (la lectura de fechas previas anda). */
+const fallaTransaccion = (bq, error) => {
+  const antes = bq.query.getMockImplementation() || (async () => []);
+  let una = true;
+  bq.query.mockImplementation(async (sql, params) => {
+    if (una && sql.includes('BEGIN TRANSACTION')) {
+      una = false;
+      throw error;
+    }
+    return antes(sql, params);
+  });
+};
+
+describe('borrado por rango de fechas', () => {
+  it('lote de 3 facturas con fechas distintas: ids, desde y hasta del lote', async () => {
+    const { deps, bq } = makeDeps({
+      responses: [
+        [
+          '/Invoices',
+          jsonResponse({
+            value: [
+              sapDoc(1, { DocDate: '2026-11-20' }),
+              sapDoc(2, { DocDate: '2026-11-26' }),
+              sapDoc(3, { DocDate: '2026-11-03' }),
+            ],
+          }),
+        ],
+      ],
+    });
+    await syncInvoicesBqIncrementalCore(deps);
+    const [u] = upserts(bq);
+    expect(u[1]).toEqual({ ids: [1, 2, 3], desde: '2026-11-03', hasta: '2026-11-26' });
+  });
+  it('lote de 1 factura', async () => {
+    const { deps, bq } = makeDeps({
+      responses: [['/Invoices', jsonResponse({ value: [sapDoc(9)] })]],
+    });
+    await syncInvoicesBqIncrementalCore(deps);
+    expect(upserts(bq)[0][1]).toEqual({ ids: [9], desde: '2026-11-26', hasta: '2026-11-26' });
+  });
+  it('si la factura ya está en la tabla con otra fecha, el rango la incluye', async () => {
+    const bq = makeBq();
+    bq.query = vi.fn(async (sql) =>
+      sql.startsWith('SELECT MIN(doc_date)')
+        ? [{ desde: { value: '2026-10-31' }, hasta: '2026-11-01' }]
+        : []
+    );
+    const { deps } = makeDeps({
+      responses: [['/Invoices', jsonResponse({ value: [sapDoc(4)] })]],
+      bq,
+    });
+    await syncInvoicesBqIncrementalCore(deps);
+    const previa = bq.query.mock.calls.find((c) => c[0].startsWith('SELECT MIN(doc_date)'));
+    expect(previa[0]).toContain('WHERE doc_entry IN UNNEST(@ids)');
+    expect(previa[1]).toEqual({ ids: [4] });
+    expect(upserts(bq)[0][1]).toEqual({ ids: [4], desde: '2026-10-31', hasta: '2026-11-26' });
+  });
+  it('con el interruptor apagado (borradoPorRango false) usa el borrado de antes, sin parámetros', async () => {
+    const { deps, bq } = makeDeps({
+      responses: [['/Invoices', jsonResponse({ value: [sapDoc(5)] })]],
+    });
+    deps.borradoPorRango = false;
+    await syncInvoicesBqIncrementalCore(deps);
+    expect(bq.query.mock.calls.some((c) => c[0].startsWith('SELECT MIN(doc_date)'))).toBe(false);
+    const [u] = upserts(bq);
+    expect(u[0]).toContain('IN (SELECT doc_entry FROM');
+    expect(u[1]).toBeUndefined();
+  });
+  it('si una fila del lote viene sin fecha, usa el borrado de antes', async () => {
+    const { deps, bq } = makeDeps({
+      responses: [
+        ['/Invoices', jsonResponse({ value: [sapDoc(6), sapDoc(8, { DocDate: null })] })],
+      ],
+    });
+    await syncInvoicesBqIncrementalCore(deps);
+    const [u] = upserts(bq);
+    expect(u[0]).toContain('IN (SELECT doc_entry FROM');
+    expect(u[1]).toBeUndefined();
   });
 });
 
@@ -232,10 +324,8 @@ describe('syncInvoicesBqIncrementalCore', () => {
       'sap_invoices_delta_stage',
       'sap_credit_notes_delta_stage',
     ]);
-    expect(bq.query.mock.calls[0][0]).toContain(
-      '`app-vendedores-shimano.shimano_app.sap_invoices_raw`'
-    );
-    expect(bq.query.mock.calls[1][0]).toContain(
+    expect(upserts(bq)[0][0]).toContain('`app-vendedores-shimano.shimano_app.sap_invoices_raw`');
+    expect(upserts(bq)[1][0]).toContain(
       '`app-vendedores-shimano.shimano_app.sap_credit_notes_raw`'
     );
     expect(deps.releaseSession).toHaveBeenCalledWith({ cookie: 'abc' }, true);
@@ -295,7 +385,7 @@ describe('syncInvoicesBqIncrementalCore', () => {
     expect(r.ok).toBe(false);
     expect(r.errors[0]).toMatch(/^INVOICES: .*HTTP 500/);
     expect(r.perEntity.CREDIT_NOTES.merged).toBe(1);
-    expect(bq.query).toHaveBeenCalledTimes(1);
+    expect(upserts(bq)).toHaveLength(1);
     expect(deps.releaseSession).toHaveBeenCalledWith({ cookie: 'abc' }, true);
   });
 
@@ -307,7 +397,7 @@ describe('syncInvoicesBqIncrementalCore', () => {
 
   it('si BigQuery falla en la transacción, la entidad queda con error y merged 0', async () => {
     const bq = makeBq();
-    bq.query.mockRejectedValueOnce(new Error('Transaction is aborted due to concurrent update'));
+    fallaTransaccion(bq, new Error('Transaction is aborted due to concurrent update'));
     const { deps } = makeDeps({
       responses: [['/Invoices', jsonResponse({ value: [sapDoc(1)] })]],
       bq,
@@ -329,8 +419,10 @@ describe('no reescribir lo que ya está', () => {
     let v = 1;
     const bq = makeBq();
     bq.getVersion = vi.fn(async () => String(v));
-    bq.query = vi.fn(async () => {
-      v++;
+    // Solo una escritura cambia la versión; la lectura de fechas no.
+    bq.query = vi.fn(async (sql) => {
+      if (sql.includes('BEGIN TRANSACTION')) v++;
+      return [];
     });
     return { bq, otroEscribe: () => v++ };
   }
@@ -345,7 +437,7 @@ describe('no reescribir lo que ya está', () => {
     expect(r1.perEntity.INVOICES.merged).toBe(2);
     const r2 = await correr(bq, [sapDoc(1), sapDoc(2)], r1.memoria, NOW + 300000);
     expect(r2.perEntity.INVOICES.merged).toBe(0);
-    expect(bq.query).toHaveBeenCalledTimes(1);
+    expect(upserts(bq)).toHaveLength(1);
     const r3 = await correr(bq, [sapDoc(1), sapDoc(2, { PaidToDate: 5 }), sapDoc(3)], r2.memoria);
     expect(bq.loadTruncate.mock.calls[1][2].map((x) => x.doc_entry)).toEqual([2, 3]);
     const r4 = await correr(bq, [sapDoc(1), sapDoc(2, { PaidToDate: 5 }), sapDoc(3)], r3.memoria);
@@ -365,7 +457,7 @@ describe('no reescribir lo que ya está', () => {
   it('si la escritura falla, la próxima corrida recarga todo', async () => {
     const { bq } = tabla();
     const r1 = await correr(bq, [sapDoc(1)]);
-    bq.query.mockRejectedValueOnce(new Error('aborted'));
+    fallaTransaccion(bq, new Error('aborted'));
     const r2 = await correr(bq, [sapDoc(1), sapDoc(2)], r1.memoria);
     expect(r2.memoria.INVOICES).toBeUndefined();
     const r3 = await correr(bq, [sapDoc(1), sapDoc(2)], r2.memoria);
@@ -385,5 +477,17 @@ describe('wiring en functions/index.js', () => {
   it('tiene interruptor y escribe el estado de la corrida', () => {
     expect(src).toContain('invoices_bq_incremental_disabled === true');
     expect(src).toContain("db.doc('app_config/invoices_bq_sync')");
+  });
+  it('el interruptor del borrado por rango llega al core', () => {
+    expect(src).toContain('invoices_bq_borrado_rango_disabled !== true');
+    expect(src).toMatch(/borradoPorRango:\s*flags\.invoices_bq_borrado_rango_disabled !== true/);
+  });
+  it('el adaptador manda los parámetros con su tipo y registra los bytes facturados', () => {
+    const i = src.indexOf('export const syncInvoicesBqIncrementalCF = onSchedule(');
+    const block = src.slice(i, i + 6000);
+    expect(block).toContain("ids: ['INT64']");
+    expect(block).toContain("desde: 'DATE'");
+    expect(block).toContain("hasta: 'DATE'");
+    expect(block).toContain('totalBytesBilled');
   });
 });
