@@ -60,6 +60,7 @@ from urllib3.exceptions import InsecureRequestWarning
 from sl_http_helpers import sl_get_with_retry as _sl_get_with_retry
 from registro_publico import priv  # noqa: E402
 import bq_incremental  # noqa: E402
+from bq_particion import copiar_particion, tabla_destino  # noqa: E402
 
 try:
     import firebase_admin
@@ -2731,6 +2732,9 @@ def load_to_bq(bq_client: bigquery.Client, table_id: str, rows: list, entity_nam
         source_format=bigquery.SourceFormat.NEWLINE_DELIMITED_JSON,
         autodetect=True,
     )
+    # Si la tabla ya está particionada (mejora de velocidad 2), la carga repite
+    # la misma partición; si no, queda como siempre.
+    copiar_particion(job_config, tabla_destino(bq_client, table_id))
     ndjson_bytes = '\n'.join(json.dumps(r, default=str) for r in rows).encode('utf-8')
     try:
         job = bq_client.load_table_from_file(
