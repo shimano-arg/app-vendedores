@@ -1,0 +1,10 @@
+CREATE OR REPLACE VIEW `app-vendedores-shimano.shimano_app.dim_intercompany`
+AS SELECT card_code, card_name FROM UNNEST([
+  STRUCT('CSIC0001'     AS card_code, 'SHIMANO INC.'         AS card_name),
+  STRUCT('CSUR0001',     'SHIMANO URUGUAY'),
+  STRUCT('CSEU0001',     'SHIMANO EUROPE B.V.'),
+  STRUCT('CSPL0001',     'SHIMANO SINGAPORE'),
+  STRUCT('CSPH0001',     'SHIMANO PHILIPINE'),
+  STRUCT('CLAZER000001', 'LAZER SPORT NV'),
+  STRUCT('C55000003548', 'ELITE S.R.L. ITALY')
+]);

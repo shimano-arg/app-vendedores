@@ -45,3 +45,12 @@ Los fallos de escritura se registran como type: 'client_write_failed' con los
 campos mínimos userUid, collection y documentId. El registro debe ser
 fire-and-forget: nunca debe bloquear el flujo de la interfaz ni almacenar
 contenido de clientes, credenciales o detalles sensibles.
+
+## BigQuery: reglas aprendidas (etapa 0 de normalización)
+
+- Vistas sobre el historial de cambios de Firestore: elegir la última versión de cada documento entre todas las operaciones y recién después descartar las que son borrado. Filtrar el borrado antes revive la versión anterior.
+- Antes de cambiar una vista, partir de su definición de producción (no del archivo del repo, que puede estar atrasado) y guardar un respaldo que la vuelva a crear con un comando.
+- Un control que reutiliza la lógica de la vista no prueba nada: comparar contra una fuente independiente (por ejemplo, la vista `_latest` de la extensión).
+- Para saber quién lee una vista, buscar el nombre con o sin comillas invertidas en cada parte y también en las vistas que dependen de ella; solo se ven los trabajos facturados en el mismo proyecto.
+- Comparar cliente por cliente las vistas de abajo antes y después, y simular el cambio sin aplicarlo cuando se pueda.
+- Al pasar SQL generado por Python a la CLI de BigQuery en Windows, forzar UTF-8; si no, falla con caracteres acentuados.
