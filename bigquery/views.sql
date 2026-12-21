@@ -1373,8 +1373,11 @@ GROUP BY assigned_vendor;
 -- queda con la definicion vieja para no romper deploys que corran views.sql
 -- entero. El deploy real es via cobranzas_bike.sql que hace CREATE OR REPLACE.
 -- ============================================================
+-- Etapa 0, error 8 (22/12): esta sentencia es igual a bigquery/etapa0/nueva/v_deuda_facturas_detalle.sql
+-- (lo exige tests/unit/etapa0-copias-alineadas.test.js). Las columnas es_bike y es_intercompany
+-- de la version de septiembre ya no estan en produccion: las empresas del grupo se excluyen adentro.
 CREATE OR REPLACE VIEW `app-vendedores-shimano.shimano_app.v_deuda_facturas_detalle` AS
-WITH facturas_abiertas AS (
+WITH tc_last AS (SELECT tasa_usd_ars FROM `app-vendedores-shimano.shimano_app.v_dim_tipo_cambio_ffill` WHERE fecha = CURRENT_DATE()) SELECT src.*,   COALESCE(vo.vendedor_key_destino, va.vendedor_key, 'SIN_ASIGNAR') AS vendedor_key,   src.card_code AS cliente_key,   tc.tasa_usd_ars AS tc_usd,   SAFE_DIVIDE(src.doc_total_ars,     tc.tasa_usd_ars) AS doc_total_usd,   SAFE_DIVIDE(src.paid_to_date_ars,  tc.tasa_usd_ars) AS paid_to_date_usd,   SAFE_DIVIDE(src.saldo_ars,         tc.tasa_usd_ars) AS saldo_usd FROM (WITH facturas_abiertas AS (
   SELECT
     inv.card_code,
     inv.card_name AS card_name_sap,
@@ -1386,11 +1389,38 @@ WITH facturas_abiertas AS (
     COALESCE(SAFE_CAST(inv.paid_to_date AS FLOAT64), 0) AS paid_to_date_ars,
     SAFE_CAST(inv.doc_total AS FLOAT64) - COALESCE(SAFE_CAST(inv.paid_to_date AS FLOAT64), 0) AS saldo_ars,
     inv.sales_person_code AS sap_sales_person_code,
-    inv._sync_timestamp
+    inv._sync_timestamp,
+    FALSE AS es_nota_credito
   FROM `app-vendedores-shimano.shimano_app.sap_invoices_raw` inv
   WHERE inv.document_status = 'bost_Open'
     AND inv.cancelled = 'tNO'
     AND SAFE_CAST(inv.doc_total AS FLOAT64) - COALESCE(SAFE_CAST(inv.paid_to_date AS FLOAT64), 0) > 0.01
+),
+-- Etapa 0, error 8: las notas de credito abiertas restan deuda. Van como filas
+-- con montos negativos y estado 'NOTA DE CREDITO' (no cuentan como vencidas).
+notas_credito_abiertas AS (
+  SELECT
+    nc.card_code,
+    nc.card_name AS card_name_sap,
+    nc.doc_entry,
+    nc.doc_num,
+    nc.doc_date,
+    nc.doc_due_date,
+    -SAFE_CAST(nc.doc_total AS FLOAT64) AS doc_total_ars,
+    -COALESCE(SAFE_CAST(nc.paid_to_date AS FLOAT64), 0) AS paid_to_date_ars,
+    -(SAFE_CAST(nc.doc_total AS FLOAT64) - COALESCE(SAFE_CAST(nc.paid_to_date AS FLOAT64), 0)) AS saldo_ars,
+    nc.sales_person_code AS sap_sales_person_code,
+    nc._sync_timestamp,
+    TRUE AS es_nota_credito
+  FROM `app-vendedores-shimano.shimano_app.sap_credit_notes_raw` nc
+  WHERE nc.document_status = 'bost_Open'
+    AND nc.cancelled = 'tNO'
+    AND SAFE_CAST(nc.doc_total AS FLOAT64) - COALESCE(SAFE_CAST(nc.paid_to_date AS FLOAT64), 0) > 0.01
+),
+documentos AS (
+  SELECT * FROM facturas_abiertas
+  UNION ALL
+  SELECT * FROM notas_credito_abiertas
 ),
 clientes_app AS (
   SELECT
@@ -1411,33 +1441,34 @@ clientes_app AS (
 )
 SELECT
   ca.info.assigned_vendor AS assigned_vendor,
-  fa.card_code,
-  COALESCE(NULLIF(ca.info.fantasia, ''), ca.info.comercio, fa.card_name_sap) AS cliente_display,
+  d.card_code,
+  COALESCE(NULLIF(ca.info.fantasia, ''), ca.info.comercio, d.card_name_sap) AS cliente_display,
   ca.info.comercio AS cliente_titular,
   ca.info.fantasia AS cliente_fantasia,
-  fa.doc_num,
-  fa.doc_entry,
-  fa.doc_date,
-  fa.doc_due_date,
+  d.doc_num,
+  d.doc_entry,
+  d.doc_date,
+  d.doc_due_date,
   -- 2026-09-09 v2 (BI feedback): timezone AR.
-  DATE_DIFF(CURRENT_DATE('America/Argentina/Buenos_Aires'), fa.doc_due_date, DAY) AS dias_vencido,
-  fa.doc_total_ars,
-  fa.paid_to_date_ars,
-  ROUND(fa.saldo_ars, 2) AS saldo_ars,
+  DATE_DIFF(CURRENT_DATE('America/Argentina/Buenos_Aires'), d.doc_due_date, DAY) AS dias_vencido,
+  d.doc_total_ars,
+  d.paid_to_date_ars,
+  ROUND(d.saldo_ars, 2) AS saldo_ars,
   CASE
-    WHEN fa.doc_due_date < CURRENT_DATE('America/Argentina/Buenos_Aires') THEN 'VENCIDA'
+    WHEN d.es_nota_credito THEN 'NOTA DE CREDITO'
+    WHEN d.doc_due_date < CURRENT_DATE('America/Argentina/Buenos_Aires') THEN 'VENCIDA'
     ELSE 'AL DIA'
   END AS estado,
-  fa.sap_sales_person_code,
-  fa._sync_timestamp
-FROM facturas_abiertas fa
-INNER JOIN clientes_app ca USING (card_code)
-WHERE ca.info.assigned_vendor IN (
-  -- 2026-09-11: PACHI removido (Diego: no es empleado Shimano). MARTIN se
-  -- mantiene para historico.
-  'GONZALO DE LA ROSA', 'MAURICIO GIL', 'IOANNIS PALKOUDAKIS',
-  'SANTIAGO ESTEBAN', 'FEDERICO CASTELANELLI', 'MARTIN BOIERO'
-);
+  d.sap_sales_person_code,
+  d._sync_timestamp
+FROM documentos d
+-- Etapa 0, error 8: antes INNER JOIN y una lista fija de vendedores (sin PACHI
+-- ni DIEGO); ahora toda la deuda abierta, menos las empresas del grupo.
+LEFT JOIN clientes_app ca USING (card_code)
+WHERE NOT EXISTS (
+  SELECT 1 FROM `app-vendedores-shimano.shimano_app.dim_intercompany` ic
+  WHERE ic.card_code = d.card_code
+)) src LEFT JOIN `app-vendedores-shimano.shimano_app.vendedor_aliases` va ON va.alias = UPPER(TRIM(src.assigned_vendor)) LEFT JOIN `app-vendedores-shimano.shimano_app.vendedor_overrides` vo ON vo.alias_origen = UPPER(TRIM(src.assigned_vendor)) AND src.doc_date BETWEEN vo.fecha_desde AND vo.fecha_hasta CROSS JOIN tc_last tc;
 
 
 -- ============================================================

@@ -258,3 +258,63 @@ describe('error 7: v_backorder_reconstruido_mensual descuenta las ofertas cerrad
     expect(columnasFinales(selectFinal(sql))).toContain('pendiente_ars');
   });
 });
+
+// Error 8: v_deuda_facturas_detalle dejaba afuera deuda real: una lista fija de
+// vendedores (sin PACHI ni DIEGO), solo clientes con alta en la app (INNER JOIN)
+// y sin restar las notas de crédito abiertas. Las empresas del grupo siguen afuera.
+describe('error 8: v_deuda_facturas_detalle toma toda la deuda abierta', () => {
+  const sql = nueva('v_deuda_facturas_detalle');
+  /** Columnas de la SELECT de adentro (de la última SELECT de líneas a su FROM). */
+  const columnasDeAdentro = (/** @type {string} */ s) => {
+    const t = s.replace(/\r/g, '');
+    const ini = t.lastIndexOf('\nSELECT\n');
+    const fin = t.indexOf('\nFROM ', ini);
+    return [...t.slice(ini, fin).matchAll(/\bAS\s+([a-z_0-9]+)\s*,?\s*$/gim)].map((m) => m[1]);
+  };
+  /** Columnas que agrega la SELECT de afuera (vendedor, cliente y USD). */
+  const columnasDeAfuera = (/** @type {string} */ s) =>
+    [...s.slice(0, s.indexOf('FROM (WITH')).matchAll(/\bAS\s+([a-z_0-9]+)/gi)].map((m) => m[1]);
+
+  it('sin lista fija de vendedores', () => {
+    expect(sql).not.toMatch(/assigned_vendor\s+IN\s*\(/i);
+    expect(sql).not.toMatch(/'GONZALO DE LA ROSA'/);
+  });
+
+  it('las facturas de clientes sin alta en la app no se pierden', () => {
+    expect(sql).toMatch(/LEFT JOIN clientes_app ca USING \(card_code\)/);
+    expect(sql).not.toMatch(/INNER JOIN clientes_app/);
+  });
+
+  it('las empresas del grupo quedan afuera con NOT EXISTS sobre dim_intercompany', () => {
+    expect(sql).toMatch(
+      /NOT EXISTS \(\s*SELECT 1 FROM `app-vendedores-shimano\.shimano_app\.dim_intercompany` ic\s+WHERE ic\.card_code = d\.card_code\s*\)/
+    );
+  });
+
+  it('las notas de crédito abiertas entran con saldo negativo y su propio estado', () => {
+    const nc = sql.slice(sql.indexOf('notas_credito_abiertas AS ('));
+    expect(nc).toMatch(/FROM `app-vendedores-shimano\.shimano_app\.sap_credit_notes_raw` nc/);
+    expect(nc).toMatch(/nc\.document_status = 'bost_Open'\s+AND nc\.cancelled = 'tNO'/);
+    expect(nc).toMatch(
+      /-\(SAFE_CAST\(nc\.doc_total AS FLOAT64\) - COALESCE\(SAFE_CAST\(nc\.paid_to_date AS FLOAT64\), 0\)\) AS saldo_ars/
+    );
+    expect(sql).toMatch(/WHEN d\.es_nota_credito THEN 'NOTA DE CREDITO'/);
+  });
+
+  it('el vendedor sale con la misma regla que v_ventas_lineas', () => {
+    expect(sql).toMatch(
+      /COALESCE\(vo\.vendedor_key_destino, va\.vendedor_key, 'SIN_ASIGNAR'\) AS vendedor_key/
+    );
+    expect(sql).toMatch(
+      /LEFT JOIN `app-vendedores-shimano\.shimano_app\.vendedor_overrides` vo ON vo\.alias_origen = UPPER\(TRIM\(src\.assigned_vendor\)\) AND src\.doc_date BETWEEN vo\.fecha_desde AND vo\.fecha_hasta/
+    );
+  });
+
+  it('las columnas de salida no cambian', () => {
+    const antes = respaldo('v_deuda_facturas_detalle');
+    expect(columnasDeAdentro(sql)).toEqual(columnasDeAdentro(antes));
+    expect(columnasDeAdentro(antes)).toContain('saldo_ars');
+    expect(columnasDeAfuera(sql)).toEqual(columnasDeAfuera(antes));
+    expect(columnasDeAfuera(antes)).toContain('vendedor_key');
+  });
+});
