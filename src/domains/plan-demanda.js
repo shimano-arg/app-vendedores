@@ -100,11 +100,17 @@ function pintar() {
     cuerpo.innerHTML = '<div class="pd-msg" role="status">Cargando tu plan…</div>';
     return;
   }
+  if (d.vendedores && !d.vendedores.length) {
+    cuerpo.innerHTML =
+      '<div class="pd-msg" role="status">Todavía no hay vendedores habilitados para cargar su plan.</div>';
+    return;
+  }
+  // Compras ve a todos los que pueden cargar, con cuántos artículos cargó cada uno.
   const selector = d.vendedores
     ? `<label class="pd-vendedor">Vendedor <select id="pd-vendedor">${d.vendedores
         .map(
           (v) =>
-            `<option value="${esc(v)}"${v === d.vendorKey ? ' selected' : ''}>${esc(v.replace(/_/g, ' '))}</option>`
+            `<option value="${esc(v)}"${v === d.vendorKey ? ' selected' : ''}>${esc(v.replace(/_/g, ' '))} (${esc(d.cargados?.[v] ?? 0)})</option>`
         )
         .join('')}</select></label><span class="pd-lectura">Solo lectura</span>`
     : '';

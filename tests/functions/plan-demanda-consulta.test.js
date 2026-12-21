@@ -29,6 +29,7 @@ function armar({ flag = true, config = {}, extra = {} } = {}) {
         ],
       },
     },
+    roles: ROLES,
     ...extra,
   };
   const { fbDb } = makeDb(estado);
@@ -42,6 +43,34 @@ function armar({ flag = true, config = {}, extra = {} } = {}) {
   return { estado, pedir };
 }
 const cambios = (/** @type {any} */ estado) => Object.values(estado.plan_demanda_cambios || {});
+
+describe('lista de vendedores para compras', () => {
+  it('aparecen todos los que pueden cargar aunque no hayan cargado nada', async () => {
+    const r = await armar().pedir('jefe', { accion: 'mio' });
+    expect(r.vendedores).toEqual(['VENDEDOR_DOS', 'VENDEDOR_UNO']);
+    expect(r.cargados).toEqual({ VENDEDOR_DOS: 0, VENDEDOR_UNO: 0 });
+    expect(r.articulos).toEqual([]);
+  });
+  it('cuenta los artículos de cada uno y arranca por el primero que cargó', async () => {
+    const { pedir } = armar();
+    await pedir('ana', { accion: 'agregar', itemCode: 'A1' });
+    await pedir('ana', { accion: 'agregar', itemCode: 'B2' });
+    const r = await pedir('jefe', { accion: 'mio' });
+    expect(r.cargados).toEqual({ VENDEDOR_DOS: 0, VENDEDOR_UNO: 2 });
+    expect(r.vendorKey).toBe('VENDEDOR_UNO');
+  });
+  it('sin nadie habilitado la lista viene vacía', async () => {
+    const { pedir, estado } = armar();
+    estado.roles = { jefe: ROLES.jefe, visor: ROLES.visor };
+    const r = await pedir('jefe', { accion: 'mio' });
+    expect(r).toMatchObject({ vendedores: [], cargados: {}, vendorKey: '', articulos: [] });
+  });
+  it('un vendedor no recibe la lista', async () => {
+    const r = await armar().pedir('ana', { accion: 'mio' });
+    expect(r.vendedores).toBeUndefined();
+    expect(r.cargados).toBeUndefined();
+  });
+});
 
 describe('permisos', () => {
   it('sin login', async () => {
