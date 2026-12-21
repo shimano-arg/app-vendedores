@@ -196,6 +196,9 @@ describe('error 10: familia vacía de pesca', () => {
   });
 
   it('bike y los productos sin maestro no cambian', () => {
+    expect(cte(producto, 'pesca')).toMatch(/^pesca AS \(/);
+    expect(cte(producto, 'bike')).toMatch(/^bike AS \(/);
+    expect(producto.indexOf('huerfanos AS (')).toBeGreaterThan(0);
     expect(cte(producto, 'bike')).toEqual(cte(respaldo('v_dim_producto'), 'bike'));
     expect(producto.slice(producto.indexOf('huerfanos AS ('))).toEqual(
       respaldo('v_dim_producto').slice(respaldo('v_dim_producto').indexOf('huerfanos AS ('))
