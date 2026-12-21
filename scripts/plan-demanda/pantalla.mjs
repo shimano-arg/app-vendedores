@@ -55,13 +55,15 @@ function simular(flag) {
     if (nombre !== 'planDemandaCF') return {};
     if (sim.modo === 'denegado') throw error('permission-denied');
     const veTodo = ['admin', 'gerente'].includes(window.userRole);
+    if (datos.accion === 'mio' && veTodo && sim.modo === 'sinVendedores')
+      return { hoy: '2026-12-20', meses: MESES, puedeEditar: false, vendorKey: '', vendedores: [], cargados: {}, articulos: [], referenciaAl: null };
     if (datos.accion === 'mio')
       return {
         hoy: '2026-12-20',
         meses: MESES,
         puedeEditar: !veTodo,
         vendorKey: veTodo ? datos.vendorKey || 'VENDEDOR_UNO' : 'VENDEDOR_UNO',
-        ...(veTodo ? { vendedores: ['VENDEDOR_DOS', 'VENDEDOR_UNO'] } : {}),
+        ...(veTodo ? { vendedores: ['VENDEDOR_DOS', 'VENDEDOR_UNO'], cargados: { VENDEDOR_DOS: 0, VENDEDOR_UNO: 2 } } : {}),
         articulos: Object.values(PLAN),
         referenciaAl: Date.now(),
       };
@@ -335,6 +337,19 @@ try {
   const sinGuardar = (await guardados(jefe)).length === 0;
   controlar(selector && deshabilitadas && pidio && sinGuardar && (await jefe.texto('#pd-cuerpo')).includes('Solo lectura'), '8. gerencia elige vendedor y ve en solo lectura, sin guardar');
   await jefe.foto('computadora-3-gerencia');
+  const opciones = await jefe.$$eval('#pd-vendedor option', (os) => os.map((o) => o.textContent.trim()));
+  await jefe.evaluate(() => {
+    window.__sim.modo = 'sinVendedores';
+    return window.openPlanDemanda();
+  });
+  await dormir(500);
+  const sinSelector = !(await jefe.$('#pd-vendedor'));
+  const textoVacio = await jefe.texto('#pd-cuerpo');
+  controlar(
+    opciones.includes('VENDEDOR UNO (2)') && opciones.includes('VENDEDOR DOS (0)') && sinSelector &&
+      textoVacio.includes('Todavía no hay vendedores habilitados') && !textoVacio.includes('Este vendedor todavía no cargó'),
+    '11. compras ve a todos los vendedores con cuántos artículos cargó cada uno, y sin vendedores lo dice'
+  );
   await jefe.close();
 } finally {
   await browser.close();

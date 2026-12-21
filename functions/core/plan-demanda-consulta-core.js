@@ -154,12 +154,31 @@ export async function consultarPlanDemanda(deps, { auth, data }) {
     /** @type {string[] | undefined} */
     let vendedores;
     let clave = propia;
+    /** @type {Record<string, number> | undefined} */
+    let cargados;
     if (acceso.veTodo) {
-      const activos = await db.collection(PLAN).where('activo', '==', true).get();
-      vendedores = [...new Set(activos.docs.map((/** @type {any} */ d) => d.data().vendorKey))]
-        .filter(Boolean)
-        .sort();
-      clave = normalizarVendorKey(data?.vendorKey) || vendedores[0] || '';
+      // Todos los que pueden cargar (aunque todavía no hayan cargado nada) y
+      // cuántos artículos tiene cada uno, para que compras vea quién falta.
+      const [activos, roles] = await Promise.all([
+        db.collection(PLAN).where('activo', '==', true).get(),
+        db.collection('roles').get(),
+      ]);
+      /** @type {Record<string, number>} */
+      const conteo = {};
+      for (const d of roles.docs) {
+        const r = d.data() || {};
+        if (!accesoPlanDemanda({ flags, rol: r.role, vendedor: r.vendor }).carga) continue;
+        const vk = normalizarVendorKey(r.vendor);
+        if (vk) conteo[vk] = 0;
+      }
+      for (const d of activos.docs) {
+        const vk = d.data().vendorKey;
+        if (vk) conteo[vk] = (conteo[vk] || 0) + 1;
+      }
+      cargados = conteo;
+      vendedores = Object.keys(conteo).sort();
+      const primeroConCarga = vendedores.find((v) => conteo[v] > 0);
+      clave = normalizarVendorKey(data?.vendorKey) || primeroConCarga || vendedores[0] || '';
     }
     const docs = clave
       ? (
@@ -184,7 +203,7 @@ export async function consultarPlanDemanda(deps, { auth, data }) {
       meses,
       puedeEditar: acceso.carga,
       vendorKey: clave,
-      ...(vendedores ? { vendedores } : {}),
+      ...(vendedores ? { vendedores, cargados } : {}),
       articulos,
       referenciaAl: typeof stock.calculadoAt === 'number' ? stock.calculadoAt : null,
     };
