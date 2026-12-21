@@ -1661,6 +1661,24 @@ service cloud.firestore {
       allow read, write: if false;
     }
 
+    // v1688+ Plan de demanda: el navegador no accede. Lee y escribe solo la
+    // funcion planDemandaCF y el calculo nocturno (Admin SDK).
+    match /plan_demanda/{id} {
+      allow read, write: if false;
+    }
+    match /plan_demanda_cambios/{id} {
+      allow read, write: if false;
+    }
+    match /plan_demanda_articulos/{id} {
+      allow read, write: if false;
+    }
+    match /plan_demanda_referencia/{id} {
+      allow read, write: if false;
+    }
+    match /plan_demanda_en_camino/{id} {
+      allow read, write: if false;
+    }
+
     // v1346 Telemetria del modal de sugerencias. Cada apertura crea un doc;
     // acciones se appendean mientras el modal esta abierto; cierra con closedAt.
     // Create/update solo del propio vendedor (email match). Read admin/gerente.

@@ -54,6 +54,12 @@ export const SINCRONIZACIONES = Object.freeze([
     ruta: 'BigQuery → App',
     cadaMin: 1440,
   },
+  {
+    clave: 'plan_demanda',
+    nombre: 'Plan de demanda (referencia)',
+    ruta: 'BigQuery → App',
+    cadaMin: 1440,
+  },
   { clave: 'respaldo', nombre: 'Respaldo de la base', ruta: 'App → Cloud Storage', cadaMin: 1440 },
   { clave: 'relojGithub', nombre: 'Reloj de los trabajos de GitHub', ruta: 'GitHub', cadaMin: 5 },
   {

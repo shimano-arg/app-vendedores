@@ -520,6 +520,8 @@ installChunkStubs('dashboard-ventas', ['openDashboardVentas', 'closeDashboardVen
 // v1540 APP-06: Pedidos del mes (facturación por cliente/SKU).
 installChunkStubs('pedidos-del-mes', ['openPedidosDelMes', 'closePedidosDelMes']);
 installChunkStubs('pedidos-recomendados', ['openPedidosRecomendados', 'closePedidosRecomendados']);
+installChunkStubs('plan-demanda', ['openPlanDemanda', 'closePlanDemanda']);
+installChunkStubs('plan-demanda-boton', ['mostrarBotonPlanDemanda']);
 // v1283 (2026-10-20): reemplazo de 'seguimiento' chunk por 'cartera-vendor'.
 // El modal viejo (6 tabs) fue tirado; el nuevo es dashboard de analisis de
 // cartera por vendedor. Ver docs/superpowers/specs/2026-10-20-cartera-vendor-analisis-design.md

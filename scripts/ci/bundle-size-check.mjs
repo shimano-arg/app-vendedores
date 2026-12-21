@@ -6,7 +6,7 @@
  * Exit 0 si todo OK. Exit 1 si algún asset excede su budget.
  *
  * Budgets (bytes RAW, no gzip):
- *   - app.bundle.js: 3,5 MB (3.670.016 bytes)
+ *   - app.bundle.js: 3,5 MB + 16 KB (3.686.400 bytes)
  *   - cada chunks/<X>.js: 400 KB (409.600 bytes)
  *   - chunks total agregado: 2 MB (2.097.152 bytes)
  *
@@ -24,7 +24,7 @@ const BUNDLE = join(ROOT, 'app.bundle.js');
 const CHUNKS_DIR = join(ROOT, 'chunks');
 
 // Budgets (bytes RAW).
-const BUDGET_BUNDLE = 3_670_016; // 3,5 MB
+const BUDGET_BUNDLE = 3_686_400; // 3,5 MB + 16 KB (v1688, ADR-0011)
 const BUDGET_CHUNK_EACH = 409_600; // 400 KB
 const BUDGET_CHUNKS_TOTAL = 2_097_152; // 2 MB
 
