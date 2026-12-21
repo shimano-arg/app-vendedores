@@ -142,3 +142,39 @@ for (const vista of [
     });
   });
 }
+
+// Error 9: dim_intercompany tiene que listar todas las empresas del grupo que
+// existen como socio en SAP; si falta una, su deuda cuenta como comercial.
+describe('error 9: dim_intercompany completa', () => {
+  const sql = nueva('dim_intercompany');
+  const codigos = (/** @type {string} */ s) =>
+    [...s.matchAll(/STRUCT\('([A-Z0-9]+)'/g)].map((m) => m[1]);
+
+  it('incluye las 6 empresas del grupo que faltaban', () => {
+    for (const c of ['CSBE0001', 'CSCH0001', 'CSLA0001', 'CSMX0001', 'CSNAB001', 'CSPL0002']) {
+      expect(codigos(sql)).toContain(c);
+    }
+  });
+
+  it('conserva las 7 de producción, sin repetidos', () => {
+    const viejos = codigos(respaldo('dim_intercompany'));
+    expect(viejos).toHaveLength(7);
+    for (const c of viejos) expect(codigos(sql)).toContain(c);
+    expect(new Set(codigos(sql)).size).toBe(codigos(sql).length);
+    expect(codigos(sql)).toHaveLength(13);
+  });
+
+  it('cobranzas_bike.sql (que también la crea) tiene la misma lista', () => {
+    const cobranzas = readFileSync(
+      new URL('../../bigquery/cobranzas_bike.sql', import.meta.url),
+      'utf8'
+    );
+    const bloque = cobranzas.slice(cobranzas.indexOf('shimano_app.dim_intercompany`'));
+    expect(codigos(bloque.slice(0, bloque.indexOf(']);')))).toEqual(codigos(sql));
+  });
+
+  it('mantiene las columnas card_code y card_name', () => {
+    expect(sql).toMatch(/SELECT card_code, card_name FROM UNNEST/);
+    expect(sql).toMatch(/STRUCT\('[^']+'\s+AS card_code,\s*'[^']+'\s+AS card_name\)/);
+  });
+});
