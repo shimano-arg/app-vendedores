@@ -4,11 +4,14 @@
  * escribe functions/core/sync-status-core.js en `app_config/sync_status`.
  */
 
+import { esHorarioHabil } from './horario-habil.js';
+
 /**
  * `cadaMin`: lo máximo que debería pasar entre dos corridas. `frecuencia`: texto
- * a mostrar cuando el horario no es parejo. Las claves `gh...` son trabajos de
+ * a mostrar cuando el horario no es parejo. `cadaMinFuera`: frecuencia de noche y
+ * los domingos (functions/core/horario-habil.js), si el proceso baja el ritmo. Las claves `gh...` son trabajos de
  * GitHub; sus horarios están en functions/core/reloj-github-core.js.
- * @type {ReadonlyArray<{clave: string, nombre: string, ruta: string, cadaMin: number, frecuencia?: string}>}
+ * @type {ReadonlyArray<{clave: string, nombre: string, ruta: string, cadaMin: number, cadaMinFuera?: number, frecuencia?: string}>}
  */
 export const SINCRONIZACIONES = Object.freeze([
   {
@@ -16,8 +19,15 @@ export const SINCRONIZACIONES = Object.freeze([
     nombre: 'Órdenes, facturas y cobros nuevos',
     ruta: 'SAP → App',
     cadaMin: 1,
+    cadaMinFuera: 15,
   },
-  { clave: 'stock', nombre: 'Stock, catálogo y backorder', ruta: 'SAP → App', cadaMin: 5 },
+  {
+    clave: 'stock',
+    nombre: 'Stock, catálogo y backorder',
+    ruta: 'SAP → App',
+    cadaMin: 5,
+    cadaMinFuera: 20,
+  },
   { clave: 'clientes', nombre: 'Clientes', ruta: 'SAP → App', cadaMin: 15 },
   {
     clave: 'facturasPlanner',
@@ -146,11 +156,16 @@ export function textoFrecuencia(min) {
  * @param {any} e
  * @param {number} cadaMin
  * @param {number} ahoraMs
+ * @param {number} [cadaMinFuera] frecuencia de noche y domingos. Se usa si ahora
+ *   es fuera de horario o si la última buena fue fuera de horario (al abrir).
  * @returns {{salud: 'green' | 'yellow' | 'red' | 'unknown', texto: string}}
  */
-export function evaluarSync(e, cadaMin, ahoraMs) {
+export function evaluarSync(e, cadaMin, ahoraMs, cadaMinFuera) {
   if (!e || !e.ultimaCorrida) return { salud: 'unknown', texto: 'Sin datos' };
   const ultimaOk = Date.parse(e.ultimaOk || '');
+  if (cadaMinFuera && (!esHorarioHabil(ahoraMs) || !esHorarioHabil(ultimaOk))) {
+    cadaMin = Math.max(cadaMin, cadaMinFuera);
+  }
   // Margen: dos vueltas perdidas; nunca menos de 10 minutos.
   const limite = Math.max(cadaMin >= 1440 ? cadaMin + 180 : cadaMin * 3, 10);
   const atrasada = !(ahoraMs - ultimaOk <= limite * 60000);
@@ -170,8 +185,12 @@ export function resumirSincronizaciones(doc, ahoraMs) {
     const e = syncs[s.clave] || null;
     return {
       ...s,
-      ...evaluarSync(e, s.cadaMin, ahoraMs),
-      frecuencia: s.frecuencia || textoFrecuencia(s.cadaMin),
+      ...evaluarSync(e, s.cadaMin, ahoraMs, s.cadaMinFuera),
+      frecuencia:
+        s.frecuencia ||
+        (s.cadaMinFuera
+          ? `${textoFrecuencia(s.cadaMin)} (de noche y domingos, ${textoFrecuencia(s.cadaMinFuera)})`
+          : textoFrecuencia(s.cadaMin)),
       ultimaOk: (e && e.ultimaOk) || null,
       duracionMs: e && e.duracionMs != null ? Number(e.duracionMs) || 0 : null,
       detalle: e ? String((e.ok === false && e.error) || e.detalle || '') : '',

@@ -89,3 +89,42 @@ it('textoFrecuencia', () => {
     '1 vez por día',
   ]);
 });
+
+describe('evaluarSync fuera de horario', () => {
+  // Argentina es UTC-3.
+  const ar = (iso) => Date.parse(`${iso}-03:00`);
+  const e = (ms) => ({
+    ultimaCorrida: new Date(ms).toISOString(),
+    ultimaOk: new Date(ms).toISOString(),
+    ok: true,
+    errores: 0,
+  });
+  const LUNES_23 = ar('2026-01-05T23:00:00');
+  const LUNES_10 = ar('2026-01-05T10:00:00');
+  const LUNES_08_05 = ar('2026-01-05T08:05:00');
+
+  it('de noche, la de cada minuto con 15 min sin correr está bien', () => {
+    expect(evaluarSync(e(LUNES_23 - 15 * 60000), 1, LUNES_23, 15).salud).toBe('green');
+  });
+  it('de noche, pasadas tres vueltas nocturnas, se marca detenida', () => {
+    expect(evaluarSync(e(LUNES_23 - 50 * 60000), 1, LUNES_23, 15).salud).toBe('red');
+  });
+  it('en horario sigue el criterio de siempre', () => {
+    expect(evaluarSync(e(LUNES_10 - 15 * 60000), 1, LUNES_10, 15).salud).toBe('red');
+  });
+  it('al abrir a las 8, una corrida nocturna reciente no se marca roja', () => {
+    expect(evaluarSync(e(ar('2026-01-05T07:50:00')), 1, LUNES_08_05, 15).salud).toBe('green');
+  });
+  it('sin frecuencia nocturna, igual que antes', () => {
+    expect(evaluarSync(e(LUNES_23 - 15 * 60000), 1, LUNES_23).salud).toBe('red');
+  });
+  it('planificador y stock declaran su frecuencia nocturna', () => {
+    const por = Object.fromEntries(SINCRONIZACIONES.map((s) => [s.clave, s.cadaMinFuera]));
+    expect(por.plannerRapido).toBe(15);
+    expect(por.stock).toBe(20);
+  });
+  it('la fila muestra la frecuencia de noche', () => {
+    const f = resumirSincronizaciones(null, LUNES_23).filas.find((x) => x.clave === 'stock');
+    expect(f.frecuencia).toBe('cada 5 min (de noche y domingos, cada 20 min)');
+  });
+});
