@@ -36,6 +36,8 @@ const ESPERA_COBROS_MS = 6 * 60 * 60 * 1000;
  * @property {any} [FieldValue]
  * @property {(msg: string, extra?: Record<string, unknown>) => void} [log]
  * @property {() => Date} [now]
+ * @property {{tomar: (d: any) => Promise<any>, devolver: (s: any, ok: boolean, d: any) => Promise<void>}} [sesion]
+ *   sesión reusada (mejora de velocidad 4); sin esto, Login y Logout en cada vuelta.
  */
 
 /** @param {any} session @param {FastSyncDeps} deps @param {string} consulta */
@@ -195,9 +197,13 @@ export async function plannerFastSync(deps) {
   const r = { ordenes: 0, sugeridas: 0, facturas: null, cobros: 0, errores: [] };
   if (ahora.getTime() < (Number(estado.esperarHasta) || 0)) return { ...r, enEspera: true };
 
+  // Mejora de velocidad 4: con deps.sesion se reusa una sesión guardada en vez
+  // de Login + Logout en cada vuelta (sap-sesion-reusada.js).
+  const reusada = deps.sesion;
+  const tomar = reusada ? () => reusada.tomar(deps) : () => sapLogin(deps);
   let session;
   try {
-    session = await sapLogin(deps);
+    session = await tomar();
   } catch (e) {
     // Insistir cada minuto con un ingreso rechazado podría bloquear el usuario de SAP.
     await ref.set({ esperarHasta: ahora.getTime() + ESPERA_INGRESO_MS }, { merge: true });
@@ -269,7 +275,8 @@ export async function plannerFastSync(deps) {
       r.errores.push(String(e)); // el cursor no avanza: se reintenta
     }
   } finally {
-    await sapLogout(session, deps);
+    if (reusada) await reusada.devolver(session, r.errores.length === 0, deps);
+    else await sapLogout(session, deps);
   }
   if (Object.keys(cambios).length) await ref.set(cambios, { merge: true });
   return r;

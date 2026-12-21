@@ -492,3 +492,137 @@ describe('handleSapProxy — v935 MED-06 per-role read scoping', () => {
     expect(res.status).toBe(200);
   });
 });
+
+describe('handleSapProxy — sesión reusada para lecturas (mejora de velocidad 4)', () => {
+  /** Sesión falsa que cuenta usos. */
+  function sesionFalsa({ nueva = false } = {}) {
+    const devueltas = [];
+    let n = 0;
+    return {
+      devueltas,
+      tomadas: () => n,
+      tomar: vi.fn(async () => {
+        n++;
+        return { cookie: `B1SESSION=r${n}`, nueva: n > 1 ? true : nueva };
+      }),
+      devolver: vi.fn(async (s, ok) => {
+        devueltas.push({ cookie: s.cookie, ok });
+      }),
+    };
+  }
+  const llamadasA = (deps, fin) =>
+    deps.fetch.mock.calls.filter(([u]) => String(u).endsWith(fin)).length;
+
+  it('una lectura usa la sesión reusada: sin Login ni Logout', async () => {
+    const sesionLectura = sesionFalsa();
+    const deps = makeDeps({ sesionLectura });
+    const r = await handleSapProxy({ endpoint: '/b1s/v1/Items?$top=1' }, { uid: 'u1' }, deps);
+    expect(r.status).toBe(200);
+    expect(llamadasA(deps, '/Login')).toBe(0);
+    expect(llamadasA(deps, '/Logout')).toBe(0);
+    expect(deps.fetch.mock.calls[0][1].headers.Cookie).toBe('B1SESSION=r1');
+    expect(sesionLectura.devueltas).toEqual([{ cookie: 'B1SESSION=r1', ok: true }]);
+  });
+
+  it('si SAP dio la sesión por vencida (401), la descarta y reintenta una vez con otra', async () => {
+    const sesionLectura = sesionFalsa();
+    let primera = true;
+    const deps = makeDeps({
+      sesionLectura,
+      fetch: vi.fn(async (url) => {
+        if (primera) {
+          primera = false;
+          return { ok: false, status: 401, headers: { get: () => null }, text: async () => '{}' };
+        }
+        return makeSlResponse(url);
+      }),
+    });
+    const r = await handleSapProxy({ endpoint: '/b1s/v1/Items?$top=1' }, { uid: 'u1' }, deps);
+    expect(r.status).toBe(200);
+    expect(sesionLectura.devueltas).toEqual([
+      { cookie: 'B1SESSION=r1', ok: false },
+      { cookie: 'B1SESSION=r2', ok: true },
+    ]);
+  });
+
+  it('con sesión recién abierta, un 401 no se reintenta', async () => {
+    const sesionLectura = sesionFalsa({ nueva: true });
+    const deps = makeDeps({
+      sesionLectura,
+      fetch: vi.fn(async () => ({
+        ok: false,
+        status: 401,
+        headers: { get: () => null },
+        text: async () => '{}',
+      })),
+    });
+    const r = await handleSapProxy({ endpoint: '/b1s/v1/Items?$top=1' }, { uid: 'u1' }, deps);
+    expect(r.status).toBe(401);
+    expect(sesionLectura.tomadas()).toBe(1);
+    expect(sesionLectura.devueltas).toEqual([{ cookie: 'B1SESSION=r1', ok: false }]);
+  });
+
+  it('los envíos (POST de ofertas) siguen con login y logout propios', async () => {
+    const sesionLectura = sesionFalsa();
+    const deps = makeDeps({ sesionLectura });
+    await handleSapProxy(
+      { endpoint: '/b1s/v1/Quotations', method: 'POST', body: { CardCode: 'C1' } },
+      { uid: 'u1' },
+      deps
+    );
+    expect(sesionLectura.tomar).not.toHaveBeenCalled();
+    expect(llamadasA(deps, '/Login')).toBe(1);
+    expect(llamadasA(deps, '/Logout')).toBe(1);
+  });
+
+  it('si no puede abrir sesión, responde unavailable', async () => {
+    const sesionLectura = {
+      tomar: vi.fn(async () => {
+        throw new Error('SL login failed status=500');
+      }),
+      devolver: vi.fn(),
+    };
+    const deps = makeDeps({ sesionLectura });
+    await expect(
+      handleSapProxy({ endpoint: '/b1s/v1/Items?$top=1' }, { uid: 'u1' }, deps)
+    ).rejects.toMatchObject({ code: 'unavailable' });
+  });
+
+  it('el registro sapProxy OK lleva durMs y si hubo login', async () => {
+    const deps = makeDeps({ sesionLectura: sesionFalsa() });
+    await handleSapProxy({ endpoint: '/b1s/v1/Items?$top=1' }, { uid: 'u1' }, deps);
+    const ok = deps.log.mock.calls.find(([m]) => m === 'sapProxy OK')[1];
+    expect(ok).toMatchObject({ login: false });
+    expect(typeof ok.durMs).toBe('number');
+  });
+
+  it('sin sesión reusada (interruptor apagado), la lectura hace login y logout como antes', async () => {
+    const deps = makeDeps();
+    await handleSapProxy({ endpoint: '/b1s/v1/Items?$top=1' }, { uid: 'u1' }, deps);
+    expect(llamadasA(deps, '/Login')).toBe(1);
+    expect(llamadasA(deps, '/Logout')).toBe(1);
+    expect(deps.log.mock.calls.find(([m]) => m === 'sapProxy OK')[1]).toMatchObject({
+      login: true,
+    });
+  });
+});
+
+describe('handleSapProxy — error de red con sesión reusada', () => {
+  it('si la llamada tira error, la sesión se devuelve para descartar', async () => {
+    const devueltas = [];
+    const sesionLectura = {
+      tomar: vi.fn(async () => ({ cookie: 'B1SESSION=r1', nueva: false })),
+      devolver: vi.fn(async (_s, ok) => devueltas.push(ok)),
+    };
+    const deps = makeDeps({
+      sesionLectura,
+      fetch: vi.fn(async () => {
+        throw new Error('fetch failed');
+      }),
+    });
+    await expect(
+      handleSapProxy({ endpoint: '/b1s/v1/Items?$top=1' }, { uid: 'u1' }, deps)
+    ).rejects.toThrow('fetch failed');
+    expect(devueltas).toEqual([false]);
+  });
+});
