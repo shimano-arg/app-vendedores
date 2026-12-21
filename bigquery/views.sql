@@ -1368,10 +1368,8 @@ GROUP BY assigned_vendor;
 -- Drill-down de v_deuda_por_vendedor: 1 fila por factura abierta.
 -- Permite tabla detalle en Power BI mostrando cada factura por vendedor.
 --
--- v2 (2026-09-07): bug fix + agregados de cobranzas Bike.
--- Ver bigquery/cobranzas_bike.sql para el SQL definitivo. Este archivo
--- queda con la definicion vieja para no romper deploys que corran views.sql
--- entero. El deploy real es via cobranzas_bike.sql que hace CREATE OR REPLACE.
+-- v2 (2026-09-07): bug fix + agregados de cobranzas Bike, en cobranzas_bike.sql.
+-- Desde el error 8 de la etapa 0 las dos copias son iguales (ver la nota de abajo).
 -- ============================================================
 -- Etapa 0, error 8 (22/12): esta sentencia es igual a bigquery/etapa0/nueva/v_deuda_facturas_detalle.sql
 -- (lo exige tests/unit/etapa0-copias-alineadas.test.js). Las columnas es_bike y es_intercompany

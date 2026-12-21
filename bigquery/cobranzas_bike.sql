@@ -78,6 +78,8 @@ SELECT card_code, card_name FROM UNNEST([
 
 -- ============================================================
 -- FIX: v_deuda_facturas_detalle (2026-09-07)
+-- (Historia. La definicion vigente es la de la etapa 0, error 8: ver la nota
+-- antes del CREATE. Ya no tiene es_bike, es_intercompany ni bucket_aging.)
 -- ============================================================
 -- Bug reportado por COWORK 2026-09-07: la vista tiene un filtro hardcodeado
 -- IN ('GONZALO DE LA ROSA', 'MAURICIO GIL', 'IOANNIS PALKOUDAKIS',
@@ -197,7 +199,7 @@ LEFT JOIN clientes_app ca USING (card_code)
 WHERE NOT EXISTS (
   SELECT 1 FROM `app-vendedores-shimano.shimano_app.dim_intercompany` ic
   WHERE ic.card_code = d.card_code
-)) src LEFT JOIN `app-vendedores-shimano.shimano_app.vendedor_aliases` va ON va.alias = UPPER(TRIM(src.assigned_vendor)) LEFT JOIN `app-vendedores-shimano.shimano_app.vendedor_overrides` vo ON vo.alias_origen = UPPER(TRIM(src.assigned_vendor)) AND src.doc_date BETWEEN vo.fecha_desde AND vo.fecha_hasta CROSS JOIN tc_last tc;  -- LEFT: no perder facturas sin match en app
+)) src LEFT JOIN `app-vendedores-shimano.shimano_app.vendedor_aliases` va ON va.alias = UPPER(TRIM(src.assigned_vendor)) LEFT JOIN `app-vendedores-shimano.shimano_app.vendedor_overrides` vo ON vo.alias_origen = UPPER(TRIM(src.assigned_vendor)) AND src.doc_date BETWEEN vo.fecha_desde AND vo.fecha_hasta CROSS JOIN tc_last tc;
 
 
 -- ============================================================

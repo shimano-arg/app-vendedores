@@ -264,16 +264,65 @@ describe('error 7: v_backorder_reconstruido_mensual descuenta las ofertas cerrad
 // y sin restar las notas de crédito abiertas. Las empresas del grupo siguen afuera.
 describe('error 8: v_deuda_facturas_detalle toma toda la deuda abierta', () => {
   const sql = nueva('v_deuda_facturas_detalle');
-  /** Columnas de la SELECT de adentro (de la última SELECT de líneas a su FROM). */
+  /**
+   * Nombre de cada columna de una lista de SELECT: el alias si tiene, si no lo que
+   * sigue al último punto. Separa por las comas que no están entre paréntesis.
+   */
+  const nombres = (/** @type {string} */ lista) => {
+    const sinComentarios = lista.replace(/--[^\n]*/g, '');
+    /** @type {string[]} */
+    const items = [];
+    let nivel = 0;
+    let actual = '';
+    for (const c of sinComentarios) {
+      if (c === '(') nivel++;
+      if (c === ')') nivel--;
+      if (c === ',' && nivel === 0) {
+        items.push(actual);
+        actual = '';
+      } else actual += c;
+    }
+    items.push(actual);
+    return items
+      .map((x) => x.trim())
+      .filter(Boolean)
+      .map((x) => x.match(/\bAS\s+([a-z_0-9]+)$/i)?.[1] ?? (x.split('.').pop() ?? '').trim());
+  };
+  /** Columnas de la SELECT de adentro, en orden (la de afuera las toma con src.*). */
   const columnasDeAdentro = (/** @type {string} */ s) => {
     const t = s.replace(/\r/g, '');
-    const ini = t.lastIndexOf('\nSELECT\n');
-    const fin = t.indexOf('\nFROM ', ini);
-    return [...t.slice(ini, fin).matchAll(/\bAS\s+([a-z_0-9]+)\s*,?\s*$/gim)].map((m) => m[1]);
+    const ini = t.lastIndexOf('\nSELECT\n') + '\nSELECT\n'.length;
+    return nombres(t.slice(ini, t.indexOf('\nFROM ', ini)));
   };
-  /** Columnas que agrega la SELECT de afuera (vendedor, cliente y USD). */
+  /** Columnas que agrega la SELECT de afuera después de src.*. */
   const columnasDeAfuera = (/** @type {string} */ s) =>
-    [...s.slice(0, s.indexOf('FROM (WITH')).matchAll(/\bAS\s+([a-z_0-9]+)/gi)].map((m) => m[1]);
+    nombres(s.slice(s.indexOf('SELECT src.*,') + 'SELECT src.*,'.length, s.indexOf(' FROM (WITH')));
+  const ADENTRO = [
+    'assigned_vendor',
+    'card_code',
+    'cliente_display',
+    'cliente_titular',
+    'cliente_fantasia',
+    'doc_num',
+    'doc_entry',
+    'doc_date',
+    'doc_due_date',
+    'dias_vencido',
+    'doc_total_ars',
+    'paid_to_date_ars',
+    'saldo_ars',
+    'estado',
+    'sap_sales_person_code',
+    '_sync_timestamp',
+  ];
+  const AFUERA = [
+    'vendedor_key',
+    'cliente_key',
+    'tc_usd',
+    'doc_total_usd',
+    'paid_to_date_usd',
+    'saldo_usd',
+  ];
 
   it('sin lista fija de vendedores', () => {
     expect(sql).not.toMatch(/assigned_vendor\s+IN\s*\(/i);
@@ -310,11 +359,11 @@ describe('error 8: v_deuda_facturas_detalle toma toda la deuda abierta', () => {
     );
   });
 
-  it('las columnas de salida no cambian', () => {
+  it('las columnas de salida no cambian, en el mismo orden', () => {
     const antes = respaldo('v_deuda_facturas_detalle');
-    expect(columnasDeAdentro(sql)).toEqual(columnasDeAdentro(antes));
-    expect(columnasDeAdentro(antes)).toContain('saldo_ars');
-    expect(columnasDeAfuera(sql)).toEqual(columnasDeAfuera(antes));
-    expect(columnasDeAfuera(antes)).toContain('vendedor_key');
+    expect(columnasDeAdentro(antes)).toEqual(ADENTRO);
+    expect(columnasDeAdentro(sql)).toEqual(ADENTRO);
+    expect(columnasDeAfuera(antes)).toEqual(AFUERA);
+    expect(columnasDeAfuera(sql)).toEqual(AFUERA);
   });
 });
