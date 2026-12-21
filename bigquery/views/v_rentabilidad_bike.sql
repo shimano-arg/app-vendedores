@@ -64,7 +64,10 @@
 --
 -- Preserva el comportamiento historico EXACTO de las columnas pre-2026-10-22.
 
-WITH invoices_and_cns AS (
+-- Etapa 0 (21/12/2026): definicion alineada con bigquery/etapa0/nueva/v_rentabilidad_bike.sql.
+-- Un test exige que sean iguales. Cambiar las dos juntas.
+
+SELECT src.*,   COALESCE(vo.vendedor_key_destino, va.vendedor_key, 'SIN_ASIGNAR') AS vendedor_key,   src.card_code AS cliente_key,   tc.tasa_usd_ars AS tc_usd,   SAFE_DIVIDE(src.venta_bruta_ars,                tc.tasa_usd_ars) AS venta_bruta_usd,   SAFE_DIVIDE(src.dcto_linea_ars,                 tc.tasa_usd_ars) AS dcto_linea_usd,   SAFE_DIVIDE(src.venta_post_dcto_linea_ars,      tc.tasa_usd_ars) AS venta_post_dcto_linea_usd,   SAFE_DIVIDE(src.dcto_cabecera_prorrateado_ars,  tc.tasa_usd_ars) AS dcto_cabecera_prorrateado_usd,   SAFE_DIVIDE(src.venta_neta_ars,                 tc.tasa_usd_ars) AS venta_neta_usd,   SAFE_DIVIDE(src.costo_doc_ars,                  tc.tasa_usd_ars) AS costo_doc_usd,   SAFE_DIVIDE(src.costo_prom_ars,                 tc.tasa_usd_ars) AS costo_prom_ars_usd,   SAFE_DIVIDE(src.costo_finanzas_ars,             tc.tasa_usd_ars) AS costo_finanzas_usd,   SAFE_DIVIDE(src.costo_paiva_ars_sep2026,        tc.tasa_usd_ars) AS costo_paiva_usd_sep2026 FROM (WITH invoices_and_cns AS (
   SELECT *, 1 AS sign, 'FACTURA' AS doc_kind
   FROM `app-vendedores-shimano.shimano_app.sap_invoices_raw`
   UNION ALL
@@ -414,4 +417,6 @@ LEFT JOIN (
 WHERE inv.cancelled = 'tNO'
   AND bp.u_division = '1'
   AND JSON_VALUE(line, '$.ItemCode') IS NOT NULL
-  AND SAFE_CAST(JSON_VALUE(line, '$.Quantity') AS FLOAT64) > 0
+  AND SAFE_CAST(JSON_VALUE(line, '$.Quantity') AS FLOAT64) > 0) src -- Etapa 0, errores 3 y 4: vendedor con la misma regla que v_ventas_lineas (alta de la app por codigo SAP,
+-- excepciones por fecha y alias). Antes se unia al maestro por id de documento, que nunca coincide.
+LEFT JOIN (SELECT JSON_VALUE(data, '$.cardCodeSap') AS card_code, ARRAY_AGG(JSON_VALUE(data, '$.assignedVendor') IGNORE NULLS ORDER BY document_id LIMIT 1)[SAFE_OFFSET(0)] AS assigned_vendor_app FROM `app-vendedores-shimano.shimano_app.client_applications_raw_raw_latest` WHERE JSON_VALUE(data, '$.cardCodeSap') IS NOT NULL AND JSON_VALUE(data, '$.cardCodeSap') != '' GROUP BY card_code) ca ON ca.card_code = src.card_code LEFT JOIN `app-vendedores-shimano.shimano_app.vendedor_aliases` va ON va.alias = UPPER(TRIM(ca.assigned_vendor_app)) LEFT JOIN `app-vendedores-shimano.shimano_app.vendedor_overrides` vo ON vo.alias_origen = UPPER(TRIM(ca.assigned_vendor_app)) AND src.doc_date BETWEEN vo.fecha_desde AND vo.fecha_hasta LEFT JOIN `app-vendedores-shimano.shimano_app.v_dim_tipo_cambio_ffill` tc ON tc.fecha = src.doc_date;
