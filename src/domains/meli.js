@@ -23,6 +23,22 @@ export function formatSnapshotAge(date, nowRef = new Date()) {
   return 'hace más de 7 días';
 }
 
+// Precios de Mercado Libre con más de 2 días: la lista de infracciones puede no
+// estar vigente (por ejemplo, si Mercado Libre bloquea la consulta de precios).
+export const MAP_DATOS_VIEJOS_DIAS = 2;
+
+// Devuelve { fecha: 'dd/mm', dias } si la foto de precios (snapshot_date,
+// 'YYYY-MM-DD') tiene más de MAP_DATOS_VIEJOS_DIAS días; si no, null.
+export function getMapStaleInfo(snapshotDate, nowRef = new Date()) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(snapshotDate || ''));
+  if (!m) return null;
+  const foto = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+  const hoy = new Date(nowRef.getFullYear(), nowRef.getMonth(), nowRef.getDate());
+  const dias = Math.round((hoy.getTime() - foto.getTime()) / (1000 * 60 * 60 * 24));
+  if (dias <= MAP_DATOS_VIEJOS_DIAS) return null;
+  return { fecha: `${m[3]}/${m[2]}`, dias };
+}
+
 export function sortMapAlerts(alerts) {
   if (!Array.isArray(alerts)) return [];
   return [...alerts].sort((a, b) => a.diferencia_pct - b.diferencia_pct);
@@ -120,7 +136,7 @@ function renderMeliModal() {
   }
   _paintHeader(header, _meliCache.state);
   _paintSubtabs(tabs, _meliCache, _currentSubtab);
-  if (_currentSubtab === 'map') _paintMapSection(body, _meliCache.alerts);
+  if (_currentSubtab === 'map') _paintMapSection(body, _meliCache.alerts, _meliCache.state);
   else if (_currentSubtab === 'products') {
     _paintProductsSection(body, _meliCache.products);
     setTimeout(_paintProductsTable, 0);
@@ -197,7 +213,7 @@ function _paintSubtabs(el, cache, active) {
     '</div>';
 }
 
-function _paintMapSection(el, alerts) {
+function _paintMapSection(el, alerts, state) {
   const esc = window.escapeHtml || ((s) => String(s));
   const sorted = sortMapAlerts(alerts);
   const nSellers = new Set(sorted.map((a) => a.seller_nickname)).size;
@@ -206,6 +222,19 @@ function _paintMapSection(el, alerts) {
     : '0.0';
 
   let html = '<div style="padding:14px 16px">';
+
+  const stale = getMapStaleInfo(state && state.snapshot_date);
+  if (stale) {
+    html +=
+      '<div id="meli-map-datos-viejos" role="alert" style="background:#fef3c7;border:1.5px solid #f59e0b;color:#78350f;border-radius:8px;padding:10px 12px;margin-bottom:14px;font-size:12px;line-height:1.4">' +
+      '<strong>⚠️ Precios del ' +
+      stale.fecha +
+      ' (hace ' +
+      stale.dias +
+      ' días).</strong> No llegaron precios nuevos de Mercado Libre. ' +
+      'Estas infracciones pueden no estar vigentes: confirmá el precio en Mercado Libre antes de reclamar.' +
+      '</div>';
+  }
 
   html +=
     '<div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:10px;margin-bottom:14px">' +
