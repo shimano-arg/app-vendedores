@@ -7,7 +7,7 @@ import {
 } from '../../functions/core/plan-demanda-acceso.js';
 
 const PRENDIDO = { plan_demanda_enabled: true };
-const NADA = { entra: false, carga: false, veTodo: false, compras: false };
+const NADA = { entra: false, carga: false, veTodo: false };
 
 describe('accesoPlanDemanda', () => {
   it('con el interruptor apagado no entra nadie', () => {
@@ -19,7 +19,7 @@ describe('accesoPlanDemanda', () => {
   it('vendedor con clave carga', () => {
     expect(
       accesoPlanDemanda({ flags: PRENDIDO, rol: 'vendedor', vendedor: 'Vendedor Uno' })
-    ).toEqual({ entra: true, carga: true, veTodo: false, compras: false });
+    ).toEqual({ entra: true, carga: true, veTodo: false });
   });
   it('vendedor sin clave no entra', () => {
     expect(accesoPlanDemanda({ flags: PRENDIDO, rol: 'vendedor', vendedor: ' ' })).toEqual(NADA);
@@ -31,7 +31,6 @@ describe('accesoPlanDemanda', () => {
       entra: true,
       carga: true,
       veTodo: false,
-      compras: false,
     });
   });
   it('admin y gerente ven todo y no cargan', () => {
@@ -40,7 +39,6 @@ describe('accesoPlanDemanda', () => {
         entra: true,
         carga: false,
         veTodo: true,
-        compras: true,
       });
   });
   it('viewer no entra', () => {

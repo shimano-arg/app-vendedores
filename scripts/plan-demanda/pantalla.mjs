@@ -44,8 +44,8 @@ function simular(flag) {
     return `${a - 1}-${String(mm).padStart(2, '0')}`;
   };
   const PLAN = {
-    'ART-1': { itemCode: 'ART-1', desc: 'REEL MODELO UNO 4000 <b>', meses: { [MESES[2]]: 5 }, referencia: { [atras(MESES[0])]: 7 }, stockLibre: 18, actualizadoAt: null, plazoMeses: 3 },
-    'ART-2': { itemCode: 'ART-2', desc: 'CAÑA MODELO DOS 2,10 M', meses: {}, referencia: {}, stockLibre: null, actualizadoAt: null, plazoMeses: null },
+    'ART-1': { itemCode: 'ART-1', desc: 'REEL MODELO UNO 4000 <b>', meses: { [MESES[2]]: 5 }, referencia: { [atras(MESES[0])]: 7 }, stockLibre: 18, actualizadoAt: null },
+    'ART-2': { itemCode: 'ART-2', desc: 'CAÑA MODELO DOS 2,10 M', meses: {}, referencia: {}, stockLibre: null, actualizadoAt: null },
   };
   const sim = { modo: 'ok', llamadas: [], plan: PLAN };
   window.__sim = sim;
@@ -57,7 +57,7 @@ function simular(flag) {
     const veTodo = ['admin', 'gerente'].includes(window.userRole);
     if (datos.accion === 'mio')
       return {
-        hoy: new Date().toISOString().slice(0, 10),
+        hoy: '2026-12-20',
         meses: MESES,
         puedeEditar: !veTodo,
         vendorKey: veTodo ? datos.vendorKey || 'VENDEDOR_UNO' : 'VENDEDOR_UNO',
@@ -73,22 +73,6 @@ function simular(flag) {
       const a = { itemCode: datos.itemCode, desc: 'NUEVO', meses: {}, referencia: {}, stockLibre: 3, actualizadoAt: null };
       PLAN[datos.itemCode] = a;
       return a;
-    }
-    if (datos.accion === 'plazos')
-      return {
-        familias: [
-          { fam: 'CAÑAS', n: 1 },
-          { fam: 'REELES', n: 2 },
-        ],
-        articulos: [
-          { itemCode: 'ART-2', desc: 'CAÑA MODELO DOS 2,10 M', fam: 'CAÑAS', plazoMeses: null, plazoSugerido: null, enPlanes: 1 },
-          { itemCode: 'ART-1', desc: 'REEL MODELO UNO 4000 <b>', fam: 'REELES', plazoMeses: 3, plazoSugerido: 2, enPlanes: 2 },
-        ],
-      };
-    if (datos.accion === 'guardarPlazo') return { ok: true, actualizadoAt: Date.now() };
-    if (datos.accion === 'plazoFamilia') {
-      if (sim.modo === 'familiaFalla') throw error('deadline-exceeded');
-      return { ok: true, cambiados: 2 };
     }
     if (datos.accion === 'quitar') {
       delete PLAN[datos.itemCode];
@@ -351,96 +335,11 @@ try {
   controlar(selector && deshabilitadas && pidio && sinGuardar && (await jefe.texto('#pd-cuerpo')).includes('Solo lectura'), '8. gerencia elige vendedor y ve en solo lectura, sin guardar');
   await jefe.foto('computadora-3-gerencia');
   await jefe.close();
-
-  console.log('\nplazos');
-  const llamadasDe = (pg, accion) =>
-    pg.evaluate((a) => window.__sim.llamadas.filter((l) => l.datos.accion === a).map((l) => l.datos), accion);
-  const ven = await abrirApp({ ancho: 1440, alto: 900, movil: false, rol: 'vendedor', vendedor: 'Vendedor Uno' });
-  await abrirPlan(ven, false);
-  const mesesVen = await ven.$$eval('.pd-tarjeta[data-item="ART-1"] input.pd-celda', (es) => es.map((e) => e.dataset.mes));
-  const tardes = await ven.$$eval('.pd-tarjeta[data-item="ART-1"] input.pd-celda', (es) => es.map((e) => e.classList.contains('pd-tarde')));
-  const avisoSel = '.pd-tarjeta[data-item="ART-1"] .pd-aviso-tarde';
-  const avisoAntes = await ven.visible(avisoSel);
-  const celdaTarde = `.pd-tarjeta[data-item="ART-1"] input.pd-celda[data-mes="${mesesVen[0]}"]`;
-  await escribir(ven, celdaTarde, '6');
-  await dormir(1300);
-  const avisoDespues = (await ven.visible(avisoSel)) ? await ven.texto(avisoSel) : '';
-  const guardoTarde = (await llamadasDe(ven, 'guardarCelda')).some((g) => g.mes === mesesVen[0] && g.cantidad === 6);
-  const sinPestanas = !(await ven.$('#pd-tab-plazos'));
-  controlar(
-    sinPestanas && tardes.slice(0, 3).join() === 'true,true,false' && !avisoAntes && avisoDespues.includes('tarda 3 meses en llegar') && guardoTarde,
-    '11. el vendedor ve en amarillo los meses que no llegan, el aviso al cargar uno, y se guarda igual'
-  );
-  await ven.foto('computadora-4-tarde');
-  await ven.close();
-
-  const com = await abrirApp({ ancho: 1440, alto: 900, movil: false, rol: 'gerente', vendedor: null });
-  await abrirPlan(com, false);
-  await com.click('#pd-tab-plazos');
-  await espera(com, '.pd-plazo-fila');
-  const filaPlazo = 'input.pd-plazo[data-item="ART-1"]';
-  await escribir(com, filaPlazo, '4');
-  await dormir(1300);
-  let gp = await llamadasDe(com, 'guardarPlazo');
-  const unaVez = gp.length === 1 && gp[0].itemCode === 'ART-1' && gp[0].plazoMeses === 4;
-  await escribir(com, filaPlazo, '30');
-  await dormir(1300);
-  gp = await llamadasDe(com, 'guardarPlazo');
-  const rojo = await com.$eval(filaPlazo, (e) => e.classList.contains('pd-mal'));
-  controlar(unaVez && gp.length === 1 && rojo && (await com.texto('#pd-cuerpo')).includes('Sugerido: 2'), '12. compras carga el plazo, se guarda solo, y un valor raro no se manda');
-  await escribir(com, filaPlazo, '4');
-  await com.select('#pd-fam', 'REELES');
-  await com.type('#pd-fam-plazo', '2');
-  await com.click('#pd-fam-aplicar');
-  const textoPaso = await com.texto('#pd-fam-aplicar');
-  const antesDeConfirmar = (await llamadasDe(com, 'plazoFamilia')).length;
-  await com.click('#pd-fam-aplicar');
-  await dormir(500);
-  const fam = await llamadasDe(com, 'plazoFamilia');
-  // Lo que se estaba escribiendo no se pierde al recargar la lista ni al buscar.
-  const sigue4 = await com.$eval(filaPlazo, (e) => e.value).catch(() => '');
-  await com.type('#pd-plazo-q', 'reel');
-  const sigue4b = await com.$eval(filaPlazo, (e) => e.value).catch(() => '');
-  await dormir(1300);
-  const gp4 = (await llamadasDe(com, 'guardarPlazo')).at(-1);
-  // Si el plazo por familia falla, el botón vuelve a pedir confirmación y la lista se recarga.
-  await com.evaluate(() => { window.__sim.modo = 'familiaFalla'; });
-  const plazosAntes = (await llamadasDe(com, 'plazos')).length;
-  await com.select('#pd-fam', 'REELES');
-  await com.type('#pd-fam-plazo', '3');
-  await com.click('#pd-fam-aplicar');
-  await com.click('#pd-fam-aplicar');
-  await dormir(500);
-  const trasFalla = await com.texto('#pd-fam-aplicar');
-  const recargo = (await llamadasDe(com, 'plazos')).length > plazosAntes;
-  const msgFalla = await com.texto('#pd-fam-msg');
-  await com.evaluate(() => { window.__sim.modo = 'ok'; });
-  controlar(
-    textoPaso.includes('Aplicar a 2 artículos') && antesDeConfirmar === 0 && fam.length === 1 && fam[0].fam === 'REELES' && fam[0].plazoMeses === 2 &&
-      sigue4 === '4' && sigue4b === '4' && gp4?.plazoMeses === 4 &&
-      trasFalla.trim() === 'Aplicar' && recargo && msgFalla.includes('parte'),
-    '13. el plazo por familia pide un segundo toque, se manda una vez y no borra lo que se estaba escribiendo'
-  );
-  await com.foto('computadora-5-plazos');
-  await com.close();
-
-  const comCel = await abrirApp({ ancho: 390, alto: 844, movil: true, rol: 'gerente', vendedor: null });
-  await abrirPlan(comCel, true);
-  await comCel.click('#pd-tab-plazos');
-  await espera(comCel, '.pd-plazo-fila');
-  const anchoPlazos = await comCel.evaluate(() => document.documentElement.scrollWidth);
-  const seVe = await comCel.$eval('input.pd-plazo', (e) => {
-    const s = getComputedStyle(e);
-    return parseFloat(s.borderTopWidth) > 0 || s.backgroundColor !== getComputedStyle(e.closest('.pd-plazo-fila')).backgroundColor;
-  });
-  controlar(anchoPlazos <= 390 && seVe, '14. en el celular los plazos entran en la pantalla y las casillas se ven');
-  await comCel.foto('celular-2-plazos');
-  await comCel.close();
 } finally {
   await browser.close();
 }
 console.log(`\nconexiones externas cortadas: ${[...externas].join(', ') || 'ninguna'}`);
-const total = 14;
+const total = 10;
 const malos = new Set(fallas.map((f) => f.match(/^(\d+)\./)?.[1] || 'extra'));
 console.log(`Pantalla: ${total - [...malos].filter((x) => x !== 'extra').length} de ${total} bien`);
 if (fallas.length) {

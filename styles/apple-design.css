@@ -7490,26 +7490,3 @@
 .pd-celda:disabled { background: #f2f2f7; color: #3a3a3c; border-color: #e3e3e8; }
 .pd-celda.pd-mal { border-color: #c62828; background: #fdecea; }
 .pd-error-celda { margin-top: 6px !important; color: #c62828; font-size: 13px; }
-
-/* v1689 Plan de demanda: plazos de llegada y meses "tarde" */
-.pd-tabs { display: flex; gap: 4px; margin-bottom: 10px; padding: 3px; border-radius: 10px; background: #e3e3e8; }
-.pd-tab { flex: 1; min-height: 36px; border: 0; border-radius: 8px; background: transparent; color: #3a3a3c; font-size: 14px; font-weight: 600; cursor: pointer; }
-.pd-tab[aria-pressed="true"] { background: #fff; color: #1c1c1e; box-shadow: 0 1px 2px rgba(0,0,0,.08); }
-.pd-ayuda-linea { color: #636368; font-size: 13px; }
-.pd-celda.pd-tarde { background: #fff8e1; border-color: #f2c94c; }
-.pd-celda.pd-tarde.pd-mal { background: #fdecea; border-color: #c62828; }
-.pd-aviso-tarde { margin-top: 6px !important; color: #8a5a00; font-size: 13px; }
-.pd-fam-caja { margin: 10px 0 12px; padding: 12px; border-radius: 12px; background: #fff; }
-.pd-fam-fila { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
-#pd-fam { flex: 1 1 180px; min-width: 0; height: 40px; border: 1px solid #d1d1d6; border-radius: 10px; padding: 0 8px; font-size: 15px; background: #fff; }
-#pd-fam-plazo { width: 80px; height: 40px; border: 1px solid #d1d1d6; border-radius: 10px; text-align: center; font-size: 16px; }
-#pd-fam-aplicar { margin-top: 0; height: 40px; }
-.pd-fam-msg { margin-top: 6px !important; color: #3a3a3c; font-size: 13px; }
-#pd-plazo-q { width: 100%; box-sizing: border-box; height: 44px; padding: 0 12px; margin-bottom: 8px; border: 1px solid #d1d1d6; border-radius: 10px; font-size: 16px; background: #fff; }
-.pd-plazo-fila { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; padding: 10px 12px; border-radius: 12px; background: #fff; }
-.pd-plazo-fila > div { flex: 1 1 200px; min-width: 0; }
-.pd-plazo-fila b { overflow-wrap: anywhere; font-size: 15px; }
-.pd-plazo-fila .pd-error-celda { flex-basis: 100%; margin: 0 !important; }
-.pd-plazo-campo { display: flex; align-items: center; gap: 6px; font-size: 13px; color: #3a3a3c; }
-.pd-plazo { width: 56px; height: 38px; border: 1px solid #d1d1d6; border-radius: 8px; text-align: center; font-size: 16px; background: #fff; }
-.pd-plazo.pd-mal { border-color: #c62828; background: #fdecea; }

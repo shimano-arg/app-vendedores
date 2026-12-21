@@ -8,19 +8,17 @@
 
 /**
  * Con el interruptor prendido, vendedores e internos cargan su propio plan;
- * admin y gerente ven el de todos sin editarlo y, como compras, cargan los
- * plazos de llegada.
+ * admin y gerente ven el de todos sin editarlo.
  * @param {{ flags: any, rol: unknown, vendedor: unknown }} x
- * @returns {{ entra: boolean, carga: boolean, veTodo: boolean, compras: boolean }}
+ * @returns {{ entra: boolean, carga: boolean, veTodo: boolean }}
  */
 export function accesoPlanDemanda({ flags, rol, vendedor }) {
-  const nada = { entra: false, carga: false, veTodo: false, compras: false };
+  const nada = { entra: false, carga: false, veTodo: false };
   if (flags?.plan_demanda_enabled !== true) return nada;
   const r = String(rol || '').toLowerCase();
-  if (r === 'admin' || r === 'gerente')
-    return { entra: true, carga: false, veTodo: true, compras: true };
+  if (r === 'admin' || r === 'gerente') return { entra: true, carga: false, veTodo: true };
   if ((r === 'vendedor' || r === 'interno') && String(vendedor || '').trim() !== '')
-    return { entra: true, carga: true, veTodo: false, compras: false };
+    return { entra: true, carga: true, veTodo: false };
   return nada;
 }
 
