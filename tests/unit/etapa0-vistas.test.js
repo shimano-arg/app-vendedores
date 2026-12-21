@@ -130,6 +130,11 @@ for (const vista of [
         /JSON_VALUE\(data, '\$\.provincia'\) IS NOT NULL\s+AND JSON_VALUE\(data, '\$\.provincia'\) NOT IN \('\(sin provincia\)', ''\)/
       );
     });
+    it('las dos ramas (alta y maestro) filtran igual', () => {
+      const filtro =
+        /IS NOT NULL\s+AND JSON_VALUE\(data, '\$\.provincia'\) NOT IN \('\(sin provincia\)', ''\)/g;
+      expect(sql.match(filtro) ?? []).toHaveLength(2);
+    });
     it('el resto de la vista no cambia', () => {
       const sinFiltro = (/** @type {string} */ s) =>
         s.replace(/\s*AND JSON_VALUE\(data, '\$\.provincia'\)[^\n]*/g, '');
