@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 # Uso: bash aplicar.sh <nueva|respaldo|respaldo_errorN> <vista>
 # Valida la DDL con dry-run y, si pasa, la aplica.
-# Volver atrás: bash aplicar.sh respaldo <vista>
+# Volver atrás: bash aplicar.sh respaldo <vista> (o respaldo_errorN, el respaldo de antes del error N;
+#   por ejemplo: bash aplicar.sh respaldo_error7 v_backorder_reconstruido_mensual)
 set -euo pipefail
-case "${1:-}" in nueva|respaldo|respaldo_error[0-9]*) ;; *) echo "carpeta invalida: '${1:-}' (nueva|respaldo|respaldo_errorN)" >&2; exit 2 ;; esac
-[ -n "${2:-}" ] || { echo "falta la vista" >&2; exit 2; }
+[[ "${1:-}" =~ ^(nueva|respaldo|respaldo_error[0-9]+)$ ]] || { echo "carpeta invalida: '${1:-}' (nueva|respaldo|respaldo_errorN)" >&2; exit 2; }
+[[ "${2:-}" =~ ^[a-z0-9_]+$ ]] || { echo "vista invalida: '${2:-}'" >&2; exit 2; }
 if [ -z "${CLOUDSDK_PYTHON:-}" ]; then py="$(cygpath -w "$(which python)")"; export CLOUDSDK_PYTHON="$py"; fi
 dir="$(cd "$(dirname "$0")" && pwd)"
 f="$dir/$1/$2.sql"

@@ -150,7 +150,9 @@ for (const vista of [
     it('el resto de la vista no cambia', () => {
       const sinFiltro = (/** @type {string} */ s) =>
         s.replace(/\s*AND JSON_VALUE\(data, '\$\.provincia'\)[^\n]*/g, '');
-      expect(sinFiltro(sinError7(sql))).toEqual(sinFiltro(respaldo(vista)));
+      expect(sinFiltro(sinError7(sql)).replace(/\r/g, '')).toEqual(
+        sinFiltro(respaldo(vista)).replace(/\r/g, '')
+      );
     });
   });
 }
