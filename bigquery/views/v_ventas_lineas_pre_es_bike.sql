@@ -1,5 +1,7 @@
+-- Etapa 0 (21/12/2026): definicion alineada con bigquery/etapa0/nueva/v_ventas_lineas.sql.
+-- Un test exige que sean iguales. Cambiar las dos juntas.
 CREATE OR REPLACE VIEW `app-vendedores-shimano.shimano_app.v_ventas_lineas` AS
-WITH prov_lookup AS (
+SELECT src.*,   COALESCE(vo.vendedor_key_destino, va.vendedor_key, 'SIN_ASIGNAR') AS vendedor_key,   src.card_code AS cliente_key,   tc.tasa_usd_ars AS tc_usd,   SAFE_DIVIDE(src.importe_linea_ars, tc.tasa_usd_ars) AS importe_linea_usd,   SAFE_DIVIDE(src.cobrado_prorrateado_ars, tc.tasa_usd_ars) AS cobrado_prorrateado_usd,   SAFE_DIVIDE(src.deuda_prorrateada_ars, tc.tasa_usd_ars) AS deuda_prorrateada_usd FROM (WITH prov_lookup AS (
   SELECT card_code, provincia AS provincia_raw
   FROM (
     SELECT card_code, provincia, priority,
@@ -20,7 +22,8 @@ WITH prov_lookup AS (
         2 AS priority
       FROM `app-vendedores-shimano.shimano_app.client_master_raw_raw_latest`
       WHERE JSON_VALUE(data, '$.sapCardCode') IS NOT NULL
-        AND JSON_VALUE(data, '$.provincia') NOT IN ('(sin provincia)', '', NULL)
+        AND JSON_VALUE(data, '$.provincia') IS NOT NULL
+        AND JSON_VALUE(data, '$.provincia') NOT IN ('(sin provincia)', '')
     )
     WHERE card_code IS NOT NULL
   )
@@ -181,6 +184,15 @@ SELECT
   -- is_pesca = TRUE si el SKU existe en sap_items_raw (grupo 102 PESCA).
   -- Permite filtrar en PBI para vistas PESCA-solo vs Shimano-entera.
   it.item_code IS NOT NULL                                              AS is_pesca,
+  -- 2026-10-24 — es_bike_por_cliente = TRUE si el cliente tiene u_division='1'
+  -- (criterio Juan Paiva, mismo que v_rentabilidad_bike). Es INDEPENDIENTE de
+  -- is_pesca: un cliente puede ser BIKE por u_division y ocasionalmente
+  -- comprar items del grupo PESCA (102), o un cliente u_division='2' puede
+  -- comprar un item que NO es grupo 102 (bike/merch). PBI puede migrar sus
+  -- filtros bike de `is_pesca = FALSE` a `es_bike_por_cliente = TRUE` para
+  -- alinearse con el criterio de Juan. NO se toca is_pesca (lo consumen
+  -- forecast PESCA, snapshot email, facturacion_snapshot Firestore).
+  (bp.u_division = '1')                                                 AS es_bike_por_cliente,
   -- Provincia canonizada del cliente (para mapa/ranking por region).
   CASE
     WHEN prov.provincia_raw IN ('CIUDAD AUTÓNOMA DE BUENOS AIRES',
@@ -208,6 +220,11 @@ LEFT JOIN prov_lookup prov
   ON prov.card_code = inv.card_code
 LEFT JOIN cliente_app ca
   ON ca.card_code = inv.card_code
+-- 2026-10-24: JOIN a sap_bp_raw por card_code para exponer es_bike_por_cliente
+-- (bp.u_division = '1'). card_code es unico en sap_bp_raw (verificado 2026-10-24,
+-- 0 duplicados) por lo que el JOIN NO duplica filas.
+LEFT JOIN `app-vendedores-shimano.shimano_app.sap_bp_raw` bp
+  ON bp.card_code = inv.card_code
 -- v1073 (2026-09-25): fecha de la factura original para NCs (netea contra su mes).
 LEFT JOIN nc_base_dates ncb
   ON ncb.nc_doc_entry = inv.doc_entry
@@ -218,4 +235,4 @@ LEFT JOIN nc_base_dates ncb
 -- del bug: Anglers (CardCode C33651833669) agosto 2026 sumaba $16.562.000 con
 -- 5 docs cuando la unica valida es DocNum 18840 = $3.312.400. Los DocNum
 -- 18824/26/28/39 tienen CANCELED='' y deben excluirse igual que las tYES.
-WHERE inv.cancelled = 'tNO';
+WHERE inv.cancelled = 'tNO') src LEFT JOIN `app-vendedores-shimano.shimano_app.vendedor_aliases` va ON va.alias = UPPER(TRIM(src.assigned_vendor)) LEFT JOIN `app-vendedores-shimano.shimano_app.vendedor_overrides` vo ON vo.alias_origen = UPPER(TRIM(src.assigned_vendor)) AND src.doc_date BETWEEN vo.fecha_desde AND vo.fecha_hasta LEFT JOIN `app-vendedores-shimano.shimano_app.v_dim_tipo_cambio_ffill` tc ON tc.fecha = src.doc_date;

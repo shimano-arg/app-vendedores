@@ -805,8 +805,10 @@ UNNEST(JSON_KEYS(ip.whs_json, 1)) AS whs_code;
 -- (sin tildes) y unificando 'CABA' (CIUDAD AUTONOMA DE BUENOS AIRES /
 -- CAPITAL FEDERAL / CIUDAD DE BUENOS AIRES).
 -- ============================================================
+-- Etapa 0 (21/12/2026): definicion alineada con bigquery/etapa0/nueva/v_ventas_lineas.sql.
+-- Un test exige que sean iguales. Cambiar las dos juntas.
 CREATE OR REPLACE VIEW `app-vendedores-shimano.shimano_app.v_ventas_lineas` AS
-WITH prov_lookup AS (
+SELECT src.*,   COALESCE(vo.vendedor_key_destino, va.vendedor_key, 'SIN_ASIGNAR') AS vendedor_key,   src.card_code AS cliente_key,   tc.tasa_usd_ars AS tc_usd,   SAFE_DIVIDE(src.importe_linea_ars, tc.tasa_usd_ars) AS importe_linea_usd,   SAFE_DIVIDE(src.cobrado_prorrateado_ars, tc.tasa_usd_ars) AS cobrado_prorrateado_usd,   SAFE_DIVIDE(src.deuda_prorrateada_ars, tc.tasa_usd_ars) AS deuda_prorrateada_usd FROM (WITH prov_lookup AS (
   SELECT card_code, provincia AS provincia_raw
   FROM (
     SELECT card_code, provincia, priority,
@@ -827,7 +829,8 @@ WITH prov_lookup AS (
         2 AS priority
       FROM `app-vendedores-shimano.shimano_app.client_master_raw_raw_latest`
       WHERE JSON_VALUE(data, '$.sapCardCode') IS NOT NULL
-        AND JSON_VALUE(data, '$.provincia') NOT IN ('(sin provincia)', '', NULL)
+        AND JSON_VALUE(data, '$.provincia') IS NOT NULL
+        AND JSON_VALUE(data, '$.provincia') NOT IN ('(sin provincia)', '')
     )
     WHERE card_code IS NOT NULL
   )
@@ -1039,7 +1042,7 @@ LEFT JOIN nc_base_dates ncb
 -- del bug: Anglers (CardCode C33651833669) agosto 2026 sumaba $16.562.000 con
 -- 5 docs cuando la unica valida es DocNum 18840 = $3.312.400. Los DocNum
 -- 18824/26/28/39 tienen CANCELED='' y deben excluirse igual que las tYES.
-WHERE inv.cancelled = 'tNO';
+WHERE inv.cancelled = 'tNO') src LEFT JOIN `app-vendedores-shimano.shimano_app.vendedor_aliases` va ON va.alias = UPPER(TRIM(src.assigned_vendor)) LEFT JOIN `app-vendedores-shimano.shimano_app.vendedor_overrides` vo ON vo.alias_origen = UPPER(TRIM(src.assigned_vendor)) AND src.doc_date BETWEEN vo.fecha_desde AND vo.fecha_hasta LEFT JOIN `app-vendedores-shimano.shimano_app.v_dim_tipo_cambio_ffill` tc ON tc.fecha = src.doc_date;
 
 
 -- ============================================================
@@ -3387,6 +3390,8 @@ LEFT JOIN deuda_agg   d  ON d.card_code  = c.card_code
 -- cambiar aca tambien.
 -- Columnas: item_code, card_code, assigned_vendor, provincia_cliente,
 --           familia, pendiente_uds, precio_unitario, pendiente_ars.
+-- Etapa 0 (21/12/2026): definicion alineada con bigquery/etapa0/nueva/v_backorder_dashboard.sql.
+-- Un test exige que sean iguales. Cambiar las dos juntas.
 CREATE OR REPLACE VIEW `app-vendedores-shimano.shimano_app.v_backorder_dashboard` AS
 WITH prov_lookup AS (
   SELECT card_code, provincia AS provincia_raw
@@ -3409,7 +3414,8 @@ WITH prov_lookup AS (
         2 AS priority
       FROM `app-vendedores-shimano.shimano_app.client_master_raw_raw_latest`
       WHERE JSON_VALUE(data, '$.sapCardCode') IS NOT NULL
-        AND JSON_VALUE(data, '$.provincia') NOT IN ('(sin provincia)', '', NULL)
+        AND JSON_VALUE(data, '$.provincia') IS NOT NULL
+        AND JSON_VALUE(data, '$.provincia') NOT IN ('(sin provincia)', '')
     )
     WHERE card_code IS NOT NULL
   )
@@ -3522,6 +3528,8 @@ PARTITION BY snapshot_date;
 -- Grano: 1 fila por (mes_fin, item_code, card_code, assigned_vendor,
 --        provincia_cliente, familia). Pensada para UNION con
 --        backorder_daily_snapshot (mes_fin <-> snapshot_date).
+-- Etapa 0 (21/12/2026): definicion alineada con bigquery/etapa0/nueva/v_backorder_reconstruido_mensual.sql.
+-- Un test exige que sean iguales. Cambiar las dos juntas.
 CREATE OR REPLACE VIEW `app-vendedores-shimano.shimano_app.v_backorder_reconstruido_mensual` AS
 WITH meses AS (
   -- 12 fines de mes estrictamente anteriores al mes de la primera foto.
@@ -3641,7 +3649,8 @@ prov_lookup AS (
         2 AS priority
       FROM `app-vendedores-shimano.shimano_app.client_master_raw_raw_latest`
       WHERE JSON_VALUE(data, '$.sapCardCode') IS NOT NULL
-        AND JSON_VALUE(data, '$.provincia') NOT IN ('(sin provincia)', '', NULL)
+        AND JSON_VALUE(data, '$.provincia') IS NOT NULL
+        AND JSON_VALUE(data, '$.provincia') NOT IN ('(sin provincia)', '')
     )
     WHERE card_code IS NOT NULL
   )
