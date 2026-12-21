@@ -29,3 +29,85 @@ describe('error 2: client_applications_view no revive altas borradas', () => {
     expect(columnasFinales(sql)).toEqual(columnasFinales(respaldo('client_applications_view')));
   });
 });
+
+// Errores 3 y 4: el vendedor se resuelve con la misma regla que v_ventas_lineas
+// (vendedor asignado en el alta de la app por código SAP, excepciones por fecha
+// y alias), no con el maestro de clientes por id de documento, que nunca coincide.
+const REGLA_VENDEDOR =
+  /COALESCE\(\s*vo\.vendedor_key_destino\s*,\s*va\.vendedor_key\s*,\s*'SIN_ASIGNAR'\s*\)\s+AS\s+vendedor_key/;
+const ALTA_POR_CODIGO_SAP =
+  /client_applications_raw_raw_latest[\s\S]*cardCodeSap[\s\S]*assignedVendor|assignedVendor[\s\S]*client_applications_raw_raw_latest/;
+
+for (const vista of ['v_rentabilidad_pesca', 'v_rentabilidad_bike']) {
+  describe(`errores 3 y 4: ${vista} toma el vendedor como v_ventas_lineas`, () => {
+    const sql = nueva(vista);
+    /** Lista de columnas de la SELECT de afuera, sin la expresión del vendedor. */
+    const listaExterna = (/** @type {string} */ s) =>
+      s
+        .slice(0, s.indexOf('FROM (WITH'))
+        .replace(/COALESCE\([^)]*\)\s+AS\s+vendedor_key/, 'VENDEDOR');
+
+    it('no usa el maestro de clientes para el vendedor', () => {
+      expect(sql).not.toMatch(/client_master_view/);
+    });
+
+    it('lee el vendedor del alta de la app por código SAP', () => {
+      expect(sql).toMatch(ALTA_POR_CODIGO_SAP);
+    });
+
+    it('aplica excepciones por fecha, alias y SIN_ASIGNAR en ese orden', () => {
+      expect(sql).toMatch(REGLA_VENDEDOR);
+      expect(sql).toMatch(
+        /vendedor_overrides`?\s+vo\s+ON\s+vo\.alias_origen\s*=[\s\S]*src\.doc_date\s+BETWEEN\s+vo\.fecha_desde\s+AND\s+vo\.fecha_hasta/
+      );
+    });
+
+    it('mantiene la misma lista de columnas que producción', () => {
+      expect(listaExterna(sql)).toEqual(listaExterna(respaldo(vista)));
+    });
+  });
+}
+
+describe('error 4: v_dim_cliente toma el vendedor como v_ventas_lineas', () => {
+  const sql = nueva('v_dim_cliente');
+
+  it('el vendedor no sale del maestro de clientes', () => {
+    expect(sql).not.toMatch(/cmv\.vendor\b/);
+  });
+
+  it('lee el vendedor del alta de la app por código SAP', () => {
+    expect(sql).toMatch(ALTA_POR_CODIGO_SAP);
+  });
+
+  it('aplica excepciones vigentes hoy, alias y SIN_ASIGNAR en ese orden', () => {
+    expect(sql).toMatch(REGLA_VENDEDOR);
+    expect(sql).toMatch(
+      /CURRENT_DATE\([^)]*\)\s+BETWEEN\s+vo\.fecha_desde\s+AND\s+vo\.fecha_hasta/
+    );
+  });
+
+  it('mantiene las mismas columnas que producción', () => {
+    expect(columnasFinales(sql)).toEqual(columnasFinales(respaldo('v_dim_cliente')));
+  });
+});
+
+// Una fila por cliente y joins por las mismas claves que v_ventas_lineas.
+const UNA_FILA_POR_CLIENTE =
+  /ORDER BY document_id LIMIT 1\)\[SAFE_OFFSET\(0\)\][\s\S]*GROUP BY card_code\)\s+ca\s+ON\s+ca\.card_code\s*=\s*(src|bp)\.card_code/;
+const CLAVE_ALIAS =
+  /va\s+ON\s+va\.alias\s*=\s*UPPER\(TRIM\((ca\.assigned_vendor_app|b\.vendor_crm)\)\)/;
+const CLAVE_EXCEPCION =
+  /vo\s+ON\s+vo\.alias_origen\s*=\s*UPPER\(TRIM\((ca\.assigned_vendor_app|b\.vendor_crm)\)\)/;
+
+for (const vista of ['v_rentabilidad_pesca', 'v_rentabilidad_bike', 'v_dim_cliente']) {
+  describe(`errores 3 y 4: ${vista} no duplica filas ni cambia de clave`, () => {
+    const sql = nueva(vista);
+    it('el vendedor del alta queda en una fila por cliente, unida por código SAP', () => {
+      expect(sql).toMatch(UNA_FILA_POR_CLIENTE);
+    });
+    it('alias y excepciones se buscan por el vendedor del alta', () => {
+      expect(sql).toMatch(CLAVE_ALIAS);
+      expect(sql).toMatch(CLAVE_EXCEPCION);
+    });
+  });
+}
