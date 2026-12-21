@@ -90,7 +90,7 @@ export const ACCESOS = {
     origen: '#pedidos-recomendados-btn',
   }),
   planDemanda: acceso('Plan de demanda', 'grafico', 'azul', {
-    detalle: 'Cuánto pensás vender de cada artículo',
+    detalle: 'Cuánto querés tener disponible para vender',
     origen: '#plan-demanda-btn',
   }),
   deposito: acceso('Depósito', 'camion', 'gris', {
