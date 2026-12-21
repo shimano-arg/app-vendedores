@@ -28,7 +28,6 @@ const { Firestore } = require('@google-cloud/firestore');
 const { BigQuery } = require('@google-cloud/bigquery');
 
 const PROYECTO = 'app-vendedores-shimano';
-const DEPOSITO_OC = '02';
 const HORIZONTE = 12;
 const arg = (n) => process.argv.find((a) => a.startsWith(`--${n}=`))?.slice(n.length + 3);
 const lista = (n) =>
@@ -100,9 +99,8 @@ const casos = articulos.map((sku) => {
     planPorVendedor[vk] = Math.max(0, Math.round(prom));
     for (const m of meses) planeado[m] = (planeado[m] || 0) + planPorVendedor[vk];
   }
-  const llegadas = ordenes
-    .filter((o) => o.deposito === DEPOSITO_OC)
-    .map((o) => ({ fecha: o.fechaLlegada, uds: o.pendiente }));
+  // Lo que viene en camino lo carga administración a mano (fase 4): acá todavía no hay.
+  const llegadas = [];
   const sugerencia = calcularSugerencia({
     meses,
     planeado,
@@ -261,21 +259,6 @@ WHERE is_pesca = TRUE AND doc_date >= PARSE_DATE('%Y-%m-%d', @desde)
   );
 }
 
-{
-  const distintas = casos.flatMap((c) =>
-    c.ordenes.filter((o) => o.unidadDistinta).map((o) => `${c.sku} OC ${o.docNum}`)
-  );
-  const comparadas = casos.reduce((s, c) => s + c.ordenes.length, 0);
-  controlar(
-    '7. Órdenes de compra en la misma unidad que las ventas',
-    comparadas > 0 && distintas.length === 0,
-    distintas.length
-      ? distintas.slice(0, 5).join(', ')
-      : comparadas
-        ? `misma unidad (${comparadas} líneas)`
-        : 'sin órdenes para comparar: no cuenta como prueba'
-  );
-}
 
 // ---------- Informe ----------
 const md = [];
@@ -287,7 +270,7 @@ md.push(
 md.push(`Vendedores: ${vendedores.join(' y ')}. Artículos: ${articulos.join(', ')}.`, '');
 md.push(
   'Referencia = unidades netas (facturas menos notas de crédito) vendidas a la cartera de cada vendedor. ' +
-    `Las órdenes de compra que suman como "en camino" son las del depósito ${DEPOSITO_OC}.`,
+    'Lo que viene en camino lo va a cargar administración a mano (fase 4): en este ensayo no se descuenta nada.',
   ''
 );
 md.push('## Controles', '', '| Control | Resultado | Detalle |', '|---|---|---|');
@@ -362,10 +345,9 @@ for (const c of casos) {
 
 md.push(
   '',
-  '## Para decidir',
+  '## Órdenes de compra de SAP',
   '',
-  '1. ¿Qué fecha vale como llegada estimada? Hoy se elige la prometida (U_proDate) si es válida y no es 25/12/2028; si no, la pedida (U_reqDate); si no, la de envío.',
-  `2. ¿Las órdenes del depósito ${DEPOSITO_OC} son las que llegan al stock de pesca (depósito 11)? ¿Cuentan las de otros depósitos?`
+  'Las órdenes de compra de SAP se muestran solo como información: no hay de pesca y no se usan en la sugerencia.',
 );
 
 const bien = controles.filter((c) => c.ok).length;
