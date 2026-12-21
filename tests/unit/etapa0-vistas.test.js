@@ -90,3 +90,24 @@ describe('error 4: v_dim_cliente toma el vendedor como v_ventas_lineas', () => {
     expect(columnasFinales(sql)).toEqual(columnasFinales(respaldo('v_dim_cliente')));
   });
 });
+
+// Una fila por cliente y joins por las mismas claves que v_ventas_lineas.
+const UNA_FILA_POR_CLIENTE =
+  /ORDER BY document_id LIMIT 1\)\[SAFE_OFFSET\(0\)\][\s\S]*GROUP BY card_code\)\s+ca\s+ON\s+ca\.card_code\s*=\s*(src|bp)\.card_code/;
+const CLAVE_ALIAS =
+  /va\s+ON\s+va\.alias\s*=\s*UPPER\(TRIM\((ca\.assigned_vendor_app|b\.vendor_crm)\)\)/;
+const CLAVE_EXCEPCION =
+  /vo\s+ON\s+vo\.alias_origen\s*=\s*UPPER\(TRIM\((ca\.assigned_vendor_app|b\.vendor_crm)\)\)/;
+
+for (const vista of ['v_rentabilidad_pesca', 'v_rentabilidad_bike', 'v_dim_cliente']) {
+  describe(`errores 3 y 4: ${vista} no duplica filas ni cambia de clave`, () => {
+    const sql = nueva(vista);
+    it('el vendedor del alta queda en una fila por cliente, unida por código SAP', () => {
+      expect(sql).toMatch(UNA_FILA_POR_CLIENTE);
+    });
+    it('alias y excepciones se buscan por el vendedor del alta', () => {
+      expect(sql).toMatch(CLAVE_ALIAS);
+      expect(sql).toMatch(CLAVE_EXCEPCION);
+    });
+  });
+}
