@@ -24,8 +24,9 @@ function armar({ flag = true, config = {}, extra = {} } = {}) {
     product_catalog: {
       chunk_0: {
         items: [
-          { code: 'A1', desc: 'Reel uno' },
-          { code: 'B2', desc: 'Caña dos' },
+          { code: 'A1', desc: 'Reel uno', fam: 'REELES' },
+          { code: 'B2', desc: 'Caña dos', fam: 'CAÑAS' },
+          { code: 'C3', desc: 'Reel tres', fam: 'REELES' },
         ],
       },
     },
@@ -266,5 +267,126 @@ describe('dueño del documento', () => {
       code: 'not-found',
     });
     expect(estado.plan_demanda.VENDEDOR_UNO__A1.meses).toEqual({ '2027-09': 4 });
+  });
+});
+
+describe('plazos de llegada', () => {
+  const plazoDe = (/** @type {any} */ estado, /** @type {string} */ c) =>
+    estado.plan_demanda_articulos?.[c]?.plazoMeses;
+  const filasPlazo = (/** @type {any} */ estado) =>
+    cambios(estado).filter((/** @type {any} */ c) => c.tipo === 'plazo');
+  it('un vendedor no toca plazos', async () => {
+    const { pedir } = armar();
+    for (const data of [
+      { accion: 'plazos' },
+      { accion: 'guardarPlazo', itemCode: 'A1', plazoMeses: 3 },
+      { accion: 'plazoFamilia', fam: 'REELES', plazoMeses: 3 },
+    ])
+      await expect(pedir('ana', data)).rejects.toMatchObject({ code: 'permission-denied' });
+  });
+  it('el gerente guarda, no repite y borra el plazo, con historial', async () => {
+    const { estado, pedir } = armar();
+    expect(
+      await pedir('jefe', { accion: 'guardarPlazo', itemCode: 'a1', plazoMeses: 4 })
+    ).toMatchObject({
+      ok: true,
+    });
+    expect(estado.plan_demanda_articulos.A1).toMatchObject({
+      itemCode: 'A1',
+      plazoMeses: 4,
+      plazoActualizadoPor: 'jefe',
+      plazoActualizadoAt: AHORA,
+    });
+    expect(filasPlazo(estado)).toEqual([
+      expect.objectContaining({
+        tipo: 'plazo',
+        itemCode: 'A1',
+        antes: null,
+        despues: 4,
+        mes: null,
+        vendorKey: null,
+        uid: 'jefe',
+      }),
+    ]);
+    expect(await pedir('jefe', { accion: 'guardarPlazo', itemCode: 'A1', plazoMeses: 4 })).toEqual({
+      ok: true,
+      sinCambios: true,
+    });
+    await pedir('jefe', { accion: 'guardarPlazo', itemCode: 'A1', plazoMeses: null });
+    expect(plazoDe(estado, 'A1')).toBeNull();
+    expect(filasPlazo(estado)).toHaveLength(2);
+  });
+  it('rechaza plazos raros y artículos fuera del catálogo', async () => {
+    const { pedir } = armar();
+    for (const plazoMeses of [0, 25, 2.5, '3'])
+      await expect(
+        pedir('jefe', { accion: 'guardarPlazo', itemCode: 'A1', plazoMeses })
+      ).rejects.toMatchObject({ code: 'invalid-argument' });
+    await expect(
+      pedir('jefe', { accion: 'guardarPlazo', itemCode: 'Z9', plazoMeses: 3 })
+    ).rejects.toMatchObject({ code: 'not-found' });
+  });
+  it('plazo para toda una familia', async () => {
+    const { estado, pedir } = armar({
+      extra: { plan_demanda_articulos: { C3: { itemCode: 'C3', plazoMeses: 3 } } },
+    });
+    expect(await pedir('jefe', { accion: 'plazoFamilia', fam: 'REELES', plazoMeses: 3 })).toEqual({
+      ok: true,
+      cambiados: 1,
+    });
+    expect(plazoDe(estado, 'A1')).toBe(3);
+    expect(plazoDe(estado, 'B2')).toBeUndefined();
+    expect(filasPlazo(estado)).toHaveLength(1);
+    await expect(
+      pedir('jefe', { accion: 'plazoFamilia', fam: 'NO EXISTE', plazoMeses: 3 })
+    ).rejects.toMatchObject({ code: 'not-found' });
+    expect(filasPlazo(estado)).toHaveLength(1);
+  });
+  it('lista de plazos con sugerido y cuántos planes lo tienen', async () => {
+    const { pedir } = armar({
+      extra: {
+        plan_demanda_articulos: {
+          A1: { itemCode: 'A1', plazoSugerido: 3 },
+          C3: { itemCode: 'C3', plazoMeses: 2 },
+        },
+      },
+    });
+    await pedir('ana', { accion: 'agregar', itemCode: 'A1' });
+    await pedir('iris', { accion: 'agregar', itemCode: 'A1' });
+    const r = await pedir('jefe', { accion: 'plazos' });
+    expect(r.familias).toEqual([
+      { fam: 'CAÑAS', n: 1 },
+      { fam: 'REELES', n: 2 },
+    ]);
+    expect(r.articulos).toEqual([
+      {
+        itemCode: 'C3',
+        desc: 'Reel tres',
+        fam: 'REELES',
+        plazoMeses: 2,
+        plazoSugerido: null,
+        enPlanes: 0,
+      },
+      {
+        itemCode: 'A1',
+        desc: 'Reel uno',
+        fam: 'REELES',
+        plazoMeses: null,
+        plazoSugerido: 3,
+        enPlanes: 2,
+      },
+    ]);
+  });
+  it('mio trae el plazo de cada artículo', async () => {
+    const { pedir } = armar({
+      extra: { plan_demanda_articulos: { A1: { itemCode: 'A1', plazoMeses: 4 } } },
+    });
+    await pedir('ana', { accion: 'agregar', itemCode: 'A1' });
+    await pedir('ana', { accion: 'agregar', itemCode: 'B2' });
+    const r = await pedir('ana', { accion: 'mio' });
+    expect(r.articulos.map((/** @type {any} */ a) => [a.itemCode, a.plazoMeses])).toEqual([
+      ['B2', null],
+      ['A1', 4],
+    ]);
   });
 });

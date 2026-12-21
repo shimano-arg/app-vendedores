@@ -71,3 +71,49 @@ export function mensajeError(e) {
   if (c.includes('not-found')) return 'Ese artículo no está en el catálogo';
   return 'No se pudo conectar. Probá de nuevo';
 }
+
+/**
+ * @param {string} mes 'AAAA-MM'
+ * @param {number} k
+ * @returns {string}
+ */
+export function sumarMesesVista(mes, k) {
+  const [a, m] = String(mes).split('-').map(Number);
+  const t = a * 12 + (m - 1) + k;
+  return `${Math.floor(t / 12)}-${String((t % 12) + 1).padStart(2, '0')}`;
+}
+
+/**
+ * Meses del horizonte a los que el artículo ya no llega: el mes de hoy más el
+ * plazo todavía no alcanzó ese mes.
+ * @param {string} hoy 'AAAA-MM-DD' (Argentina)
+ * @param {number|null} plazo meses
+ * @param {string[]} meses
+ * @returns {Set<string>}
+ */
+export function mesesTarde(hoy, plazo, meses) {
+  if (!Number.isInteger(plazo) || /** @type {number} */ (plazo) < 1) return new Set();
+  const llega = sumarMesesVista(String(hoy).slice(0, 7), /** @type {number} */ (plazo));
+  return new Set(meses.filter((m) => m < llega));
+}
+
+/**
+ * @param {number} plazo
+ * @param {string} hoy 'AAAA-MM-DD'
+ */
+export function avisoTarde(plazo, hoy) {
+  const llega = nombreMes(sumarMesesVista(String(hoy).slice(0, 7), plazo));
+  return `⚠ Este artículo tarda ${plazo} ${plazo === 1 ? 'mes' : 'meses'} en llegar: lo que pongas antes de ${llega} puede no llegar.`;
+}
+
+/**
+ * @param {string} texto
+ * @returns {{ ok: true, valor: number|null } | { ok: false, mensaje: string }}
+ */
+export function validarPlazo(texto) {
+  const t = String(texto ?? '').trim();
+  if (t === '') return { ok: true, valor: null };
+  if (/^\d{1,2}$/.test(t) && Number(t) >= 1 && Number(t) <= 24)
+    return { ok: true, valor: Number(t) };
+  return { ok: false, mensaje: 'Poné meses enteros, de 1 a 24' };
+}

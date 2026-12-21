@@ -5,11 +5,17 @@
  * planDemandaCF para mostrarlo en la grilla. No escribe en BigQuery ni en SAP.
  */
 import { normalizarConfigPlan } from './plan-demanda-acceso.js';
-import { sumarMeses } from './plan-demanda-core.js';
-import { CONSULTA_REFERENCIA, prepararReferencia, stockLibrePorSku } from './plan-demanda-datos.js';
+import { CODIGO_ARTICULO, plazoSugerido, sumarMeses } from './plan-demanda-core.js';
+import {
+  CONSULTA_PLAZOS,
+  CONSULTA_REFERENCIA,
+  prepararReferencia,
+  stockLibrePorSku,
+} from './plan-demanda-datos.js';
 import { hoyArgentina } from './recomendados-datos.js';
 
 const COL = 'plan_demanda_referencia';
+const ARTICULOS = 'plan_demanda_articulos';
 const STOCK = '_stock';
 const LOTE = 400;
 const TOPE_BYTES = String(5 * 1024 ** 3);
@@ -75,8 +81,78 @@ export async function correrReferenciaPlan({ db, bq, ahora }) {
     for (const op of ops.slice(i, i + LOTE)) op(b);
     await b.commit();
   }
-  return {
-    ok: true,
-    detalle: `${referencia.size} pares, ${Object.keys(stock).length} artículos con stock, ${borrados.length} borrados`,
-  };
+  const resumen = `${referencia.size} pares, ${Object.keys(stock).length} artículos con stock, ${borrados.length} borrados`;
+  // El plazo sugerido va aparte y después: si falla, la referencia ya quedó al día.
+  try {
+    const n = await escribirPlazosSugeridos({ db, bq });
+    return { ok: true, detalle: `${resumen}, ${n} plazos sugeridos` };
+  } catch (e) {
+    return {
+      ok: false,
+      detalle: `${resumen}; plazos sugeridos fallaron: ${String(/** @type {any} */ (e)?.message || e).slice(0, 120)}`,
+    };
+  }
+}
+
+/**
+ * Lee las órdenes de compra y escribe el plazo sugerido de cada artículo del
+ * catálogo que cambió, con merge (no toca el plazo que carga compras).
+ * @param {{ db: any, bq: any }} x
+ * @returns {Promise<number>} cuántos artículos cambiaron
+ */
+async function escribirPlazosSugeridos({ db, bq }) {
+  const [filasPlazos, trozos, articulos] = await Promise.all([
+    bq
+      .query({ query: CONSULTA_PLAZOS, maximumBytesBilled: TOPE_BYTES })
+      .then((/** @type {any[]} */ r) => r[0]),
+    db.collection('product_catalog').get(),
+    db.collection(ARTICULOS).get(),
+  ]);
+  const sugeridos = cambiosDePlazo({ filasPlazos, trozos, articulos });
+  const lista = [...sugeridos];
+  for (let i = 0; i < lista.length; i += LOTE) {
+    const b = db.batch();
+    for (const [itemCode, valor] of lista.slice(i, i + LOTE))
+      b.set(
+        db.collection(ARTICULOS).doc(itemCode),
+        { itemCode, plazoSugerido: valor },
+        { merge: true }
+      );
+    await b.commit();
+  }
+  return sugeridos.size;
+}
+
+/**
+ * Plazo sugerido (mediana de meses entre la orden y la fecha pedida) de cada
+ * artículo del catálogo, solo los que cambiaron contra lo guardado.
+ * @param {{ filasPlazos: any[], trozos: any, articulos: any }} x
+ * @returns {Map<string, number|null>}
+ */
+function cambiosDePlazo({ filasPlazos, trozos, articulos }) {
+  /** @type {Map<string, { docDate: string, reqDate: string|null }[]>} */
+  const lineas = new Map();
+  for (const f of filasPlazos || []) {
+    const k = String(f.sku ?? '')
+      .trim()
+      .toUpperCase();
+    if (!lineas.has(k)) lineas.set(k, []);
+    lineas.get(k)?.push({ docDate: String(f.doc_date ?? ''), reqDate: f.req ?? null });
+  }
+  /** @type {Map<string, any>} */
+  const guardados = new Map(articulos.docs.map((/** @type {any} */ d) => [d.id, d.data()]));
+  /** @type {Map<string, number|null>} */
+  const out = new Map();
+  for (const t of trozos.docs)
+    for (const it of t.data()?.items || []) {
+      const code = String(it.code ?? '')
+        .trim()
+        .toUpperCase();
+      if (!CODIGO_ARTICULO.test(code)) continue; // no sirve como id de documento
+      const nuevo = lineas.has(code) ? plazoSugerido(lineas.get(code) || []) : null;
+      const previo = guardados.get(code)?.plazoSugerido;
+      const antes = Number.isInteger(previo) ? previo : null;
+      if (nuevo !== antes && !(nuevo === null && !guardados.has(code))) out.set(code, nuevo);
+    }
+  return out;
 }
