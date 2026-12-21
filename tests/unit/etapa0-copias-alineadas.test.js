@@ -59,7 +59,10 @@ const SENTENCIAS = {
     'v_ventas_lineas',
     'v_backorder_dashboard',
     'v_backorder_reconstruido_mensual',
+    'v_deuda_facturas_detalle',
   ],
+  // Lo despliega deploy_cobranzas.py entero: con la versión vieja deshace el error 8.
+  'bigquery/cobranzas_bike.sql': ['v_deuda_facturas_detalle'],
   // Salida de deploy_slp_asignado.py, que la reescribe desde la DDL viva de
   // producción. Si al regenerarla este test falla, la vista de producción ya no
   // es la de etapa0/nueva: revisar la diferencia antes de actualizar una u otra.
@@ -77,6 +80,8 @@ const SCRIPTS = {
   'scripts/deploy_conciliacion_paiva.py': /'views'\s*\/\s*'v_rentabilidad_bike\.sql'/,
   'bigquery/deploy_rentabilidad_bike.py': /'views'\s*\/\s*'v_rentabilidad_bike\.sql'/,
   'scripts/apply_credit_notes_fix.py': /'bigquery'\s*\/\s*'views\.sql'/,
+  'scripts/apply_v_deuda.py': /'bigquery'\s*\/\s*'views\.sql'/,
+  'bigquery/deploy_cobranzas.py': /'cobranzas_bike\.sql'/,
 };
 
 describe('etapa 0: copias del repo alineadas con bigquery/etapa0/nueva', () => {

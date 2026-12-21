@@ -78,6 +78,8 @@ SELECT card_code, card_name FROM UNNEST([
 
 -- ============================================================
 -- FIX: v_deuda_facturas_detalle (2026-09-07)
+-- (Historia. La definicion vigente es la de la etapa 0, error 8: ver la nota
+-- antes del CREATE. Ya no tiene es_bike, es_intercompany ni bucket_aging.)
 -- ============================================================
 -- Bug reportado por COWORK 2026-09-07: la vista tiene un filtro hardcodeado
 -- IN ('GONZALO DE LA ROSA', 'MAURICIO GIL', 'IOANNIS PALKOUDAKIS',
@@ -102,23 +104,11 @@ SELECT card_code, card_name FROM UNNEST([
 --       CUALQUIERA de sus lines tiene item bike.
 --   (c) drop bucket_aging: el modelo usa labels EN, se choca con las ES.
 --       Ahora solo dias_vencido INT; bucket se arma en DAX.
+-- Etapa 0, error 8 (22/12): esta sentencia es igual a bigquery/etapa0/nueva/v_deuda_facturas_detalle.sql
+-- (lo exige tests/unit/etapa0-copias-alineadas.test.js). Las columnas es_bike y es_intercompany
+-- de la version de septiembre ya no estan en produccion: las empresas del grupo se excluyen adentro.
 CREATE OR REPLACE VIEW `app-vendedores-shimano.shimano_app.v_deuda_facturas_detalle` AS
-WITH bike_items AS (
-  SELECT DISTINCT item_code
-  FROM `app-vendedores-shimano.shimano_app.sap_items_bike_raw`
-),
--- 2026-09-09 v4 (BI feedback): es_bike es del CLIENTE, no de la factura.
--- Cliente bike = tuvo AL MENOS UNA linea con item bike en TODO su historico.
--- Congruente con la medida "Es Bike" del modelo Power BI.
-clientes_bike AS (
-  SELECT DISTINCT inv.card_code
-  FROM `app-vendedores-shimano.shimano_app.sap_invoices_raw` inv,
-       UNNEST(JSON_EXTRACT_ARRAY(inv.lines_json, '$')) AS line_json
-  INNER JOIN bike_items bi
-    ON JSON_VALUE(line_json, '$.ItemCode') = bi.item_code
-  WHERE inv.card_code IS NOT NULL
-),
-facturas_abiertas AS (
+WITH tc_last AS (SELECT tasa_usd_ars FROM `app-vendedores-shimano.shimano_app.v_dim_tipo_cambio_ffill` WHERE fecha = CURRENT_DATE()) SELECT src.*,   COALESCE(vo.vendedor_key_destino, va.vendedor_key, 'SIN_ASIGNAR') AS vendedor_key,   src.card_code AS cliente_key,   tc.tasa_usd_ars AS tc_usd,   SAFE_DIVIDE(src.doc_total_ars,     tc.tasa_usd_ars) AS doc_total_usd,   SAFE_DIVIDE(src.paid_to_date_ars,  tc.tasa_usd_ars) AS paid_to_date_usd,   SAFE_DIVIDE(src.saldo_ars,         tc.tasa_usd_ars) AS saldo_usd FROM (WITH facturas_abiertas AS (
   SELECT
     inv.card_code,
     inv.card_name AS card_name_sap,
@@ -130,24 +120,38 @@ facturas_abiertas AS (
     COALESCE(SAFE_CAST(inv.paid_to_date AS FLOAT64), 0) AS paid_to_date_ars,
     SAFE_CAST(inv.doc_total AS FLOAT64) - COALESCE(SAFE_CAST(inv.paid_to_date AS FLOAT64), 0) AS saldo_ars,
     inv.sales_person_code AS sap_sales_person_code,
-    inv.payment_group_code,
     inv._sync_timestamp,
-    -- Flags para separar universo en Power BI.
-    -- Intercompany: SHIMANO INC (CSIC*) y SHIMANO PHILIPINE (CSPH*) refacturacion
-    -- del grupo. Concentran 890M de deuda "vencida" que no es cobranza real.
-    -- 2026-09-10 v6 (BI feedback): es_intercompany se lee de dim_intercompany
-    -- (fuente de verdad server-side). Antes LIKE 'CS%' se me colaban LAZER
-    -- SPORT NV (CLAZER000001) y ELITE ITALY (C55000003548). Ahora si finanzas
-    -- alta filial nueva, se agrega a dim_intercompany y todas las views la
-    -- toman.
-    (inv.card_code IN (SELECT card_code FROM `app-vendedores-shimano.shimano_app.dim_intercompany`)) AS es_intercompany,
-    -- 2026-09-09 v4: es_bike a nivel CLIENTE (card_code marcado, no factura).
-    (cb.card_code IS NOT NULL) AS es_bike
+    FALSE AS es_nota_credito
   FROM `app-vendedores-shimano.shimano_app.sap_invoices_raw` inv
-  LEFT JOIN clientes_bike cb ON cb.card_code = inv.card_code
   WHERE inv.document_status = 'bost_Open'
     AND inv.cancelled = 'tNO'
     AND SAFE_CAST(inv.doc_total AS FLOAT64) - COALESCE(SAFE_CAST(inv.paid_to_date AS FLOAT64), 0) > 0.01
+),
+-- Etapa 0, error 8: las notas de credito abiertas restan deuda. Van como filas
+-- con montos negativos y estado 'NOTA DE CREDITO' (no cuentan como vencidas).
+notas_credito_abiertas AS (
+  SELECT
+    nc.card_code,
+    nc.card_name AS card_name_sap,
+    nc.doc_entry,
+    nc.doc_num,
+    nc.doc_date,
+    nc.doc_due_date,
+    -SAFE_CAST(nc.doc_total AS FLOAT64) AS doc_total_ars,
+    -COALESCE(SAFE_CAST(nc.paid_to_date AS FLOAT64), 0) AS paid_to_date_ars,
+    -(SAFE_CAST(nc.doc_total AS FLOAT64) - COALESCE(SAFE_CAST(nc.paid_to_date AS FLOAT64), 0)) AS saldo_ars,
+    nc.sales_person_code AS sap_sales_person_code,
+    nc._sync_timestamp,
+    TRUE AS es_nota_credito
+  FROM `app-vendedores-shimano.shimano_app.sap_credit_notes_raw` nc
+  WHERE nc.document_status = 'bost_Open'
+    AND nc.cancelled = 'tNO'
+    AND SAFE_CAST(nc.doc_total AS FLOAT64) - COALESCE(SAFE_CAST(nc.paid_to_date AS FLOAT64), 0) > 0.01
+),
+documentos AS (
+  SELECT * FROM facturas_abiertas
+  UNION ALL
+  SELECT * FROM notas_credito_abiertas
 ),
 clientes_app AS (
   SELECT
@@ -167,42 +171,35 @@ clientes_app AS (
   GROUP BY card_code
 )
 SELECT
-  ca.info.assigned_vendor AS assigned_vendor,  -- puede ser NULL si el cliente no esta asignado
-  fa.card_code,
-  COALESCE(NULLIF(ca.info.fantasia, ''), ca.info.comercio, fa.card_name_sap) AS cliente_display,
+  ca.info.assigned_vendor AS assigned_vendor,
+  d.card_code,
+  COALESCE(NULLIF(ca.info.fantasia, ''), ca.info.comercio, d.card_name_sap) AS cliente_display,
   ca.info.comercio AS cliente_titular,
   ca.info.fantasia AS cliente_fantasia,
-  fa.doc_num,
-  fa.doc_entry,
-  fa.doc_date,
-  fa.doc_due_date,
+  d.doc_num,
+  d.doc_entry,
+  d.doc_date,
+  d.doc_due_date,
   -- 2026-09-09 v2 (BI feedback): timezone AR.
-  DATE_DIFF(CURRENT_DATE('America/Argentina/Buenos_Aires'), fa.doc_due_date, DAY) AS dias_vencido,
-  fa.doc_total_ars,
-  fa.paid_to_date_ars,
-  ROUND(fa.saldo_ars, 2) AS saldo_ars,
+  DATE_DIFF(CURRENT_DATE('America/Argentina/Buenos_Aires'), d.doc_due_date, DAY) AS dias_vencido,
+  d.doc_total_ars,
+  d.paid_to_date_ars,
+  ROUND(d.saldo_ars, 2) AS saldo_ars,
   CASE
-    WHEN fa.doc_due_date < CURRENT_DATE('America/Argentina/Buenos_Aires') THEN 'VENCIDA'
+    WHEN d.es_nota_credito THEN 'NOTA DE CREDITO'
+    WHEN d.doc_due_date < CURRENT_DATE('America/Argentina/Buenos_Aires') THEN 'VENCIDA'
     ELSE 'AL DIA'
   END AS estado,
-  -- 2026-09-09 v4 (BI feedback): bucket_aging RE-agregado a v_deuda_facturas_
-  -- detalle porque el modelo actual lo consume. En v2/v3 lo drope pero el
-  -- modelo se rompio. Se removera cuando el colega BI migre las 5 medidas
-  -- de tramo a usar dias_vencido puro. Labels ES para no romper filtros DAX.
-  CASE
-    WHEN fa.doc_due_date >= CURRENT_DATE('America/Argentina/Buenos_Aires') THEN '1. Corriente'
-    WHEN DATE_DIFF(CURRENT_DATE('America/Argentina/Buenos_Aires'), fa.doc_due_date, DAY) <= 30 THEN '2. Vencida 1-30d'
-    WHEN DATE_DIFF(CURRENT_DATE('America/Argentina/Buenos_Aires'), fa.doc_due_date, DAY) <= 60 THEN '3. Vencida 31-60d'
-    WHEN DATE_DIFF(CURRENT_DATE('America/Argentina/Buenos_Aires'), fa.doc_due_date, DAY) <= 90 THEN '4. Vencida 61-90d'
-    ELSE '5. Vencida +90d'
-  END AS bucket_aging,
-  fa.sap_sales_person_code,
-  fa.payment_group_code,
-  fa.es_intercompany,
-  fa.es_bike,
-  fa._sync_timestamp
-FROM facturas_abiertas fa
-LEFT JOIN clientes_app ca USING (card_code);  -- LEFT: no perder facturas sin match en app
+  d.sap_sales_person_code,
+  d._sync_timestamp
+FROM documentos d
+-- Etapa 0, error 8: antes INNER JOIN y una lista fija de vendedores (sin PACHI
+-- ni DIEGO); ahora toda la deuda abierta, menos las empresas del grupo.
+LEFT JOIN clientes_app ca USING (card_code)
+WHERE NOT EXISTS (
+  SELECT 1 FROM `app-vendedores-shimano.shimano_app.dim_intercompany` ic
+  WHERE ic.card_code = d.card_code
+)) src LEFT JOIN `app-vendedores-shimano.shimano_app.vendedor_aliases` va ON va.alias = UPPER(TRIM(src.assigned_vendor)) LEFT JOIN `app-vendedores-shimano.shimano_app.vendedor_overrides` vo ON vo.alias_origen = UPPER(TRIM(src.assigned_vendor)) AND src.doc_date BETWEEN vo.fecha_desde AND vo.fecha_hasta CROSS JOIN tc_last tc;
 
 
 -- ============================================================

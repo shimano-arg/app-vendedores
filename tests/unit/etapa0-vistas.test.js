@@ -258,3 +258,112 @@ describe('error 7: v_backorder_reconstruido_mensual descuenta las ofertas cerrad
     expect(columnasFinales(selectFinal(sql))).toContain('pendiente_ars');
   });
 });
+
+// Error 8: v_deuda_facturas_detalle dejaba afuera deuda real: una lista fija de
+// vendedores (sin PACHI ni DIEGO), solo clientes con alta en la app (INNER JOIN)
+// y sin restar las notas de crédito abiertas. Las empresas del grupo siguen afuera.
+describe('error 8: v_deuda_facturas_detalle toma toda la deuda abierta', () => {
+  const sql = nueva('v_deuda_facturas_detalle');
+  /**
+   * Nombre de cada columna de una lista de SELECT: el alias si tiene, si no lo que
+   * sigue al último punto. Separa por las comas que no están entre paréntesis.
+   */
+  const nombres = (/** @type {string} */ lista) => {
+    const sinComentarios = lista.replace(/--[^\n]*/g, '');
+    /** @type {string[]} */
+    const items = [];
+    let nivel = 0;
+    let actual = '';
+    for (const c of sinComentarios) {
+      if (c === '(') nivel++;
+      if (c === ')') nivel--;
+      if (c === ',' && nivel === 0) {
+        items.push(actual);
+        actual = '';
+      } else actual += c;
+    }
+    items.push(actual);
+    return items
+      .map((x) => x.trim())
+      .filter(Boolean)
+      .map((x) => x.match(/\bAS\s+([a-z_0-9]+)$/i)?.[1] ?? (x.split('.').pop() ?? '').trim());
+  };
+  /** Columnas de la SELECT de adentro, en orden (la de afuera las toma con src.*). */
+  const columnasDeAdentro = (/** @type {string} */ s) => {
+    const t = s.replace(/\r/g, '');
+    const ini = t.lastIndexOf('\nSELECT\n') + '\nSELECT\n'.length;
+    return nombres(t.slice(ini, t.indexOf('\nFROM ', ini)));
+  };
+  /** Columnas que agrega la SELECT de afuera después de src.*. */
+  const columnasDeAfuera = (/** @type {string} */ s) =>
+    nombres(s.slice(s.indexOf('SELECT src.*,') + 'SELECT src.*,'.length, s.indexOf(' FROM (WITH')));
+  const ADENTRO = [
+    'assigned_vendor',
+    'card_code',
+    'cliente_display',
+    'cliente_titular',
+    'cliente_fantasia',
+    'doc_num',
+    'doc_entry',
+    'doc_date',
+    'doc_due_date',
+    'dias_vencido',
+    'doc_total_ars',
+    'paid_to_date_ars',
+    'saldo_ars',
+    'estado',
+    'sap_sales_person_code',
+    '_sync_timestamp',
+  ];
+  const AFUERA = [
+    'vendedor_key',
+    'cliente_key',
+    'tc_usd',
+    'doc_total_usd',
+    'paid_to_date_usd',
+    'saldo_usd',
+  ];
+
+  it('sin lista fija de vendedores', () => {
+    expect(sql).not.toMatch(/assigned_vendor\s+IN\s*\(/i);
+    expect(sql).not.toMatch(/'GONZALO DE LA ROSA'/);
+  });
+
+  it('las facturas de clientes sin alta en la app no se pierden', () => {
+    expect(sql).toMatch(/LEFT JOIN clientes_app ca USING \(card_code\)/);
+    expect(sql).not.toMatch(/INNER JOIN clientes_app/);
+  });
+
+  it('las empresas del grupo quedan afuera con NOT EXISTS sobre dim_intercompany', () => {
+    expect(sql).toMatch(
+      /NOT EXISTS \(\s*SELECT 1 FROM `app-vendedores-shimano\.shimano_app\.dim_intercompany` ic\s+WHERE ic\.card_code = d\.card_code\s*\)/
+    );
+  });
+
+  it('las notas de crédito abiertas entran con saldo negativo y su propio estado', () => {
+    const nc = sql.slice(sql.indexOf('notas_credito_abiertas AS ('));
+    expect(nc).toMatch(/FROM `app-vendedores-shimano\.shimano_app\.sap_credit_notes_raw` nc/);
+    expect(nc).toMatch(/nc\.document_status = 'bost_Open'\s+AND nc\.cancelled = 'tNO'/);
+    expect(nc).toMatch(
+      /-\(SAFE_CAST\(nc\.doc_total AS FLOAT64\) - COALESCE\(SAFE_CAST\(nc\.paid_to_date AS FLOAT64\), 0\)\) AS saldo_ars/
+    );
+    expect(sql).toMatch(/WHEN d\.es_nota_credito THEN 'NOTA DE CREDITO'/);
+  });
+
+  it('el vendedor sale con la misma regla que v_ventas_lineas', () => {
+    expect(sql).toMatch(
+      /COALESCE\(vo\.vendedor_key_destino, va\.vendedor_key, 'SIN_ASIGNAR'\) AS vendedor_key/
+    );
+    expect(sql).toMatch(
+      /LEFT JOIN `app-vendedores-shimano\.shimano_app\.vendedor_overrides` vo ON vo\.alias_origen = UPPER\(TRIM\(src\.assigned_vendor\)\) AND src\.doc_date BETWEEN vo\.fecha_desde AND vo\.fecha_hasta/
+    );
+  });
+
+  it('las columnas de salida no cambian, en el mismo orden', () => {
+    const antes = respaldo('v_deuda_facturas_detalle');
+    expect(columnasDeAdentro(antes)).toEqual(ADENTRO);
+    expect(columnasDeAdentro(sql)).toEqual(ADENTRO);
+    expect(columnasDeAfuera(antes)).toEqual(AFUERA);
+    expect(columnasDeAfuera(sql)).toEqual(AFUERA);
+  });
+});
