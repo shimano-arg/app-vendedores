@@ -54,3 +54,9 @@ contenido de clientes, credenciales o detalles sensibles.
 - Para saber quién lee una vista, buscar el nombre con o sin comillas invertidas en cada parte y también en las vistas que dependen de ella; solo se ven los trabajos facturados en el mismo proyecto.
 - Comparar cliente por cliente las vistas de abajo antes y después, y simular el cambio sin aplicarlo cuando se pueda.
 - Al pasar SQL generado por Python a la CLI de BigQuery en Windows, forzar UTF-8; si no, falla con caracteres acentuados.
+- Antes de cambiar una vista, buscar en el repo todos los scripts que la vuelven a crear (`CREATE ... VIEW` con su nombre): si quedan con la versión vieja, un nuevo despliegue deshace el arreglo. Actualizarlos o dejarlo anotado.
+- `x NOT IN (..., NULL)` nunca es verdadero; usar `IS NOT NULL AND x NOT IN (...)`, y `NOT EXISTS` cuando la lista sale de una consulta.
+- Al editar SQL desde un script, conservar el fin de línea del archivo original (hay respaldos con CRLF).
+- Un test estático tiene que fallar contra el SQL viejo antes de darlo por bueno; ojo con regex que se cortan en un `)` dentro de un texto entre comillas.
+- Si el control da diferencias, buscar la causa antes de aceptarlas o relajarlo (por ejemplo, excepciones de vendedor con fecha que ya vencieron).
+- No cambiar de rama en un worktree mientras un revisor lee sus archivos; usar commits fijos para la revisión.
