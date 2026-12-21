@@ -105,6 +105,8 @@ import {
 } from './core/pedido-snapshot-core.js';
 import { unaSolaLectura } from './core/pedidos-abiertos-core.js';
 import { pedidosDelMesCore } from './core/pedidos-del-mes-core.js';
+import { consultarPlanDemanda } from './core/plan-demanda-consulta-core.js';
+import { correrReferenciaPlan } from './core/plan-demanda-nocturno-core.js';
 import { plannerFastSync } from './core/planner-fast-sync-core.js';
 import { resolverSugerencia } from './core/planner-ordenes-sueltas-core.js';
 import { handleResendPlannerEmail } from './core/planner-resend-email-core.js';
@@ -121,8 +123,6 @@ import {
   recordAuthGateResult,
 } from './core/rate-limit-core.js';
 import { consultarRecomendados } from './core/recomendados-consulta-core.js';
-import { consultarPlanDemanda } from './core/plan-demanda-consulta-core.js';
-import { correrReferenciaPlan } from './core/plan-demanda-nocturno-core.js';
 import { correrRecomendados, ESQUEMA_HISTORIAL } from './core/recomendados-nocturno-core.js';
 import { pedirTexto } from './core/recomendados-textos-core.js';
 // (incidente Federico 2026-11-20, v1568+): reconcile pedidos app_only con
