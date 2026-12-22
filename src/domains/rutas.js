@@ -1654,21 +1654,14 @@ function captureGpsPositionFast() {
 }
 
 function abrirVisitaParaTienda_real(localidad, provincia, tienda) {
-  openVisitaModal();
-  setTimeout(() => {
-    // v298+: vf-tienda es filter-select con value compuesto
-    // "PROV||Loc||Tienda". Seteamos el value y onTiendaChange autocompleta
-    // el hidden vf-localidad y muestra el badge de localidad detectada.
-    const provU = (provincia || '').toUpperCase();
-    const compositeVal = provU + '||' + localidad + '||' + tienda;
-    const compositeLabel = tienda + ' — ' + localidad + ', ' + titleCase(provincia);
-    // Verificar que la tienda este en el registry poblado por
-    // populateVisitaLocalidades (si no, no la puede seleccionar el user tampoco).
-    const cfgT = typeof _fsRegistry !== 'undefined' ? _fsRegistry['vf-tienda'] : null;
-    if (!cfgT || !(cfgT.options || []).find((o) => o.value === compositeVal)) return;
-    fsSetValue('vf-tienda', compositeVal, compositeLabel);
-    onTiendaChange(compositeVal);
-  }, 120);
+  // Decisión de Mariano (2026-12-22): sin Visita Clásica. Se abre la lista
+  // rápida ya filtrada por esta tienda, para tildarla y guardar.
+  window.openQuickVisitaModal('visita');
+  const q = document.getElementById('qvm-search');
+  if (q) {
+    q.value = tienda || '';
+    if (typeof window._qvmRender === 'function') window._qvmRender();
+  }
 }
 
 window.abrirVisitaExistente = function (visitId) {
