@@ -726,6 +726,7 @@ body.role-viewer .viewer-readonly-banner{display:block!important}
 .pdm-kpi b{color:var(--text-primary)}
 .pdm-kpi-ars b{color:#0f4c81}
 .pdm-kpi-scope{margin-left:auto}
+.pdm-kpi-act{color:var(--text-muted);font-style:italic}
 .pdm-tabs{display:inline-flex;border:1px solid var(--border-default);border-radius:8px;overflow:hidden}
 .pdm-tab{border:0;background:var(--bg-elevated);color:var(--text-secondary);padding:8px 14px;font-size:13px;min-height:36px;cursor:pointer}
 .pdm-tab.on{background:#0f4c81;color:#fff;font-weight:600}
@@ -6572,7 +6573,7 @@ _logT('script start');
 // Se loguea apenas arranca el script asi en F12 -> Console se ve clarito
 // que version esta corriendo. Tambien chequeamos contra la version del SW
 // para detectar desync (HTML nuevo + SW viejo o viceversa).
-const APP_VERSION = 'v1712';
+const APP_VERSION = 'v1713';
 window.APP_VERSION = APP_VERSION;
 
 // v1581 (2026-11-25): helper debounce global para buscadores pesados.

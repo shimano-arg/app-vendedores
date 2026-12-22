@@ -18,11 +18,14 @@
  */
 
 import {
+  claveGuardada,
   etiquetaMes,
   filtrarClientes,
   fmtArs,
   fmtCorto,
   fmtUds,
+  guardarCarga,
+  leerGuardado,
   primerMesConDatos,
   totalesDe,
 } from '../pure/pedidos-del-mes-view.js';
@@ -66,7 +69,38 @@ const state = {
   matrizSeq: 0,
   celda: null,
   detalleMes: new Map(),
+  // Se muestra la última carga guardada mientras llega la nueva.
+  actMes: false,
+  actMatriz: false,
+  avisoMes: '',
+  avisoMatriz: '',
 };
+
+function _ls() {
+  try {
+    return typeof localStorage !== 'undefined' ? localStorage : null;
+  } catch (_e) {
+    return null;
+  }
+}
+
+function _periodoMes() {
+  return state.anio + '-' + String(state.mes).padStart(2, '0');
+}
+
+function _periodoMatriz() {
+  const a = _mesActual();
+  return 'matriz:' + a.anio + '-' + String(a.mes).padStart(2, '0');
+}
+
+/** Texto chico al lado de los totales: actualizando o sin conexión. */
+function _estadoCargaHtml() {
+  const mx = state.vista === 'matriz';
+  if (mx ? state.actMatriz : state.actMes)
+    return '<span class="pdm-kpi pdm-kpi-act">Actualizando…</span>';
+  const aviso = mx ? state.avisoMatriz : state.avisoMes;
+  return aviso ? '<span class="pdm-kpi pdm-kpi-act">' + esc(aviso) + '</span>' : '';
+}
 
 /** @param {any} s */
 function esc(s) {
@@ -213,6 +247,7 @@ function _renderKpis(lista) {
     '<span class="pdm-kpi pdm-kpi-ars"><b>' +
     esc(fmtArs(t.ars)) +
     '</b> facturado</span>' +
+    _estadoCargaHtml() +
     '<span class="pdm-kpi pdm-kpi-scope">' +
     (alc.nacional
       ? 'Vista nacional'
@@ -433,6 +468,7 @@ function _renderKpisMatriz(lista, desde) {
     ' a ' +
     esc(etiquetaMes(fin)) +
     '</span>' +
+    _estadoCargaHtml() +
     '<span class="pdm-kpi pdm-kpi-scope">' +
     (alc.nacional
       ? 'Vista nacional'
@@ -546,8 +582,14 @@ function _renderMatriz(body) {
 
 async function cargarMatriz() {
   const seq = ++state.matrizSeq;
-  state.matrizLoading = true;
+  const clave = claveGuardada(_uid(), 'matriz');
+  const periodo = _periodoMatriz();
+  const previo = leerGuardado(_ls(), clave, periodo, Date.now());
+  state.matriz = previo || state.matriz;
+  state.matrizLoading = !state.matriz;
   state.matrizError = '';
+  state.actMatriz = !!state.matriz;
+  state.avisoMatriz = '';
   state.celda = null;
   render();
   try {
@@ -556,6 +598,7 @@ async function cargarMatriz() {
     const res = await callable({ vista: 'matriz' });
     if (seq !== state.matrizSeq) return;
     state.matriz = (res && res.data) || null;
+    if (state.matriz) guardarCarga(_ls(), clave, periodo, state.matriz, Date.now());
     if (
       state.vendedor &&
       !((state.matriz && state.matriz.clientes) || []).some((c) => c.vendedor === state.vendedor)
@@ -564,10 +607,12 @@ async function cargarMatriz() {
   } catch (e) {
     if (seq !== state.matrizSeq) return;
     console.error('[pedidos-del-mes] matriz fallo:', e);
-    state.matrizError = _errorMsg(e);
+    if (state.matriz) state.avisoMatriz = 'No se pudo actualizar: es lo de la última vez';
+    else state.matrizError = _errorMsg(e);
   } finally {
     if (seq === state.matrizSeq) {
       state.matrizLoading = false;
+      state.actMatriz = false;
       render();
     }
   }
@@ -624,9 +669,14 @@ function _errorMsg(e) {
 
 async function cargar() {
   const seq = ++state.reqSeq;
-  state.loading = true;
+  const clave = claveGuardada(_uid(), 'mes');
+  const periodo = _periodoMes();
+  const previo = leerGuardado(_ls(), clave, periodo, Date.now());
+  state.loading = !previo;
   state.error = '';
-  state.data = null;
+  state.data = previo;
+  state.actMes = !!previo;
+  state.avisoMes = '';
   state.abiertos = new Set();
   render();
   try {
@@ -635,6 +685,7 @@ async function cargar() {
     const res = await callable({ anio: state.anio, mes: state.mes });
     if (seq !== state.reqSeq) return;
     state.data = (res && res.data) || null;
+    if (state.data) guardarCarga(_ls(), clave, periodo, state.data, Date.now());
     // Si el vendedor elegido no tiene facturación en el nuevo período, se limpia.
     if (
       state.vendedor &&
@@ -644,10 +695,12 @@ async function cargar() {
   } catch (e) {
     if (seq !== state.reqSeq) return;
     console.error('[pedidos-del-mes] pedidosDelMesCF fallo:', e);
-    state.error = _errorMsg(e);
+    if (previo) state.avisoMes = 'No se pudo actualizar: es lo de la última vez';
+    else state.error = _errorMsg(e);
   } finally {
     if (seq === state.reqSeq) {
       state.loading = false;
+      state.actMes = false;
       render();
     }
   }

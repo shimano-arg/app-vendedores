@@ -104,3 +104,60 @@ const MESES_CORTOS = [
 export function etiquetaMes(m) {
   return MESES_CORTOS[m.mes - 1] + ' ' + String(m.anio % 100).padStart(2, '0');
 }
+
+// ---------------------------------------------------------------------------
+// Carga guardada en el teléfono: al abrir se muestra al instante la última
+// carga (de este usuario, esta vista y este período) mientras llega la nueva.
+// ---------------------------------------------------------------------------
+
+const GUARDADO_MAX_MS = 24 * 3600 * 1000;
+const GUARDADO_MAX_CHARS = 2_000_000;
+
+/**
+ * @param {string} uid
+ * @param {'mes'|'matriz'} vista
+ */
+export function claveGuardada(uid, vista) {
+  return uid ? 'pdm:v1:' + uid + ':' + vista : '';
+}
+
+/**
+ * @param {any} storage localStorage o similar (puede faltar)
+ * @param {string} clave
+ * @param {string} periodo AAAA-MM (o 'matriz:AAAA-MM')
+ * @param {number} nowMs
+ */
+export function leerGuardado(storage, clave, periodo, nowMs) {
+  try {
+    if (!storage || !clave) return null;
+    const raw = storage.getItem(clave);
+    if (!raw) return null;
+    const x = JSON.parse(raw);
+    if (!x || x.periodo !== periodo || !(nowMs - x.at < GUARDADO_MAX_MS)) return null;
+    return x.data ?? null;
+  } catch (_e) {
+    return null;
+  }
+}
+
+/**
+ * Guarda sin fallar nunca: si no hay lugar o la carga es enorme, no guarda.
+ * @param {any} storage
+ * @param {string} clave
+ * @param {string} periodo
+ * @param {any} data
+ * @param {number} nowMs
+ */
+export function guardarCarga(storage, clave, periodo, data, nowMs) {
+  try {
+    if (!storage || !clave) return;
+    const raw = JSON.stringify({ at: nowMs, periodo, data });
+    if (raw.length > GUARDADO_MAX_CHARS) {
+      storage.removeItem(clave);
+      return;
+    }
+    storage.setItem(clave, raw);
+  } catch (_e) {
+    // Sin lugar en el teléfono: se sigue sin guardar.
+  }
+}

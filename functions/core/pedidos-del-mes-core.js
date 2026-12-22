@@ -31,8 +31,8 @@
 
 const DS = 'app-vendedores-shimano.shimano_app';
 const T_VENTAS = `\`${DS}.v_ventas_lineas\``;
-const T_ALTAS = `\`${DS}.client_applications_raw_raw_latest\``;
-// Matriz: la copia por hora de las fichas (mejora de velocidad 1), más liviana.
+// Localidad del cliente: la copia por hora de las fichas (mejora de velocidad
+// 1), que lee la mitad que la vista _raw_latest y tiene los mismos datos.
 const T_ALTAS_VIGENTE = `\`${DS}.client_applications_vigente\``;
 const TZ_ART = 'America/Argentina/Buenos_Aires';
 
@@ -207,7 +207,7 @@ WITH loc AS (
       NULLIF(TRIM(JSON_VALUE(data, '$.localidadFinal')), ''),
       NULLIF(TRIM(JSON_VALUE(data, '$.localidad')), '')
     )) AS localidad
-  FROM ${T_ALTAS}
+  FROM ${T_ALTAS_VIGENTE}
   WHERE JSON_VALUE(data, '$.cardCodeSap') IS NOT NULL
   GROUP BY 1
 )
