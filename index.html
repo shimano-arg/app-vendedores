@@ -3236,7 +3236,7 @@ body.can-revision .pm-back-to-waitlist{display:inline-flex}
          updateStats() limpia is-loading al renderizar valores reales. -->
     <div class="stat-box is-loading"><div class="num js-stat-loc" id="stat-loc" title="Cargando datos…">—</div><div class="lbl">Localidades</div></div>
     <div class="stat-box is-loading"><div class="num js-stat-c" id="stat-c" style="color:#10b981" title="Cargando datos…">—</div><div class="lbl">Clientes en SAP</div></div>
-    <div class="stat-box is-loading"><div class="num js-stat-p" id="stat-p" style="color:var(--color-warning)" title="Cargando datos…">—</div><div class="lbl">Leads</div></div>
+    <div class="stat-box is-loading"><div class="num js-stat-p" id="stat-p" style="color:var(--color-warning)" title="Cargando datos…">—</div><div class="lbl">Provisorios</div></div>
     <div class="stat-box is-loading"><div class="num js-stat-t" id="stat-t" title="Cargando datos…">—</div><div class="lbl">Tiendas</div></div>
   </div>
   <div class="user-info" id="user-info" style="display:none">
@@ -3294,7 +3294,7 @@ body.can-revision .pm-back-to-waitlist{display:inline-flex}
          Visible para admin, gerente y vendedor: el servidor restringe al vendedor
          a sus propios clientes. Chunk lazy src/domains/dashboard-ventas.js. -->
     <button class="btn-dashboard" id="dashboard-ventas-btn" onclick="openDashboardVentas()" title="Ventas pesca y evolución del backorder con filtros" style="background:#0f766e">Dashboard de Ventas</button>
-    <button class="btn-clientes" id="clientes-top-btn" onclick="setTab('clients')" title="Ver lista de clientes SAP + Leads">Clientes</button>
+    <button class="btn-clientes" id="clientes-top-btn" onclick="setTab('clients')" title="Ver lista de clientes SAP + Provisorios">Clientes</button>
     <button class="btn-alta-cli-top" id="alta-cli-top-btn" onclick="setTab('altacli')" title="Alta de clientes nuevos">Alta clientes</button>
     <button class="btn-rendiciones-top" id="rendiciones-top-btn" onclick="setTab('rendiciones')" title="Rendiciones: mis gastos + aprobaciones">Rendiciones <span id="tab-rend-count-btn" style="display:none;background:rgba(255,255,255,.25);padding:1px 6px;border-radius:9px;font-size:10px;margin-left:4px">0</span></button>
     <button class="btn-analisis" id="analisis-btn" onclick="openExportAnalisis()" style="display:none" title="Formatos avanzados (Power BI / ML / ZIP fotos) - requiere PIN">Exportar para An&aacute;lisis</button>
@@ -4818,8 +4818,8 @@ body.can-revision .pm-back-to-waitlist{display:inline-flex}
     <div class="modal-box" style="width:min(720px,96vw)">
       <div class="modal-head" style="background:linear-gradient(135deg,#065f46,#047857)">
         <div>
-          <h2>Vincular LEAD &harr; Alta SAP</h2>
-          <div class="subt">Fusiona un LEAD provisorio con su alta SAP correspondiente. El LEAD se conserva (para no perder visitas), le agrega el cardCode, y elimina el alta SAP duplicada.</div>
+          <h2>Vincular PROVISORIO &harr; Alta SAP</h2>
+          <div class="subt">Fusiona un PROVISORIO con su alta SAP correspondiente. El PROVISORIO se conserva (para no perder visitas), le agrega el cardCode, y elimina el alta SAP duplicada.</div>
         </div>
         <button class="modal-close" onclick="closeLeadMergeModal()">&times;</button>
       </div>
@@ -4830,13 +4830,13 @@ body.can-revision .pm-back-to-waitlist{display:inline-flex}
              a display:block para stackear vertical y aplicar text-align:center. -->
         <div id="lead-merge-status" style="margin:0 auto 20px auto;font-size:12px;color:var(--text-secondary)"></div>
         <div style="margin:0 auto 18px auto;max-width:560px">
-          <label style="display:block;font-size:11px;font-weight:800;text-transform:uppercase;letter-spacing:.4px;color:var(--text-secondary);margin-bottom:6px;text-align:center">1) LEAD provisorio (se conserva &mdash; mantiene las visitas)</label>
+          <label style="display:block;font-size:11px;font-weight:800;text-transform:uppercase;letter-spacing:.4px;color:var(--text-secondary);margin-bottom:6px;text-align:center">1) PROVISORIO (se conserva &mdash; mantiene las visitas)</label>
           <select id="lead-merge-lead-select" style="width:100%;padding:9px 12px;border:1px solid var(--border-strong);border-radius:6px;font-size:13px;background:var(--bg-elevated);text-align:center;text-align-last:center"></select>
         </div>
         <div style="margin:0 auto 18px auto;max-width:560px">
-          <label style="display:block;font-size:11px;font-weight:800;text-transform:uppercase;letter-spacing:.4px;color:var(--text-secondary);margin-bottom:6px;text-align:center">2) Alta SAP (se elimina; su cardCode va al LEAD)</label>
+          <label style="display:block;font-size:11px;font-weight:800;text-transform:uppercase;letter-spacing:.4px;color:var(--text-secondary);margin-bottom:6px;text-align:center">2) Alta SAP (se elimina; su cardCode va al PROVISORIO)</label>
           <select id="lead-merge-sap-select" style="width:100%;padding:9px 12px;border:1px solid var(--border-strong);border-radius:6px;font-size:13px;background:var(--bg-elevated);text-align:center;text-align-last:center"></select>
-          <div style="font-size:10.5px;color:var(--text-secondary);margin-top:6px;text-align:center;line-height:1.4">Al elegir un LEAD se filtran las altas SAP con nombre similar (mismo prov + 4+ chars en com&uacute;n) en el grupo "Sugerencias".</div>
+          <div style="font-size:10.5px;color:var(--text-secondary);margin-top:6px;text-align:center;line-height:1.4">Al elegir un PROVISORIO se filtran las altas SAP con nombre similar (mismo prov + 4+ chars en com&uacute;n) en el grupo "Sugerencias".</div>
         </div>
         <div id="lead-merge-preview" style="max-width:640px;margin:20px auto 0 auto"></div>
         <div style="margin-top:24px;display:flex;justify-content:center;gap:12px;flex-wrap:wrap">
@@ -4938,7 +4938,7 @@ body.can-revision .pm-back-to-waitlist{display:inline-flex}
              cliente nuevo y hay que borrar el LEAD manual, perdiendo las
              visitas asociadas. Este boton hace merge preservando el LEAD
              (con sus visitas) y agregandole el cardCode. -->
-        <button id="mc-vincular-lead-sap-btn" class="mc-prov-btn" onclick="closeMasterClientesPanel();openLeadMergeModal();" style="display:none" title="(oculto v1305)">Vincular LEAD &harr; SAP</button>
+        <button id="mc-vincular-lead-sap-btn" class="mc-prov-btn" onclick="closeMasterClientesPanel();openLeadMergeModal();" style="display:none" title="(oculto v1305)">Vincular PROVISORIO &harr; SAP</button>
       </div>
       <div class="mc-stats-row">
         <div class="mc-stats" id="mc-stats"></div>
@@ -5453,7 +5453,7 @@ body.can-revision .pm-back-to-waitlist{display:inline-flex}
            updateStats() limpia is-loading al renderizar valores reales. -->
       <div class="stat-box is-loading"><div class="num js-stat-loc" title="Cargando datos…">—</div><div class="lbl">Localidades</div></div>
       <div class="stat-box is-loading"><div class="num js-stat-c" style="color:#10b981" title="Cargando datos…">—</div><div class="lbl">Clientes en SAP</div></div>
-      <div class="stat-box is-loading"><div class="num js-stat-p" style="color:var(--color-warning)" title="Cargando datos…">—</div><div class="lbl">Leads</div></div>
+      <div class="stat-box is-loading"><div class="num js-stat-p" style="color:var(--color-warning)" title="Cargando datos…">—</div><div class="lbl">Provisorios</div></div>
       <div class="stat-box is-loading"><div class="num js-stat-t" title="Cargando datos…">—</div><div class="lbl">Tiendas</div></div>
     </div>
     <div id="main-tabs">
@@ -5487,7 +5487,7 @@ body.can-revision .pm-back-to-waitlist{display:inline-flex}
       <div class="cli-filter-row">
         <button class="cli-filter-btn active" data-cli-filter="all" onclick="setClientStateFilter('all')">Todos</button>
         <button class="cli-filter-btn" data-cli-filter="confirmados" onclick="setClientStateFilter('confirmados')">Cliente en SAP</button>
-        <button class="cli-filter-btn" data-cli-filter="pendientes" onclick="setClientStateFilter('pendientes')">Leads</button>
+        <button class="cli-filter-btn" data-cli-filter="pendientes" onclick="setClientStateFilter('pendientes')">Provisorios</button>
       </div>
       <div class="ped-search-wrap"><input type="search" id="cli-search" class="ped-search" placeholder="Buscar cliente por nombre..." oninput="onCliSearchChange()" autocomplete="off"/></div>
       <div id="clients-content"></div>
@@ -6572,7 +6572,7 @@ _logT('script start');
 // Se loguea apenas arranca el script asi en F12 -> Console se ve clarito
 // que version esta corriendo. Tambien chequeamos contra la version del SW
 // para detectar desync (HTML nuevo + SW viejo o viceversa).
-const APP_VERSION = 'v1711';
+const APP_VERSION = 'v1712';
 window.APP_VERSION = APP_VERSION;
 
 // v1581 (2026-11-25): helper debounce global para buscadores pesados.
@@ -10219,7 +10219,7 @@ function drawSapAltaPins(){
     const popup = '<div style="min-width:220px;font-family:inherit">'
       + '<div style="font-weight:800;color:' + color + ';font-size:13px;margin-bottom:4px">' + escapeHtml(nombre) + '</div>'
       + statusLine
-      + '<div style="background:' + bgPill + ';color:' + txtPill + ';padding:3px 7px;border-radius:4px;font-size:10px;font-weight:700;display:inline-block;margin-bottom:6px">' + (a.cardCodeSap ? ('SAP ' + escapeHtml(a.cardCodeSap)) : 'LEAD (cargar a SAP manual)') + '</div>'
+      + '<div style="background:' + bgPill + ';color:' + txtPill + ';padding:3px 7px;border-radius:4px;font-size:10px;font-weight:700;display:inline-block;margin-bottom:6px">' + (a.cardCodeSap ? ('SAP ' + escapeHtml(a.cardCodeSap)) : 'PROVISORIO (cargar a SAP manual)') + '</div>'
       + '<div style="font-size:11px;color:var(--text-secondary);line-height:1.5">'
       + '<b>Direccion:</b> ' + escapeHtml(direccion || '(falta cargar)') + '<br>'
       + '<b>Localidad:</b> ' + escapeHtml(localidad || '(sin localidad)') + '<br>'
@@ -10408,7 +10408,7 @@ window.LEAD_ESTADO_COLORS = {
 window.setLeadEstado = function(fsId, estado){
   if (!fsId || !estado) return;
   if (!LEAD_ESTADO_LABELS[estado]) return;
-  if (estado === 'eliminar' && !confirm('Marcar este LEAD para eliminar? Va a quedar visible con badge rojo para que el admin lo revise.')) return;
+  if (estado === 'eliminar' && !confirm('Marcar este PROVISORIO para eliminar? Va a quedar visible con badge rojo para que el admin lo revise.')) return;
   const payload = {
     leadEstado: estado,
     leadEstadoAt: firebase.firestore.FieldValue.serverTimestamp(),
@@ -10416,7 +10416,7 @@ window.setLeadEstado = function(fsId, estado){
     updatedAt: firebase.firestore.FieldValue.serverTimestamp(),
   };
   fbDb.collection('client_applications').doc(fsId).update(payload).then(() => {
-    if (typeof showSyncTag === 'function') showSyncTag('Estado LEAD guardado: ' + LEAD_ESTADO_LABELS[estado]);
+    if (typeof showSyncTag === 'function') showSyncTag('Estado PROVISORIO guardado: ' + LEAD_ESTADO_LABELS[estado]);
     const modalEl = document.getElementById('sap-alta-info-modal');
     if (modalEl) modalEl.classList.remove('open');
   }).catch(e => { console.error('setLeadEstado', e); alert('Error: ' + (e.message || e)); });
@@ -10437,24 +10437,24 @@ window.setLeadEstado = function(fsId, estado){
 // Admin/gerente only. Audit a lead_merge_log.
 window.mergeLeadIntoSapAlta = async function(leadFsId, sapAltaFsId, opts){
   if (!leadFsId || !sapAltaFsId) throw new Error('leadFsId y sapAltaFsId requeridos');
-  if (leadFsId === sapAltaFsId) throw new Error('LEAD y alta SAP son el mismo doc');
+  if (leadFsId === sapAltaFsId) throw new Error('PROVISORIO y alta SAP son el mismo doc');
   opts = opts || {};
   const copyFieldsFromSap = opts.copyFieldsFromSap !== false; // default true
   if (!currentUser || (userRole !== 'admin' && userRole !== 'gerente')) {
-    throw new Error('Solo admin/gerente puede vincular LEAD con alta SAP');
+    throw new Error('Solo admin/gerente puede vincular PROVISORIO con alta SAP');
   }
   const [leadSnap, sapSnap] = await Promise.all([
     fbDb.collection('client_applications').doc(leadFsId).get(),
     fbDb.collection('client_applications').doc(sapAltaFsId).get(),
   ]);
-  if (!leadSnap.exists) throw new Error('LEAD no encontrado: ' + leadFsId);
+  if (!leadSnap.exists) throw new Error('PROVISORIO no encontrado: ' + leadFsId);
   if (!sapSnap.exists) throw new Error('Alta SAP no encontrada: ' + sapAltaFsId);
   const leadData = leadSnap.data() || {};
   const sapData = sapSnap.data() || {};
   const newCardCode = (sapData.cardCodeSap || '').trim();
   if (!newCardCode) throw new Error('El alta SAP no tiene cardCodeSap');
   if (leadData.cardCodeSap) {
-    throw new Error('El LEAD ya tiene cardCodeSap (' + leadData.cardCodeSap + '). No es provisorio.');
+    throw new Error('El PROVISORIO ya tiene cardCodeSap (' + leadData.cardCodeSap + '). No es provisorio.');
   }
   const mergePayload = {
     cardCodeSap: newCardCode,
@@ -10557,7 +10557,7 @@ function _lmSapLabel(a){
 function _lmPopulateLeadSelect(leads){
   const sel = document.getElementById('lead-merge-lead-select');
   while (sel.firstChild) sel.removeChild(sel.firstChild);
-  sel.appendChild(_lmOptEl('', '— Elegí un LEAD —'));
+  sel.appendChild(_lmOptEl('', '— Elegí un PROVISORIO —'));
   leads.forEach(l => sel.appendChild(_lmOptEl(l._fsId, _lmLeadLabel(l))));
 }
 function _lmPopulateSapSelect(sapAltas){
@@ -10619,7 +10619,7 @@ function _lmRenderPreview(){
   const tbl = document.createElement('table');
   tbl.style.cssText = 'width:100%;border-collapse:collapse;font-size:12px;margin-top:10px';
   const hdr = tbl.insertRow();
-  ['LEAD (se conserva)', 'ALTA SAP (se elimina; cardCode va al LEAD)'].forEach(t => {
+  ['PROVISORIO (se conserva)', 'ALTA SAP (se elimina; cardCode va al PROVISORIO)'].forEach(t => {
     const th = document.createElement('th');
     th.style.cssText = 'padding:8px;border:1px solid var(--border-subtle);background:var(--bg-secondary);font-weight:700;text-align:left';
     th.textContent = t;
@@ -10644,7 +10644,7 @@ function _lmRenderPreview(){
   warn.style.cssText = 'margin-top:12px;padding:10px;background:#fef3c7;border:1px solid #fbbf24;border-radius:6px;font-size:12px;color:#92400e';
   warn.appendChild(document.createTextNode('Se va a agregar '));
   const cc = document.createElement('b'); cc.textContent = sap.cardCodeSap || ''; warn.appendChild(cc);
-  warn.appendChild(document.createTextNode(' al LEAD, borrar el alta SAP y preservar las visitas del LEAD. Auditoría en lead_merge_log.'));
+  warn.appendChild(document.createTextNode(' al PROVISORIO, borrar el alta SAP y preservar las visitas del PROVISORIO. Auditoría en lead_merge_log.'));
   preview.appendChild(warn);
 }
 window.closeLeadMergeModal = function(){
@@ -10660,7 +10660,7 @@ window.closeLeadMergeModal = function(){
 // de 560+ LEADs.
 window.openLeadMergeModalForLead = function(ev, leadFsId){
   if (ev) { ev.stopPropagation(); ev.preventDefault(); }
-  if (!leadFsId) { alert('LEAD id no valido.'); return; }
+  if (!leadFsId) { alert('PROVISORIO id no valido.'); return; }
   window.openLeadMergeModal();
   // openLeadMergeModal es sincrono (no async) — el modal ya esta abierto y los
   // selects populados. Pre-seleccionar el LEAD + disparar el filtro SAP.
@@ -10674,7 +10674,7 @@ window.openLeadMergeModalForLead = function(ev, leadFsId){
       if (status) {
         const warn = document.createElement('div');
         warn.style.cssText = 'color:#b45309;margin-top:6px;font-size:11px;text-align:center';
-        warn.textContent = 'El LEAD ya no aparece en el listado (puede haber sido fusionado por otro user). Elegí de la lista.';
+        warn.textContent = 'El PROVISORIO ya no aparece en el listado (puede haber sido fusionado por otro user). Elegí de la lista.';
         status.appendChild(warn);
       }
       return;
@@ -10690,7 +10690,7 @@ window.confirmLeadMerge = async function(){
   while (status.firstChild) status.removeChild(status.firstChild);
   if (!leadFsId || !sapFsId){
     const s = document.createElement('span'); s.style.color = 'var(--color-danger-strong)';
-    s.textContent = 'Elegí LEAD y alta SAP primero.';
+    s.textContent = 'Elegí PROVISORIO y alta SAP primero.';
     status.appendChild(s);
     return;
   }
@@ -10701,11 +10701,11 @@ window.confirmLeadMerge = async function(){
   try {
     const r = await window.mergeLeadIntoSapAlta(leadFsId, sapFsId);
     const s = document.createElement('span'); s.style.color = 'var(--color-success)';
-    s.appendChild(document.createTextNode('Fusionado: LEAD ahora tiene cardCode '));
+    s.appendChild(document.createTextNode('Fusionado: PROVISORIO ahora tiene cardCode '));
     const b = document.createElement('b'); b.textContent = r.newCardCode; s.appendChild(b);
     s.appendChild(document.createTextNode('. Alta SAP duplicada eliminada. Visitas preservadas.'));
     status.appendChild(s);
-    if (typeof showSyncTag === 'function') showSyncTag('LEAD vinculado a ' + r.newCardCode);
+    if (typeof showSyncTag === 'function') showSyncTag('PROVISORIO vinculado a ' + r.newCardCode);
     setTimeout(() => window.closeLeadMergeModal(), 2500);
   } catch(e){
     console.error('confirmLeadMerge', e);
@@ -10730,10 +10730,10 @@ window.deleteLeadFromCard = function(ev, fsId, nombre){
     alert('Esta tienda ya esta cargada en SAP (cardCode ' + alta.cardCodeSap + '). Solo admin/gerente puede eliminarla desde Master Clientes-Direcciones.');
     return;
   }
-  const safe = nombre || 'este LEAD';
+  const safe = nombre || 'este PROVISORIO';
   if (!confirm('Eliminar "' + safe + '"?\n\nUsa esto SOLO si es duplicado o esta mal cargado. Va a desaparecer de la lista de todos.\n\nNo se puede deshacer.')) return;
   fbDb.collection('client_applications').doc(fsId).delete().then(() => {
-    if (typeof showSyncTag === 'function') showSyncTag('LEAD eliminado: ' + safe);
+    if (typeof showSyncTag === 'function') showSyncTag('PROVISORIO eliminado: ' + safe);
   }).catch(e => {
     console.error('deleteLeadFromCard', e);
     alert('Error eliminando: ' + (e.message || e));
@@ -11737,7 +11737,7 @@ function renderClients(pts){
       // linea meta abajo, al lado del "SAP EN MAPA" y la localidad.
       // Antes estaba en la esquina superior derecha absoluta pero
       // apretaba el nombre. Ahora convive con los demas metadatos.
-      const sapOrigenLabel = a.cardCodeSap ? ('SAP ' + escapeHtml(a.cardCodeSap)) : 'LEAD';
+      const sapOrigenLabel = a.cardCodeSap ? ('SAP ' + escapeHtml(a.cardCodeSap)) : 'PROVISORIO';
       const sapOrigenBg = a.cardCodeSap ? '#dcfce7' : '#fef3c7';
       const sapOrigenFg = a.cardCodeSap ? '#166534' : '#92400e';
       const sapOrigenBorder = a.cardCodeSap ? '#86efac' : '#fcd34d';
@@ -11778,7 +11778,7 @@ function renderClients(pts){
       // vive en confirmLeadMerge + Firestore Rules (VDEs pueden abrir el modal
       // para diagnosticar pero no confirmar).
       if (!a.cardCodeSap) {
-        html += '<button class="cli-delete-btn" onclick="openLeadMergeModalForLead(event, \'' + safeFsId + '\')" title="Vincular este LEAD con su alta SAP correspondiente (evita duplicados y preserva visitas)">Vincular SAP</button>';
+        html += '<button class="cli-delete-btn" onclick="openLeadMergeModalForLead(event, \'' + safeFsId + '\')" title="Vincular este PROVISORIO con su alta SAP correspondiente (evita duplicados y preserva visitas)">Vincular SAP</button>';
       }
       // v442: boton "Ver en mapa" — usa a.lat/a.lng (SAP alta geocodificada).
       // Si el alta no tiene geo aun, el boton sale disabled con tooltip.
@@ -15582,7 +15582,7 @@ function _renderPcpList(query){
   list.innerHTML = items.map((c) => {
     const safe = (s) => String(s || '').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
     const tag = c.tipo === 'P'
-      ? '<span style="background:var(--color-warning-bg);color:#78350f;padding:1px 5px;border-radius:3px;font-size:9px;font-weight:800;margin-left:6px">LEAD</span>'
+      ? '<span style="background:var(--color-warning-bg);color:#78350f;padding:1px 5px;border-radius:3px;font-size:9px;font-weight:800;margin-left:6px">PROVISORIO</span>'
       : c.isAlta
         ? '<span style="background:var(--color-success-bg);color:var(--color-success);padding:1px 5px;border-radius:3px;font-size:9px;font-weight:800;margin-left:6px">SAP</span>'
         : '';
@@ -15614,7 +15614,7 @@ function _selectPedidoCliente(el){
   // de abrir el menu. Refuerzo del guard en ccmCrearPedido/ccmCargarExcelPedido
   // (v769) — con este el LEAD ni siquiera abre el menu con las opciones.
   if (tipo !== 'C') {
-    alert('Este cliente es un LEAD y no se le puede cargar un pedido.\n\nPara habilitarlo, pedile a administracion que lo de de alta oficial en SAP.');
+    alert('Este cliente es un PROVISORIO y no se le puede cargar un pedido.\n\nPara habilitarlo, pedile a administracion que lo de de alta oficial en SAP.');
     return;
   }
   closePedidoClientePicker();
@@ -17554,7 +17554,7 @@ function _cpstSelectClienteObj(c){
   // enviar el waitlist a SAP falla con "cardCode requerido" y el flow se
   // frustra en el ultimo paso. Mejor bloquear antes de empezar.
   if (!cliResolved.cardCode) {
-    alert('"' + c.nombre + '" NO tiene cardCode SAP activo (es un LEAD/alta pendiente).\n\n' +
+    alert('"' + c.nombre + '" NO tiene cardCode SAP activo (es un PROVISORIO/alta pendiente).\n\n' +
           'No podes pasarlo a Lista de Espera porque al enviar a SAP va a fallar.\n\n' +
           'Primero carga el alta en SAP (seccion Clientes). Cuando SAP devuelva el cardCode,\n' +
           'volve a este flow.');
@@ -20968,7 +20968,7 @@ window.ccmCrearPedido = function(){
   // primero deben ser dados de alta oficial en SAP por administracion.
   // Mismo guard en ccmCargarExcelPedido para el flow Excel.
   if (tipo !== 'C') {
-    alert('Este cliente es un LEAD y no tiene alta en SAP por lo cual no se le puede cargar un pedido.\n\nPara habilitarlo, pedile a administracion que lo de de alta oficial en SAP.');
+    alert('Este cliente es un PROVISORIO y no tiene alta en SAP por lo cual no se le puede cargar un pedido.\n\nPara habilitarlo, pedile a administracion que lo de de alta oficial en SAP.');
     return;
   }
   closeClientMenu();
@@ -20996,7 +20996,7 @@ window.ccmCargarExcelPedido = function(){
   const {name, tipo, province, locName} = clientMenuContext;
   // v769 (2026-09-02): mismo guard que ccmCrearPedido. Bloquear LEADs.
   if (tipo !== 'C') {
-    alert('Este cliente es un LEAD y no tiene alta en SAP por lo cual no se le puede cargar un pedido.\n\nPara habilitarlo, pedile a administracion que lo de de alta oficial en SAP.');
+    alert('Este cliente es un PROVISORIO y no tiene alta en SAP por lo cual no se le puede cargar un pedido.\n\nPara habilitarlo, pedile a administracion que lo de de alta oficial en SAP.');
     return;
   }
   closeClientMenu();
@@ -23870,7 +23870,7 @@ window.revisionDejarRecalculando = async function(){
   const nombre = (input.value || '').trim();
   const cli = _revisionResolveCliente(nombre);
   if (!cli) {
-    alert('Cliente no valido.\n\nSolo se aceptan tiendas que sean Cliente SAP habilitado (cardCode + direccion) o LEAD (Alta Rapida pendiente de cargar a SAP). Verifica el nombre exacto de la lista.');
+    alert('Cliente no valido.\n\nSolo se aceptan tiendas que sean Cliente SAP habilitado (cardCode + direccion) o PROVISORIO (Alta Rapida pendiente de cargar a SAP). Verifica el nombre exacto de la lista.');
     input.focus();
     return;
   }
@@ -24789,11 +24789,11 @@ function _renderClienteAllOpenLines(w){
   if (!cont || !summary || !body) return;
   const cc = String((w && w.clientCardCode) || '').trim();
   if (!cc) {
-    summary.textContent = 'Stock asignado / Backorder del cliente — sin cardCode SAP (LEAD)';
+    summary.textContent = 'Stock asignado / Backorder del cliente — sin cardCode SAP (PROVISORIO)';
     while (body.firstChild) body.removeChild(body.firstChild);
     const empty = document.createElement('div');
     empty.style.cssText = 'padding:8px 0;color:var(--text-muted);font-size:11px;font-style:italic';
-    empty.textContent = 'Este cliente todavia no tiene cardCode SAP (es un LEAD). Cuando se apruebe el alta y empiece a acumular pedidos SAP, van a aparecer aca.';
+    empty.textContent = 'Este cliente todavia no tiene cardCode SAP (es un PROVISORIO). Cuando se apruebe el alta y empiece a acumular pedidos SAP, van a aparecer aca.';
     body.appendChild(empty);
     return;
   }
@@ -36162,7 +36162,7 @@ function renderZonasList(){
           ? '<div class="meta" style="font-size:10px;color:var(--text-muted);margin-top:2px">' + escapeHtml(direccion) + '</div>'
           : (isProvisorio ? '<div class="meta" style="font-size:10px;color:#b45309;margin-top:2px">Sin direccion cargada</div>' : '');
         const badgeSap = isProvisorio
-          ? '<span style="background:var(--color-warning-bg);color:#78350f;padding:1px 6px;border-radius:3px;font-size:9px;font-weight:800;margin-left:4px">LEAD</span>'
+          ? '<span style="background:var(--color-warning-bg);color:#78350f;padding:1px 6px;border-radius:3px;font-size:9px;font-weight:800;margin-left:4px">PROVISORIO</span>'
           : '<span style="background:#dbeafe;color:#1e3a8a;padding:1px 6px;border-radius:3px;font-size:9px;font-weight:800;margin-left:4px">SAP ' + escapeHtml(a.cardCodeSap) + '</span>';
         html += '<div class="zonas-row' + rowCls + '" data-sap-fsid="' + escapeAttr(a._fsId || '') + '">'
           + '<div><div class="name">' + escapeHtml(nombre) + badgeSap + '</div>' + addrLine + '</div>'
@@ -36238,8 +36238,8 @@ function renderZonasList(){
         const leadsCount = g.altas.filter(x => x.isLead).length;
         const sapCount = g.altas.length - leadsCount;
         const countLabel = leadsCount > 0 && sapCount > 0
-          ? (leadsCount + ' LEAD · ' + sapCount + ' SAP')
-          : (leadsCount > 0 ? (leadsCount + ' LEAD(s)') : (sapCount + ' alta(s) SAP'));
+          ? (leadsCount + ' PROVISORIO · ' + sapCount + ' SAP')
+          : (leadsCount > 0 ? (leadsCount + ' PROVISORIO(s)') : (sapCount + ' alta(s) SAP'));
         const fsIdsStr = g.altas.map(x => x.fsId).filter(Boolean).join(',');
         html += '<div class="zonas-row" data-lead-locality="1">'
           + '<div><div class="name">' + escapeHtml(g.loc) + '</div><div class="meta" style="color:#b45309">' + escapeHtml(countLabel) + ' (sin POINT)</div></div>'
