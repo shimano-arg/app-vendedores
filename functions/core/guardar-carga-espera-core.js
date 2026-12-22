@@ -65,7 +65,7 @@ async function leerAbiertas(tx, fbDb, cardCode) {
 
 /**
  * Esta función no pasa por firestore.rules: repite sus límites. El vendedor
- * modifica solo las órdenes que cargó él, aunque el cliente sea suyo.
+ * modifica las órdenes que cargó él y las de sus clientes.
  * @param {any} ctx
  * @param {any[]} abiertas
  * @returns {Promise<string|null>} id de la primera orden que no puede modificar
@@ -73,7 +73,10 @@ async function leerAbiertas(tx, fbDb, cardCode) {
 async function fueraDeAlcance({ auth, getRoleDoc }, abiertas) {
   if (auth.role === 'admin' || auth.role === 'gerente') return null;
   if (auth.role !== 'interno') {
-    const ajena = abiertas.find((w) => w.ownerUid !== auth.uid && w.cargadoPorUid !== auth.uid);
+    const suya = (/** @type {any} */ w) =>
+      [w.ownerUid, w.cargadoPorUid].includes(auth.uid) ||
+      (auth.role === 'vendedor' && w.assignedVendorUid === auth.uid);
+    const ajena = abiertas.find((w) => !suya(w));
     return ajena ? ajena._id : null;
   }
   for (const waitlist of abiertas) {

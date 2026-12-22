@@ -6558,7 +6558,7 @@ _logT('script start');
 // Se loguea apenas arranca el script asi en F12 -> Console se ve clarito
 // que version esta corriendo. Tambien chequeamos contra la version del SW
 // para detectar desync (HTML nuevo + SW viejo o viceversa).
-const APP_VERSION = 'v1698';
+const APP_VERSION = 'v1699';
 window.APP_VERSION = APP_VERSION;
 
 // v1581 (2026-11-25): helper debounce global para buscadores pesados.
@@ -27187,7 +27187,7 @@ function _renderWaitlistCard(){
   // v1496 §95 (2026-10-27) PACHI iter 6: delega a la pure fn
   // `canDeleteOwnWaitlist(w, uid, email)` (fuente única). Antes v1496 el regex
   // email-only ocultaba el botón para PACHI real (`pachinaba@gmail.com`).
-  // Ahora: PACHI puede borrar sus propios pedidos (ownerUid === uid); VDE
+  // Ahora: PACHI puede borrar los que cargó y los de sus clientes; VDE
   // regular + admin pueden cualquiera (preserva v540). Fallback inline SW stale.
   const _emForDel = ((currentUser && (currentUser.email || '')) || '').toLowerCase();
   const _uidForDel = (currentUser && currentUser.uid) || null;
@@ -27206,7 +27206,7 @@ function _renderWaitlistCard(){
     const _isPachi = _uidForDel && _PACHI_UIDS_DEL.includes(_uidForDel);
     if (_isShimano || _isPachi) {
       if (_isPachi) {
-        canDelete = !!(w && w.ownerUid && String(w.ownerUid) === String(_uidForDel));
+        canDelete = !!w && [w.ownerUid, w.assignedVendorUid].includes(_uidForDel);
       } else {
         canDelete = true;
       }

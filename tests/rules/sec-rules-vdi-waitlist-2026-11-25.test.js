@@ -9,8 +9,8 @@
  *   pareja escribiéndole el uid de su VDE pareja.
  * - Borra solo órdenes propias.
  * - Admin y gerente sin cambio.
- * - Vendedor (2026-12-22): edita solo las que cargó él; manda quién la creó,
- *   no de quién es el cliente.
+ * - Vendedor (2026-12-22): edita y borra las que cargó él y las de sus
+ *   clientes, las haya cargado quien las haya cargado.
  *
  * Pareja del seed canónico: UID.vendor.internalPartnerUid = UID.internoPartnered.
  */
@@ -141,7 +141,7 @@ describe('M2 — interno borra solo órdenes propias', () => {
   });
 });
 
-describe('vendedor: solo las órdenes que cargó él', () => {
+describe('vendedor: las órdenes que cargó él y las de sus clientes', () => {
   const editar = { items: [{ code: 'A', qty: 3 }] };
 
   it('edita y consume la propia, y la que cargó aunque el dueño sea otro', async () => {
@@ -161,11 +161,23 @@ describe('vendedor: solo las órdenes que cargó él', () => {
     await assertFails(upd(UID.vendorOther, 'wl-pareja', { orderNumber: 1 }));
   });
 
-  it('NO edita la que cargó otro aunque el cliente sea suyo', async () => {
-    await assertFails(upd(UID.vendor, 'wl-ger-pareja', editar));
+  it('edita, consume y borra la de su cliente que cargó otro', async () => {
+    await assertSucceeds(upd(UID.vendor, 'wl-ger-pareja', editar));
+    await assertSucceeds(upd(UID.vendor, 'wl-ger-pareja', { stage: 'consumed' }));
+    await assertFails(del(UID.vendorOther, 'wl-ger-pareja'));
+    await assertSucceeds(del(UID.vendor, 'wl-ger-pareja'));
   });
 
-  it('borra solo las propias', async () => {
+  it('un interno no gana el borrado por figurar como vendedor del cliente', async () => {
+    await seedDoc('revision_waitlist/wl-cli-interno', {
+      ownerUid: GERENTE_LIKE,
+      assignedVendorUid: UID.internoPartnered,
+      items: [],
+    });
+    await assertFails(del(UID.internoPartnered, 'wl-cli-interno'));
+  });
+
+  it('NO borra la de otro vendedor', async () => {
     await assertFails(del(UID.vendorOther, 'wl-pareja'));
     await assertSucceeds(del(UID.vendorOther, 'wl-otra'));
   });
