@@ -337,7 +337,7 @@ import {
   TOOLTIP_FALTAN as SUG_TOOLTIP_FALTAN,
   explicarMatch as sugExplicarMatch,
 } from './pure/sugerencias-explain.js';
-import { resumirSincronizaciones } from './pure/sync-status.js';
+import { resumirSincronizaciones, textoActualizado } from './pure/sync-status.js';
 import {
   buildAsigRefsForLine,
   buildUnifiedFromAudit,
@@ -940,6 +940,7 @@ const phase0 = {
     findDeadProvisorios,
     summarizeStorageUsage,
     resumirSincronizaciones,
+    textoActualizado,
     summarizeCfHealth,
   },
   sentry: { applySentryUserContext },

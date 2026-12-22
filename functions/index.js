@@ -157,6 +157,7 @@ import {
 // v1184 (2026-10-07): resuelve clientCardCode faltantes en pedidos (incident
 // cowork — ~1570 lineas sin cliente_code en v_pedidos_lines).
 import { handleResolvePedidoCardCode } from './core/resolve-pedido-cardcode-core.js';
+import { actualizarResumenVentas, RESUMEN_DOC } from './core/resumen-ventas-core.js';
 import { handleSapProxy } from './core/sap-proxy-core.js';
 import { sesionReusada } from './core/sap-sesion-reusada.js';
 import { sapGet, sapLogin, sapLogout, sapPost } from './core/sap-sl-client.js';
@@ -375,6 +376,54 @@ export const refrescarVigentesBqCF = onSchedule(
       nowMs: t0,
     });
     console.log('refrescarVigentesBqCF', { ...r, durMs: Date.now() - t0 });
+    return r;
+  })
+);
+
+/**
+ * Resumen de ventas del mes para el tablero "Dashboard": lo recalcula cuando
+ * entraron facturas o notas de crédito. Ver functions/core/resumen-ventas-core.js.
+ * Interruptor: app_config/feature_flags.resumen_ventas_disabled.
+ */
+export const resumenVentasCF = onSchedule(
+  {
+    region: REGION,
+    schedule: 'every 15 minutes',
+    timeZone: 'America/Argentina/Buenos_Aires',
+    retryCount: 0,
+    maxInstances: 1,
+    memory: '256MiB',
+    timeoutSeconds: 300,
+  },
+  conEstado('resumenVentas', async () => {
+    const db = getFirestore();
+    const estadoRef = db.doc(RESUMEN_DOC);
+    const col = db.collection('sap_snapshot');
+    const flagsSnap = await db.doc('app_config/feature_flags').get();
+    const { BigQuery } = await import('@google-cloud/bigquery');
+    const bq = new BigQuery({ projectId: 'app-vendedores-shimano' });
+    const r = await actualizarResumenVentas({
+      consultar: async (sql) => (await bq.query({ query: sql, location: 'southamerica-east1' }))[0],
+      leerEstado: async () => (await estadoRef.get()).data(),
+      guardarEstado: (e) => estadoRef.set(e, { merge: true }).then(() => undefined),
+      leerResumenes: async (m) => {
+        const qs = await col.where('anio', '==', m.anio).where('mes', '==', m.mes).get();
+        return Object.fromEntries(qs.docs.map((/** @type {any} */ d) => [d.id, d.data()]));
+      },
+      guardarResumenes: async (cambios) => {
+        const lote = db.batch();
+        for (const [id, datos] of Object.entries(cambios))
+          lote.set(
+            col.doc(id),
+            { ...datos, updatedAt: FieldValue.serverTimestamp() },
+            { merge: true }
+          );
+        await lote.commit();
+      },
+      flags: flagsSnap.data() || {},
+      nowMs: Date.now(),
+    });
+    console.log('resumenVentasCF', r);
     return r;
   })
 );

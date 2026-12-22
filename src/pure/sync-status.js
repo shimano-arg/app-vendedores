@@ -58,6 +58,12 @@ export const SINCRONIZACIONES = Object.freeze([
     cadaMin: 60,
   },
   {
+    clave: 'resumenVentas',
+    nombre: 'Ventas del mes en el Dashboard',
+    ruta: 'BigQuery → App',
+    cadaMin: 15,
+  },
+  {
     clave: 'estadisticas',
     nombre: 'Estadísticas de compra por cliente',
     ruta: 'BigQuery → App',
@@ -202,4 +208,21 @@ export function resumirSincronizaciones(doc, ahoraMs) {
     };
   });
   return { filas, conProblemas: filas.filter((f) => f.salud === 'red').length };
+}
+
+/**
+ * Hora del último dato, para mostrar en los tableros. Si es de otro día lleva
+ * la fecha.
+ * @param {unknown} iso
+ * @param {number} ahoraMs
+ */
+export function textoActualizado(iso, ahoraMs) {
+  const ms = Date.parse(String(iso || ''));
+  if (!Number.isFinite(ms)) return '';
+  // Argentina es UTC-3 todo el año.
+  const art = (/** @type {number} */ t) => new Date(t - 3 * 3600 * 1000).toISOString();
+  const d = art(ms);
+  const hora = d.slice(11, 16);
+  if (d.slice(0, 10) === art(ahoraMs).slice(0, 10)) return `Actualizado a las ${hora}`;
+  return `Actualizado el ${d.slice(8, 10)}/${d.slice(5, 7)} a las ${hora}`;
 }

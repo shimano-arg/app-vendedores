@@ -1768,6 +1768,21 @@ def sync_campaigns_from_firestore(db: firestore.Client, sync_ts: str) -> list:
     return rows
 
 
+def _resumenes_sin_ventas(guardados: dict, escritos: set, anio: int, mes: int) -> list:
+    """Ids de sap_snapshot de meses cerrados del año que ya no tienen ventas.
+
+    Pasa cuando los clientes de un vendedor se reasignan: el resumen viejo
+    quedaba para siempre y el tablero contaba esas ventas dos veces. El mes en
+    curso lo cuida resumenVentasCF, que corre en paralelo.
+    """
+    return sorted(
+        doc_id for doc_id, d in guardados.items()
+        if doc_id not in escritos
+        and d.get('anio') == anio and (d.get('mes') or 0) < mes
+        and any(d.get(k) for k in ('importeLineasArsNeto', 'facturadoArsNeto', 'unidadesNeto'))
+    )
+
+
 def sync_dashboard_snapshot_to_firestore(bq_client: bigquery.Client,
                                           db: firestore.Client,
                                           dry_run: bool = False) -> int:
@@ -1798,7 +1813,8 @@ def sync_dashboard_snapshot_to_firestore(bq_client: bigquery.Client,
     """
     log('[SNAPSHOT] agregando v_facturas_sap + v_ventas_lineas por (vendor, año, mes)...')
     from datetime import date as _date
-    current_year = _date.today().year
+    hoy = _date.today()
+    current_year = hoy.year
     # v1093 (2026-09-29): agregado porFamilia breakdown al snapshot para el
     # bloque "Desglose por familia" del Dashboard app (matches el Power BI
     # Tablero SAR). Bucket TARGET_FAMILY:
@@ -1903,6 +1919,7 @@ def sync_dashboard_snapshot_to_firestore(bq_client: bigquery.Client,
     coll = db.collection('sap_snapshot')
     batch = db.batch()
     written = 0
+    escritos = set()
     for row in rows:
         d = dict(row.items())
         vendor_key = d['assigned_vendor']
@@ -1931,12 +1948,25 @@ def sync_dashboard_snapshot_to_firestore(bq_client: bigquery.Client,
             'updatedAt':               firestore.SERVER_TIMESTAMP,
         }
         batch.set(coll.document(doc_id), payload)
+        escritos.add(doc_id)
         written += 1
         if written % 400 == 0:
             batch.commit()
             batch = db.batch()
     if written % 400 != 0:
         batch.commit()
+    guardados = {s.id: (s.to_dict() or {}) for s in coll.where('anio', '==', current_year).stream()}
+    viejos = _resumenes_sin_ventas(guardados, escritos, current_year, hoy.month)
+    for doc_id in viejos:
+        coll.document(doc_id).set({
+            'facturadoArsNeto': 0, 'facturadoArsBruto': 0, 'ncsArs': 0,
+            'facturasCount': 0, 'ncsCount': 0,
+            'unidadesNeto': 0, 'importeLineasArsNeto': 0,
+            'porFamilia': {f: {'neto': 0, 'uds': 0} for f in ('REEL', 'CANAS', 'LINEAS')},
+            'updatedAt': firestore.SERVER_TIMESTAMP,
+        }, merge=True)
+    if viejos:
+        log(f'[SNAPSHOT] {len(viejos)} resumenes sin ventas puestos en cero')
     log(f'[SNAPSHOT] {written} docs escritos a sap_snapshot (año {current_year})')
     return written
 
