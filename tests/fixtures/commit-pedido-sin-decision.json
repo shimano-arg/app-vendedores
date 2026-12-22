@@ -17,17 +17,34 @@
       "transitoDep12": 0,
       "libreTransito": 0,
       "backorderApp": {
-       "total": 15,
+       "total": 52,
        "porCliente": [
         {
          "cardCode": "C100",
          "clientName": "CLIENTE DE EJEMPLO",
-         "qty": 15,
+         "qty": 45,
          "origins": [
+          {
+           "pedidoId": "sep",
+           "lineIndex": 0,
+           "qty": 30
+          },
           {
            "pedidoId": "nov",
            "lineIndex": 0,
            "qty": 15
+          }
+         ]
+        },
+        {
+         "cardCode": "C200",
+         "clientName": "CLIENTE DE EJEMPLO",
+         "qty": 7,
+         "origins": [
+          {
+           "pedidoId": "ajeno",
+           "lineIndex": 0,
+           "qty": 7
           }
          ]
         }
@@ -101,8 +118,21 @@
       "transitoDep12": 0,
       "libreTransito": 0,
       "backorderApp": {
-       "total": 0,
-       "porCliente": []
+       "total": 8,
+       "porCliente": [
+        {
+         "cardCode": "C100",
+         "clientName": "CLIENTE DE EJEMPLO",
+         "qty": 8,
+         "origins": [
+          {
+           "pedidoId": "sep",
+           "lineIndex": 1,
+           "qty": 8
+          }
+         ]
+        }
+       ]
       },
       "confirmadasSinFacturar": {
        "total": 0,
@@ -488,17 +518,34 @@
       "transitoDep12": 0,
       "libreTransito": 0,
       "backorderApp": {
-       "total": 15,
+       "total": 52,
        "porCliente": [
         {
          "cardCode": "C100",
          "clientName": "CLIENTE DE EJEMPLO",
-         "qty": 15,
+         "qty": 45,
          "origins": [
+          {
+           "pedidoId": "sep",
+           "lineIndex": 0,
+           "qty": 30
+          },
           {
            "pedidoId": "nov",
            "lineIndex": 0,
            "qty": 15
+          }
+         ]
+        },
+        {
+         "cardCode": "C200",
+         "clientName": "CLIENTE DE EJEMPLO",
+         "qty": 7,
+         "origins": [
+          {
+           "pedidoId": "ajeno",
+           "lineIndex": 0,
+           "qty": 7
           }
          ]
         }
@@ -1007,7 +1054,7 @@
        "utilizablePara": 47,
        "fisicoDep11": 50,
        "reservadasTotal": 3,
-       "backorderAppTotal": 15,
+       "backorderAppTotal": 52,
        "asignadasTotal": 3,
        "_version": 8,
        "reason": "stock_parcial"
@@ -1046,7 +1093,7 @@
        "utilizablePara": 47,
        "fisicoDep11": 50,
        "reservadasTotal": 3,
-       "backorderAppTotal": 15,
+       "backorderAppTotal": 52,
        "asignadasTotal": 3,
        "_version": 8,
        "reason": "stock_parcial"
@@ -1084,17 +1131,34 @@
       "transitoDep12": 0,
       "libreTransito": 0,
       "backorderApp": {
-       "total": 15,
+       "total": 52,
        "porCliente": [
         {
          "cardCode": "C100",
          "clientName": "CLIENTE DE EJEMPLO",
-         "qty": 15,
+         "qty": 45,
          "origins": [
+          {
+           "pedidoId": "sep",
+           "lineIndex": 0,
+           "qty": 30
+          },
           {
            "pedidoId": "nov",
            "lineIndex": 0,
            "qty": 15
+          }
+         ]
+        },
+        {
+         "cardCode": "C200",
+         "clientName": "CLIENTE DE EJEMPLO",
+         "qty": 7,
+         "origins": [
+          {
+           "pedidoId": "ajeno",
+           "lineIndex": 0,
+           "qty": 7
           }
          ]
         }
@@ -1473,17 +1537,34 @@
       "transitoDep12": 0,
       "libreTransito": 0,
       "backorderApp": {
-       "total": 15,
+       "total": 52,
        "porCliente": [
         {
          "cardCode": "C100",
          "clientName": "CLIENTE DE EJEMPLO",
-         "qty": 15,
+         "qty": 45,
          "origins": [
+          {
+           "pedidoId": "sep",
+           "lineIndex": 0,
+           "qty": 30
+          },
           {
            "pedidoId": "nov",
            "lineIndex": 0,
            "qty": 15
+          }
+         ]
+        },
+        {
+         "cardCode": "C200",
+         "clientName": "CLIENTE DE EJEMPLO",
+         "qty": 7,
+         "origins": [
+          {
+           "pedidoId": "ajeno",
+           "lineIndex": 0,
+           "qty": 7
           }
          ]
         }
@@ -1557,17 +1638,34 @@
       "transitoDep12": 0,
       "libreTransito": 0,
       "backorderApp": {
-       "total": 15,
+       "total": 52,
        "porCliente": [
         {
          "cardCode": "C100",
          "clientName": "CLIENTE DE EJEMPLO",
-         "qty": 15,
+         "qty": 45,
          "origins": [
+          {
+           "pedidoId": "sep",
+           "lineIndex": 0,
+           "qty": 30
+          },
           {
            "pedidoId": "nov",
            "lineIndex": 0,
            "qty": 15
+          }
+         ]
+        },
+        {
+         "cardCode": "C200",
+         "clientName": "CLIENTE DE EJEMPLO",
+         "qty": 7,
+         "origins": [
+          {
+           "pedidoId": "ajeno",
+           "lineIndex": 0,
+           "qty": 7
           }
          ]
         }
@@ -1906,17 +2004,34 @@
       "transitoDep12": 0,
       "libreTransito": 0,
       "backorderApp": {
-       "total": 15,
+       "total": 52,
        "porCliente": [
         {
          "cardCode": "C100",
          "clientName": "CLIENTE DE EJEMPLO",
-         "qty": 15,
+         "qty": 45,
          "origins": [
+          {
+           "pedidoId": "sep",
+           "lineIndex": 0,
+           "qty": 30
+          },
           {
            "pedidoId": "nov",
            "lineIndex": 0,
            "qty": 15
+          }
+         ]
+        },
+        {
+         "cardCode": "C200",
+         "clientName": "CLIENTE DE EJEMPLO",
+         "qty": 7,
+         "origins": [
+          {
+           "pedidoId": "ajeno",
+           "lineIndex": 0,
+           "qty": 7
           }
          ]
         }
@@ -2263,13 +2378,18 @@
       "transitoDep12": 0,
       "libreTransito": 0,
       "backorderApp": {
-       "total": 15,
+       "total": 45,
        "porCliente": [
         {
          "cardCode": "C100",
          "clientName": "CLIENTE DE EJEMPLO",
-         "qty": 15,
+         "qty": 45,
          "origins": [
+          {
+           "pedidoId": "sep",
+           "lineIndex": 1,
+           "qty": 30
+          },
           {
            "pedidoId": "nov",
            "lineIndex": 0,
@@ -2347,8 +2467,21 @@
       "transitoDep12": 0,
       "libreTransito": 0,
       "backorderApp": {
-       "total": 0,
-       "porCliente": []
+       "total": 8,
+       "porCliente": [
+        {
+         "cardCode": "C100",
+         "clientName": "CLIENTE DE EJEMPLO",
+         "qty": 8,
+         "origins": [
+          {
+           "pedidoId": "sep",
+           "lineIndex": 2,
+           "qty": 8
+          }
+         ]
+        }
+       ]
       },
       "confirmadasSinFacturar": {
        "total": 0,
@@ -2719,8 +2852,26 @@
       "transitoDep12": 0,
       "libreTransito": 0,
       "backorderApp": {
-       "total": 0,
-       "porCliente": []
+       "total": 35,
+       "porCliente": [
+        {
+         "cardCode": "C100",
+         "clientName": "CLIENTE DE EJEMPLO",
+         "qty": 35,
+         "origins": [
+          {
+           "pedidoId": "sep",
+           "lineIndex": 0,
+           "qty": 5
+          },
+          {
+           "pedidoId": "sep",
+           "lineIndex": 1,
+           "qty": 30
+          }
+         ]
+        }
+       ]
       },
       "confirmadasSinFacturar": {
        "total": 0,
@@ -3570,17 +3721,34 @@
       "transitoDep12": 0,
       "libreTransito": 0,
       "backorderApp": {
-       "total": 15,
+       "total": 52,
        "porCliente": [
         {
          "cardCode": "C100",
          "clientName": "CLIENTE DE EJEMPLO",
-         "qty": 15,
+         "qty": 45,
          "origins": [
+          {
+           "pedidoId": "sep",
+           "lineIndex": 0,
+           "qty": 30
+          },
           {
            "pedidoId": "nov",
            "lineIndex": 0,
            "qty": 15
+          }
+         ]
+        },
+        {
+         "cardCode": "C200",
+         "clientName": "CLIENTE DE EJEMPLO",
+         "qty": 7,
+         "origins": [
+          {
+           "pedidoId": "ajeno",
+           "lineIndex": 0,
+           "qty": 7
           }
          ]
         }
@@ -4060,13 +4228,18 @@
       "transitoDep12": 0,
       "libreTransito": 0,
       "backorderApp": {
-       "total": 15,
+       "total": 45,
        "porCliente": [
         {
          "cardCode": "C100",
          "clientName": "CLIENTE DE EJEMPLO",
-         "qty": 15,
+         "qty": 45,
          "origins": [
+          {
+           "pedidoId": "sep",
+           "lineIndex": 1,
+           "qty": 30
+          },
           {
            "pedidoId": "nov",
            "lineIndex": 0,
@@ -4435,17 +4608,34 @@
       "transitoDep12": 0,
       "libreTransito": 0,
       "backorderApp": {
-       "total": 15,
+       "total": 52,
        "porCliente": [
         {
          "cardCode": "C100",
          "clientName": "CLIENTE DE EJEMPLO",
-         "qty": 15,
+         "qty": 45,
          "origins": [
+          {
+           "pedidoId": "sep",
+           "lineIndex": 0,
+           "qty": 30
+          },
           {
            "pedidoId": "nov",
            "lineIndex": 0,
            "qty": 15
+          }
+         ]
+        },
+        {
+         "cardCode": "C200",
+         "clientName": "CLIENTE DE EJEMPLO",
+         "qty": 7,
+         "origins": [
+          {
+           "pedidoId": "ajeno",
+           "lineIndex": 0,
+           "qty": 7
           }
          ]
         }

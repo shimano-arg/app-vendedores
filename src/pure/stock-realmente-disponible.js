@@ -71,11 +71,9 @@ const _STATES_QUE_RESERVAN = new Set(['confirmed', 'BO', 'ASIG']);
 
 // v957/v959: constantes para expiracion de reserva.
 // v1198 (2026-10-08): bajado 15 -> 7 dias por pedido Mariano. Aplica ASIG + confirmed.
-// v1388 (2026-10-21): BO NO vence a los 7 dias (regla CLAUDE.md §37). Hard cap
-// de 90 dias como red de seguridad. confirmed sigue con 7 dias pero con hard
-// cap de 60 dias sobre confirmedAt (regla §38). ASIG no cambia.
+// v1388 (2026-10-21): confirmed sigue con 7 dias pero con hard cap de 60 dias
+// sobre confirmedAt (regla §38). ASIG no cambia. El BO no vence.
 const RESERVA_TTL_DAYS = 7;
-const _BO_TTL_DAYS = 90; // §37: BO no vence a 7d, red seguridad a 90d.
 const CONFIRMED_HARD_CAP_DAYS = 60; // §38: aunque confirmedAt reciente, 60d es el tope duro.
 // v8 §E1 (2026-11-17 Reparto dep 12): hard cap para líneas enTransito.
 // ASIG+enTransito: 30d. confirmed+enTransito: usa CONFIRMED_HARD_CAP_DAYS (60d).
@@ -175,8 +173,6 @@ export function lineReservesStock(line, nowMs, pedido, opts) {
     // v1392 (2026-10-21, CLAUDE.md §40 reemplaza §34): BO NO reserva stock.
     // El back order es cola de clientes esperando reparto + base de forecast.
     // Reservan solo ASIG + confirmed + waitlistCpst.
-    // El TTL §37 90d sobre createdAt se mantiene en el bucket backorderApp
-    // (para filtrar cola y forecast) pero NO afecta reservas.
     return false;
   }
   if (state === 'confirmed') {

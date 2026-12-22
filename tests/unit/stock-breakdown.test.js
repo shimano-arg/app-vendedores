@@ -359,8 +359,8 @@ describe('v1392 §40 utilizablePara: BO del cliente NO cuenta', () => {
   });
 });
 
-describe('v1392 §40 TTL BO 90d en bucket backorderApp (cola/forecast)', () => {
-  it('BO >90d NO entra al bucket backorderApp (filtro para cola)', () => {
+describe('backorderApp: el BO no vence', () => {
+  it('BO de más de 90 días cuenta en la cola y no toca el stock libre', () => {
     const b = getStockBreakdown(
       'X',
       _makeDeps({
@@ -371,7 +371,8 @@ describe('v1392 §40 TTL BO 90d en bucket backorderApp (cola/forecast)', () => {
       }),
       { now: NOW }
     );
-    expect(b.backorderApp.total).toBe(0);
+    expect(b.backorderApp.total).toBe(5);
+    expect(b.libre).toBe(10);
   });
 
   it('BO 30d SI entra al bucket backorderApp', () => {

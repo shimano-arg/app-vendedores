@@ -728,19 +728,6 @@ export async function reconcileRepartosFaltantes(deps, snapshot) {
           if (l.state !== 'BO') continue;
           const qo = Number(l.qtyOpen) || 0;
           if (qo <= 0) continue;
-          // v1392 §40: lineReservesStock('BO') ahora es false. Usamos filtro
-          // TTL 90d directo para considerar la cola vigente (misma lógica
-          // que breakdown.backorderApp).
-          if (data.createdAt) {
-            const createdMsCheck =
-              typeof data.createdAt === 'string'
-                ? Date.parse(data.createdAt)
-                : data.createdAt && typeof data.createdAt.toMillis === 'function'
-                  ? data.createdAt.toMillis()
-                  : null;
-            if (createdMsCheck !== null && (nowMs - createdMsCheck) / (24 * 60 * 60 * 1000) > 90)
-              continue;
-          }
           let createdMs = 0;
           let createdIso = null;
           if (data.createdAt) {

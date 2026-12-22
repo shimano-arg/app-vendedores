@@ -73,7 +73,7 @@ describe('v1488 §86 — computeBackorderExportRows (pure fn)', () => {
     expect(r.filtrosAplicados.includeExpired).toBe(true);
   });
 
-  it('T2 includeExpired=false: BO > 90d SE EXCLUYE', () => {
+  it('T2 includeExpired=false: el BO de más de 90 días también se incluye (no vence)', () => {
     const oldMs = Date.now() - 100 * 24 * 60 * 60 * 1000;
     const pedidos = [
       mkPedido({
@@ -84,8 +84,8 @@ describe('v1488 §86 — computeBackorderExportRows (pure fn)', () => {
       }),
     ];
     const r = computeBackorderExportRows(pedidos, { includeExpired: false }, makeDeps({}));
-    expect(r.totalUnidades).toBe(0);
-    expect(r.rows.length).toBe(0);
+    expect(r.totalUnidades).toBe(5);
+    expect(r.rows.length).toBe(1);
   });
 
   it('T3 fixture §J: cliente con BO parcial', () => {
@@ -227,9 +227,9 @@ describe('v1488 §86 — formatBackorderFiltrosHeader', () => {
     expect(s).toContain('mes=2026-10');
   });
 
-  it('T22 includeExpired=false → "solo_vigentes_90d"', () => {
+  it('T22 includeExpired=false → "solo_vigentes"', () => {
     const s = formatBackorderFiltrosHeader({ includeExpired: false });
-    expect(s).toContain('solo_vigentes_90d');
+    expect(s).toMatch(/solo_vigentes$/);
   });
 });
 
