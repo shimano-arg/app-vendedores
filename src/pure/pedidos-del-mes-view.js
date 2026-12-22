@@ -57,3 +57,46 @@ export function totalesDe(clientes) {
   }
   return { clientes: clientes.length, skus: skus.size, ars: Math.round(ars * 100) / 100 };
 }
+
+/**
+ * Vista Matriz: importe corto para una celda ("1,2M", "850k", "999").
+ * @param {number} n
+ */
+export function fmtCorto(n) {
+  const x = Number(n) || 0;
+  const a = Math.abs(x);
+  const signo = x < 0 ? '-' : '';
+  if (a >= 1e6) return signo + (Math.round(a / 1e5) / 10).toString().replace('.', ',') + 'M';
+  if (a >= 1e3) return signo + Math.round(a / 1e3) + 'k';
+  return signo + Math.round(a);
+}
+
+/**
+ * Vista Matriz: índice del primer mes con facturación en la vista. Los meses
+ * anteriores no aportan nada (el sistema aún no tenía datos) y se ocultan.
+ * @param {number[]} totalesMes
+ */
+export function primerMesConDatos(totalesMes) {
+  const i = (totalesMes || []).findIndex((x) => Number(x) !== 0);
+  return i < 0 ? 0 : i;
+}
+
+const MESES_CORTOS = [
+  'Ene',
+  'Feb',
+  'Mar',
+  'Abr',
+  'May',
+  'Jun',
+  'Jul',
+  'Ago',
+  'Sep',
+  'Oct',
+  'Nov',
+  'Dic',
+];
+
+/** @param {{ anio: number, mes: number }} m */
+export function etiquetaMes(m) {
+  return MESES_CORTOS[m.mes - 1] + ' ' + String(m.anio % 100).padStart(2, '0');
+}
