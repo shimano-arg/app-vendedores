@@ -51,7 +51,7 @@
   background: #ffffff !important;
   border-radius: 16px !important;
   box-shadow: 0 24px 48px rgba(0, 0, 0, 0.18), 0 4px 12px rgba(0, 0, 0, 0.08) !important;
-  font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', system-ui, sans-serif !important;
+  font-family: var(--font-app) !important;
   letter-spacing: 0;
 }
 
@@ -264,7 +264,7 @@
   background: #ffffff !important;
   border-radius: 16px !important;
   box-shadow: 0 24px 48px rgba(0, 0, 0, 0.18), 0 4px 12px rgba(0, 0, 0, 0.08) !important;
-  font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', system-ui, sans-serif !important;
+  font-family: var(--font-app) !important;
   letter-spacing: 0;
 }
 #targets-modal .modal-head {
@@ -356,7 +356,7 @@
   border-radius: 8px !important;
   padding: 8px 12px !important;
   font-size: 13px !important;
-  font-family: -apple-system, ui-monospace, 'SF Mono', monospace !important;
+  font-family: var(--font-app) !important;
   font-weight: 500 !important;
   color: #1d1d1f !important;
   background: #ffffff !important;
@@ -445,7 +445,7 @@
   background: #ffffff !important;
   border-radius: 16px !important;
   box-shadow: 0 24px 48px rgba(0, 0, 0, 0.18), 0 4px 12px rgba(0, 0, 0, 0.08) !important;
-  font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', system-ui, sans-serif !important;
+  font-family: var(--font-app) !important;
   letter-spacing: 0;
 }
 #master-cli-modal .modal-head {
@@ -841,7 +841,7 @@
   background: #ffffff !important;
   border-radius: 16px !important;
   box-shadow: 0 24px 48px rgba(0, 0, 0, 0.18), 0 4px 12px rgba(0, 0, 0, 0.08) !important;
-  font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', system-ui, sans-serif !important;
+  font-family: var(--font-app) !important;
   letter-spacing: 0;
 }
 #admin-modal .modal-head {
@@ -957,14 +957,14 @@
 }
 
 /* Masked key display (gmaps) */
-#admin-modal #gmaps-config-section [style*="Consolas"] {
+#admin-modal #gmaps-config-section [style*="--font-app"] {
   background: #f5f5f7 !important;
   border: 1px solid #d2d2d7 !important;
   border-radius: 8px !important;
   color: #1d1d1f !important;
   font-size: 12px !important;
   padding: 6px 12px !important;
-  font-family: 'SF Mono', Consolas, Menlo, monospace !important;
+  font-family: var(--font-app) !important;
 }
 
 /* Bulk approver select: pill style con focus ring celeste */
@@ -1245,7 +1245,7 @@
   background: #ffffff !important;
   border-radius: 16px !important;
   box-shadow: 0 24px 48px rgba(0, 0, 0, 0.18), 0 4px 12px rgba(0, 0, 0, 0.08) !important;
-  font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', system-ui, sans-serif !important;
+  font-family: var(--font-app) !important;
   letter-spacing: 0;
 }
 #product-master-modal .modal-head {
@@ -1450,7 +1450,7 @@
   background: #ffffff !important;
   border-radius: 16px !important;
   box-shadow: 0 24px 48px rgba(0, 0, 0, 0.18), 0 4px 12px rgba(0, 0, 0, 0.08) !important;
-  font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', system-ui, sans-serif !important;
+  font-family: var(--font-app) !important;
   letter-spacing: 0;
 }
 #sap-modal .modal-head {
@@ -1699,7 +1699,7 @@
   font-size: 18px !important;
   font-weight: 700 !important;
   letter-spacing: -0.022em !important;
-  font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', system-ui, sans-serif !important;
+  font-family: var(--font-app) !important;
 }
 .header-logo { height: 30px !important; }
 
@@ -1715,7 +1715,7 @@
   letter-spacing: -0.01em !important;
   text-transform: none !important;
   box-shadow: none !important;
-  font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', system-ui, sans-serif !important;
+  font-family: var(--font-app) !important;
 }
 .role-badge.admin { background: rgba(175, 82, 222, 0.14) !important; color: #7c2fb3 !important; }
 .role-badge.vendedor { background: rgba(73, 162, 218, 0.14) !important; color: #2b6f96 !important; }
@@ -1734,7 +1734,7 @@
   background: #f5f5f7 !important;
   color: var(--text-muted, #86868b) !important;
   border: 1px solid #e5e5ea !important;
-  font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', system-ui, sans-serif !important;
+  font-family: var(--font-app) !important;
 }
 .hdr-info-badge .dot { width: 6px !important; height: 6px !important; }
 .hdr-info-badge.sap-ok { background: rgba(52, 199, 89, 0.10) !important; color: #248a3d !important; border-color: rgba(52, 199, 89, 0.28) !important; }
@@ -1761,7 +1761,7 @@
   min-height: 32px !important;
   min-width: auto !important;
   transition: all 150ms ease-out !important;
-  font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', system-ui, sans-serif !important;
+  font-family: var(--font-app) !important;
 }
 .user-info .logout-btn:hover {
   background: #f5f5f7 !important;
@@ -1798,7 +1798,7 @@
   letter-spacing: -0.03em !important;
   color: #1d1d1f !important;
   line-height: 1.1 !important;
-  font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', system-ui, sans-serif !important;
+  font-family: var(--font-app) !important;
 }
 /* Preservar acentos color: verde SAP, naranja Leads (via inline style existente) */
 .stats-bar .stat-box .num[style*="#10b981"] { color: #34c759 !important; }
@@ -1841,7 +1841,7 @@
   font-weight: 500 !important;
   letter-spacing: -0.01em !important;
   transition: border-color 150ms ease-out, box-shadow 150ms ease-out !important;
-  font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', system-ui, sans-serif !important;
+  font-family: var(--font-app) !important;
 }
 .controls select.zone-select:focus,
 .controls select.zone-select.small:focus {
@@ -1927,7 +1927,7 @@
   border-right: 1px solid #e5e5ea !important;
   padding: 16px 16px !important;
   gap: 14px !important;
-  font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', system-ui, sans-serif !important;
+  font-family: var(--font-app) !important;
 }
 
 /* Grid 3x3: pills translucent con colores Apple */
@@ -1943,7 +1943,7 @@
   min-height: 42px !important;
   transition: transform 100ms ease-out, background 150ms ease-out !important;
   box-shadow: none !important;
-  font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', system-ui, sans-serif !important;
+  font-family: var(--font-app) !important;
 }
 .slft-btns > button:active { transform: scale(0.97) !important; }
 
@@ -2213,7 +2213,7 @@
   background: #ffffff !important;
   border-left: 1px solid #e5e5ea !important;
   padding: 16px 16px !important;
-  font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', system-ui, sans-serif !important;
+  font-family: var(--font-app) !important;
 }
 .sidebar h3 {
   color: #1d1d1f !important;
@@ -2240,7 +2240,7 @@
   min-height: 42px !important;
   transition: transform 100ms ease-out, background 150ms ease-out !important;
   box-shadow: none !important;
-  font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', system-ui, sans-serif !important;
+  font-family: var(--font-app) !important;
 }
 .sidebar .tab-btn:active { transform: scale(0.97) !important; }
 
@@ -2438,7 +2438,7 @@
   color: #1d1d1f !important;
   background: #ffffff !important;
   transition: border-color 150ms ease-out, box-shadow 150ms ease-out !important;
-  font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', system-ui, sans-serif !important;
+  font-family: var(--font-app) !important;
 }
 #pane-notif input:focus,
 #pane-notif select:focus,
@@ -2511,7 +2511,7 @@
   font-size: 16px !important;
   font-weight: 500 !important;
   transition: background 150ms ease-out !important;
-  font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', system-ui, sans-serif !important;
+  font-family: var(--font-app) !important;
 }
 .leaflet-bar a:last-child { border-bottom: none !important; }
 .leaflet-bar a:hover {
@@ -2550,7 +2550,7 @@
   padding: 4px !important;
 }
 .leaflet-popup-content {
-  font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', system-ui, sans-serif !important;
+  font-family: var(--font-app) !important;
   font-size: 13px !important;
   color: #1d1d1f !important;
   line-height: 1.45 !important;
@@ -2584,7 +2584,7 @@
   font-weight: 700 !important;
   font-size: 12px !important;
   letter-spacing: -0.02em !important;
-  font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', system-ui, sans-serif !important;
+  font-family: var(--font-app) !important;
   text-align: center;
   display: flex;
   align-items: center;
@@ -2614,7 +2614,7 @@
   font-size: 10px !important;
   padding: 3px 8px !important;
   border-radius: 6px 0 0 0 !important;
-  font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', system-ui, sans-serif !important;
+  font-family: var(--font-app) !important;
 }
 .leaflet-control-attribution a { color: var(--ap-fill, #49A2DA) !important; }
 
@@ -2667,7 +2667,7 @@
   background: #ffffff !important;
   border-radius: 16px !important;
   box-shadow: 0 24px 48px rgba(0, 0, 0, 0.18), 0 4px 12px rgba(0, 0, 0, 0.08) !important;
-  font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', system-ui, sans-serif !important;
+  font-family: var(--font-app) !important;
   letter-spacing: 0;
 }
 #mis-camps-modal .modal-head,
@@ -3047,7 +3047,7 @@
 #forecast-modal > div {
   border-radius: 16px !important;
   box-shadow: 0 24px 48px rgba(0, 0, 0, 0.18), 0 4px 12px rgba(0, 0, 0, 0.08) !important;
-  font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', system-ui, sans-serif !important;
+  font-family: var(--font-app) !important;
 }
 /* Header negro -> blanco */
 #forecast-modal > div > div:first-child[style*="background:#0f172a"] {
@@ -3374,7 +3374,7 @@
   background: #ffffff !important;
   border-radius: 16px !important;
   box-shadow: 0 24px 48px rgba(0, 0, 0, 0.18), 0 4px 12px rgba(0, 0, 0, 0.08) !important;
-  font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', system-ui, sans-serif !important;
+  font-family: var(--font-app) !important;
   letter-spacing: 0;
 }
 /* Header verde gradient -> white con h2 negro */
@@ -3460,7 +3460,7 @@
   background: #ffffff !important;
   transition: border-color 150ms ease-out, box-shadow 150ms ease-out !important;
   margin-bottom: 16px !important;
-  font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', system-ui, sans-serif !important;
+  font-family: var(--font-app) !important;
 }
 #sap-alta-info-modal #sai-fantasia-input:focus {
   border-color: #49A2DA !important;
@@ -3520,7 +3520,7 @@
   font-size: 12px !important;
   color: #1d1d1f !important;
   background: #ffffff !important;
-  font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', system-ui, sans-serif !important;
+  font-family: var(--font-app) !important;
   transition: border-color 150ms ease-out, box-shadow 150ms ease-out !important;
 }
 #sap-alta-info-modal #sai-precaucion-reason:focus {
@@ -3851,7 +3851,7 @@
   background: #ffffff !important;
   border-radius: 16px !important;
   box-shadow: 0 24px 48px rgba(0, 0, 0, 0.18), 0 4px 12px rgba(0, 0, 0, 0.08) !important;
-  font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', system-ui, sans-serif !important;
+  font-family: var(--font-app) !important;
   letter-spacing: 0;
 }
 
@@ -4216,7 +4216,7 @@
   background: #ffffff !important;
   border-radius: 16px !important;
   box-shadow: 0 24px 48px rgba(0, 0, 0, 0.18), 0 4px 12px rgba(0, 0, 0, 0.08) !important;
-  font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', system-ui, sans-serif !important;
+  font-family: var(--font-app) !important;
   letter-spacing: 0;
 }
 /* Header: JS setea inline gradient (violeta o teal) - overrideamos a white */
@@ -4415,7 +4415,7 @@
   background: #ffffff !important;
   border-radius: 16px !important;
   box-shadow: 0 24px 48px rgba(0, 0, 0, 0.18), 0 4px 12px rgba(0, 0, 0, 0.08) !important;
-  font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', system-ui, sans-serif !important;
+  font-family: var(--font-app) !important;
   letter-spacing: 0;
 }
 /* Header teal -> white con h2 negro */
@@ -4535,7 +4535,7 @@
   background: #ffffff !important;
   border-radius: 16px !important;
   box-shadow: 0 24px 48px rgba(0, 0, 0, 0.18), 0 4px 12px rgba(0, 0, 0, 0.08) !important;
-  font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', system-ui, sans-serif !important;
+  font-family: var(--font-app) !important;
   letter-spacing: 0;
 }
 
@@ -4597,7 +4597,7 @@
   background: #ffffff !important;
   text-transform: none !important;
   transition: border-color 150ms ease-out, box-shadow 150ms ease-out !important;
-  font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', system-ui, sans-serif !important;
+  font-family: var(--font-app) !important;
 }
 #backorders-graficos-modal #backorders-graficos-content select:focus {
   border-color: #49A2DA !important;
@@ -4724,7 +4724,7 @@
   background: #ffffff !important;
   border-radius: 16px !important;
   box-shadow: 0 24px 48px rgba(0, 0, 0, 0.18), 0 4px 12px rgba(0, 0, 0, 0.08) !important;
-  font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', system-ui, sans-serif !important;
+  font-family: var(--font-app) !important;
   letter-spacing: 0;
 }
 #export-modal .modal-head {
@@ -4815,7 +4815,7 @@
   background: #f5f5f7 !important;
   border-radius: 16px !important;
   box-shadow: 0 24px 48px rgba(0, 0, 0, 0.18), 0 4px 12px rgba(0, 0, 0, 0.08) !important;
-  font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', system-ui, sans-serif !important;
+  font-family: var(--font-app) !important;
   letter-spacing: 0;
   overflow: hidden;
 }
@@ -5015,7 +5015,7 @@
   background: #ffffff !important;
   border-radius: 16px !important;
   box-shadow: 0 24px 48px rgba(0, 0, 0, 0.18), 0 4px 12px rgba(0, 0, 0, 0.08) !important;
-  font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', system-ui, sans-serif !important;
+  font-family: var(--font-app) !important;
   letter-spacing: 0;
 }
 #pedido-modal .modal-head,
@@ -5670,7 +5670,7 @@
   background: #ffffff !important;
   border-radius: 16px !important;
   box-shadow: 0 24px 48px rgba(0, 0, 0, 0.18), 0 4px 12px rgba(0, 0, 0, 0.08) !important;
-  font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', system-ui, sans-serif !important;
+  font-family: var(--font-app) !important;
   letter-spacing: 0;
 }
 #zonas-modal .modal-head {
@@ -5953,7 +5953,7 @@
   background: #ffffff !important;
   border-radius: 16px !important;
   box-shadow: 0 24px 48px rgba(0, 0, 0, 0.18), 0 4px 12px rgba(0, 0, 0, 0.08) !important;
-  font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', system-ui, sans-serif !important;
+  font-family: var(--font-app) !important;
   letter-spacing: 0;
 }
 /* Header teal (#0f766e->#14b8a6) -> white con h2 negro */
@@ -6097,7 +6097,7 @@
   background: #ffffff !important;
   border-radius: 16px !important;
   box-shadow: 0 24px 48px rgba(0, 0, 0, 0.18), 0 4px 12px rgba(0, 0, 0, 0.08) !important;
-  font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', system-ui, sans-serif !important;
+  font-family: var(--font-app) !important;
   letter-spacing: 0;
 }
 /* Global .modal-head reset - todos los modales sin override ID-specific
@@ -6216,7 +6216,7 @@
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.24), 0 2px 6px rgba(0, 0, 0, 0.12) !important;
   bottom: 20px !important;
   left: 20px !important;
-  font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', system-ui, sans-serif !important;
+  font-family: var(--font-app) !important;
 }
 
 /* Access denied overlay ("Acceso pendiente") */
@@ -6230,7 +6230,7 @@
   border-radius: 16px !important;
   padding: 32px 28px !important;
   box-shadow: 0 24px 48px rgba(0, 0, 0, 0.18), 0 4px 12px rgba(0, 0, 0, 0.08) !important;
-  font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', system-ui, sans-serif !important;
+  font-family: var(--font-app) !important;
 }
 .access-denied h3 {
   color: #1d1d1f !important;
@@ -6379,7 +6379,7 @@
   background: #ffffff !important;
   border-radius: 16px !important;
   box-shadow: 0 24px 48px rgba(0, 0, 0, 0.18), 0 4px 12px rgba(0, 0, 0, 0.08) !important;
-  font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', system-ui, sans-serif !important;
+  font-family: var(--font-app) !important;
   animation: appleModalSlideIn 400ms cubic-bezier(0.32, 0.72, 0, 1) forwards;
   transform-origin: center bottom;
 }
@@ -6920,7 +6920,7 @@
   background: #f5f5f7 !important;
   border-radius: 16px !important;
   box-shadow: 0 24px 48px rgba(0, 0, 0, 0.18), 0 4px 12px rgba(0, 0, 0, 0.08) !important;
-  font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', system-ui, sans-serif !important;
+  font-family: var(--font-app) !important;
   letter-spacing: 0;
   overflow: hidden;
 }
@@ -7012,7 +7012,7 @@
   background: #ffffff !important;
   border-radius: 16px !important;
   box-shadow: 0 24px 48px rgba(0, 0, 0, 0.18), 0 4px 12px rgba(0, 0, 0, 0.08) !important;
-  font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', system-ui, sans-serif !important;
+  font-family: var(--font-app) !important;
   letter-spacing: 0;
   max-width: 440px;
 }
@@ -7104,7 +7104,7 @@
   color: #1d1d1f !important;
   background: #ffffff !important;
   transition: border-color 150ms ease-out, box-shadow 150ms ease-out !important;
-  font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', system-ui, sans-serif !important;
+  font-family: var(--font-app) !important;
   outline: none !important;
 }
 #ficha-cliente-modal .modal-body select:focus,
@@ -7146,7 +7146,7 @@
   --dv-muted: #86868b;
   --dv-line: rgba(0, 0, 0, 0.06);
   --dv-accent: #49A2DA;
-  --dv-font: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', system-ui, sans-serif;
+  --dv-font: var(--font-app);
 }
 #dashboard-ventas-modal.modal-overlay {
   background: rgba(0, 0, 0, 0.35);

@@ -17,7 +17,7 @@
 // Cuando se cambie la version, bumpear CACHE_VERSION para invalidar cache viejo.
 // El activate event borra caches con nombres distintos al vigente.
 
-const CACHE_VERSION = 'v1708';
+const CACHE_VERSION = 'v1710';
 const STATIC_CACHE = 'shimano-static-' + CACHE_VERSION;
 const HTML_CACHE = 'shimano-html-' + CACHE_VERSION;
 
@@ -39,6 +39,9 @@ const STATIC_ASSETS = [
   // v678+ (2026-08-26): apple-design CSS extraido de index.html a archivo
   // aparte. Cargado como <link rel="stylesheet"> blocking despues del <style>
   // legacy. Cachearlo garantiza offline con estilos apple-design intactos.
+  './styles/tipografia.css',
+  './fonts/inter-latin.woff2',
+  './fonts/inter-latin-italic.woff2',
   './styles/apple-design.css',
   './styles/apple-global.css',
   './styles/mobile.css',

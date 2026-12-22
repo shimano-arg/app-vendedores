@@ -196,7 +196,7 @@ function getClientCategoryBadgeHtml(province, locName, name, opts) {
       escapeAttr(s.title) +
       '" style="display:inline-block;font-size:10px;color:#fff;font-weight:600;margin-left:6px;background:' +
       s.bg +
-      ";padding:4px 11px;border-radius:999px;letter-spacing:-.005em;line-height:1.3;box-shadow:0 1px 2px rgba(0,0,0,.08),inset 0 0 0 .5px rgba(255,255,255,.22);font-family:-apple-system,BlinkMacSystemFont,'SF Pro Text','Segoe UI',system-ui,sans-serif\">Cat " +
+      ';padding:4px 11px;border-radius:999px;letter-spacing:-.005em;line-height:1.3;box-shadow:0 1px 2px rgba(0,0,0,.08),inset 0 0 0 .5px rgba(255,255,255,.22);font-family:var(--font-app)">Cat ' +
       tipo +
       '</span>'
     );

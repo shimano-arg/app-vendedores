@@ -120,6 +120,10 @@ export const REQUIRED_FILES = Object.freeze([
   'app.bundle.js',
   'sw.js',
   'manifest.json',
+  'styles/tipografia.css',
+  'fonts/inter-latin.woff2',
+  'fonts/inter-latin-italic.woff2',
+  'fonts/LICENSE-Inter.txt', // la licencia OFL pide distribuirla con la fuente
   'styles/apple-design.css',
   'styles/apple-global.css',
   'styles/mobile.css',

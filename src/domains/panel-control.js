@@ -888,7 +888,7 @@ function _renderOpsLogSection() {
       const userShort = String(op.userEmail || '-').split('@')[0];
       html +=
         '<tr style="border-top:1px solid #f1f5f9">' +
-        '<td style="padding:5px 8px;color:var(--text-muted);font-family:monospace">' +
+        '<td style="padding:5px 8px;color:var(--text-muted);font-family:var(--font-app)">' +
         _escHtml(ts) +
         '</td>' +
         '<td style="padding:5px 8px;color:var(--text-secondary)">' +

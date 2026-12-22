@@ -819,7 +819,7 @@ function _renderPreviewOkState(data) {
       td.textContent = txt;
       tr.appendChild(td);
     };
-    addTd(r.sku || '', 'padding:6px 8px;font-family:monospace;color:var(--text-primary)');
+    addTd(r.sku || '', 'padding:6px 8px;font-family:var(--font-app);color:var(--text-primary)');
     addTd(r.clientName || '', 'padding:6px 8px;color:var(--text-primary)');
     addTd(
       asig ? String(asig) : '-',

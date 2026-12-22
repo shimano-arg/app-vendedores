@@ -189,7 +189,7 @@ function renderGmapsConfigSection(data) {
     html +=
       '<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:10px;justify-content:center">';
     html +=
-      '<span style="font-family:Consolas,monospace;font-size:11px;background:var(--bg-elevated);border:1px solid #6ee7b7;border-radius:4px;padding:4px 8px;color:#065f46">' +
+      '<span style="font-family:var(--font-app);font-size:11px;background:var(--bg-elevated);border:1px solid #6ee7b7;border-radius:4px;padding:4px 8px;color:#065f46">' +
       escapeHtml(masked) +
       '</span>';
     html +=
@@ -944,7 +944,7 @@ window.generateNewTotp = async function (uid, email) {
   c.innerHTML +=
     '<div style="background:var(--bg-secondary);border:1px solid var(--border-subtle);border-radius:6px;padding:10px;text-align:center;margin-bottom:14px">' +
     '<div style="font-size:10px;font-weight:700;color:var(--text-secondary);text-transform:uppercase;letter-spacing:.4px;margin-bottom:4px">Secret (carga manual si el QR falla)</div>' +
-    '<div style="font-family:Consolas,monospace;font-size:13px;font-weight:800;color:var(--color-accent-violet);word-break:break-all;letter-spacing:.1em">' +
+    '<div style="font-family:var(--font-app);font-size:13px;font-weight:800;color:var(--color-accent-violet);word-break:break-all;letter-spacing:.1em">' +
     escapeHtml(secret) +
     '</div>' +
     '</div>';
