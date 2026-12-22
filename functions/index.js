@@ -85,11 +85,6 @@ import { guardarCargaEsperaCore } from './core/guardar-carga-espera-core.js';
 import { conHorario } from './core/horario-habil.js';
 import { makeGetRoleDoc } from './core/interno-scope.js';
 import { syncSapInvoices } from './core/invoice-sync-core.js';
-// v1564+ (HARDENING6 line-inflation observer): shadow mode 4 semanas
-// para detectar mutaciones post-commit a pedidos.lines/qty/code/netAmountArs.
-// Observer-only — NO rechaza writes. Follow-up (post-shadow): updatePedidoLinesCF
-// callable + remover whitelist VDE en firestore.rules.
-import { handleLineMutationObservation } from './core/line-mutation-observer-core.js';
 // R01 Fase 2 (v1557-dev 2026-11-18): CFs callable que reemplazan el flow
 // cliente-side de volverAListaEspera + waitlistUnificarOrden. Garantizan
 // §42 via lock atómico. Hoy el frontend NO las invoca (migración queda
@@ -1204,82 +1199,6 @@ export const onPedidoWriteTrackAsigTransitions = onDocumentWritten(
       });
     } catch (e) {
       console.error('onPedidoWriteTrackAsigTransitions error', {
-        pedidoId: event.params.pedidoId,
-        error: e?.message || String(e),
-      });
-      // No relanzar - fire-and-forget para no bloquear otros triggers.
-    }
-  }
-);
-
-/**
- * v1564+ (HARDENING6 line-inflation observer, shadow 4 semanas):
- * onPedidoLineMutationObserver — trigger on-write pedidos/{id} que detecta
- * mutaciones post-commit a lines[]/netAmountArs/subtotalArs por actores no
- * admin/interno/gerente, y los loguea a operations_log.
- *
- * Contexto (HARDENING6_28): cambios a líneas o montos de un pedido después
- * de creado, hechos por usuarios no privilegiados, se registran para medir
- * el volumen antes de mover esa edición a una función de servidor.
- *
- * Esta CF es OBSERVE-ONLY: no rechaza writes, no rollbackea, no bloquea.
- * Shadow 4 semanas para sizing + baseline de falsos positivos. Follow-up PR
- * (post-shadow): updatePedidoLinesCF callable server-side + remover
- * lines/netAmountArs/subtotalArs del whitelist VDE en firestore.rules.
- *
- * Shadow start: 2026-11-24.
- *
- * Actor resolution: Firestore Gen 2 triggers NO exponen event.auth.
- * Se infiere del doc: afterData.updatedByUid > afterData.updatedBy (email).
- * Ajuste post-revisión H3: sin actor identificable el registro va con
- * severity LOW y actor 'unknown'; las escrituras de servidor reconocibles
- * por sus marcadores de auditoría se descartan. Lógica en
- * core/line-mutation-observer-core.js (handleLineMutationObservation).
- */
-const SHADOW_STARTED_AT = '2026-11-24';
-
-export const onPedidoLineMutationObserver = onDocumentWritten(
-  {
-    region: REGION,
-    document: 'pedidos/{pedidoId}',
-    retry: false,
-    memory: '256MiB',
-    timeoutSeconds: 30,
-  },
-  async (event) => {
-    try {
-      const beforeData = event.data?.before?.data() ?? null;
-      const afterData = event.data?.after?.data() ?? null;
-
-      const r = await handleLineMutationObservation({
-        db: getFirestore(),
-        pedidoId: event.params.pedidoId,
-        beforeData,
-        afterData,
-        nowIso: new Date().toISOString(),
-        shadowStartedAt: SHADOW_STARTED_AT,
-      });
-      if (r.skipped) {
-        if (r.skipped !== 'no_mutation') {
-          console.log('onPedidoLineMutationObserver skip', {
-            pedidoId: event.params.pedidoId,
-            reason: r.skipped,
-            marker: r.marker || null,
-            actorRole: r.role || null,
-          });
-        }
-        return;
-      }
-      const entry = r.entry;
-      console.log('onPedidoLineMutationObserver observed', {
-        pedidoId: event.params.pedidoId,
-        actorRole: entry.actorRole || 'unknown',
-        severity: entry.severity,
-        mutationsCount: entry.mutationsCount,
-        kinds: entry.mutations.map((/** @type {any} */ m) => m.kind),
-      });
-    } catch (e) {
-      console.error('onPedidoLineMutationObserver error', {
         pedidoId: event.params.pedidoId,
         error: e?.message || String(e),
       });
