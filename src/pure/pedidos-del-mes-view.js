@@ -74,10 +74,14 @@ export function fmtCorto(n) {
 /**
  * Vista Matriz: índice del primer mes con facturación en la vista. Los meses
  * anteriores no aportan nada (el sistema aún no tenía datos) y se ocultan.
+ * Un mes cuenta si llega al 5% del mes más alto: una factura suelta de meses
+ * atrás no arrastra columnas vacías para todos.
  * @param {number[]} totalesMes
  */
 export function primerMesConDatos(totalesMes) {
-  const i = (totalesMes || []).findIndex((x) => Number(x) !== 0);
+  const t = (totalesMes || []).map((x) => Math.abs(Number(x) || 0));
+  const max = Math.max(0, ...t);
+  const i = t.findIndex((x) => x > 0 && x >= max * 0.05);
   return i < 0 ? 0 : i;
 }
 

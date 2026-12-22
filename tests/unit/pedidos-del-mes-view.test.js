@@ -63,6 +63,10 @@ describe('vista Matriz: helpers', async () => {
     expect(primerMesConDatos([1, 0])).toBe(0);
     expect(primerMesConDatos([0, 0])).toBe(0);
   });
+  it('primerMesConDatos: una factura suelta de meses atrás no arrastra columnas vacías', () => {
+    expect(primerMesConDatos([0, 240_000, 0, 282_000, 0, 0, 254e6, 313e6, 376e6])).toBe(6);
+    expect(primerMesConDatos([5e6, 0, 0, 6e6])).toBe(0);
+  });
   it('etiquetaMes: mes corto y año de dos cifras', () => {
     expect(etiquetaMes({ anio: 2026, mes: 7 })).toBe('Jul 26');
     expect(etiquetaMes({ anio: 2027, mes: 1 })).toBe('Ene 27');
