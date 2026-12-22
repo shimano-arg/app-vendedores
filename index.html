@@ -4112,7 +4112,7 @@ body.can-revision .pm-back-to-waitlist{display:inline-flex}
         <button class="modal-close" onclick="closeVisitaModal()">&times;</button>
       </div>
       <div class="visita-tabs">
-        <button class="vt-btn active" data-vt="form" id="visita-tab-nueva" onclick="onClickNuevaVisitaTab()">Nueva visita</button>
+        <button class="vt-btn active" data-vt="form" id="visita-tab-nueva" style="display:none" onclick="onClickNuevaVisitaTab()">Nueva visita</button>
         <button class="vt-btn" data-vt="list" id="visita-tab-mis" onclick="setVisitaView('list')">Mis visitas</button>
       </div>
       <div class="visita-body" id="visita-pane-form">
@@ -6573,7 +6573,7 @@ _logT('script start');
 // Se loguea apenas arranca el script asi en F12 -> Console se ve clarito
 // que version esta corriendo. Tambien chequeamos contra la version del SW
 // para detectar desync (HTML nuevo + SW viejo o viceversa).
-const APP_VERSION = 'v1715';
+const APP_VERSION = 'v1716';
 window.APP_VERSION = APP_VERSION;
 
 // v1581 (2026-11-25): helper debounce global para buscadores pesados.
@@ -19096,19 +19096,10 @@ window._cpstConfirmar = async function(){
 // Chooser: al clicar "Visita" o "Contactado" abre modal con 2 opciones.
 var _visitaChoiceMode = 'visita';
 window.openVisitaChoice = function(mode){
+  // Decisión de Mariano (2026-12-22): sin Visita Clásica ni Contacto Clásico.
+  // Visita y Contactado abren directo la versión rápida (lista para tildar).
   _visitaChoiceMode = mode === 'contacto' ? 'contacto' : 'visita';
-  const isContacto = _visitaChoiceMode === 'contacto';
-  const head = document.getElementById('visita-choice-head');
-  const title = document.getElementById('visita-choice-title');
-  const tClasica = document.getElementById('visita-choice-clasica-title');
-  const tRapida = document.getElementById('visita-choice-rapida-title');
-  if (head) head.style.background = isContacto
-    ? 'linear-gradient(135deg,#0f766e,#14b8a6)'
-    : 'linear-gradient(135deg,#5b21b6,#7c3aed)';
-  if (title) title.textContent = isContacto ? '¿Qué tipo de contacto?' : '¿Qué tipo de visita?';
-  if (tClasica) tClasica.textContent = isContacto ? 'Contacto Clásico' : 'Visita Clásica';
-  if (tRapida) tRapida.textContent = isContacto ? 'Contacto Rápido' : 'Visita Rápida';
-  document.getElementById('visita-choice-modal').classList.add('open');
+  openQuickVisitaModal(_visitaChoiceMode);
 };
 
 window.closeVisitaChoice = function(){
@@ -19203,6 +19194,16 @@ window.closeQuickVisitaModal = function(){
   _qvmMarcados = new Set();
   const el = document.getElementById('quick-visita-modal');
   if (el) el.classList.remove('open');
+};
+
+// "Mis visitas": la lista de lo ya cargado (vive en la pantalla clásica, que
+// ahora solo sirve para ver).
+window.abrirMisVisitas = function(){
+  if (_qvmMarcados.size && !confirm('Tenés clientes tildados sin guardar. ¿Salir igual?')) return;
+  _qvmMarcados = new Set();
+  const el = document.getElementById('quick-visita-modal');
+  if (el) el.classList.remove('open');
+  if (typeof openVisitaModal === 'function') openVisitaModal(_qvmMode);
 };
 
 // Cambiar de mes borra lo tildado (era para otro mes).
@@ -41933,6 +41934,7 @@ if ('serviceWorker' in navigator) {
       <textarea id="qvm-comentario" placeholder="Comentario (opcional): se agrega a todos los que guardes ahora" rows="2" style="padding:10px 14px;font-size:13.5px;width:100%;box-sizing:border-box;border:0.5px solid rgba(0,0,0,.12);border-radius:10px;font-family:inherit;resize:vertical;outline:none;flex-shrink:0"></textarea>
       <div style="display:flex;justify-content:flex-end;align-items:center;gap:12px;flex-shrink:0">
         <div id="qvm-dirty-info" style="font-size:12px;color:#b25000"></div>
+        <button type="button" onclick="abrirMisVisitas()" style="margin-right:auto;padding:9px 16px;border-radius:999px;border:0.5px solid rgba(0,0,0,.12);background:transparent;color:inherit;font-family:inherit;font-size:13px;cursor:pointer">Mis visitas</button>
         <button type="button" onclick="closeQuickVisitaModal()" style="padding:9px 18px;border-radius:999px;border:0.5px solid rgba(0,0,0,.12);background:transparent;color:inherit;font-family:inherit;font-size:13px;cursor:pointer">Cerrar</button>
         <button type="button" id="qvm-submit-btn" onclick="submitQuickVisita()" disabled style="padding:9px 20px;border:none;border-radius:999px;background:#007aff;color:#fff;font-size:13px;font-weight:600;font-family:inherit;cursor:not-allowed;opacity:.5">Guardar</button>
       </div>

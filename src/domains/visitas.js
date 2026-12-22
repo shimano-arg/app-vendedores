@@ -392,7 +392,9 @@ window.openVisitaModal = function (mode) {
   applyVisitModeUI(mode);
   document.getElementById('visita-modal').classList.add('open');
   visitViewMode = 'new';
-  setVisitaView('form');
+  // Decisión de Mariano (2026-12-22): sin Visita Clásica. La pantalla abre en
+  // "Mis visitas"; se carga desde la versión rápida.
+  setVisitaView('list');
   resetVisitaForm();
   setVisitFormReadonly(false);
   // Renderiza el selector "Crear en nombre de" si soy VDI con parejas.
