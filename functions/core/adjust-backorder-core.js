@@ -1,7 +1,8 @@
 // @ts-check
 /**
- * Backorder en el celular: el vendedor sube o baja de a una unidad lo que
- * esperan sus propios clientes.
+ * Backorder: el vendedor o el interno sube o baja de a una unidad lo que
+ * esperan los clientes. Alcanza con que el pedido lo haya cargado él o que el
+ * cliente sea suyo; el interno, además, los de su pareja.
  *
  * Va por el servidor porque firestore.rules no puede distinguir qué línea del
  * pedido cambia: abrir la escritura también habilitaría el stock asignado.
@@ -9,6 +10,7 @@
  * pendiente y no reserva mercadería.
  */
 import { PACHI_UIDS } from './caller-role-gate.js';
+import { evaluatePedidoScopeInterno, makeGetRoleDoc } from './interno-scope.js';
 
 const QTY_MAX = 10000;
 
@@ -16,7 +18,19 @@ const QTY_MAX = 10000;
 const rechazo = (errorCode, message) => ({ ok: false, errorCode, message });
 
 /**
- * @param {{ fbDb: any, now?: () => Date }} deps
+ * @param {any} pedido
+ * @param {{ uid: string, role: string }} auth
+ * @param {(uid: string) => Promise<any>} getRoleDoc
+ */
+async function puedeAjustar(pedido, auth, getRoleDoc) {
+  const propios = ['assignedVendorUid', 'ownerUid', 'createdByUid', 'cargadoPorUid'];
+  if (propios.some((campo) => pedido[campo] === auth.uid)) return true;
+  if (auth.role !== 'interno') return false;
+  return (await evaluatePedidoScopeInterno({ callerUid: auth.uid, pedido, getRoleDoc })).ok;
+}
+
+/**
+ * @param {{ fbDb: any, now?: () => Date, getRoleDoc?: (uid: string) => Promise<any> }} deps
  * @param {{ pedidoId?: unknown, sku?: unknown, delta?: unknown }} payload
  * @param {{ uid: string, email: string, role: string }} auth Rol leído en el servidor.
  * @returns {Promise<{ ok: boolean, qty?: number, errorCode?: string, message?: string }>}
@@ -24,7 +38,7 @@ const rechazo = (errorCode, message) => ({ ok: false, errorCode, message });
 export async function adjustBackorderCore(deps, payload, auth) {
   const { pedidoId, sku, delta } = payload || {};
   // El perfil restringido ve Backorder en solo lectura.
-  if (auth.role !== 'vendedor' || PACHI_UIDS.includes(auth.uid)) {
+  if (!['vendedor', 'interno'].includes(auth.role) || PACHI_UIDS.includes(auth.uid)) {
     return rechazo('PERMISSION_DENIED', 'Tu usuario no puede cambiar cantidades de backorder.');
   }
   if (
@@ -42,13 +56,14 @@ export async function adjustBackorderCore(deps, payload, auth) {
   }
   const skuU = sku.trim().toUpperCase();
   const ref = deps.fbDb.collection('pedidos').doc(pedidoId);
+  const getRoleDoc = deps.getRoleDoc || makeGetRoleDoc(deps.fbDb);
 
   return deps.fbDb.runTransaction(async (/** @type {any} */ tx) => {
     const snap = await tx.get(ref);
     if (!snap.exists) return rechazo('NOT_FOUND', 'El pedido ya no existe.');
     const pedido = snap.data() || {};
-    if (pedido.assignedVendorUid !== auth.uid) {
-      return rechazo('PERMISSION_DENIED', 'Este cliente no está asignado a tu usuario.');
+    if (!(await puedeAjustar(pedido, auth, getRoleDoc))) {
+      return rechazo('PERMISSION_DENIED', 'Este pedido es de otro vendedor y no lo podés cambiar.');
     }
     const lines = Array.isArray(pedido.lines) ? pedido.lines : [];
     const i = pedido.closedAt

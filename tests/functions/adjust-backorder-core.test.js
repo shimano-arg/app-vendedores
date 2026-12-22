@@ -5,6 +5,11 @@ import { adjustBackorderCore } from '../../functions/core/adjust-backorder-core.
 import { PACHI_UIDS } from '../../functions/core/caller-role-gate.js';
 
 const VDE = { uid: 'vde-1', email: 'vde@example.com', role: 'vendedor' };
+const INT = { uid: 'int-1', email: 'int@example.com', role: 'interno' };
+const ROLES = {
+  'vde-1': { role: 'vendedor', internalPartnerUid: 'int-1' },
+  'vde-2': { role: 'vendedor', internalPartnerUid: 'int-2' },
+};
 const bo = (qty, extra = {}) => ({ code: 'SKU1', state: 'BO', qty, qtyOpen: qty, ...extra });
 
 function armar(pedido) {
@@ -21,9 +26,10 @@ function armar(pedido) {
         },
       }),
   };
+  const getRoleDoc = async (uid) => ROLES[uid] || null;
   const ajustar = (delta, auth = VDE, sku = 'SKU1') =>
     adjustBackorderCore(
-      { fbDb: db, now: () => new Date('2026-12-15T10:00:00Z') },
+      { fbDb: db, getRoleDoc, now: () => new Date('2026-12-15T10:00:00Z') },
       { pedidoId: 'p1', sku, delta },
       auth
     );
@@ -76,11 +82,6 @@ describe('adjustBackorderCore', () => {
       { assignedVendorUid: 'vde-2', lines: [bo(3)] },
       'PERMISSION_DENIED',
     ],
-    [
-      'pedido cargado por él para un cliente ajeno',
-      { assignedVendorUid: 'vde-2', ownerUid: 'vde-1', lines: [bo(3)] },
-      'PERMISSION_DENIED',
-    ],
     ['pedido sin vendedor', { assignedVendorUid: '', lines: [bo(3)] }, 'PERMISSION_DENIED'],
     ['pedido cerrado', { closedAt: '2026-12-01', lines: [bo(3)] }, 'NO_BACKORDER'],
     ['solo stock asignado', { lines: [bo(3, { state: 'ASIG' })] }, 'NO_BACKORDER'],
@@ -94,9 +95,37 @@ describe('adjustBackorderCore', () => {
     expect(estado.escrituras).toBe(0);
   });
 
-  it.each(['admin', 'gerente', 'interno', 'viewer', ''])('rechaza el rol "%s"', async (role) => {
+  it.each(['admin', 'gerente', 'viewer', ''])('rechaza el rol "%s"', async (role) => {
     const { estado, ajustar } = armar({ lines: [bo(3)] });
     expect(await ajustar(1, { ...VDE, role })).toMatchObject({ errorCode: 'PERMISSION_DENIED' });
+    expect(estado.escrituras).toBe(0);
+  });
+
+  it('vendedor: también el pedido que cargó él para un cliente ajeno', async () => {
+    for (const campo of ['ownerUid', 'cargadoPorUid']) {
+      const { ajustar } = armar({ assignedVendorUid: 'vde-2', [campo]: 'vde-1', lines: [bo(3)] });
+      expect(await ajustar(1)).toMatchObject({ ok: true, qty: 4 });
+    }
+  });
+
+  it.each([
+    ['que cargó él', { assignedVendorUid: 'vde-2', cargadoPorUid: 'int-1' }],
+    ['de su cliente, cargado por otro', { assignedVendorUid: 'int-1', ownerUid: 'admin-1' }],
+    ['de su cliente, sin dueño', { assignedVendorUid: 'int-1', ownerUid: null }],
+    ['de un vendedor de su pareja', { assignedVendorUid: 'vde-1', ownerUid: 'vde-1' }],
+  ])('interno: ajusta el pedido %s', async (_n, pedido) => {
+    const { estado, ajustar } = armar({ ...pedido, lines: [bo(3)] });
+    expect(await ajustar(-1, INT)).toMatchObject({ ok: true, qty: 2 });
+    expect(estado.doc.lastRepartoBy).toBe(INT.email);
+  });
+
+  it('interno: no ajusta el de otra pareja', async () => {
+    const { estado, ajustar } = armar({
+      assignedVendorUid: 'vde-2',
+      ownerUid: 'vde-2',
+      lines: [bo(3)],
+    });
+    expect(await ajustar(1, INT)).toMatchObject({ errorCode: 'PERMISSION_DENIED' });
     expect(estado.escrituras).toBe(0);
   });
 
