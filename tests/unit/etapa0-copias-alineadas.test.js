@@ -60,6 +60,7 @@ const SENTENCIAS = {
     'v_backorder_dashboard',
     'v_backorder_reconstruido_mensual',
     'v_deuda_facturas_detalle',
+    'v_cartera_vendor',
   ],
   // Lo despliega deploy_cobranzas.py entero: con la versión vieja deshace el error 8.
   'bigquery/cobranzas_bike.sql': ['v_deuda_facturas_detalle'],
@@ -81,6 +82,7 @@ const SCRIPTS = {
   'bigquery/deploy_rentabilidad_bike.py': /'views'\s*\/\s*'v_rentabilidad_bike\.sql'/,
   'scripts/apply_credit_notes_fix.py': /'bigquery'\s*\/\s*'views\.sql'/,
   'scripts/apply_v_deuda.py': /'bigquery'\s*\/\s*'views\.sql'/,
+  'scripts/deploy_v_cartera_vendor.py': /"bigquery\/views\.sql"/,
   'bigquery/deploy_cobranzas.py': /'cobranzas_bike\.sql'/,
 };
 
