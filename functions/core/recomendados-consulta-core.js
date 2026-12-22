@@ -2,8 +2,8 @@
 /**
  * Pedidos recomendados: lo que pide la pantalla.
  *
- *   lista    los pedidos vigentes de la cartera de quien consulta
- *   detalle  un pedido, con el stock y el precio de este momento
+ *   lista    los clientes de la cartera de quien consulta, con sus dos pedidos
+ *   detalle  uno de los dos (`tipo`: historial o zona), con el stock y el precio de este momento
  *   enviar   lo pasa a la lista de espera, revisado otra vez
  *   resumen  lo enviado y lo facturado este mes
  *
@@ -12,7 +12,7 @@
  */
 import { resolveAlcance } from './pedidos-del-mes-core.js';
 import { puedeVerRecomendados } from './recomendados-acceso.js';
-import { diasEntre, normalizarConfig } from './recomendados-core.js';
+import { diasEntre, normalizarConfig, TIPOS } from './recomendados-core.js';
 import { hoyArgentina, mapa, prepararPendientes, prepararPrecios } from './recomendados-datos.js';
 import { COLECCION_EVENTOS, enviarRecomendado } from './recomendados-enviar-core.js';
 import { medirRecomendados } from './recomendados-medicion-core.js';
@@ -84,7 +84,8 @@ export async function consultarRecomendados(deps, { auth, data }) {
   const alcance = resolveAlcance(rol);
   const carteras = alcance.vendedores || [alcance.vendedor];
   const hoy = hoyArgentina(ahora);
-  const vigente = (/** @type {any} */ p) => diasEntre(String(p.fecha), hoy) <= DIAS_VIGENCIA;
+  const vigente = (/** @type {any} */ p) =>
+    TIPOS.some((t) => p[t]) && diasEntre(String(p.fecha), hoy) <= DIAS_VIGENCIA;
 
   if (data?.accion === 'lista') {
     const col = db.collection(COLECCION);
@@ -93,6 +94,10 @@ export async function consultarRecomendados(deps, { auth, data }) {
       .map((/** @type {any} */ d) => d.data())
       .filter(vigente)
       .sort((/** @type {any} */ a, /** @type {any} */ b) => b.total - a.total);
+    const breve = (/** @type {any} */ x) =>
+      x
+        ? { total: x.total, articulos: x.lineas.length, orden: x.enviado?.orderNumber ?? null }
+        : null;
     return {
       calculadoAt: pedidos.reduce(
         (/** @type {string} */ m, /** @type {any} */ p) => (p.calculadoAt > m ? p.calculadoAt : m),
@@ -106,9 +111,8 @@ export async function consultarRecomendados(deps, { auth, data }) {
         provincia: p.provincia,
         vendedor: p.assignedVendor,
         clienteNuevo: p.clienteNuevo === true,
-        total: p.total,
-        articulos: p.lineas.length,
-        orden: p.enviado?.orderNumber ?? null,
+        historial: breve(p.historial),
+        zona: breve(p.zona),
       })),
     };
   }
@@ -144,30 +148,35 @@ export async function consultarRecomendados(deps, { auth, data }) {
     throw mkErr('invalid-argument', 'acción desconocida');
   const cardCode = String(data.cardCode || '').trim();
   if (!/^[\w.-]{1,30}$/.test(cardCode)) throw mkErr('invalid-argument', 'cliente inválido');
+  const { tipo } = data;
+  if (!TIPOS.includes(tipo)) throw mkErr('invalid-argument', 'tipo de pedido desconocido');
   const p = (await db.doc(`${COLECCION}/${cardCode}`).get()).data();
   // La misma respuesta si no existe o es de otro: no revela carteras ajenas.
   if (!p || !vigente(p) || !(alcance.nacional || carteras.includes(p.assignedVendor))) {
     throw mkErr('not-found', 'no hay un pedido recomendado para este cliente');
   }
+  const parte = p[tipo];
+  if (!parte) throw mkErr('not-found', 'no hay un pedido recomendado para este cliente');
   const cabeza = {
     cardCode,
-    recId: p.recId,
+    tipo,
+    recId: parte.recId,
     nombre: p.nombre,
     razonSocial: p.razonSocial,
     localidad: p.localidad,
     vendedor: p.assignedVendor,
     clienteNuevo: p.clienteNuevo === true,
   };
-  if (p.enviado) {
-    const { lineas, total } = await leer(`${COLECCION_EVENTOS}/${p.recId}-enviado`);
-    const { orderNumber: orden, sumado } = p.enviado;
+  if (parte.enviado) {
+    const { lineas, total } = await leer(`${COLECCION_EVENTOS}/${parte.recId}-enviado`);
+    const { orderNumber: orden, sumado } = parte.enviado;
     return { ...cabeza, ok: true, orden, sumado, lineas, total };
   }
   const deCliente = async (/** @type {any} */ q) =>
     (await q.where('clientCardCode', '==', cardCode).get()).docs.map((/** @type {any} */ d) =>
       d.data()
     );
-  const skus = [...p.lineas, ...p.suplentes].map((/** @type {Linea} */ l) => l.sku);
+  const skus = [...parte.lineas, ...parte.suplentes].map((/** @type {Linea} */ l) => l.sku);
   const [snapshot, lista, temporal, pedidos, espera, vivo] = await Promise.all([
     leer('app_config/stock_snapshot'),
     leer('app_config/price_list'),
@@ -181,9 +190,10 @@ export async function consultarRecomendados(deps, { auth, data }) {
   const confirmado = porCodigo(snapshot.confirmadasBySku);
   const bloqueados = porCodigo(snapshot.preLanzamientoBySku);
   const precios = prepararPrecios(lista.prices, temporal.prices);
+  const { minimoArs, minimoArticulos } = normalizarConfig(config);
   const r = ponerAlDia({
-    lineas: p.lineas,
-    suplentes: p.suplentes,
+    lineas: parte.lineas,
+    suplentes: parte.suplentes,
     libre: (sku) => {
       if (sku in bloqueados) return 0;
       const fisico = Number(vivo?.[sku] ?? deposito[sku]?.['11']) || 0;
@@ -192,22 +202,23 @@ export async function consultarRecomendados(deps, { auth, data }) {
     },
     precio: (sku) => precios.get(sku) || 0,
     pendientes: prepararPendientes({ pedidos, espera, snapshot }).get(cardCode) || new Set(),
-    minimoArs: normalizarConfig(config).minimoArs,
+    minimoArs,
   });
 
   if (data.accion === 'enviar') {
     const rolActual = String(rol.role).toLowerCase();
     const enviado = await enviarRecomendado(
       { db, now: ahora },
-      { auth, rol: rolActual, pedido: p, actual: r, visto: data.total, fecha: hoy }
+      { auth, rol: rolActual, pedido: p, tipo, actual: r, visto: data.total, fecha: hoy }
     );
     if (enviado.ok || !('cambio' in enviado)) return enviado;
   }
 
   try {
-    await db.doc(`${COLECCION_EVENTOS}/${p.recId}-vista-${auth.uid}`).set({
+    await db.doc(`${COLECCION_EVENTOS}/${parte.recId}-vista-${auth.uid}`).set({
       tipo: 'vista',
-      recId: p.recId,
+      origen: tipo,
+      recId: parte.recId,
       cardCode,
       assignedVendor: p.assignedVendor,
       uid: auth.uid,
@@ -221,7 +232,7 @@ export async function consultarRecomendados(deps, { auth, data }) {
   return {
     ...cabeza,
     // Si cambió la lista, el texto guardado puede nombrar algo que ya no está.
-    texto: r.quitados > 0 ? textoFijo(r.lineas) : p.texto,
+    texto: r.quitados > 0 ? textoFijo(r.lineas) : parte.texto,
     lineas: r.lineas.map((l) => ({
       sku: l.sku,
       desc: l.desc,
@@ -232,7 +243,10 @@ export async function consultarRecomendados(deps, { auth, data }) {
       libre: l.libre,
     })),
     total: r.total,
-    bajoElMinimo: r.total < normalizarConfig(config).minimoArs,
+    minimoArs,
+    minimoArticulos,
+    bajoElMinimo: r.total < minimoArs,
+    bajoPorStock: r.total < parte.total,
     stockEnVivo: vivo !== null,
     // Solo al enviar: lo que veía ya no es lo que hay, se muestra de nuevo.
     cambio: data.accion === 'enviar',

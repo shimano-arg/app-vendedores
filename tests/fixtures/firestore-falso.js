@@ -6,6 +6,19 @@ function exigirSinUndefined(v, ruta = '') {
   }
 }
 
+/** `update` de Firestore: una clave con puntos cambia solo ese campo de adentro. */
+export function conCambios(doc, data) {
+  const out = structuredClone(doc);
+  for (const [ruta, valor] of Object.entries(data)) {
+    const partes = ruta.split('.');
+    const ultimo = partes.pop();
+    let x = out;
+    for (const p of partes) x = x[p] ??= {};
+    x[ultimo] = valor;
+  }
+  return out;
+}
+
 /**
  * Firestore falso: lecturas clonadas, escrituras aplicadas solo si la
  * transacción termina bien, y error si se lee después de escribir.
@@ -32,7 +45,7 @@ export function makeDb(estado) {
     },
     update: async (data) => {
       if (!estado[col]?.[id]) throw new Error('NOT_FOUND');
-      estado[col][id] = { ...estado[col][id], ...structuredClone(data) };
+      estado[col][id] = conCambios(estado[col][id], structuredClone(data));
     },
     delete: async () => {
       delete estado[col]?.[id];
@@ -98,7 +111,7 @@ export function makeDb(estado) {
         estado[p.col] ||= {};
         if (p.tipo === 'delete') delete estado[p.col][p.id];
         else
-          estado[p.col][p.id] = p.tipo === 'set' ? p.data : { ...estado[p.col][p.id], ...p.data };
+          estado[p.col][p.id] = p.tipo === 'set' ? p.data : conCambios(estado[p.col][p.id], p.data);
       }
       ops.push(...pendientes);
       return r;

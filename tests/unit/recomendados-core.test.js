@@ -185,14 +185,22 @@ describe('calcularRecomendados', () => {
   const de = (/** @type {any} */ r, /** @type {string} */ cc) =>
     r.pedidos.find((p) => p.cardCode === cc);
 
-  it('arma el pedido con recompra y vecinos, y cierra el total', () => {
+  const skus = (/** @type {any} */ parte) => parte.lineas.map((x) => x.sku).sort();
+
+  it('separa lo que ya compró de lo que llevan las casas de la zona', () => {
     const p = de(calcularRecomendados(escenario(), cfg), 'A');
-    expect(p.lineas.map((x) => x.sku).sort()).toEqual(['CANA', 'LINEA', 'REEL']);
-    expect(p.total).toBe(p.lineas.reduce((a, x) => a + x.cantidad * x.precio, 0));
-    const reel = p.lineas.find((x) => x.sku === 'REEL');
+    expect(skus(p.historial)).toEqual(['REEL']);
+    expect(skus(p.zona)).toEqual(['CANA', 'LINEA']);
+    for (const x of [p.historial, p.zona]) {
+      expect(x.total).toBe(x.lineas.reduce((a, l) => a + l.cantidad * l.precio, 0));
+    }
+    expect(p.total).toBe(p.historial.total + p.zona.total);
+    const [reel] = p.historial.lineas;
     expect(reel.cantidad).toBe(10);
     expect(reel.motivo).toBe('Lo compra cada 4 semanas y hace 3 meses que no lleva');
-    expect(p.lineas.find((x) => x.sku === 'CANA').motivo).toBe('Lo llevan 4 casas de Pueblo Uno');
+    expect(p.zona.lineas.find((x) => x.sku === 'CANA').motivo).toBe(
+      'Lo llevan 4 casas de Pueblo Uno'
+    );
   });
   it('no ofrece lo pendiente, lo que no tiene stock ni lo fuera de temporada', () => {
     const e = escenario({ pendientes: new Map([['A', new Set(['REEL'])]]) });
@@ -207,22 +215,29 @@ describe('calcularRecomendados', () => {
         ars: 300000,
         tipo: 'INVOICE',
       });
-    const r = calcularRecomendados(e, normalizarConfig({ minimoArs: 1, minimoArticulos: 1 }));
-    expect(de(r, 'A').lineas.map((x) => x.sku)).toEqual(['LINEA']);
+    const a = de(calcularRecomendados(e, cfg), 'A');
+    expect(a.historial).toBeNull();
+    expect(skus(a.zona)).toEqual(['LINEA']);
   });
   it('tope del 25% del stock libre', () => {
     const e = escenario();
     e.articulos[0].libre = 12;
-    expect(
-      de(calcularRecomendados(e, normalizarConfig({ minimoArs: 1 })), 'A').lineas.find(
-        (x) => x.sku === 'REEL'
-      ).cantidad
-    ).toBe(3);
+    expect(de(calcularRecomendados(e, cfg), 'A').historial.lineas[0].cantidad).toBe(3);
   });
-  it('si no llega al mínimo no hay pedido', () => {
-    expect(
-      de(calcularRecomendados(escenario(), normalizarConfig({ minimoArs: 50000000 })), 'A')
-    ).toBeUndefined();
+  it('un pedido chico se arma igual', () => {
+    const c2 = normalizarConfig({ minimoArs: 50000000 });
+    const r = calcularRecomendados(escenario(), c2);
+    expect(de(r, 'A').historial).toMatchObject({ total: 500000 });
+    expect(r.resumen).toMatchObject({ historial: 1, zona: 2, chicos: 3 });
+  });
+  it('cada pedido respeta el tope por su cuenta', () => {
+    const c2 = normalizarConfig({ minimoArs: 500000, maximoArs: 500000 });
+    const p = de(calcularRecomendados(escenario(), c2), 'A');
+    expect(p.historial.total).toBe(500000);
+    expect(p.zona.total).toBeGreaterThan(0);
+  });
+  it('quien compró hace poco y no tiene nada nuevo no aparece', () => {
+    expect(de(calcularRecomendados(escenario(), cfg), 'B')).toBeUndefined();
   });
   it('una compra devuelta entera no cuenta como compra', () => {
     const e = escenario();
@@ -235,16 +250,14 @@ describe('calcularRecomendados', () => {
       ars: -1500000,
       tipo: 'CREDIT_NOTE',
     });
-    const p = de(
-      calcularRecomendados(e, normalizarConfig({ minimoArs: 1, minimoArticulos: 1 })),
-      'A'
-    );
-    expect(p.lineas.map((x) => x.sku)).not.toContain('REEL');
+    const p = de(calcularRecomendados(e, cfg), 'A');
+    expect(p).toMatchObject({ historial: null, clienteNuevo: true });
+    expect(skus(p.zona)).not.toContain('REEL');
   });
-  it('un cliente sin compras recibe pedido por vecinos y queda marcado', () => {
-    // F solo tiene 2 artículos posibles: los que llevan sus vecinos.
-    const c2 = normalizarConfig({ minimoArs: 500000, minimoArticulos: 2 });
-    expect(de(calcularRecomendados(escenario(), c2), 'F')).toMatchObject({ clienteNuevo: true });
+  it('un cliente sin compras recibe solo el pedido de zona y queda marcado', () => {
+    const f = de(calcularRecomendados(escenario(), cfg), 'F');
+    expect(f).toMatchObject({ clienteNuevo: true, historial: null });
+    expect(skus(f.zona)).toEqual(['CANA', 'LINEA']);
   });
   it('ordena de mayor a menor y repite el mismo resultado con las filas en otro orden', () => {
     const a = calcularRecomendados(escenario(), cfg);
@@ -258,7 +271,8 @@ describe('calcularRecomendados', () => {
   });
   it('los motivos no nombran a otros clientes ni usan jerga', () => {
     const m = calcularRecomendados(escenario(), cfg)
-      .pedidos.flatMap((p) => p.lineas.map((x) => x.motivo))
+      .pedidos.flatMap((p) => [p.historial, p.zona].flatMap((x) => x?.lineas ?? []))
+      .map((x) => x.motivo)
       .join(' ');
     expect(m).not.toMatch(/CASA [A-F]|SKU|score|backorder/i);
   });

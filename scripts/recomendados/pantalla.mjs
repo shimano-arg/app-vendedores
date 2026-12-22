@@ -57,13 +57,14 @@ function simular() {
     provincia: 'Provincia',
     vendedor: i % 3 === 2 ? 'BETO' : 'ANA',
     clienteNuevo: i % 5 === 1,
-    total: total + i * 10000,
-    articulos: 4,
+    // Uno nuevo de cada cinco; otro de cada cinco no tiene nada en la zona.
+    historial: i % 5 === 1 ? null : { total: total + i * 10000, articulos: 4, orden: null },
+    zona: i % 5 === 2 ? null : { total: 480000, articulos: 2, orden: null },
   }));
   const sim = { modo: 'ok', llamadas: [] };
   window.__sim = sim;
   sim.olvidarEnvios = () => {
-    for (const p of TODOS) delete p.orden;
+    for (const p of TODOS) for (const x of [p.historial, p.zona]) if (x) x.orden = null;
   };
   const error = (code) => Object.assign(new Error(code), { code: `functions/${code}` });
   const responder = (nombre, datos) => {
@@ -77,26 +78,30 @@ function simular() {
       return { calculadoAt: new Date().toISOString(), pedidos };
     }
     if (datos.accion === 'resumen') {
-      const enviados = TODOS.filter((x) => x.orden).length;
+      const enviados = TODOS.filter((x) => x.historial?.orden || x.zona?.orden).length;
       return { enviados, montoEnviado: enviados * total, pedidosFacturados: 1, facturado: 1500000, totalDelMes: 40000000 };
     }
     const p = TODOS.find((x) => x.cardCode === datos.cardCode && mios(x));
-    if (!p) throw error('not-found');
+    if (!p?.[datos.tipo]) throw error('not-found');
     if (datos.accion === 'enviar') {
       if (sim.modo === 'ok') {
-        p.orden = '801';
+        p[datos.tipo].orden = '801';
         return { ok: true, orden: '801', sumado: false };
       }
       if (sim.modo === 'cruzado') return { ok: false, mensaje: 'El cliente ya pidió alguno de estos artículos.' };
     }
-    const lineas = sim.modo === 'agotado' ? [] : sim.modo === 'poco' ? LINEAS.slice(0, 2) : LINEAS;
+    const lineas = sim.modo === 'agotado' ? [] : sim.modo === 'poco' || datos.tipo === 'zona' ? LINEAS.slice(0, 2) : LINEAS;
     return {
       ...p,
       razonSocial: 'RAZÓN DE EJEMPLO',
       texto: ['El Modelo Uno 4000 ya se trabaja en la zona.', 'Buen momento para reponer el Modelo Dos 2500.'],
       lineas,
       total: lineas.reduce((s, l) => s + l.importe, 0),
-      bajoElMinimo: ['poco', 'agotado'].includes(sim.modo),
+      minimoArs: 1000000,
+      minimoArticulos: 3,
+      bajoElMinimo: lineas.length < 4,
+      bajoPorStock: ['poco', 'agotado'].includes(sim.modo),
+      orden: p[datos.tipo].orden,
       stockEnVivo: true,
       cambio: datos.accion === 'enviar',
     };
@@ -216,6 +221,9 @@ const desborde = (page) =>
     return c.scrollWidth > c.clientWidth + 1 || r.right > innerWidth + 1 || r.left < -1;
   });
 
+const HISTORIAL = '.rec-fila [data-tipo="historial"]';
+const ZONA = '.rec-fila [data-tipo="zona"]';
+
 async function recorrer(nombre, medidas) {
   console.log(`\n${nombre}`);
   const page = await abrirApp({ ...medidas, rol: 'vendedor', vendedor: 'ANA' });
@@ -241,13 +249,27 @@ async function recorrer(nombre, medidas) {
   controlar(!(await page.texto('#rec-cuerpo')).includes('BETO'), 'no aparece la cartera de otro');
   controlar((await page.texto('#rec-objetivo')).includes('$ 6.000.000'), 'muestra lo que falta para el objetivo');
   controlar(!(await desborde(page)), 'la lista entra a lo ancho');
+  controlar(
+    await page.evaluate(() => {
+      const f = [...document.querySelectorAll('.rec-fila')];
+      const nuevas = f.filter((x) => x.innerText.includes('Cliente nuevo'));
+      return f.every((x) => x.querySelectorAll('.rec-opcion').length === 2) && nuevas.length > 0 && nuevas.every((x) => { const b = x.querySelector('.rec-opcion'); return b.disabled && b.innerText.includes('Nunca compró'); });
+    }),
+    'cada cliente tiene dos opciones, y sin compras la de historial está deshabilitada'
+  );
   await page.foto(`${nombre}-1-lista`);
 
   await page.type('#rec-q', 'ejemplo 10');
   controlar((await page.$$('.rec-fila')).length === 1, 'el buscador filtra');
   controlar(await page.$eval('#rec-q', (e) => e === document.activeElement), 'el buscador no pierde el foco');
 
-  await page.click('.rec-fila');
+  await page.click(ZONA);
+  await page.waitForFunction(() => document.getElementById('rec-cuerpo').innerText.includes('Es un pedido chico'), { timeout: 5000 }).catch(() => {});
+  controlar((await page.texto('#rec-cuerpo')).includes('no llega a $ 1.000.000'), 'el de zona se abre y avisa que es chico');
+  controlar(!!(await page.$('[data-rec="enviar"]')), 'y se puede enviar igual');
+  await page.foto(`${nombre}-1b-zona`);
+  await page.click('#rec-volver');
+  await page.click(HISTORIAL);
   await espera(page, '.rec-lineas li');
   const detalle = await page.texto('#rec-cuerpo');
   controlar((await page.$$('.rec-lineas li')).length === 4, 'el pedido trae sus artículos');
@@ -286,7 +308,9 @@ async function recorrer(nombre, medidas) {
   controlar((await page.$eval('#rec-q', (e) => e.value)) === 'ejemplo 10', 'y conserva la búsqueda');
   controlar((await page.texto('.rec-fila')).includes('Orden 801'), 'la lista marca el que ya se envió');
   controlar(!(await page.$('.rec-medicion')), 'el resumen no le aparece a un vendedor');
-  await page.click('.rec-fila');
+  controlar(!(await page.texto(ZONA)).includes('Orden'), 'y el otro pedido sigue disponible');
+  await page.foto(`${nombre}-2d-lista-enviado`);
+  await page.click(HISTORIAL);
   await espera(page, '.rec-listo');
   controlar(!(await page.$(ENVIAR)), 'al reabrirlo sigue como enviado');
   await page.click('#rec-volver');
@@ -296,7 +320,7 @@ async function recorrer(nombre, medidas) {
     await page.evaluate((m) => {
       window.__sim.modo = m;
     }, modo);
-    await page.click('.rec-fila');
+    await page.click(HISTORIAL);
     await page.waitForFunction((t) => document.getElementById('rec-cuerpo').innerText.includes(t), { timeout: 5000 }, contiene).catch(() => {});
     controlar((await page.texto('#rec-cuerpo')).includes(contiene), `caso "${modo}": lo explica`);
     await page.foto(`${nombre}-3-${modo}`);
@@ -321,7 +345,7 @@ async function recorrer(nombre, medidas) {
   const propios = page.errores.filter((e) => /rec-|recomendad/i.test(e));
   controlar(propios.length === 0, `sin errores de la sección${propios.length ? `: ${propios[0]}` : ''}`);
   const enviado = await page.evaluate(() => window.__sim.llamadas.filter((l) => l.nombre === 'pedidosRecomendadosCF').map((l) => Object.keys(l.datos).join()));
-  controlar(enviado.length > 0 && enviado.every((k) => ['accion', 'accion,cardCode', 'accion,cardCode,total'].includes(k)), 'no manda rol ni vendedor al servidor');
+  controlar(enviado.length > 0 && enviado.every((k) => ['accion', 'accion,cardCode,tipo', 'accion,cardCode,tipo,total'].includes(k)), 'no manda rol ni vendedor al servidor');
   await page.close();
 }
 

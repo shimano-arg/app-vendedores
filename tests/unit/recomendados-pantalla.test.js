@@ -2,7 +2,9 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import {
   filtrarPedidos,
+  motivoSinPedido,
   textoArmado,
+  textoAviso,
   textoObjetivo,
   textoResumen,
 } from '../../src/pure/recomendados-vista.js';
@@ -58,6 +60,28 @@ describe('textos y filtros', () => {
   });
 });
 
+describe('los dos pedidos de un cliente', () => {
+  it('dice por qué no se puede abrir', () => {
+    expect(motivoSinPedido('historial', true)).toBe('Nunca compró');
+    expect(motivoSinPedido('historial', false)).toBe('Nada para reponer hoy');
+    expect(motivoSinPedido('zona', true)).toBe('Nada nuevo en la zona');
+  });
+  it('avisa si es chico y distingue si fue por el stock', () => {
+    const p = { total: 400000, minimoArs: 1000000, minimoArticulos: 3, lineas: [1] };
+    const chico = { ...p, bajoElMinimo: true, bajoPorStock: false };
+    expect(textoAviso(chico)).toBe(
+      'Es un pedido chico: no llega a $ 1.000.000. Podés enviarlo igual.'
+    );
+    expect(textoAviso({ ...chico, bajoPorStock: true })).toBe(
+      'Quedó menos stock que a la mañana: el pedido bajó a $ 400.000.'
+    );
+    expect(textoAviso({ ...p, total: 2000000, bajoElMinimo: false })).toBe(
+      'Es un pedido chico: tiene menos de 3 artículos. Podés enviarlo igual.'
+    );
+    expect(textoAviso({ ...p, bajoElMinimo: false, lineas: [1, 2, 3] })).toBe('');
+  });
+});
+
 describe('conexión con la app', () => {
   it('el botón va al lado de Pedidos del mes y arranca oculto', () => {
     const desde = INDEX.indexOf('id="pedidos-mes-btn"');
@@ -76,7 +100,7 @@ describe('conexión con la app', () => {
     const src = leer('src/domains/pedidos-recomendados.js');
     expect(src).not.toMatch(/fbDb|\.collection\(|\.doc\(/);
     expect(src).toContain("pedir({ accion: 'lista' }");
-    expect(src).toContain("pedir({ accion: 'detalle', cardCode }");
+    expect(src).toContain("pedir({ accion: 'detalle', cardCode, tipo }");
   });
   it('sin palabras internas en pantalla', () => {
     const textos = leer('src/domains/pedidos-recomendados.js').replace(/\/\*[\s\S]*?\*\//g, '');

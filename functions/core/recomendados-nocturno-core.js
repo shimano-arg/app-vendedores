@@ -9,11 +9,13 @@
  * Corre aunque la pantalla esté apagada, para poder controlarla antes de
  * mostrarla. Se frena con `pausado: true` en app_config/recomendados_config.
  */
-import { calcularRecomendados, diasEntre, normalizarConfig } from './recomendados-core.js';
+import { calcularRecomendados, diasEntre, normalizarConfig, TIPOS } from './recomendados-core.js';
 import { leerDatos } from './recomendados-datos.js';
 import { huellaTexto, textoFijo, validarTexto } from './recomendados-textos-core.js';
 
 /** @typedef {import('./recomendados-core.js').Pedido} Pedido */
+/** @typedef {import('./recomendados-core.js').Parte} Parte */
+/** @typedef {typeof TIPOS[number]} Tipo */
 
 export const COLECCION = 'pedidos_recomendados';
 export const DIAS_VIGENCIA = 3;
@@ -27,6 +29,7 @@ export const ESQUEMA_HISTORIAL = [
   { name: 'rec_id', type: 'STRING', mode: 'REQUIRED' },
   { name: 'card_code', type: 'STRING', mode: 'REQUIRED' },
   { name: 'vendedor', type: 'STRING' },
+  { name: 'tipo', type: 'STRING' },
   { name: 'cliente_nuevo', type: 'BOOLEAN' },
   { name: 'total', type: 'FLOAT' },
   { name: 'tope', type: 'FLOAT' },
@@ -51,31 +54,42 @@ export const ESQUEMA_HISTORIAL = [
 ];
 
 /** Sirve también como identificador único al pasar el pedido a la espera. */
-export function idRecomendacion(/** @type {string} */ cardCode, /** @type {string} */ fecha) {
-  return `rec-${fecha.replace(/-/g, '')}-${cardCode.replace(/[^A-Za-z0-9_-]/g, '_')}`;
+export function idRecomendacion(
+  /** @type {string} */ cardCode,
+  /** @type {string} */ fecha,
+  /** @type {Tipo} */ tipo
+) {
+  return `rec-${fecha.replace(/-/g, '')}-${cardCode.replace(/[^A-Za-z0-9_-]/g, '_')}-${tipo}`;
 }
 
 /** @param {Pedido[]} pedidos @param {string} fecha */
 export function filasHistorial(pedidos, fecha) {
-  return pedidos.map((p) => ({
-    fecha,
-    rec_id: idRecomendacion(p.cardCode, fecha),
-    card_code: p.cardCode,
-    vendedor: p.vendedor,
-    cliente_nuevo: p.clienteNuevo,
-    total: p.total,
-    tope: p.tope,
-    vecinos: p.vecinos,
-    radio_km: p.radioKm,
-    lineas: p.lineas.map((l) => ({
-      sku: l.sku,
-      cantidad: l.cantidad,
-      precio: l.precio,
-      importe: l.importe,
-      puntaje: l.puntaje,
-      ...l.razones,
-    })),
-  }));
+  return pedidos.flatMap((p) =>
+    TIPOS.flatMap((tipo) => {
+      const parte = p[tipo];
+      if (!parte) return [];
+      return {
+        fecha,
+        rec_id: idRecomendacion(p.cardCode, fecha, tipo),
+        card_code: p.cardCode,
+        vendedor: p.vendedor,
+        tipo,
+        cliente_nuevo: p.clienteNuevo,
+        total: parte.total,
+        tope: p.tope,
+        vecinos: p.vecinos,
+        radio_km: p.radioKm,
+        lineas: parte.lineas.map((l) => ({
+          sku: l.sku,
+          cantidad: l.cantidad,
+          precio: l.precio,
+          importe: l.importe,
+          puntaje: l.puntaje,
+          ...l.razones,
+        })),
+      };
+    })
+  );
 }
 
 /**
@@ -130,7 +144,10 @@ async function redactarTextos({ db, pendientes, limiteMs, now, redactar }) {
           cuenta.descartados++;
           continue;
         }
-        await db.collection(COLECCION).doc(p.cardCode).update({ texto, textoOrigen: 'ia' });
+        await db
+          .collection(COLECCION)
+          .doc(p.cardCode)
+          .update({ [`${p.tipo}.texto`]: texto, [`${p.tipo}.textoOrigen`]: 'ia' });
         cuenta.escritos++;
       } catch {
         seguidas++;
@@ -168,26 +185,41 @@ export async function correrRecomendados(deps) {
   );
   controlarCantidad(pedidos.length, [...previos.values()], datos.hoy);
 
-  const docs = pedidos.map((p) => {
-    const { vendedor, ...resto } = p;
-    const huella = huellaTexto(p.lineas);
-    const previo = previos.get(p.cardCode);
-    const recId = idRecomendacion(p.cardCode, datos.hoy);
+  const enviadoHoy = (/** @type {string} */ cc, /** @type {Tipo} */ tipo) => {
+    const x = previos.get(cc)?.[tipo];
+    return x?.enviado && x.recId === idRecomendacion(cc, datos.hoy, tipo) ? x : null;
+  };
+  const preparar = (/** @type {Pedido} */ p, /** @type {Tipo} */ tipo) => {
+    // Repetir la corrida en el día no borra lo que ya se envió.
+    const enviado = enviadoHoy(p.cardCode, tipo);
+    const parte = p[tipo];
+    if (enviado || !parte) return enviado;
+    const huella = huellaTexto(parte.lineas);
+    const previo = previos.get(p.cardCode)?.[tipo];
     const sirve = previo?.textoOrigen === 'ia' && previo.textoHuella === huella;
     return {
-      ...resto,
-      assignedVendor: vendedor,
-      recId,
-      // Repetir la corrida en el día no borra que ya se envió.
-      ...(previo?.recId === recId && previo.enviado ? { enviado: previo.enviado } : {}),
-      fecha: datos.hoy,
-      calculadoAt: new Date(inicio).toISOString(),
-      texto: sirve ? previo.texto : textoFijo(p.lineas),
+      ...parte,
+      recId: idRecomendacion(p.cardCode, datos.hoy, tipo),
+      texto: sirve ? previo.texto : textoFijo(parte.lineas),
       textoOrigen: sirve ? 'ia' : 'fijo',
       textoHuella: huella,
     };
+  };
+  const docs = pedidos.map((p) => {
+    const { vendedor, ...resto } = p;
+    return {
+      ...resto,
+      assignedVendor: vendedor,
+      fecha: datos.hoy,
+      calculadoAt: new Date(inicio).toISOString(),
+      historial: preparar(p, 'historial'),
+      zona: preparar(p, 'zona'),
+    };
   });
-  const vigentes = new Set(docs.map((d) => d.cardCode));
+  const vigentes = new Set([
+    ...docs.map((d) => d.cardCode),
+    ...[...previos.keys()].filter((id) => TIPOS.some((t) => enviadoHoy(id, t))),
+  ]);
   await guardar(db, [
     ...docs.map((d) => ({ id: d.cardCode, data: d })),
     ...[...previos.keys()].filter((id) => !vigentes.has(id)).map((id) => ({ id })),
@@ -203,7 +235,13 @@ export async function correrRecomendados(deps) {
 
   const textos = await redactarTextos({
     db,
-    pendientes: docs.filter((d) => d.textoOrigen === 'fijo'),
+    pendientes: docs.flatMap((d) =>
+      TIPOS.filter((t) => d[t]?.textoOrigen === 'fijo' && !d[t].enviado).map((tipo) => ({
+        cardCode: d.cardCode,
+        tipo,
+        lineas: d[tipo].lineas,
+      }))
+    ),
     limiteMs: inicio + (deps.maximoMs ?? 360000),
     now,
     redactar: deps.redactar,
@@ -212,6 +250,6 @@ export async function correrRecomendados(deps) {
   const aviso = textos.fallidos > 0 ? '; la IA no respondió en algunos' : '';
   return {
     errores,
-    detalle: `${pedidos.length} pedidos para ${resumen.clientes} clientes${aviso}`,
+    detalle: `${resumen.historial} de historial y ${resumen.zona} de zona para ${resumen.clientes} clientes${aviso}`,
   };
 }

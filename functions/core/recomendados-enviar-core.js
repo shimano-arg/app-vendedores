@@ -91,17 +91,18 @@ async function armarOrden(
 
 /**
  * @param {{ db: any, now: number }} deps
- * @param {{ auth: any, rol: string, pedido: any, actual: { lineas: any[], total: number }, visto: unknown, fecha: string }} x
- *   `pedido` es el guardado y `actual` el revisado recién
+ * @param {{ auth: any, rol: string, pedido: any, tipo: 'historial'|'zona', actual: { lineas: any[], total: number }, visto: unknown, fecha: string }} x
+ *   `pedido` es el guardado, `tipo` cuál de los dos y `actual` el revisado recién
  * @returns {Promise<{ ok: true, orden: string, sumado: boolean }
  *   | { ok: false, cambio: true } | { ok: false, mensaje: string }>}
  */
 export async function enviarRecomendado(
   { db, now },
-  { auth, rol, pedido: p, actual, visto, fecha }
+  { auth, rol, pedido: p, tipo, actual, visto, fecha }
 ) {
-  const ref = db.collection(COLECCION_EVENTOS).doc(`${p.recId}-enviado`);
-  const envioRef = db.collection('pedido_draft_locks').doc(`espera_${p.recId}`);
+  const { recId } = p[tipo];
+  const ref = db.collection(COLECCION_EVENTOS).doc(`${recId}-enviado`);
+  const envioRef = db.collection('pedido_draft_locks').doc(`espera_${recId}`);
   const at = new Date(now).toISOString();
   const lineas = actual.lineas.map(({ sku, desc, cantidad, precio, importe, motivo }) => ({
     sku,
@@ -113,8 +114,9 @@ export async function enviarRecomendado(
   }));
   const nuevo = {
     tipo: 'enviado',
+    origen: tipo,
     estado: 'enviando',
-    recId: p.recId,
+    recId,
     cardCode: p.cardCode,
     assignedVendor: p.assignedVendor,
     uid: auth.uid,
@@ -150,12 +152,12 @@ export async function enviarRecomendado(
     numero = await reservarNumero(db);
     await ref.set({ ...evento, orderNumber: numero });
     const orden = { ...(await armarOrden(db, p, auth, lineas)), orderNumber: numero };
-    const recomendados = lineas.map((l) => ({ recId: p.recId, sku: l.sku, qty: l.cantidad, at }));
+    const recomendados = lineas.map((l) => ({ recId, sku: l.sku, qty: l.cantidad, at }));
     const guardar = (/** @type {string|null} */ unificarCon) =>
       guardarCargaEsperaCore(
         { fbDb: db, now: () => new Date(now), recomendados },
         {
-          requestId: p.recId,
+          requestId: recId,
           sourceLabel: 'pedido_recomendado',
           orden,
           ...(unificarCon && { unificarCon }),
@@ -178,6 +180,6 @@ export async function enviarRecomendado(
   await db
     .collection('pedidos_recomendados')
     .doc(p.cardCode)
-    .update({ enviado: { at: evento.at, orderNumber, sumado } });
+    .update({ [`${tipo}.enviado`]: { at: evento.at, orderNumber, sumado } });
   return { ok: true, orden: orderNumber, sumado };
 }

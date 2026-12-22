@@ -4857,6 +4857,8 @@ export const calcularRecomendadosCF = onSchedule(
               writeDisposition: 'WRITE_TRUNCATE',
               createDisposition: 'CREATE_IF_NEEDED',
               timePartitioning: { type: 'DAY', field: 'fecha' },
+              // Una columna nueva del esquema se agrega sola a la tabla.
+              schemaUpdateOptions: ['ALLOW_FIELD_ADDITION'],
               schema: { fields: ESQUEMA_HISTORIAL },
               location: 'southamerica-east1',
             });

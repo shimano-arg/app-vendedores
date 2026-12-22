@@ -54,6 +54,29 @@ export function textoObjetivo(objetivo, facturado) {
     : 'Ya llegaste a tu objetivo del mes';
 }
 
+/**
+ * Por qué un cliente no tiene ese pedido.
+ * @param {'historial'|'zona'} tipo
+ * @param {boolean} clienteNuevo
+ */
+export function motivoSinPedido(tipo, clienteNuevo) {
+  if (tipo === 'zona') return 'Nada nuevo en la zona';
+  return clienteNuevo ? 'Nunca compró' : 'Nada para reponer hoy';
+}
+
+/** Aviso de pedido chico, o ''. */
+export function textoAviso(/** @type {any} */ p) {
+  if (p.bajoElMinimo && p.bajoPorStock) {
+    return `Quedó menos stock que a la mañana: el pedido bajó a ${fmtArs(p.total)}.`;
+  }
+  if (p.bajoElMinimo) {
+    return `Es un pedido chico: no llega a ${fmtArs(p.minimoArs)}. Podés enviarlo igual.`;
+  }
+  return p.lineas.length < p.minimoArticulos
+    ? `Es un pedido chico: tiene menos de ${p.minimoArticulos} artículos. Podés enviarlo igual.`
+    : '';
+}
+
 /** Lo enviado a la lista de espera y lo facturado este mes. */
 export function textoResumen(/** @type {any} */ r) {
   const n = (/** @type {number} */ x) => (x === 1 ? '1 pedido' : `${x} pedidos`);
