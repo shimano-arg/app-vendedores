@@ -128,14 +128,21 @@ describe('M1 — interno no se adjudica órdenes viejas sin assignedVendorUid', 
   });
 });
 
-describe('M2 — interno borra solo órdenes propias', () => {
+// Decisión de Mariano (22/12/2026): el interno borra, igual que edita, las
+// órdenes propias y las de su pareja; las de otra pareja, no.
+describe('M2 — interno borra órdenes propias y de su pareja', () => {
   it('propia (ownerUid o cargadoPorUid): la borra', async () => {
     await assertSucceeds(del(UID.internoPartnered, 'wl-propia'));
     await assertSucceeds(del(UID.internoPartnered, 'wl-cargada'));
   });
 
-  it('pareja u otra pareja: NO la borra', async () => {
-    for (const id of ['wl-pareja', 'wl-ger-pareja', 'wl-otra', 'wl-legacy-otra']) {
+  it('pareja (cargada por el VDE o por otro, para un cliente del VDE): la borra', async () => {
+    await assertSucceeds(del(UID.internoPartnered, 'wl-pareja'));
+    await assertSucceeds(del(UID.internoPartnered, 'wl-ger-pareja'));
+  });
+
+  it('otra pareja, o vieja sin vendedor del cliente: NO la borra', async () => {
+    for (const id of ['wl-otra', 'wl-legacy-otra']) {
       await assertFails(del(UID.internoPartnered, id));
     }
   });
