@@ -44,6 +44,9 @@ const rechazo = (errorCode, message, data) => ({
   ...(data && { data }),
 });
 
+const ESPERA_AJENA_MESSAGE =
+  'Este cliente ya tiene una orden en espera que la cargó otra persona y no la podés modificar. Pedile a quien la cargó que agregue los productos, o avisale a Mariano.';
+
 /**
  * Órdenes en espera abiertas del cliente, la más nueva primero.
  * @param {any} tx
@@ -61,13 +64,18 @@ async function leerAbiertas(tx, fbDb, cardCode) {
 }
 
 /**
- * Esta función no pasa por firestore.rules: repite su límite para el interno.
+ * Esta función no pasa por firestore.rules: repite sus límites. El vendedor
+ * modifica solo las órdenes que cargó él, aunque el cliente sea suyo.
  * @param {any} ctx
  * @param {any[]} abiertas
  * @returns {Promise<string|null>} id de la primera orden que no puede modificar
  */
 async function fueraDeAlcance({ auth, getRoleDoc }, abiertas) {
-  if (auth.role !== 'interno') return null;
+  if (auth.role === 'admin' || auth.role === 'gerente') return null;
+  if (auth.role !== 'interno') {
+    const ajena = abiertas.find((w) => w.ownerUid !== auth.uid && w.cargadoPorUid !== auth.uid);
+    return ajena ? ajena._id : null;
+  }
   for (const waitlist of abiertas) {
     const r = await evaluateWaitlistScopeInterno({ callerUid: auth.uid, waitlist, getRoleDoc });
     if (!r.ok) return waitlist._id;
@@ -413,9 +421,10 @@ async function guardarEnTx(tx, ctx) {
 
   const ajena = await fueraDeAlcance(ctx, abiertas);
   if (ajena) {
-    return rechazo(INTERNO_FUERA_DE_PAREJA, INTERNO_FUERA_DE_PAREJA_MESSAGE, {
-      waitlistFueraDeAlcance: ajena,
-    });
+    const data = { waitlistFueraDeAlcance: ajena };
+    return auth.role === 'interno'
+      ? rechazo(INTERNO_FUERA_DE_PAREJA, INTERNO_FUERA_DE_PAREJA_MESSAGE, data)
+      : rechazo('PERMISSION_DENIED', ESPERA_AJENA_MESSAGE, data);
   }
   const [target, ...otras] = abiertas;
   if (target && entrada.unificarCon !== target._id) {
