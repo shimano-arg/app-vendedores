@@ -13,7 +13,8 @@
  *   - transaction      (5+): runTransaction (reads + validations + writes)
  *   - total            (overall): end-to-end
  *
- * Sampling: emitted for 20% of invocations (deterministic per userUid).
+ * Sampling: every successful commit (mejora de velocidad 5); rejections and
+ * idempotent hits stay at 20% of users (deterministic per userUid).
  */
 
 // Inlined from src/pure/instrumentation-helpers.js to avoid cross-package
@@ -45,6 +46,8 @@ function shouldSampleUser(uid, pct) {
 }
 
 const SAMPLING_PERCENT = 20;
+// Mejora de velocidad 5: las confirmaciones que salen bien se miden todas.
+const SAMPLING_PERCENT_OK = 100;
 
 /**
  * @typedef {{startedAt: number, phases: Record<string, number>}} PhaseTimers
@@ -58,7 +61,7 @@ export function createPhaseTimers() {
 /**
  * Mark a phase end. Idempotent per phase name (last call wins).
  *
- * @param {PhaseTimers} timers
+ * @param {PhaseTimers | undefined} timers
  * @param {string} name
  */
 export function markPhase(timers, name) {
@@ -78,7 +81,8 @@ export async function emitPhaseTimers(deps, payload, timers, outcome) {
   try {
     if (!deps || !deps.fbDb || !timers) return;
     const userUid = (payload && (payload.ownerUid || payload.userUid)) || '';
-    if (!shouldSampleUser(userUid, SAMPLING_PERCENT)) return;
+    const pct = outcome === 'ok' ? SAMPLING_PERCENT_OK : SAMPLING_PERCENT;
+    if (!shouldSampleUser(userUid, pct)) return;
     const totalMs = Date.now() - timers.startedAt;
     await deps.fbDb.collection('operations_log').add({
       type: 'commit_phase_timers',
