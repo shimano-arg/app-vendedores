@@ -476,6 +476,9 @@ export async function commitPedidoCore(deps, payload) {
     }
   }
 
+  // Mejora de velocidad 5: marcas de tiempo del tramo final (solo medición).
+  markPhase(_timers, 'vendor_resolve');
+
   // VDI P0: un interno solo confirma cuando el servidor verificó la
   // asignación autoritativa al propio VDI o a un VDE de su pareja canónica.
   // Una asignación ausente/incompleta no es una autorización implícita.
@@ -642,6 +645,7 @@ export async function commitPedidoCore(deps, payload) {
 
   // Antes de la transacción: la corrección de refs modifica el payload.
   const cargaBo = await prepararCarga(deps, payload);
+  markPhase(_timers, 'preparar_carga');
 
   // 5. runTransaction atómica.
   let attempts = 0;
@@ -650,7 +654,7 @@ export async function commitPedidoCore(deps, payload) {
     attempts++;
     try {
       const result = await deps.fbDb.runTransaction(async (/** @type {any} */ tx) => {
-        return commitInTransaction(deps, tx, payload, now, nowIso, cargaBo);
+        return commitInTransaction(deps, tx, payload, now, nowIso, cargaBo, _timers);
       });
       // FRENTE C OOM fix: log memory peak al éxito, no bloqueante.
       const _memPeakMb =
@@ -864,8 +868,9 @@ export async function commitPedidoCore(deps, payload) {
  * @param {number} now
  * @param {string} nowIso
  * @param {import('./commit-backorder-carga.js').Carga} cargaBo
+ * @param {import('./commit-phase-timers.js').PhaseTimers} [timers] marcas de tiempo (solo medición)
  */
-async function commitInTransaction(deps, tx, payload, now, nowIso, cargaBo) {
+async function commitInTransaction(deps, tx, payload, now, nowIso, cargaBo, timers) {
   const callerUid = String(deps.callerUid || '').trim();
   // §64.3 (2026-10-25) — IDEMPOTENT LOCK dentro de la tx para prevenir
   // duplicados por doble-click concurrente. SATO (2026-10-23 22:08:41 +
@@ -966,6 +971,7 @@ async function commitInTransaction(deps, tx, payload, now, nowIso, cargaBo) {
   const stockConfigRef = deps.fbDb.collection('app_config').doc('stock_snapshot');
   const stockConfigSnap = await tx.get(stockConfigRef);
   const stockConfig = stockConfigSnap.exists ? stockConfigSnap.data() || {} : {};
+  markPhase(timers, 'tx_stock_leido');
   // HOTFIX URGENTE 2026-10-25: paridad con client-side (index.html:31987-31989).
   // Python escribe warehouseBreakdown como JSON STRING (v368+ para evitar
   // límite 40k index entries Firestore). Hasta hoy el server esperaba
@@ -1247,6 +1253,7 @@ async function commitInTransaction(deps, tx, payload, now, nowIso, cargaBo) {
       }
     }
   }
+  markPhase(timers, 'tx_sap_vivo');
 
   // 5.4 Lee pedidos abiertos para computar breakdown live (para los SKUs del payload).
   // En E2 Fase 1 leemos TODOS los pedidos abiertos (como hace el trigger existente).
@@ -1315,6 +1322,7 @@ async function commitInTransaction(deps, tx, payload, now, nowIso, cargaBo) {
     });
   });
 
+  markPhase(timers, 'tx_pedidos_abiertos');
   // 5.5 Lee ingresos_reparto activos (per SKU, para pendienteReparto).
   const repartoActiveSnap = await deps.fbDb
     .collection('ingresos_reparto')
@@ -1325,6 +1333,7 @@ async function commitInTransaction(deps, tx, payload, now, nowIso, cargaBo) {
   repartoActiveSnap.forEach((/** @type {any} */ d) =>
     repartosActivos.push({ _fsId: d.id, ...d.data() })
   );
+  markPhase(timers, 'tx_repartos');
 
   // 5.5b Pre-fetch waitlist origen (si waitlistOrigenId): trae lo ya decidido al guardar.
   /** @type {{ref: any, exists: boolean, data: any} | null} */
