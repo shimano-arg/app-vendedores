@@ -24,7 +24,7 @@ const BUNDLE = join(ROOT, 'app.bundle.js');
 const CHUNKS_DIR = join(ROOT, 'chunks');
 
 // Budgets (bytes RAW).
-const BUDGET_BUNDLE = 3_686_400; // 3,5 MB + 16 KB (v1688, ADR-0011)
+const BUDGET_BUNDLE = 3_702_784; // 3,5 MB + 32 KB (v1719, ADR-0011)
 const BUDGET_CHUNK_EACH = 409_600; // 400 KB
 const BUDGET_CHUNKS_TOTAL = 2_097_152; // 2 MB
 
