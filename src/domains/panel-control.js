@@ -500,8 +500,8 @@ function _seccionNumeros(titulo, filas) {
 }
 
 function _renderPedidosYBackorder() {
-  const r = resumenPedidos(window.globalPedidos, Date.now());
-  const { backorder: b, vencido: v } = r;
+  const r = resumenPedidos(window.globalPedidos);
+  const b = r.backorder;
   return (
     _seccionNumeros('Pedidos abiertos', [
       [r.abiertos, 'pedidos abiertos en total', 'Todos los que todavía no se cerraron.'],
@@ -513,12 +513,6 @@ function _renderPedidosYBackorder() {
       ],
       [r.esperando, 'esperando stock', 'Todo lo que les falta está en backorder.'],
       [
-        r.soloVencido,
-        'con el backorder vencido',
-        'Tienen más de 90 días: ya no se les reserva stock, pero siguen abiertos.',
-        '#d97706',
-      ],
-      [
         r.sinNada,
         'sin nada pendiente',
         'No les queda ninguna unidad por entregar; falta cerrarlos.',
@@ -529,16 +523,6 @@ function _renderPedidosYBackorder() {
         b.unidades,
         'unidades esperando stock',
         _num(b.productos) + ' productos distintos, para ' + _num(b.clientes) + ' clientes.',
-      ],
-      [
-        v.unidades,
-        'unidades vencidas',
-        'Pedidas hace más de 90 días: ' +
-          _num(v.pedidos) +
-          ' pedidos de ' +
-          _num(v.clientes) +
-          ' clientes. No se suman a las de arriba.',
-        '#d97706',
       ],
       [
         r.repetidos.length,

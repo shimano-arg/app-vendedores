@@ -17,77 +17,52 @@ const l = (state, qtyOpen, code = 'A') => ({ state, qtyOpen, qty: 9, code });
 
 describe('resumenPedidos', () => {
   it('cada pedido abierto cae en un solo grupo y los grupos suman el total', () => {
-    const r = resumenPedidos(
-      [
-        ped([l('BO', 2)]),
-        ped([l('BO', 2), l('confirmed', 1, 'B')]),
-        ped([l('ASIG', 1)]),
-        ped([l('BO', 5)], { createdAt: dias(91) }),
-        ped([l('confirmed', 0)]),
-        ped([l('BO', 1)], { stage: 'pending' }),
-        ped([l('BO', 7)], { closedAt: dias(1) }),
-      ],
-      AHORA
-    );
+    const r = resumenPedidos([
+      ped([l('BO', 2)]),
+      ped([l('BO', 2), l('confirmed', 1, 'B')]),
+      ped([l('ASIG', 1)]),
+      ped([l('BO', 5)], { createdAt: dias(91) }),
+      ped([l('confirmed', 0)]),
+      ped([l('BO', 1)], { stage: 'pending' }),
+      ped([l('BO', 7)], { closedAt: dias(1) }),
+    ]);
     expect(r).toMatchObject({
       abiertos: 6,
       sinConfirmar: 1,
       porEntregar: 2,
-      esperando: 1,
-      soloVencido: 1,
+      esperando: 2,
       sinNada: 1,
     });
-    expect(r.sinConfirmar + r.porEntregar + r.esperando + r.soloVencido + r.sinNada).toBe(6);
+    expect(r.sinConfirmar + r.porEntregar + r.esperando + r.sinNada).toBe(6);
   });
 
-  it('separa el backorder vigente del vencido a los 90 días', () => {
-    const r = resumenPedidos(
-      [
-        ped([l('BO', 2, 'a'), l('BO', 3, 'B')], { createdAt: dias(90) }),
-        ped([l('BO', 4, 'A')], { clientCardCode: 'C2' }),
-        ped([l('BO', 5)], { createdAt: dias(91), clientCardCode: 'C3' }),
-        ped([l('BO', 100)], { closedAt: dias(1) }),
-      ],
-      AHORA
-    );
+  it('el backorder no vence: suma lo abierto aunque sea viejo', () => {
+    const r = resumenPedidos([
+      ped([l('BO', 2, 'a'), l('BO', 3, 'B')], { createdAt: dias(400) }),
+      ped([l('BO', 4, 'A')], { clientCardCode: 'C2' }),
+      ped([l('BO', 100)], { closedAt: dias(1) }),
+    ]);
     expect(r.backorder).toEqual({ unidades: 9, clientes: 2, productos: 2 });
-    expect(r.vencido).toEqual({ unidades: 5, clientes: 1, pedidos: 1 });
   });
 
-  it('usa la cantidad del pedido si falta la abierta, y acepta fechas de Firestore', () => {
-    const r = resumenPedidos(
-      [
-        ped([{ state: 'BO', qty: 3, code: 'A' }], {
-          createdAt: { toDate: () => new Date(dias(100)) },
-        }),
-      ],
-      AHORA
-    );
-    expect(r.vencido.unidades).toBe(3);
-  });
-
-  it('sin fecha cuenta como vigente, igual que el cálculo de stock', () => {
-    expect(resumenPedidos([ped([l('BO', 3)], { createdAt: null })], AHORA).backorder.unidades).toBe(
-      3
-    );
+  it('usa la cantidad del pedido si falta la abierta', () => {
+    const r = resumenPedidos([ped([{ state: 'BO', qty: 3, code: 'A' }])]);
+    expect(r.backorder.unidades).toBe(3);
   });
 
   it('repetidos: solo en pedidos abiertos que ya están en SAP', () => {
     const doble = [l('confirmed', 1), l('BO', 2, 'a')];
     const enSap = { transferidoSAP: { via: 'cf_auto' } };
-    const r = resumenPedidos(
-      [
-        ped(doble, { ...enSap, orderNumber: 10 }),
-        ped(doble, { ...enSap, orderNumber: 11, closedAt: dias(1) }),
-        ped(doble, { orderNumber: 12 }),
-      ],
-      AHORA
-    );
+    const r = resumenPedidos([
+      ped(doble, { ...enSap, orderNumber: 10 }),
+      ped(doble, { ...enSap, orderNumber: 11, closedAt: dias(1) }),
+      ped(doble, { orderNumber: 12 }),
+    ]);
     expect(r.repetidos).toEqual(['10']);
   });
 
   it('tolera datos vacíos', () => {
-    expect(resumenPedidos(undefined, AHORA).abiertos).toBe(0);
-    expect(resumenPedidos([null, { stage: 'confirmed' }], AHORA).sinNada).toBe(1);
+    expect(resumenPedidos(undefined).abiertos).toBe(0);
+    expect(resumenPedidos([null, { stage: 'confirmed' }]).sinNada).toBe(1);
   });
 });
