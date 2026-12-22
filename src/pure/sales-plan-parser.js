@@ -136,6 +136,7 @@ function detectColumns(headerRow, hintRowAbove) {
   let skuIdx = -1;
   let descIdx = -1;
   let moqIdx = -1;
+  let fobIdx = -1;
   const monthColumns = [];
   const detectedMonthsSet = new Set();
   for (let i = 0; i < headerRow.length; i++) {
@@ -175,6 +176,10 @@ function detectColumns(headerRow, hintRowAbove) {
       moqIdx = i;
       continue;
     }
+    if (s === 'sur fob') {
+      fobIdx = i;
+      continue;
+    }
     // Try direct month parse
     let monthKey = normalizeMonthLabel(raw);
     if (!monthKey && hintRowAbove && hintRowAbove[i] != null) {
@@ -192,6 +197,7 @@ function detectColumns(headerRow, hintRowAbove) {
     skuIdx,
     descIdx,
     moqIdx,
+    fobIdx,
     monthColumns,
     detectedMonths: Array.from(detectedMonthsSet).sort(),
   };
@@ -225,6 +231,8 @@ function parseSalesPlanSheet(rows) {
     err.code = 'MONTHS_NOT_FOUND';
     throw err;
   }
+  // La primera columna no tiene título: trae 'DISC 27 1H', 'NEW 27 1H' o nada.
+  const conEstado = cols.skuIdx > 0 && String(headerRow[0] ?? '').trim() === '';
   const parsedRows = [];
   const seenSku = new Set();
   for (let r = headerIdx + 1; r < rows.length; r++) {
@@ -251,7 +259,9 @@ function parseSalesPlanSheet(rows) {
         months[mc.monthKey] = Math.round(n);
       }
     }
-    parsedRows.push({ sku, description, moq, months });
+    const estado = conEstado ? String(row[0] ?? '').trim() : '';
+    const fob = Math.round((Number(row[cols.fobIdx]) || 0) * 100) / 100;
+    parsedRows.push({ sku, description, moq, months, estado, fob });
   }
   return {
     headerRowIndex: headerIdx,

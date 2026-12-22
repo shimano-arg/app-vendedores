@@ -219,13 +219,20 @@ export async function consultarPlanDemanda(deps, { auth, data }) {
     const proximos = mesesHorizonte(hoy, n);
     /** @type {Record<string, number>} */
     const porSku = {};
+    /** @type {Record<string, Record<string, number>>} */
+    const porMes = {};
     const docs = (await db.collection(PLAN).where('activo', '==', true).get()).docs;
     for (const d of docs) {
       const { itemCode, meses: cargado } = d.data();
-      const suma = proximos.reduce((s, m) => s + (Number(cargado?.[m]) || 0), 0);
-      if (suma > 0) porSku[itemCode] = (porSku[itemCode] || 0) + suma;
+      for (const m of proximos) {
+        const u = Number(cargado?.[m]) || 0;
+        if (u <= 0) continue;
+        porSku[itemCode] = (porSku[itemCode] || 0) + u;
+        porMes[itemCode] ??= {};
+        porMes[itemCode][m] = (porMes[itemCode][m] || 0) + u;
+      }
     }
-    return { meses: proximos, porSku };
+    return { meses: proximos, porSku, porMes };
   }
 
   /** @param {any} d @param {any} refDoc @param {any} stock */

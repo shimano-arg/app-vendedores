@@ -510,7 +510,7 @@ installChunkStubs('forecast', [
   'exportRecoExcel',
   'discontinueSku',
   'reactivateSku',
-  'openDiscontinuedModal',
+  'onRecoTarjeta',
 ]);
 installChunkStubs('panel-control', ['openPanelControl', 'closePanelControl', 'renderPanelControl']);
 // v1529 (2026-10-29): Dashboard de Ventas (chunk lazy, misma lista que build.js).
