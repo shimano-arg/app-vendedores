@@ -54,6 +54,7 @@ export async function consultarPlanDemanda(deps, { auth, data }) {
   const accion = data?.accion;
 
   if (accion === 'mio') return verPlan();
+  if (accion === 'totales') return verTotales();
   if (!['agregar', 'quitar', 'guardarCelda'].includes(accion))
     throw mkErr('invalid-argument', 'acción desconocida');
   if (!acceso.carga) throw mkErr('permission-denied', 'solo lectura');
@@ -207,6 +208,24 @@ export async function consultarPlanDemanda(deps, { auth, data }) {
       articulos,
       referenciaAl: typeof stock.calculadoAt === 'number' ? stock.calculadoAt : null,
     };
+  }
+
+  /** Lo que piden todos los vendedores por artículo, para Forecast. Solo compras. */
+  async function verTotales() {
+    if (!acceso.veTodo) throw mkErr('permission-denied', 'solo para compras');
+    const n = data?.meses;
+    if (!Number.isInteger(n) || n < 1 || n > 24)
+      throw mkErr('invalid-argument', 'cantidad de meses inválida');
+    const proximos = mesesHorizonte(hoy, n);
+    /** @type {Record<string, number>} */
+    const porSku = {};
+    const docs = (await db.collection(PLAN).where('activo', '==', true).get()).docs;
+    for (const d of docs) {
+      const { itemCode, meses: cargado } = d.data();
+      const suma = proximos.reduce((s, m) => s + (Number(cargado?.[m]) || 0), 0);
+      if (suma > 0) porSku[itemCode] = (porSku[itemCode] || 0) + suma;
+    }
+    return { meses: proximos, porSku };
   }
 
   /** @param {any} d @param {any} refDoc @param {any} stock */

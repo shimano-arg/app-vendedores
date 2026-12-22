@@ -72,6 +72,44 @@ describe('lista de vendedores para compras', () => {
   });
 });
 
+describe('totales para Forecast', () => {
+  const plan = {
+    a: {
+      vendorKey: 'VENDEDOR_UNO',
+      itemCode: 'A1',
+      activo: true,
+      meses: { '2027-01': 10, '2027-07': 5, '2027-08': 90 },
+    },
+    b: {
+      vendorKey: 'VENDEDOR_DOS',
+      itemCode: 'A1',
+      activo: true,
+      meses: { '2026-12': 70, '2027-02': 3 },
+    },
+    c: { vendorKey: 'VENDEDOR_DOS', itemCode: 'B2', activo: false, meses: { '2027-01': 40 } },
+    d: { vendorKey: 'VENDEDOR_UNO', itemCode: 'C3', activo: true, meses: {} },
+  };
+  it('suma lo de todos los vendedores en los próximos meses, sin lo que quitaron', async () => {
+    const { pedir } = armar({ extra: { plan_demanda: plan } });
+    const r = await pedir('jefe', { accion: 'totales', meses: 7 });
+    expect(r.porSku).toEqual({ A1: 18 });
+    expect([r.meses[0], r.meses.at(-1)]).toEqual(['2027-01', '2027-07']);
+  });
+  it('solo para compras: un vendedor no ve el total de los demás', async () => {
+    const { pedir } = armar({ extra: { plan_demanda: plan } });
+    await expect(pedir('ana', { accion: 'totales', meses: 7 })).rejects.toMatchObject({
+      code: 'permission-denied',
+    });
+  });
+  it('rechaza una cantidad de meses inválida', async () => {
+    for (const meses of [0, 25, 1.5, '7', undefined]) {
+      await expect(armar().pedir('jefe', { accion: 'totales', meses })).rejects.toMatchObject({
+        code: 'invalid-argument',
+      });
+    }
+  });
+});
+
 describe('permisos', () => {
   it('sin login', async () => {
     await expect(armar().pedir(null, { accion: 'mio' })).rejects.toMatchObject({

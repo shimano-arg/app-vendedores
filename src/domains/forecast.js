@@ -3,6 +3,7 @@
 // como side-effect y también exporta las fns nombradas; usamos side-effect
 // porque forecast.js corre en el chunk lazy y window ya está disponible.
 import '../pure/sales-plan-parser.js';
+import { COLUMNAS, calcularCompra, MESES_COMPRA } from '../pure/forecast-recomendado.js';
 import { escapeAttr } from '../pure/html-safe.js';
 
 // Globals leidos del entorno (declarados en index.html inline o bundle previo):
@@ -52,19 +53,11 @@ let _recoSearchText = '';
 let _discontinuedSkus = null; // Set<string upper> o null si no cargado
 let _discontinuedMeta = null; // {updatedAt, updatedBy}
 
-// v1114+ (F3B multiplicador dinámico): multiplicador auto por SKU = venta_2m
-// dividido por venta_6m, con cap. Override manual persistido en Firestore
-// `forecast_config/multipliers` con {skuOverrides: {SKU: {value, updatedBy, updatedAt}}}.
-let _multiplierOverrides = null; // { [SKU upper]: {value, updatedBy, updatedAt} }
-const RECO_MULT_RECENT_MONTHS = 2;
-const RECO_MULT_BASELINE_MONTHS = 6;
-const RECO_MULT_MIN = 0.5;
-const RECO_MULT_MAX = 2.5;
-const RECO_MULT_MIN_BASELINE = 0.1; // evita división por cero
+// Unidades por SKU que piden todos los vendedores. undefined = sin leer;
+// null = no se pudo leer.
+let _recoPlanDemanda;
 
-const RECO_HORIZON_MONTHS = 7;
 const RECO_VENTA_PROMEDIO_WINDOW = 3; // meses hacia atrás para promedio venta
-// RECO_DEFAULT_MULTIPLIER removed 2026-10-06 (unused, flagged by biome).
 
 // Whitelist de emails con acceso al modal FORECAST. Replica el patron de
 // "Analisis" (index.html:12625). Solo Mariano; si otro admin lo necesita
@@ -906,6 +899,7 @@ window.openForecastModal = async function () {
   }
   const el = _renderModalShell();
   el.style.display = 'block';
+  _recoPlanDemanda = undefined; // los vendedores lo cambian durante el día
   // Fase 1: cargar Sales Plans caches + renderizar tab default.
   _renderSalesPlansTab();
   _loadSalesPlanCaches()
@@ -922,99 +916,18 @@ window.closeForecastModal = function () {
 // F3A — Tabla Recomendación de Compra (tab Sales Plans)
 // ---------------------------------------------------------------------------
 
-async function _loadMultiplierOverrides() {
-  if (!window.fbDb) return;
+// El navegador no lee el Plan de demanda: el total lo entrega el servidor.
+async function _loadPlanDemanda() {
   try {
-    const doc = await window.fbDb.collection('forecast_config').doc('multipliers').get();
-    if (doc.exists) {
-      const d = doc.data() || {};
-      _multiplierOverrides = d.skuOverrides || {};
-    } else {
-      _multiplierOverrides = {};
-    }
+    const r = await window.firebase
+      .app()
+      .functions('southamerica-east1')
+      .httpsCallable('planDemandaCF')({ accion: 'totales', meses: MESES_COMPRA });
+    _recoPlanDemanda = r.data.porSku;
   } catch (e) {
-    console.warn('[FORECAST reco] load multipliers fail:', e && e.message);
-    _multiplierOverrides = {};
+    console.warn('[FORECAST reco] plan de demanda:', e && (e.code || e.message));
+    _recoPlanDemanda = null;
   }
-}
-
-async function _saveMultiplierOverride(skuUpper, value) {
-  if (!window.fbDb) return;
-  if (!_multiplierOverrides) _multiplierOverrides = {};
-  const uid = (window.currentUser && window.currentUser.email) || 'unknown';
-  _multiplierOverrides[skuUpper] = {
-    value: Number(value),
-    updatedAt: new Date().toISOString(),
-    updatedBy: uid,
-  };
-  await window.fbDb.collection('forecast_config').doc('multipliers').set({
-    skuOverrides: _multiplierOverrides,
-    updatedAt: new Date().toISOString(),
-    updatedBy: uid,
-  });
-}
-
-async function _removeMultiplierOverride(skuUpper) {
-  if (!window.fbDb || !_multiplierOverrides) return;
-  delete _multiplierOverrides[skuUpper];
-  const uid = (window.currentUser && window.currentUser.email) || 'unknown';
-  await window.fbDb.collection('forecast_config').doc('multipliers').set({
-    skuOverrides: _multiplierOverrides,
-    updatedAt: new Date().toISOString(),
-    updatedBy: uid,
-  });
-}
-
-// Auto multiplier: recent/baseline con cap. Retorna {value, source: 'auto'|'fallback'|'default', recent, baseline}.
-function _computeMultiplierAuto(skuUpper) {
-  const rec = _recoVentasSnapshot && _recoVentasSnapshot[skuUpper];
-  if (!rec || !rec.meses) return { value: 1.0, source: 'default', recent: 0, baseline: 0 };
-  const hoy = new Date();
-  const monthsBackKey = (n) => {
-    const d = new Date(hoy.getFullYear(), hoy.getMonth() - n, 1);
-    return String(d.getFullYear()) + '-' + String(d.getMonth() + 1).padStart(2, '0');
-  };
-  const collectAvg = (n) => {
-    let sum = 0;
-    let count = 0;
-    for (let i = 1; i <= n; i++) {
-      const k = monthsBackKey(i);
-      const m = rec.meses[k];
-      if (m && Number.isFinite(Number(m.qty))) {
-        sum += Number(m.qty);
-        count++;
-      }
-    }
-    return count > 0 ? { avg: sum / count, n: count } : { avg: 0, n: 0 };
-  };
-  const rec2 = collectAvg(RECO_MULT_RECENT_MONTHS);
-  const bas6 = collectAvg(RECO_MULT_BASELINE_MONTHS);
-  // Necesitamos al menos 1 mes reciente + 3 meses baseline para calcular auto.
-  if (rec2.n === 0 || bas6.n < 3 || bas6.avg < RECO_MULT_MIN_BASELINE) {
-    return { value: 1.0, source: 'default', recent: rec2.avg, baseline: bas6.avg };
-  }
-  let ratio = rec2.avg / bas6.avg;
-  if (ratio < RECO_MULT_MIN) ratio = RECO_MULT_MIN;
-  if (ratio > RECO_MULT_MAX) ratio = RECO_MULT_MAX;
-  return {
-    value: Math.round(ratio * 100) / 100,
-    source: 'auto',
-    recent: Math.round(rec2.avg * 10) / 10,
-    baseline: Math.round(bas6.avg * 10) / 10,
-  };
-}
-
-function _getEffectiveMultiplier(skuUpper) {
-  // Override manual gana
-  if (_multiplierOverrides && _multiplierOverrides[skuUpper]) {
-    return {
-      value: Number(_multiplierOverrides[skuUpper].value) || 1.0,
-      source: 'manual',
-      auto: _computeMultiplierAuto(skuUpper),
-    };
-  }
-  const auto = _computeMultiplierAuto(skuUpper);
-  return { value: auto.value, source: auto.source, auto };
 }
 
 async function _loadDiscontinuedSkus() {
@@ -1052,7 +965,7 @@ async function _loadRecoData() {
   if (!window.fbDb) throw new Error('Firestore no inicializado');
   const promises = [];
   if (!_discontinuedSkus) promises.push(_loadDiscontinuedSkus());
-  if (!_multiplierOverrides) promises.push(_loadMultiplierOverrides());
+  if (_recoPlanDemanda === undefined) promises.push(_loadPlanDemanda());
   if (!_recoStockSnapshot) {
     promises.push(
       window.fbDb
@@ -1161,16 +1074,16 @@ function _computeRecommendations() {
       const ventaMensual = _computeVentaMensualPromedio(skuUpper);
       const salesPlanFut = _computeSalesPlanFuturo(spRow);
       const moq = Number(spRow.moq || 0);
-      // v1114 F3B: multiplicador auto (recent/baseline) o override manual.
-      const multInfo = _getEffectiveMultiplier(skuUpper);
-      const multiplier = multInfo.value;
-      const demandaEsperada = ventaMensual * multiplier * RECO_HORIZON_MONTHS;
-      const balance = stockLibre + enTransito + salesPlanFut - backorder - demandaEsperada;
-      let recomendado = 0;
-      if (balance < 0) {
-        const deficit = -balance;
-        recomendado = moq > 0 ? Math.max(moq, Math.ceil(deficit / moq) * moq) : Math.ceil(deficit);
-      }
+      const planDemanda = _recoPlanDemanda ? _recoPlanDemanda[skuUpper] || 0 : null;
+      const recomendado = calcularCompra({
+        stock: stockLibre,
+        transito: enTransito,
+        forecast: salesPlanFut,
+        backorder,
+        ventaMensual,
+        planDemanda,
+        moq,
+      });
       rows.push({
         familia: fam,
         sku,
@@ -1181,11 +1094,7 @@ function _computeRecommendations() {
         backorder,
         ventaMensual: Math.round(ventaMensual * 10) / 10,
         salesPlanFut,
-        multiplier,
-        multSource: multInfo.source, // 'auto' | 'manual' | 'default' | 'fallback'
-        multAuto: multInfo.auto ? multInfo.auto.value : null, // el valor auto si hay override manual
-        demandaEsperada: Math.round(demandaEsperada * 10) / 10,
-        balance: Math.round(balance * 10) / 10,
+        planDemanda,
         recomendado,
       });
     }
@@ -1195,121 +1104,10 @@ function _computeRecommendations() {
   return rows;
 }
 
-function _fmtNumSigned(n) {
-  if (n == null || !Number.isFinite(Number(n))) return '—';
-  const v = Number(n);
-  const abs = Math.abs(v).toLocaleString('es-AR', { maximumFractionDigits: 0 });
-  return (v < 0 ? '−' : '') + abs;
-}
-
 function _fmtInt(n) {
   if (n == null || !Number.isFinite(Number(n))) return '—';
   return Math.round(Number(n)).toLocaleString('es-AR');
 }
-
-// v1114 F3B: celda multiplicador con chip auto/manual + input editable.
-function _buildMultCellHtml(r) {
-  const skuUpper = String(r.sku).trim().toUpperCase();
-  const isManual = r.multSource === 'manual';
-  const isDefault = r.multSource === 'default';
-  const val = Number(r.multiplier || 1.0).toFixed(2);
-  // Color por dirección: >1.05 verde (creciendo), <0.95 rojo (cayendo), medio gris.
-  let dirColor = 'var(--text-muted)';
-  if (r.multiplier > 1.05) dirColor = '#16a34a';
-  else if (r.multiplier < 0.95) dirColor = '#dc2626';
-
-  const chip = isManual
-    ? '<span style="display:inline-block;padding:1px 5px;background:#f59e0b;color:#fff;border-radius:8px;font-size:9px;font-weight:700;margin-left:4px" title="Override manual: pisa el auto">M</span>'
-    : isDefault
-      ? '<span style="display:inline-block;padding:1px 5px;background:#94a3b8;color:#fff;border-radius:8px;font-size:9px;font-weight:700;margin-left:4px" title="Sin datos suficientes: usa 1.0">·</span>'
-      : '<span style="display:inline-block;padding:1px 5px;background:#0d9488;color:#fff;border-radius:8px;font-size:9px;font-weight:700;margin-left:4px" title="Auto = venta 2m / venta 6m">A</span>';
-
-  const resetBtn = isManual
-    ? '<button onclick="resetMultiplier(\'' +
-      escapeAttr(skuUpper) +
-      '\')" title="Volver al auto" style="margin-left:4px;background:transparent;border:none;cursor:pointer;font-size:12px;color:var(--text-muted);padding:0">↻</button>'
-    : '';
-
-  const autoHint =
-    isManual && r.multAuto != null
-      ? ' <span style="font-size:10px;color:var(--text-muted)" title="Valor auto calculado">(auto ' +
-        Number(r.multAuto).toFixed(2) +
-        ')</span>'
-      : '';
-
-  return (
-    '<span style="display:inline-flex;align-items:center;gap:2px">' +
-    '<span onclick="editMultiplier(this, \'' +
-    escapeAttr(skuUpper) +
-    '\')" style="cursor:pointer;padding:2px 6px;border-radius:4px;background:var(--bg-secondary);font-variant-numeric:tabular-nums;font-weight:700;color:' +
-    dirColor +
-    '" title="Click para editar">' +
-    val +
-    '</span>' +
-    chip +
-    resetBtn +
-    autoHint +
-    '</span>'
-  );
-}
-
-window.editMultiplier = function (el, skuUpper) {
-  const currentVal = parseFloat(el.textContent) || 1.0;
-  const input = document.createElement('input');
-  input.type = 'number';
-  input.step = '0.05';
-  input.min = '0.1';
-  input.max = '5';
-  input.value = String(currentVal);
-  input.style.cssText =
-    'width:60px;padding:2px 4px;font-size:12px;font-weight:700;text-align:center;border:2px solid #0d9488;border-radius:4px;background:var(--bg-elevated);color:var(--text-primary);font-variant-numeric:tabular-nums';
-  const parent = el.parentNode;
-  parent.replaceChild(input, el);
-  input.focus();
-  input.select();
-
-  const commit = async () => {
-    const v = parseFloat(input.value);
-    if (Number.isNaN(v) || v < 0.1 || v > 5) {
-      _renderRecoSection();
-      return;
-    }
-    if (Math.abs(v - currentVal) < 0.001) {
-      _renderRecoSection();
-      return;
-    }
-    try {
-      await _saveMultiplierOverride(skuUpper, v);
-      _renderRecoSection();
-    } catch (e) {
-      alert('Error guardando: ' + (e.message || e));
-      _renderRecoSection();
-    }
-  };
-
-  const cancel = () => _renderRecoSection();
-
-  input.addEventListener('blur', commit);
-  input.addEventListener('keydown', (ev) => {
-    if (ev.key === 'Enter') {
-      ev.preventDefault();
-      input.blur();
-    } else if (ev.key === 'Escape') {
-      ev.preventDefault();
-      cancel();
-    }
-  });
-};
-
-window.resetMultiplier = async function (skuUpper) {
-  if (!confirm('Volver el multiplicador de ' + skuUpper + ' al cálculo automático?')) return;
-  try {
-    await _removeMultiplierOverride(skuUpper);
-    _renderRecoSection();
-  } catch (e) {
-    alert('Error: ' + (e.message || e));
-  }
-};
 
 function _renderRecoSection() {
   const cont = document.getElementById('reco-section-container');
@@ -1333,7 +1131,7 @@ function _renderRecoSectionImpl(cont) {
     cont.innerHTML = '';
     return;
   }
-  if (!_recoStockSnapshot || !_recoVentasSnapshot) {
+  if (!_recoStockSnapshot || !_recoVentasSnapshot || _recoPlanDemanda === undefined) {
     cont.innerHTML =
       '<div style="padding:40px 18px;text-align:center;color:var(--text-muted)">' +
       '<div style="display:inline-block;width:24px;height:24px;border:3px solid #0d9488;border-top-color:transparent;border-radius:50%;animation:spin 0.8s linear infinite;margin-bottom:10px"></div>' +
@@ -1382,9 +1180,9 @@ function _renderRecoSectionImpl(cont) {
   const header =
     '<div style="display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-bottom:12px">' +
     '<div style="flex:1;min-width:280px"><div style="font-size:18px;font-weight:800;color:var(--text-primary)">Recomendación de Compra</div>' +
-    '<div style="font-size:11px;color:var(--text-muted);margin-top:2px">Balance = Stock + Tránsito + Plan − Backorder − (Venta mens. × ' +
-    RECO_HORIZON_MONTHS +
-    'm)</div></div>' +
+    '<div style="font-size:11px;color:var(--text-muted);margin-top:2px">La mayor entre Vta/mes × ' +
+    MESES_COMPRA +
+    ' y Plan de demanda + Backorder − Stock − Tránsito − Forecast</div></div>' +
     upcomingBtn +
     '<div style="padding:6px 12px;background:#0d9488;color:#fff;border-radius:6px;font-size:12px;font-weight:700">' +
     _fmtInt(totalConReco) +
@@ -1421,7 +1219,6 @@ function _renderRecoSectionImpl(cont) {
 
   const rowsHtml = rows
     .map((r) => {
-      const balColor = r.balance < 0 ? '#dc2626' : r.balance < 50 ? '#f59e0b' : '#16a34a';
       const recColor = r.recomendado > 0 ? '#dc2626' : '#94a3b8';
       return (
         '<tr style="border-bottom:1px solid var(--border-subtle)">' +
@@ -1438,6 +1235,9 @@ function _renderRecoSectionImpl(cont) {
         '">' +
         escapeHtmlSafe(r.description) +
         '</td>' +
+        '<td style="padding:6px 8px;text-align:center;font-variant-numeric:tabular-nums;color:var(--text-muted);font-size:11px">' +
+        _fmtInt(r.moq) +
+        '</td>' +
         '<td style="padding:6px 8px;text-align:center;font-variant-numeric:tabular-nums;color:var(--text-primary)">' +
         _fmtInt(r.stockLibre) +
         '</td>' +
@@ -1450,22 +1250,11 @@ function _renderRecoSectionImpl(cont) {
         '<td style="padding:6px 8px;text-align:center;font-variant-numeric:tabular-nums;color:var(--text-secondary)">' +
         _fmtInt(r.ventaMensual) +
         '</td>' +
-        '<td style="padding:6px 8px;text-align:center">' +
-        _buildMultCellHtml(r) +
-        '</td>' +
-        '<td style="padding:6px 8px;text-align:center;font-variant-numeric:tabular-nums;color:var(--text-secondary)">' +
-        _fmtInt(r.demandaEsperada) +
-        '</td>' +
         '<td style="padding:6px 8px;text-align:center;font-variant-numeric:tabular-nums;color:var(--text-primary);font-weight:600">' +
         _fmtInt(r.salesPlanFut) +
         '</td>' +
-        '<td style="padding:6px 8px;text-align:center;font-variant-numeric:tabular-nums;font-weight:700;color:' +
-        balColor +
-        '">' +
-        _fmtNumSigned(r.balance) +
-        '</td>' +
-        '<td style="padding:6px 8px;text-align:center;font-variant-numeric:tabular-nums;color:var(--text-muted);font-size:11px">' +
-        _fmtInt(r.moq) +
+        '<td style="padding:6px 8px;text-align:center;font-variant-numeric:tabular-nums;color:var(--text-primary);font-weight:600">' +
+        _fmtInt(r.planDemanda) +
         '</td>' +
         '<td style="padding:6px 8px;text-align:center"><span style="display:inline-block;padding:4px 10px;border-radius:12px;background:' +
         recColor +
@@ -1489,26 +1278,21 @@ function _renderRecoSectionImpl(cont) {
   // queda fuera del viewport sin scroll visible.
   const table =
     '<div style="overflow:auto;max-height:60vh;border:1px solid var(--border-subtle);border-radius:8px">' +
-    '<table style="width:100%;min-width:1400px;border-collapse:collapse;font-size:12px">' +
+    '<table style="width:100%;min-width:1200px;border-collapse:collapse;font-size:12px">' +
     '<thead style="background:#0f172a;color:#fff;position:sticky;top:0;z-index:1"><tr>' +
-    '<th style="padding:8px;text-align:center;font-size:10px;text-transform:uppercase">Fam</th>' +
-    '<th style="padding:8px;text-align:center;font-size:10px;text-transform:uppercase">SKU</th>' +
-    '<th style="padding:8px;text-align:center;font-size:10px;text-transform:uppercase">Descripción</th>' +
-    '<th style="padding:8px;text-align:center;font-size:10px;text-transform:uppercase" title="Whs 11 disponible venta">Stock</th>' +
-    '<th style="padding:8px;text-align:center;font-size:10px;text-transform:uppercase" title="Whs 12">Tránsito</th>' +
-    '<th style="padding:8px;text-align:center;font-size:10px;text-transform:uppercase">Backorder</th>' +
-    '<th style="padding:8px;text-align:center;font-size:10px;text-transform:uppercase" title="Promedio últimos 3 meses">Vta/mes</th>' +
-    '<th style="padding:8px;text-align:center;font-size:10px;text-transform:uppercase" title="Multiplicador de tendencia = venta 2m / venta 6m. Editable (click para override).">Multip.</th>' +
-    '<th style="padding:8px;text-align:center;font-size:10px;text-transform:uppercase" title="Vta/mes × 7 meses">Demanda esp.</th>' +
-    '<th style="padding:8px;text-align:center;font-size:10px;text-transform:uppercase" title="Suma columnas Sales Plan desde mes actual">Plan futuro</th>' +
-    '<th style="padding:8px;text-align:center;font-size:10px;text-transform:uppercase">Balance</th>' +
-    '<th style="padding:8px;text-align:center;font-size:10px;text-transform:uppercase">MOQ</th>' +
-    '<th style="padding:8px;text-align:center;font-size:10px;text-transform:uppercase;background:#134e4a">Recomendado</th>' +
+    COLUMNAS.map(
+      (c) =>
+        '<th style="padding:8px;text-align:center;font-size:10px;text-transform:uppercase" title="' +
+        (c.ayuda || '') +
+        '">' +
+        c.titulo +
+        '</th>'
+    ).join('') +
     '<th style="padding:8px;text-align:center;font-size:10px;text-transform:uppercase" title="Descontinuar SKU">Acción</th>' +
     '</tr></thead><tbody>' +
     (rows.length
       ? rowsHtml
-      : '<tr><td colspan="14" style="padding:40px;text-align:center;color:var(--text-muted)">Sin resultados con los filtros actuales</td></tr>') +
+      : '<tr><td colspan="12" style="padding:40px;text-align:center;color:var(--text-muted)">Sin resultados con los filtros actuales</td></tr>') +
     '</tbody></table></div>';
 
   const footer =
@@ -1518,7 +1302,12 @@ function _renderRecoSectionImpl(cont) {
     ' de ' +
     _fmtInt(allRows.length) +
     ' SKUs · ' +
-    'Balance = Stock + Tránsito + Plan − Backorder − Demanda. Rojo = quiebre esperado. Recomendado se redondea al múltiplo de MOQ superior.' +
+    'Plan de demanda suma lo que cargaron todos los vendedores para los próximos ' +
+    MESES_COMPRA +
+    ' meses. Recomendado se redondea al múltiplo de MOQ superior.' +
+    (_recoPlanDemanda
+      ? ''
+      : ' <b style="color:#dc2626">No se pudo leer el Plan de demanda: se calculó solo con la venta. Cerrá y volvé a abrir Forecast.</b>') +
     '</div>';
 
   cont.innerHTML =
@@ -1554,59 +1343,15 @@ window.exportRecoExcel = function () {
     return;
   }
   const rows = _computeRecommendations();
+  const familias = { rods: 'Rods (Cañas)', reels: 'Reels' };
   const aoa = [
-    [
-      'Familia',
-      'SKU',
-      'Descripción',
-      'Stock',
-      'Tránsito',
-      'Backorder',
-      'Vta prom/mes',
-      'Multiplicador',
-      'Origen mult',
-      'Demanda esp. 7m',
-      'Sales Plan futuro',
-      'Balance',
-      'MOQ',
-      'Recomendado',
-    ],
+    COLUMNAS.map((c) => c.titulo),
+    ...rows.map((r) =>
+      COLUMNAS.map((c) => (c.campo === 'familia' ? familias[r.familia] : r[c.campo]))
+    ),
   ];
-  for (const r of rows) {
-    aoa.push([
-      r.familia === 'rods' ? 'Rods (Cañas)' : 'Reels',
-      r.sku,
-      r.description,
-      r.stockLibre,
-      r.enTransito,
-      r.backorder,
-      r.ventaMensual,
-      r.multiplier,
-      r.multSource || 'auto',
-      r.demandaEsperada,
-      r.salesPlanFut,
-      r.balance,
-      r.moq,
-      r.recomendado,
-    ]);
-  }
   const ws = XLSX.utils.aoa_to_sheet(aoa);
-  ws['!cols'] = [
-    { wch: 14 }, // Familia
-    { wch: 18 }, // SKU
-    { wch: 40 }, // Descripción
-    { wch: 8 }, // Stock
-    { wch: 10 }, // Tránsito
-    { wch: 11 }, // Backorder
-    { wch: 12 }, // Vta prom/mes
-    { wch: 12 }, // Multiplicador
-    { wch: 11 }, // Origen mult
-    { wch: 15 }, // Demanda esp 7m
-    { wch: 16 }, // Sales Plan futuro
-    { wch: 10 }, // Balance
-    { wch: 8 }, // MOQ
-    { wch: 12 }, // Recomendado
-  ];
+  ws['!cols'] = COLUMNAS.map((c) => ({ wch: c.ancho }));
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, ws, 'Recomendación');
   const hoy = new Date();
