@@ -93,6 +93,7 @@ describe('totales para Forecast', () => {
     const { pedir } = armar({ extra: { plan_demanda: plan } });
     const r = await pedir('jefe', { accion: 'totales', meses: 7 });
     expect(r.porSku).toEqual({ A1: 18 });
+    expect(r.porMes).toEqual({ A1: { '2027-01': 10, '2027-02': 3, '2027-07': 5 } });
     expect([r.meses[0], r.meses.at(-1)]).toEqual(['2027-01', '2027-07']);
   });
   it('solo para compras: un vendedor no ve el total de los demás', async () => {

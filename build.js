@@ -115,7 +115,7 @@ const LAZY_CHUNKS = {
     // v1112+ F3B: descontinuar / reactivar SKUs.
     'discontinueSku',
     'reactivateSku',
-    'openDiscontinuedModal',
+    'onRecoTarjeta',
   ],
   // v810 (2026-09-04) Loop iter 7: PANEL DE CONTROL Mariano-only (v611+).
   // 939 LOC de metricas/health/KPIs que solo abre 1 usuario, on-demand.

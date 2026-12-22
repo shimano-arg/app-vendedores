@@ -152,6 +152,8 @@ describe('parseSalesPlanSheet', () => {
       description: 'STELLA FX 3000',
       moq: 30,
       months: { '2027-01': 10, '2027-02': 20, '2027-05': 50 },
+      estado: '',
+      fob: 0,
     });
     expect(out.rows[1].sku).toBe('FX4000FC');
     expect(out.rows[1].months['2027-05']).toBe(25);
@@ -215,5 +217,43 @@ describe('parseSalesPlanSheet', () => {
       ['A', 'foo', 30],
     ];
     expect(() => parseSalesPlanSheet(rows)).toThrow(/meses/);
+  });
+});
+
+describe('estado, precio y mínimo de los Sales Plans reales', () => {
+  const armar = (encabezado, fila) => parseSalesPlanSheet([['', ''], encabezado, fila]).rows[0];
+  it('cañas: la primera columna no tiene título', () => {
+    const r = armar(
+      [
+        '',
+        ' Description ',
+        'SKU Code/Part No',
+        'MOQ\n12 months',
+        'Base\nFOB(USD)',
+        'SUR FOB',
+        '2027\nJan',
+      ],
+      ['DISC 27 1H', 'Caña uno', 'C1', 50, 40, 45.724, 10]
+    );
+    expect(r).toMatchObject({ sku: 'C1', estado: 'DISC 27 1H', fob: 45.72, moq: 50 });
+  });
+  it('reels: mismo formato con otros títulos', () => {
+    const r = armar(
+      [
+        '',
+        ' Description ',
+        'SKU Code/Part No',
+        'MPQ',
+        'Mininum order unit',
+        'Base FOB',
+        'SUR FOB',
+        '2027 Jan',
+      ],
+      ['', 'Reel uno', 'R1', 192, 24, 90, 100, 10]
+    );
+    expect(r).toMatchObject({ estado: '', fob: 100 });
+  });
+  it('sin esas columnas quedan vacíos', () => {
+    expect(armar(['SKU', 'Jan 2027'], ['X', 1])).toMatchObject({ estado: '', fob: 0, moq: 0 });
   });
 });
