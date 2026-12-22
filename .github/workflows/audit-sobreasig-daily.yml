@@ -10,7 +10,8 @@ name: Audit sobre-asignación diaria (CLAUDE.md §56/§40.8)
 # EL REPOSITORIO ES PÚBLICO. Acá quedan solo totales; el detalle con clientes va
 # por mail. No subir el informe como artifact ni imprimirlo en el registro.
 #
-# Rojo = hay algo para mirar (salida 1) o la auditoría falló (salida 2).
+# Rojo = la auditoría falló (salida 2). Si encuentra algo, corre bien, manda el
+# mail y deja los totales en el Panel de Control (amarillo "N para mirar").
 #
 # Secrets: FIREBASE_SERVICE_ACCOUNT (Firestore y BigQuery), GMAIL_APP_PASSWORD.
 
@@ -54,4 +55,4 @@ jobs:
           GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
           MAIL_FROM: bot.shimano.pesca@gmail.com
           MAIL_TO: erbinomariano@gmail.com
-        run: node scripts/audit/BE_detect_sobreasig_daily.cjs --mail
+        run: node scripts/audit/BE_detect_sobreasig_daily.cjs --mail --panel

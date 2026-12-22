@@ -337,7 +337,9 @@ import {
   TOOLTIP_FALTAN as SUG_TOOLTIP_FALTAN,
   explicarMatch as sugExplicarMatch,
 } from './pure/sugerencias-explain.js';
-import { resumirSincronizaciones, textoActualizado } from './pure/sync-status.js';
+// resumirSincronizaciones lo importa directo el chunk del Panel de Control
+// (2026-12-22): así la lista de controles no ocupa lugar en el paquete principal.
+import { textoActualizado } from './pure/sync-status.js';
 import {
   buildAsigRefsForLine,
   buildUnifiedFromAudit,
@@ -939,7 +941,6 @@ const phase0 = {
     findStuckPendingPedidos,
     findDeadProvisorios,
     summarizeStorageUsage,
-    resumirSincronizaciones,
     textoActualizado,
     summarizeCfHealth,
   },

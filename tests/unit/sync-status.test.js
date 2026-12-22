@@ -128,3 +128,37 @@ describe('evaluarSync fuera de horario', () => {
     expect(f.frecuencia).toBe('cada 5 min (de noche y domingos, cada 20 min)');
   });
 });
+
+// Pedido de Mariano (2026-12-22): el control de sobreasignación salía en rojo
+// "Falla" todos los días porque encontraba cosas. Ahora corre bien y deja sus
+// totales: amarillo con el número; rojo solo si no pudo correr.
+describe('controles con hallazgos', () => {
+  const conHallazgos = (h, extra) =>
+    entrada(60, {
+      hallazgos: { at: hace(59), total: 13, texto: '8 productos con stock de menos', ...h },
+      ...extra,
+    });
+  it('corrió bien y encontró cosas: amarillo con el número', () => {
+    const r = evaluarSync(conHallazgos(), 1440, AHORA);
+    expect(r).toEqual({ salud: 'yellow', texto: '13 para mirar' });
+  });
+  it('sin hallazgos: verde', () => {
+    expect(evaluarSync(conHallazgos({ total: 0 }), 1440, AHORA).salud).toBe('green');
+  });
+  it('hallazgos de una corrida anterior: no cuentan', () => {
+    expect(evaluarSync(conHallazgos({ at: hace(2000) }), 1440, AHORA).salud).toBe('green');
+  });
+  it('si dejó de correr sigue en rojo aunque tenga hallazgos', () => {
+    const e = { ...conHallazgos(), ultimaCorrida: hace(30 * 60), ultimaOk: hace(30 * 60) };
+    e.hallazgos.at = hace(30 * 60 - 1);
+    expect(evaluarSync(e, 1440, AHORA).salud).toBe('red');
+  });
+  it('la fila muestra el texto de los hallazgos', () => {
+    const doc = { syncs: { ghControlAsignacion: conHallazgos() } };
+    const fila = resumirSincronizaciones(doc, AHORA).filas.find(
+      (f) => f.clave === 'ghControlAsignacion'
+    );
+    expect(fila.detalle).toBe('8 productos con stock de menos');
+    expect(resumirSincronizaciones(doc, AHORA).conProblemas).toBe(0);
+  });
+});

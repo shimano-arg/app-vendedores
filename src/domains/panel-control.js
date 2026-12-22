@@ -17,6 +17,7 @@
 // SEGURIDAD: todos los strings user-supplied (email, action, entityName) van
 // por escapeHtml() antes de innerHTML — mismo patron que el resto del inline.
 
+import { resumirSincronizaciones } from '../pure/sync-status.js';
 import { activarPanelRecomendados, htmlPanelRecomendados } from './recomendados-panel.js';
 
 const _pure = () => (window.__phase0 && window.__phase0.pure) || {};
@@ -932,8 +933,7 @@ function _escucharSyncStatus() {
 
 function _renderSyncStatus() {
   const p = _pure();
-  if (!p.resumirSincronizaciones) return '';
-  const { filas, conProblemas } = p.resumirSincronizaciones(window.SYNC_STATUS, Date.now());
+  const { filas, conProblemas } = resumirSincronizaciones(window.SYNC_STATUS, Date.now());
   const th = (t) =>
     '<th style="text-align:left;padding:6px 8px;font-weight:700;color:var(--text-secondary)">' +
     t +

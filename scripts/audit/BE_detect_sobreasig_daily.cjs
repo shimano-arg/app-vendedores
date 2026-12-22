@@ -1,5 +1,7 @@
 #!/usr/bin/env node
-// BE_detect_sobreasig_daily — auditoría diaria de sobreasignación. SOLO LECTURA.
+// BE_detect_sobreasig_daily — auditoría diaria de sobreasignación. Solo lee
+// pedidos y stock; lo único que escribe son los totales para el Panel de Control
+// (app_config/sync_status, syncs.ghControlAsignacion.hallazgos).
 //
 // Dos preguntas:
 //   1. ¿Qué productos tienen más unidades prometidas que stock en depósito 11?
@@ -21,7 +23,9 @@
 // Uso local:
 //   node scripts/audit/BE_detect_sobreasig_daily.cjs --html=informe.html
 //
-// Salida: 0 sin novedades, 1 hay algo para mirar, 2 la auditoría falló.
+// Salida: 0 la auditoría corrió (haya o no algo para mirar), 2 falló.
+// 2026-12-22: antes salía 1 cuando encontraba algo y el panel lo mostraba en
+// rojo "Falla" todos los días. Ahora los hallazgos van al panel en amarillo.
 'use strict';
 
 const PROJECT = 'app-vendedores-shimano';
@@ -281,6 +285,30 @@ async function enviarMail(html, asunto) {
     .sendMail({ from: MAIL_FROM, to: MAIL_TO, subject: asunto, html });
 }
 
+/**
+ * Totales para el Panel de Control. El repositorio es público y el panel lo ven
+ * los internos: solo números, sin clientes ni productos.
+ */
+function hallazgosPanel(r, at) {
+  const productos = r.riesgo.length;
+  const ofertas = r.incompletas.length;
+  const unidadesFaltan = sumar(r.riesgo, 'faltan');
+  const partes = [];
+  if (productos)
+    partes.push(`${productos} productos con más prometido que stock (${unidadesFaltan} u.)`);
+  if (ofertas) partes.push(`${ofertas} ofertas cerradas con unidades afuera`);
+  if (!r.sapLeido) partes.push('No se pudieron leer las ofertas de SAP');
+  return {
+    at,
+    total: productos + ofertas + (r.sapLeido ? 0 : 1),
+    productos,
+    unidadesFaltan,
+    ofertasIncompletas: ofertas,
+    sapLeido: !!r.sapLeido,
+    texto: partes.join(' · ') || 'Sin novedades',
+  };
+}
+
 async function main() {
   const args = process.argv.slice(2);
   const ruta = (args.find((a) => a.startsWith('--html=')) || '').slice(7);
@@ -328,10 +356,25 @@ async function main() {
     );
     console.log('Detalle enviado por mail.');
   }
-  return hayNovedad ? 1 : 0;
+  if (args.includes('--panel')) {
+    // merge: el reloj de GitHub escribe el resto de la fila sin borrar esto.
+    await db.doc('app_config/sync_status').set(
+      { syncs: { ghControlAsignacion: { hallazgos: hallazgosPanel(r, new Date().toISOString()) } } },
+      { merge: true }
+    );
+    console.log('Totales enviados al Panel de Control.');
+  }
+  return 0;
 }
 
-module.exports = { agruparOfertas, analizar, renderHtml, resumenPublico, stockDep11 };
+module.exports = {
+  agruparOfertas,
+  analizar,
+  hallazgosPanel,
+  renderHtml,
+  resumenPublico,
+  stockDep11,
+};
 
 if (require.main === module) {
   main().then(process.exit, (e) => {
