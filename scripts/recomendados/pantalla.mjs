@@ -253,7 +253,7 @@ async function recorrer(nombre, medidas) {
     await page.evaluate(() => {
       const f = [...document.querySelectorAll('.rec-fila')];
       const nuevas = f.filter((x) => x.innerText.includes('Cliente nuevo'));
-      return f.every((x) => x.querySelectorAll('.rec-opcion').length === 2) && nuevas.length > 0 && nuevas.every((x) => { const b = x.querySelector('.rec-opcion'); return b.disabled && b.innerText.includes('Nunca compró'); });
+      return f.every((x) => x.querySelectorAll('.rec-opcion').length === 2) && nuevas.length > 0 && nuevas.every((x) => { const b = x.querySelector('.rec-opcion'); return b.disabled && b.innerText.includes('Sin compras desde julio'); });
     }),
     'cada cliente tiene dos opciones, y sin compras la de historial está deshabilitada'
   );

@@ -62,7 +62,7 @@ describe('textos y filtros', () => {
 
 describe('los dos pedidos de un cliente', () => {
   it('dice por qué no se puede abrir', () => {
-    expect(motivoSinPedido('historial', true)).toBe('Nunca compró');
+    expect(motivoSinPedido('historial', true)).toBe('Sin compras desde julio');
     expect(motivoSinPedido('historial', false)).toBe('Nada para reponer hoy');
     expect(motivoSinPedido('zona', true)).toBe('Nada nuevo en la zona');
   });
