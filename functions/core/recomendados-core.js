@@ -9,8 +9,14 @@
  * 0 a 1 multiplicada por su peso. Pesos, umbrales y calendario salen de la
  * configuración; CONFIG_DEFECTO se usa si falta o está rota.
  *
+ * Cada cliente tiene hasta dos pedidos, que nunca comparten artículos:
+ * `historial` (lo que ya compró y le toca reponer) y `zona` (lo que llevan las
+ * casas cercanas y no compró).
+ *
  * Solo recomienda: no reserva stock ni escribe en SAP.
  */
+
+export const TIPOS = /** @type {const} */ (['historial', 'zona']);
 
 /**
  * @typedef {{ nombre: string, patron: string, meses: number[] }} Temporada
@@ -32,9 +38,10 @@
  * @typedef {{ localidad: string, provincia: string, lat: number, lng: number }} Centro
  * @typedef {{ sku: string, desc: string, cantidad: number, precio: number, importe: number, puntaje: number,
  *   razones: { recompra: number, vecinos: number, temporada: number, rotacion: number }, motivo: string }} Linea
+ * @typedef {{ lineas: Linea[], suplentes: Linea[], total: number }} Parte
  * @typedef {{ cardCode: string, nombre: string, razonSocial: string, localidad: string, provincia: string, vendedor: string,
  *   clienteNuevo: boolean, total: number, tope: number, vecinos: number, radioKm: number|null,
- *   lineas: Linea[], suplentes: Linea[] }} Pedido
+ *   historial: Parte|null, zona: Parte|null }} Pedido
  */
 
 /** @type {Config} */
@@ -408,7 +415,7 @@ function calcularRotacion(articulos, compras, hoy, cfg) {
  * }} datos `libre` ya viene neto de reservas; `pendientes` es por cardCode
  * @param {Config} [cfg]
  * @returns {{ pedidos: Pedido[], resumen: { clientes: number, conCompras: number, articulos: number,
- *   pedidos: number, total: number, sinPedido: Record<string, number> } }}
+ *   pedidos: number, historial: number, zona: number, chicos: number, total: number } }}
  */
 export function calcularRecomendados(datos, cfg = CONFIG_DEFECTO) {
   const { hoy } = datos;
@@ -427,15 +434,14 @@ export function calcularRecomendados(datos, cfg = CONFIG_DEFECTO) {
 
   /** @type {Pedido[]} */
   const pedidos = [];
-  const sinPedido = { sinArticulos: 0, noLlegaAlMinimo: 0, pocosArticulos: 0 };
 
   for (const c of clientes) {
     const mias = compras.get(c.cardCode);
     const pendientes = datos.pendientes.get(c.cardCode);
     const { vecinos, radioKm } = elegirVecinos(c, queCompraron, cfg);
 
-    /** @type {Linea[]} */
-    const lineas = [];
+    /** @type {Record<'historial'|'zona', Linea[]>} */
+    const lineas = { historial: [], zona: [] };
     for (const a of articulos) {
       if (pendientes?.has(a.sku)) continue;
       const mia = mias?.get(a.sku);
@@ -476,7 +482,7 @@ export function calcularRecomendados(datos, cfg = CONFIG_DEFECTO) {
       const cantidad = Math.min(Math.ceil(habitual), Math.floor(a.libre * cfg.topeStock));
       if (cantidad < 1) continue;
       if (razones.temporada) motivo += `. Es temporada de ${a.temporada.nombre}`;
-      lineas.push({
+      lineas[mia ? 'historial' : 'zona'].push({
         sku: a.sku,
         desc: a.desc,
         cantidad,
@@ -487,24 +493,23 @@ export function calcularRecomendados(datos, cfg = CONFIG_DEFECTO) {
         motivo,
       });
     }
-    if (lineas.length === 0) {
-      sinPedido.sinArticulos++;
-      continue;
-    }
-    lineas.sort((a, b) => b.puntaje - a.puntaje || b.importe - a.importe || comparar(a.sku, b.sku));
     const tope = Math.min(
       cfg.maximoArs,
       Math.max(cfg.minimoArs, facturaMediana.get(c.cardCode) || 0)
     );
-    const p = armarPedido(lineas, tope, cfg);
-    if (p.total < cfg.minimoArs) {
-      sinPedido.noLlegaAlMinimo++;
-      continue;
-    }
-    if (p.lineas.length < cfg.minimoArticulos) {
-      sinPedido.pocosArticulos++;
-      continue;
-    }
+    const armar = (/** @type {Linea[]} */ ls) =>
+      ls.length === 0
+        ? null
+        : armarPedido(
+            ls.sort(
+              (a, b) => b.puntaje - a.puntaje || b.importe - a.importe || comparar(a.sku, b.sku)
+            ),
+            tope,
+            cfg
+          );
+    const historial = armar(lineas.historial);
+    const zona = armar(lineas.zona);
+    if (!historial && !zona) continue;
     pedidos.push({
       cardCode: c.cardCode,
       nombre: String(c.nombre || ''),
@@ -513,15 +518,16 @@ export function calcularRecomendados(datos, cfg = CONFIG_DEFECTO) {
       provincia: String(c.provincia || ''),
       vendedor: String(c.vendedor || ''),
       clienteNuevo: !mias,
-      total: p.total,
+      total: (historial?.total ?? 0) + (zona?.total ?? 0),
       tope,
       vecinos: vecinos.length,
       radioKm,
-      lineas: p.lineas,
-      suplentes: p.suplentes,
+      historial,
+      zona,
     });
   }
   pedidos.sort((a, b) => b.total - a.total || comparar(a.cardCode, b.cardCode));
+  const partes = pedidos.flatMap((p) => [p.historial, p.zona]).filter((x) => x !== null);
   return {
     pedidos,
     resumen: {
@@ -529,8 +535,11 @@ export function calcularRecomendados(datos, cfg = CONFIG_DEFECTO) {
       conCompras: queCompraron.length,
       articulos: articulos.length,
       pedidos: pedidos.length,
+      historial: pedidos.filter((p) => p.historial).length,
+      zona: pedidos.filter((p) => p.zona).length,
+      chicos: partes.filter((x) => x.total < cfg.minimoArs || x.lineas.length < cfg.minimoArticulos)
+        .length,
       total: pedidos.reduce((s, p) => s + p.total, 0),
-      sinPedido,
     },
   };
 }

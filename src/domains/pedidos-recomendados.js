@@ -1,7 +1,7 @@
 // @ts-nocheck
 /**
- * Pedidos recomendados (chunk lazy): un pedido sugerido por cliente, con stock
- * libre. Lista de la cartera y detalle de cada pedido.
+ * Pedidos recomendados (chunk lazy): dos pedidos sugeridos por cliente, con stock
+ * libre: uno con lo que ya compró y otro con lo que llevan las casas de la zona.
  *
  * Los datos vienen solo de `pedidosRecomendadosCF`, que decide el alcance y
  * revisa stock y precio al abrir y al enviar. Enviar deja el pedido en la lista
@@ -10,7 +10,9 @@
 import { fmtArs } from '../pure/pedidos-del-mes-view.js';
 import {
   filtrarPedidos,
+  motivoSinPedido,
   textoArmado,
+  textoAviso,
   textoObjetivo,
   textoResumen,
 } from '../pure/recomendados-vista.js';
@@ -21,6 +23,7 @@ const state = {
   vendedor: '',
   lista: null,
   cliente: '', // abierto en el detalle
+  tipo: '', // historial o zona
   detalle: null,
   objetivo: '',
   resumen: null,
@@ -28,6 +31,11 @@ const state = {
   aviso: '', // lo que pasó al enviar
   error: '',
   seq: 0,
+};
+
+const TIPOS = {
+  historial: { corto: 'Historial', largo: 'Desde su historial de compra' },
+  zona: { corto: 'Zona', largo: 'Según lo que llevan en la zona' },
 };
 
 const $ = (id) => document.getElementById(id);
@@ -57,6 +65,16 @@ const htmlError = () =>
 const visiblesAhora = () => filtrarPedidos(state.lista.pedidos, state.q, state.vendedor);
 const cuantosClientes = (n) => (n === 1 ? '1 cliente' : `${n} clientes`);
 
+function htmlOpcion(p, tipo) {
+  const x = p[tipo];
+  const nombre = TIPOS[tipo].corto;
+  if (!x) {
+    return `<button type="button" class="rec-opcion" disabled><span>${nombre}</span><small>${motivoSinPedido(tipo, p.clienteNuevo)}</small></button>`;
+  }
+  const pie = x.orden ? `Enviado · Orden ${esc(x.orden)}` : articulos(x.articulos);
+  return `<button type="button" class="rec-opcion${x.orden ? ' rec-enviado' : ''}" data-rec="abrir" data-tipo="${tipo}" data-cc="${esc(p.cardCode)}" aria-label="${esc(`${nombre} de ${p.nombre}`)}"><span>${nombre}</span><b>${esc(fmtArs(x.total))}</b><small>${pie}</small></button>`;
+}
+
 function htmlFilas() {
   const visibles = visiblesAhora();
   if (!visibles.length) {
@@ -66,10 +84,9 @@ function htmlFilas() {
   return visibles
     .map((p) => {
       const lugar = [p.localidad, conVendedor && p.vendedor].filter(Boolean).join(' · ');
-      return `<button type="button" class="rec-fila" data-rec="abrir" data-cc="${esc(p.cardCode)}">
-        <span class="rec-quien"><b>${esc(p.nombre)}</b>${p.clienteNuevo ? '<em>Cliente nuevo</em>' : ''}${p.orden ? `<em class="rec-enviado">Enviado · Orden ${esc(p.orden)}</em>` : ''}<small>${esc(lugar)}</small></span>
-        <span class="rec-monto"><b>${esc(fmtArs(p.total))}</b><small>${articulos(p.articulos)}</small></span>
-        <span class="rec-ir" aria-hidden="true">›</span></button>`;
+      return `<div class="rec-fila">
+        <div class="rec-quien"><b>${esc(p.nombre)}</b>${p.clienteNuevo ? '<em>Cliente nuevo</em>' : ''}<small>${esc(lugar)}</small></div>
+        <div class="rec-opciones">${htmlOpcion(p, 'historial')}${htmlOpcion(p, 'zona')}</div></div>`;
     })
     .join('');
 }
@@ -109,13 +126,12 @@ function htmlDetalle() {
   const p = state.detalle;
   if (!p) return htmlEspera('Revisando el stock de este momento…');
   const razon = p.razonSocial && p.razonSocial !== p.nombre ? `${p.razonSocial} · ` : '';
-  const cabeza = `<div class="rec-cliente"><h3>${esc(p.nombre)}</h3><small>${esc(razon + p.localidad)}</small></div>`;
+  const cabeza = `<div class="rec-cliente"><h3>${esc(p.nombre)}</h3><small>${esc(razon + p.localidad)}</small><em>${TIPOS[state.tipo].largo}</em></div>`;
   if (!p.lineas.length) {
     return `${cabeza}${htmlAviso()}<div class="rec-msg"><p>Los artículos de este pedido ya no tienen stock o el cliente ya los pidió.</p><p>Mañana a la mañana se arma uno nuevo.</p></div>`;
   }
-  const aviso = p.bajoElMinimo
-    ? `<p class="rec-aviso">Quedó menos stock que a la mañana: el pedido bajó a ${esc(fmtArs(p.total))}.</p>`
-    : '';
+  const chico = textoAviso(p);
+  const aviso = chico ? `<p class="rec-aviso">${esc(chico)}</p>` : '';
   const filas = p.lineas
     .map(
       (l) => `<li><div class="rec-art"><b>${esc(l.desc)}</b><small>${esc(l.motivo)}</small></div>
@@ -214,11 +230,12 @@ const traerLista = () => {
     state.lista = r;
   });
 };
-const traerDetalle = (cardCode) => {
+const traerDetalle = (cardCode, tipo) => {
   state.cliente = cardCode;
+  state.tipo = tipo;
   state.detalle = null;
   state.aviso = '';
-  return pedir({ accion: 'detalle', cardCode }, (r) => {
+  return pedir({ accion: 'detalle', cardCode, tipo }, (r) => {
     state.detalle = r;
   });
 };
@@ -226,7 +243,7 @@ const traerDetalle = (cardCode) => {
 /** El servidor vuelve a revisar el stock; acá solo se manda el total que se vio. */
 async function enviar() {
   if (state.enviando) return;
-  const { cliente, detalle } = state;
+  const { cliente, tipo, detalle } = state;
   const seq = state.seq;
   state.enviando = true;
   state.aviso = '';
@@ -237,12 +254,13 @@ async function enviar() {
     const r = await llamar('pedidosRecomendadosCF', {
       accion: 'enviar',
       cardCode: cliente,
+      tipo,
       total: detalle.total,
     });
     if (r.ok) {
       nuevo = { ...detalle, ...r };
       const fila = state.lista?.pedidos.find((p) => p.cardCode === cliente);
-      if (fila) fila.orden = r.orden;
+      if (fila?.[tipo]) fila[tipo].orden = r.orden;
       traerResumen();
     } else if (r.cambio) {
       nuevo = r;
@@ -269,10 +287,10 @@ function alTocar(e) {
   const b = e.target.closest('[data-rec]');
   if (!b) return;
   const accion = b.dataset.rec;
-  if (accion === 'abrir') traerDetalle(b.dataset.cc);
+  if (accion === 'abrir') traerDetalle(b.dataset.cc, b.dataset.tipo);
   else if (accion === 'enviar') enviar();
   else if (accion === 'reintentar') {
-    if (state.cliente) traerDetalle(state.cliente);
+    if (state.cliente) traerDetalle(state.cliente, state.tipo);
     else traerLista();
   } else if (accion === 'volver') {
     state.seq++;

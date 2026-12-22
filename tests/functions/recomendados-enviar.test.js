@@ -7,7 +7,7 @@ import { consultarRecomendados } from '../../functions/core/recomendados-consult
 import { makeDb } from '../fixtures/firestore-falso.js';
 
 const AHORA = Date.parse('2026-12-15T15:00:00Z');
-const REC = 'rec-20261215-C1';
+const REC = 'rec-20261215-C1-zona';
 const EVENTO = `${REC}-enviado`;
 const linea = (sku) => ({
   sku,
@@ -36,7 +36,7 @@ let stock;
 let facturadoDelMes;
 beforeEach(() => {
   ahora = AHORA;
-  stock = { A: 50, B: 50, C: 50, D: 50 };
+  stock = { A: 50, B: 50, C: 50, D: 50, E: 50 };
   facturadoDelMes = vi.fn(async () => ({ clientes: [], kpis: { ars: 0 } }));
   estado = {
     app_config: {
@@ -44,7 +44,7 @@ beforeEach(() => {
       recomendados_config: { pilotos: ['*'] },
       backorder_carga: { modo: 'pantalla' },
       stock_snapshot: { warehouseBreakdown: '{}' },
-      price_list: { prices: { A: 100000, B: 100000, C: 100000, D: 100000 } },
+      price_list: { prices: { A: 100000, B: 100000, C: 100000, D: 100000, E: 100000 } },
     },
     roles: {
       ana: { role: 'vendedor', vendor: 'ANA', email: 'ana@example.com' },
@@ -65,7 +65,6 @@ beforeEach(() => {
     pedidos_recomendados: {
       C1: {
         cardCode: 'C1',
-        recId: REC,
         assignedVendor: 'ANA',
         fecha: '2026-12-15',
         calculadoAt: '2026-12-15T08:00:00.000Z',
@@ -73,10 +72,21 @@ beforeEach(() => {
         razonSocial: 'CASA UNO SRL',
         localidad: 'Ejemplo',
         provincia: 'Prueba',
-        total: 1200000,
-        texto: ['a', 'b'],
-        lineas: ['A', 'B', 'C'].map(linea),
-        suplentes: [],
+        total: 2000000,
+        zona: {
+          recId: REC,
+          total: 1200000,
+          texto: ['a'],
+          lineas: ['A', 'B', 'C'].map(linea),
+          suplentes: [],
+        },
+        historial: {
+          recId: 'rec-20261215-C1-historial',
+          total: 800000,
+          texto: ['b'],
+          lineas: ['D', 'E'].map(linea),
+          suplentes: [],
+        },
       },
     },
   };
@@ -94,8 +104,8 @@ const pedir = (uid, data) =>
     },
     { auth: { uid, token: { email: `${uid}@example.com`, name: uid } }, data }
   );
-const enviar = (uid = 'ana', total = 1200000) =>
-  pedir(uid, { accion: 'enviar', cardCode: 'C1', total });
+const enviar = (uid = 'ana', total = 1200000, tipo = 'zona') =>
+  pedir(uid, { accion: 'enviar', cardCode: 'C1', tipo, total });
 const ordenes = () => Object.values(estado.revision_waitlist);
 const evento = () => estado.pedidos_recomendados_eventos?.[EVENTO];
 
@@ -127,6 +137,7 @@ describe('enviar a la lista de espera', () => {
       orderNumber: '801',
       total: 1200000,
       uid: 'jefe',
+      origen: 'zona',
     });
   });
 
@@ -141,6 +152,28 @@ describe('enviar a la lista de espera', () => {
     ).toEqual(['A', 'B', 'C', 'Z']);
     expect(ordenes()[0].recomendados).toHaveLength(3);
     expect(ordenes()[0].source).toBeUndefined();
+  });
+
+  it('el segundo pedido se suma a la misma orden, y cada uno queda anotado', async () => {
+    expect(await enviar()).toEqual({ ok: true, orden: '801', sumado: false });
+    expect(await enviar('ana', 800000, 'historial')).toEqual({
+      ok: true,
+      orden: '801',
+      sumado: true,
+    });
+    expect(ordenes()).toHaveLength(1);
+    expect(
+      ordenes()[0]
+        .items.map((i) => `${i.code}${i.qty}`)
+        .sort()
+    ).toEqual(['A4', 'B4', 'C4', 'D4', 'E4']);
+    const { zona, historial } = estado.pedidos_recomendados.C1;
+    expect([zona.enviado.sumado, historial.enviado.sumado]).toEqual([false, true]);
+    expect(zona.lineas).toHaveLength(3);
+    // Repetir cualquiera de los dos no agrega nada.
+    await enviar();
+    await enviar('ana', 800000, 'historial');
+    expect(ordenes()[0].items.every((i) => i.qty === 4)).toBe(true);
   });
 
   it('si la orden abierta es de otro vendedor, no la toca y lo explica', async () => {
@@ -167,7 +200,7 @@ describe('enviar a la lista de espera', () => {
     await enviar();
     Object.assign(evento(), { estado: 'enviando' });
     estado.pedidos_recomendados_eventos[EVENTO].estado = 'enviando';
-    delete estado.pedidos_recomendados.C1.enviado;
+    delete estado.pedidos_recomendados.C1.zona.enviado;
     ahora += 5 * 60 * 1000;
     expect(await enviar()).toEqual({ ok: true, orden: '801', sumado: false });
     expect(evento().estado).toBe('enviado');
@@ -215,8 +248,8 @@ describe('enviar a la lista de espera', () => {
   it('después de enviar, la lista y el pedido lo muestran', async () => {
     await enviar();
     const lista = await pedir('jefe', { accion: 'lista' });
-    expect(lista.pedidos[0].orden).toBe('801');
-    const r = await pedir('ana', { accion: 'detalle', cardCode: 'C1' });
+    expect(lista.pedidos[0]).toMatchObject({ zona: { orden: '801' }, historial: { orden: null } });
+    const r = await pedir('ana', { accion: 'detalle', cardCode: 'C1', tipo: 'zona' });
     expect(r).toMatchObject({ orden: '801', sumado: false, total: 1200000 });
     expect(r.lineas).toHaveLength(3);
   });

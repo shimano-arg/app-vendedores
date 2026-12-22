@@ -35,6 +35,10 @@ const t1 = Date.now();
 const cfg = normalizarConfig(config);
 const { pedidos, resumen } = calcularRecomendados(datos, cfg);
 const t2 = Date.now();
+const TITULO = { historial: 'Desde su historial', zona: 'Según la zona' };
+const partesDe = (p) => Object.keys(TITULO).filter((t) => p[t]).map((t) => ({ tipo: t, ...p[t] }));
+const partes = pedidos.flatMap(partesDe);
+const esChico = (x) => x.total < cfg.minimoArs || x.lineas.length < cfg.minimoArticulos;
 
 // Tres casos: los pedidos por parámetro y, si faltan, uno del interior, uno con
 // una sola compra y el más grande.
@@ -59,6 +63,12 @@ const fallas = [];
 const controlar = (ok, texto) => {
   if (!ok) fallas.push(texto);
 };
+const compraron = new Set(datos.ventas.filter((v) => v.uds > 0).map((v) => `${v.cc}|${v.sku}`));
+const netas = new Map();
+for (const v of datos.ventas) {
+  const k = `${v.cc}|${v.sku}`;
+  netas.set(k, (netas.get(k) || 0) + v.uds);
+}
 const art = new Map(datos.articulos.map((a) => [a.sku, a]));
 const mes = Number(datos.hoy.slice(5, 7));
 controlar(casos.length === 3, `se esperaban 3 clientes de muestra y hay ${casos.length}`);
@@ -73,12 +83,19 @@ controlar(resumen.articulos >= 100, `pocos artículos con stock: ${resumen.artic
 controlar(pedidos.length >= 50, `pocos pedidos: ${pedidos.length}`);
 for (const p of pedidos) {
   const q = `pedido ${pedidos.indexOf(p) + 1}`;
-  const suma = p.lineas.reduce((s, l) => s + l.cantidad * (art.get(l.sku)?.precio ?? 0), 0);
-  controlar(suma === p.total, `${q}: el total no cierra`);
-  controlar(p.total >= cfg.minimoArs, `${q}: no llega al mínimo`);
-  controlar(p.lineas.length >= cfg.minimoArticulos, `${q}: pocos artículos`);
-  controlar(new Set(p.lineas.map((l) => l.sku)).size === p.lineas.length, `${q}: repetidos`);
-  for (const l of p.lineas) {
+  const lineas = partesDe(p).flatMap((x) => x.lineas);
+  for (const x of partesDe(p)) {
+    const suma = x.lineas.reduce((s, l) => s + l.cantidad * (art.get(l.sku)?.precio ?? 0), 0);
+    controlar(suma === x.total && x.lineas.length > 0, `${q}: el total no cierra`);
+    for (const l of x.lineas) {
+      const compro = compraron.has(`${p.cardCode}|${l.sku}`);
+      if (x.tipo === 'historial') controlar(compro, `${q}: historial con algo que no compró`);
+      else controlar(!compro || netas.get(`${p.cardCode}|${l.sku}`) <= 0, `${q}: zona con algo que ya compró`);
+    }
+  }
+  controlar(!p.clienteNuevo || !p.historial, `${q}: cliente nuevo con historial`);
+  controlar(new Set(lineas.map((l) => l.sku)).size === lineas.length, `${q}: repetidos`);
+  for (const l of lineas) {
     const a = art.get(l.sku);
     controlar(a && l.cantidad >= 1, `${q}: artículo sin stock o cantidad 0`);
     controlar(a && l.cantidad <= a.libre * cfg.topeStock, `${q}: supera el tope de stock`);
@@ -103,39 +120,49 @@ controlar(
 
 const porVendedor = new Map();
 for (const c of datos.clientes) {
-  const v = porVendedor.get(c.vendedor) || { clientes: 0, pedidos: 0, total: 0 };
+  const v = porVendedor.get(c.vendedor) || { clientes: 0, historial: 0, zona: 0, total: 0 };
   v.clientes++;
   porVendedor.set(c.vendedor, v);
 }
 for (const p of pedidos) {
   const v = porVendedor.get(p.vendedor);
-  v.pedidos++;
+  if (p.historial) v.historial++;
+  if (p.zona) v.zona++;
   v.total += p.total;
 }
 const unidades = new Map();
-for (const p of pedidos)
+for (const p of partes)
   for (const l of p.lineas) unidades.set(l.sku, (unidades.get(l.sku) || 0) + l.cantidad);
 const repetidos = [...unidades].filter(([sku, n]) => n > art.get(sku).libre);
-const montos = pedidos.map((p) => p.total).sort((a, b) => a - b);
+const mediana = (t) => {
+  const m = partes.filter((x) => x.tipo === t).map((x) => x.total).sort((a, b) => a - b);
+  return m[Math.floor(m.length / 2)] || 0;
+};
+const chicos = (t) => partes.filter((x) => x.tipo === t && esChico(x)).length;
 
 const md = [];
-md.push('# Pedidos recomendados: ensayo de la Fase 1', '');
+md.push('# Pedidos recomendados: ensayo de historial y zona', '');
 md.push(`Datos del ${datos.hoy}. Solo lectura: no se guardó nada en la app ni en SAP.`, '');
 md.push('## Toda la cartera', '');
 md.push('| | |', '|---|---|');
 md.push(`| Clientes activos con vendedor | ${resumen.clientes} |`);
 md.push(`| De ellos, con compras | ${resumen.conCompras} |`);
 md.push(`| Artículos con stock libre | ${resumen.articulos} |`);
-md.push(`| **Clientes con pedido recomendado** | **${resumen.pedidos}** |`);
-md.push(`| De ellos, clientes nuevos | ${pedidos.filter((p) => p.clienteNuevo).length} |`);
-md.push(`| Monto del pedido del medio | ${pesos(montos[Math.floor(montos.length / 2)] || 0)} |`);
-md.push(`| Sin pedido: no llegan al millón | ${resumen.sinPedido.noLlegaAlMinimo} |`);
-md.push(`| Sin pedido: ningún artículo con motivo | ${resumen.sinPedido.sinArticulos} |`);
-md.push(`| Sin pedido: menos de 3 artículos | ${resumen.sinPedido.pocosArticulos} |`);
+md.push(`| **Clientes con algún pedido** | **${resumen.pedidos}** |`);
+md.push(`| Con los dos | ${pedidos.filter((p) => p.historial && p.zona).length} |`);
+md.push(`| Solo historial | ${pedidos.filter((p) => !p.zona).length} |`);
+md.push(`| Solo zona: nunca compró | ${pedidos.filter((p) => p.clienteNuevo).length} |`);
+md.push(`| Solo zona: nada para reponer hoy | ${pedidos.filter((p) => !p.historial && !p.clienteNuevo).length} |`);
+for (const t of Object.keys(TITULO)) {
+  md.push(`| ${TITULO[t]}: pedidos | ${resumen[t]} |`);
+  md.push(`| ${TITULO[t]}: chicos (con aviso) | ${chicos(t)} |`);
+  md.push(`| ${TITULO[t]}: monto del medio | ${pesos(mediana(t))} |`);
+}
+md.push(`| Menos de $ 100.000 | ${partes.filter((x) => x.total < 100000).length} |`);
 md.push(`| Artículos que no alcanzan si todos aceptan | ${repetidos.length} |`, '');
-md.push('| Vendedor | Clientes | Con pedido | Monto |', '|---|---|---|---|');
+md.push('| Vendedor | Clientes | Historial | Zona | Monto |', '|---|---|---|---|---|');
 for (const [v, x] of [...porVendedor].sort((a, b) => b[1].total - a[1].total)) {
-  md.push(`| ${v} | ${x.clientes} | ${x.pedidos} | ${pesos(x.total)} |`);
+  md.push(`| ${v} | ${x.clientes} | ${x.historial} | ${x.zona} | ${pesos(x.total)} |`);
 }
 for (const p of casos) {
   md.push('', `## ${p.nombre}${p.razonSocial && p.razonSocial !== p.nombre ? ` / ${p.razonSocial}` : ''} (${p.localidad}, ${p.provincia})`, '');
@@ -145,13 +172,16 @@ for (const p of casos) {
       `${p.radioKm ? ` a menos de ${p.radioKm} km` : ' en su localidad'}. Máximo: ${pesos(p.tope)}.`,
     ''
   );
+  for (const x of partesDe(p)) {
+  md.push('', `### ${TITULO[x.tipo]}`, '');
   md.push('| Artículo | Por qué | Cant. | Precio | Importe | Puntaje |', '|---|---|---|---|---|---|');
-  for (const l of p.lineas) {
+  for (const l of x.lineas) {
     md.push(
       `| ${l.desc.replace(/\|/g, '/').slice(0, 80)} (${l.sku}) | ${l.motivo} | ${l.cantidad} | ${pesos(l.precio)} | ${pesos(l.importe)} | ${l.puntaje.toFixed(0)} |`
     );
   }
-  md.push(`| **Total sin IVA** | | | | **${pesos(p.total)}** | |`);
+  md.push(`| **Total sin IVA** | | | | **${pesos(x.total)}** | |`);
+  }
 }
 const informe = `${md.join('\n')}\n`;
 

@@ -19,7 +19,6 @@ const linea = (sku, cantidad = 4, precio = 100000) => ({
 const pedido = (cardCode, assignedVendor, extra = {}) => ({
   cardCode,
   assignedVendor,
-  recId: `rec-20261215-${cardCode}`,
   fecha: '2026-12-15',
   calculadoAt: '2026-12-15T08:00:00.000Z',
   nombre: `Casa ${cardCode}`,
@@ -28,9 +27,14 @@ const pedido = (cardCode, assignedVendor, extra = {}) => ({
   provincia: 'Prueba',
   clienteNuevo: false,
   total: 1200000,
-  texto: ['Texto de la IA.', 'Otra línea.'],
-  lineas: ['A', 'B', 'C'].map((s) => linea(s)),
-  suplentes: [linea('D')],
+  historial: null,
+  zona: {
+    recId: `rec-20261215-${cardCode}-zona`,
+    total: 1200000,
+    texto: ['Texto de la IA.'],
+    lineas: ['A', 'B', 'C'].map((s) => linea(s)),
+    suplentes: [linea('D')],
+  },
   ...extra,
 });
 const ROLES = {
@@ -114,7 +118,7 @@ describe('acceso', () => {
 
   it('el servidor rechaza aunque el navegador insista', async () => {
     for (const accion of ['lista', 'detalle']) {
-      const data = { accion, cardCode: 'C1', vendedor: 'ANA' };
+      const data = { accion, cardCode: 'C1', tipo: 'zona', vendedor: 'ANA' };
       const negado = { code: 'permission-denied' };
       await expect(armar({ flag: false }).pedir('jefe', data)).rejects.toMatchObject(negado);
       await expect(armar({ pilotos: ['BETO'] }).pedir('ana', data)).rejects.toMatchObject(negado);
@@ -134,13 +138,43 @@ describe('lista', () => {
   });
   it('no manda los artículos ni el puntaje', async () => {
     const r = await armar().pedir('ana', { accion: 'lista' });
-    expect(r.pedidos[0]).toMatchObject({ articulos: 3, total: 1200000 });
+    expect(r.pedidos[0]).toMatchObject({
+      historial: null,
+      zona: { articulos: 3, total: 1200000, orden: null },
+    });
     expect(JSON.stringify(r)).not.toMatch(/puntaje|razones|lineas/);
   });
 });
 
+describe('formato anterior', () => {
+  const viejo = pedido('C1', 'ANA', {
+    zona: undefined,
+    historial: undefined,
+    lineas: [linea('A')],
+  });
+  it('no se muestra ni rompe la lista', async () => {
+    const { pedir } = armar({ cambios: { 'pedidos_recomendados/C1': viejo } });
+    expect(codigos(await pedir('jefe', { accion: 'lista' }))).toEqual(['C2']);
+    await expect(
+      pedir('jefe', { accion: 'detalle', cardCode: 'C1', tipo: 'zona' })
+    ).rejects.toMatchObject({ code: 'not-found' });
+  });
+});
+
 describe('detalle', () => {
-  const ver = { accion: 'detalle', cardCode: 'C1' };
+  const ver = { accion: 'detalle', cardCode: 'C1', tipo: 'zona' };
+
+  it('pide un tipo válido, y avisa si el cliente no tiene ese pedido', async () => {
+    const { pedir } = armar();
+    for (const tipo of [undefined, 'otro', '__proto__']) {
+      await expect(pedir('ana', { ...ver, tipo })).rejects.toMatchObject({
+        code: 'invalid-argument',
+      });
+    }
+    await expect(pedir('ana', { ...ver, tipo: 'historial' })).rejects.toMatchObject({
+      code: 'not-found',
+    });
+  });
 
   it('un vendedor no abre un cliente de otro, y no se entera de que existe', async () => {
     const { pedir, estado } = armar();
@@ -156,10 +190,11 @@ describe('detalle', () => {
     const r = await pedir('ana', ver);
     await pedir('ana', ver);
     expect(r).toMatchObject({ total: 1200000, bajoElMinimo: false, stockEnVivo: false });
-    expect(r.texto).toEqual(['Texto de la IA.', 'Otra línea.']);
+    expect(r).toMatchObject({ tipo: 'zona', bajoPorStock: false, minimoArticulos: 3 });
+    expect(r.texto).toEqual(['Texto de la IA.']);
     expect(r.lineas[0]).toMatchObject({ sku: 'A', cantidad: 4, libre: 50 });
     const eventos = Object.keys(estado).filter((x) => x.includes('eventos'));
-    expect(eventos).toEqual(['pedidos_recomendados_eventos/rec-20261215-C1-vista-ana']);
+    expect(eventos).toEqual(['pedidos_recomendados_eventos/rec-20261215-C1-zona-vista-ana']);
   });
 
   it('usa el stock del momento menos lo reservado, y el precio vigente', async () => {
@@ -193,12 +228,26 @@ describe('detalle', () => {
 
   it('avisa si quedó por debajo del mínimo', async () => {
     const r = await armar({ stock: { A: 4, B: 0, C: 0, D: 1 } }).pedir('ana', ver);
-    expect(r).toMatchObject({ total: 500000, bajoElMinimo: true });
+    expect(r).toMatchObject({ total: 500000, bajoElMinimo: true, bajoPorStock: true });
+  });
+
+  it('un pedido que ya era chico no culpa al stock', async () => {
+    const { pedir, estado } = armar();
+    Object.assign(estado['pedidos_recomendados/C1'].zona, {
+      total: 400000,
+      lineas: [linea('A')],
+      suplentes: [],
+    });
+    expect(await pedir('ana', ver)).toMatchObject({
+      total: 400000,
+      bajoElMinimo: true,
+      bajoPorStock: false,
+    });
   });
 
   it('rechaza códigos raros y acciones desconocidas', async () => {
     const { pedir } = armar();
-    for (const data of [{ accion: 'detalle', cardCode: '../roles/x' }, { accion: 'borrar' }, {}]) {
+    for (const data of [{ ...ver, cardCode: '../roles/x' }, { accion: 'borrar' }, {}]) {
       await expect(pedir('ana', data)).rejects.toMatchObject({ code: 'invalid-argument' });
     }
   });
