@@ -5323,7 +5323,7 @@ export const resolvePlannerOrderCF = onCall(
   }
 );
 
-// Backorder en el celular: +/- del vendedor sobre sus propios clientes.
+// Backorder: +/- del vendedor y del interno sobre sus pedidos y clientes.
 export const adjustBackorderCF = onCall(
   {
     region: REGION,

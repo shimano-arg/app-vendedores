@@ -6558,7 +6558,7 @@ _logT('script start');
 // Se loguea apenas arranca el script asi en F12 -> Console se ve clarito
 // que version esta corriendo. Tambien chequeamos contra la version del SW
 // para detectar desync (HTML nuevo + SW viejo o viceversa).
-const APP_VERSION = 'v1697';
+const APP_VERSION = 'v1698';
 window.APP_VERSION = APP_VERSION;
 
 // v1581 (2026-11-25): helper debounce global para buscadores pesados.
@@ -17739,11 +17739,14 @@ var _adjustAsigLock = new Set();
 function _esVendedorMovil(){
   return document.body.classList.contains('m-vde') && window.matchMedia('(max-width: 768px)').matches;
 }
-// El servidor valida que el cliente sea suyo y que la línea siga en backorder.
-async function _ajustarBackorderVendedor(sku, pedidoId, clienteNombre, delta){
+function _lineasEnBackorder(sku, pedidoId){
   const pedido = (globalPedidos || []).find(p => p._fsId === pedidoId);
-  const unidades = ((pedido && pedido.lines) || [])
-    .filter(l => l && l.state === 'BO' && String(l.sku || l.code || '').trim().toUpperCase() === String(sku).trim().toUpperCase())
+  return ((pedido && pedido.lines) || []).filter(l => l && l.state === 'BO' && Number(l.qtyOpen) > 0
+    && String(l.sku || l.code || '').trim().toUpperCase() === String(sku).trim().toUpperCase());
+}
+// El servidor valida de quién es el pedido y que la línea siga en backorder.
+async function _ajustarBackorderVendedor(sku, pedidoId, clienteNombre, delta){
+  const unidades = _lineasEnBackorder(sku, pedidoId)
     .reduce((s, l) => s + (Number(l.qtyOpen) || 0), 0);
   if (delta < 0 && unidades === 1
     && !confirm('Es la última unidad de ' + sku + ' para ' + clienteNombre + ' en este pedido. ¿Sacarla del backorder?')) return;
@@ -17774,6 +17777,13 @@ window._adjustAsigQty = async function(sku, pedidoId, clienteNombre, delta){
   try {
     if (_esVendedorMovil()) {
       if (backordersMode !== 'asignacion') await _ajustarBackorderVendedor(sku, pedidoId, clienteNombre, delta);
+      return;
+    }
+    // Las reglas no dejan que el vendedor escriba el historial del ajuste: el
+    // backorder de vendedores e internos va siempre por el servidor.
+    if (backordersMode !== 'asignacion' && (userRole === 'vendedor'
+      || (userRole === 'interno' && _lineasEnBackorder(sku, pedidoId).length > 0))) {
+      await _ajustarBackorderVendedor(sku, pedidoId, clienteNombre, delta);
       return;
     }
     const redistFn = window.redistributeAsigLine;
@@ -17948,7 +17958,9 @@ window._adjustAsigQty = async function(sku, pedidoId, clienteNombre, delta){
     // dispara via el side-effect post-snapshot (ya hay un hook en el listener).
   } catch (e) {
     console.error('[adjustAsigQty] fallo', e);
-    alert('Error ajustando: ' + (e && e.message ? e.message : String(e)));
+    alert(e && e.code === 'permission-denied'
+      ? 'No tenés permiso para cambiar estas unidades. Si hay que ajustarlas, pedíselo al vendedor del pedido o a Mariano.'
+      : 'Error ajustando: ' + (e && e.message ? e.message : String(e)));
   } finally {
     _adjustAsigLock.delete(lockKey);
   }
