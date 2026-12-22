@@ -137,13 +137,6 @@ export const SINCRONIZACIONES = Object.freeze([
     frecuencia: 'lun a vie 16:00',
   },
   {
-    clave: 'ghCorreoTablero',
-    nombre: 'Correo del tablero SAR',
-    ruta: 'Correo',
-    cadaMin: 4320,
-    frecuencia: 'lun a vie 17:00',
-  },
-  {
     clave: 'ghCorreoRendiciones',
     nombre: 'Correo de rendiciones',
     ruta: 'Correo',

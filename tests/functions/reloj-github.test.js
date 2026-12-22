@@ -117,7 +117,9 @@ describe('decidirArranques', () => {
     const d = decidirArranques(alDia(), tarde);
     const claves = d.arrancar.map((a) => a.trabajo.clave);
     expect(claves).not.toContain('ghCorreoStock');
-    expect(claves).toContain('ghCorreoTablero');
+    expect(claves).toContain('ghBigQueryNovedades');
+    // Sin envío automático: el destinatario pidió no recibirlo.
+    expect(TRABAJOS.some((t) => t.workflow === 'send-tablero-sar.yml')).toBe(false);
   });
 });
 
