@@ -659,7 +659,8 @@ export const syncSapCatalogStockCF = onSchedule(
     schedule: 'every 5 minutes',
     timeZone: 'America/Argentina/Buenos_Aires',
     retryCount: 1,
-    memory: '512MiB',
+    // 512MiB no alcanza desde el 16/12/2026: páginas de 500 y dos listas a la vez.
+    memory: '1GiB',
     timeoutSeconds: 300,
     secrets: [SAP_SL_PASSWORD, GMAIL_APP_PASSWORD],
   },
