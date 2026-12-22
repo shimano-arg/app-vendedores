@@ -110,7 +110,7 @@ function _ensureForecastAppleCss() {
   const style = document.createElement('style');
   style.id = 'forecast-apple-css';
   const css =
-    '#forecast-modal .fc-apple *{font-family:-apple-system,BlinkMacSystemFont,"SF Pro Display","SF Pro Text","Helvetica Neue",sans-serif}' +
+    '#forecast-modal .fc-apple *{font-family:var(--font-app)}' +
     '#forecast-modal .fc-apple-close{border:none;background:rgba(120,120,128,.14);width:30px;height:30px;border-radius:50%;cursor:pointer;color:#86868b;font-size:16px;display:flex;align-items:center;justify-content:center;transition:transform .12s ease-out,background .15s ease,color .15s ease}' +
     '#forecast-modal .fc-apple-close:hover{background:rgba(120,120,128,.22);color:#1d1d1f}' +
     '#forecast-modal .fc-apple-close:active{transform:scale(.9);background:rgba(120,120,128,.3)}' +
@@ -275,7 +275,7 @@ function _buildSalesPlanSlotHtml(f) {
     : '<div style="padding:4px 8px;background:#dc2626;color:#fff;border-radius:12px;font-size:10px;font-weight:700;letter-spacing:.4px">FALTA</div>';
   const metaBlock = hasCache
     ? '<div style="display:grid;grid-template-columns:auto 1fr;gap:6px 12px;font-size:11px;padding:10px 12px;background:var(--bg-secondary);border-radius:6px">' +
-      '<div style="color:var(--text-muted);font-weight:600">Archivo</div><div style="color:var(--text-primary);font-family:monospace;word-break:break-all">' +
+      '<div style="color:var(--text-muted);font-weight:600">Archivo</div><div style="color:var(--text-primary);font-family:var(--font-app);word-break:break-all">' +
       escapeHtmlSafe(sourceFilename) +
       '</div>' +
       '<div style="color:var(--text-muted);font-weight:600">Subido</div><div style="color:var(--text-primary)">' +
@@ -284,7 +284,7 @@ function _buildSalesPlanSlotHtml(f) {
       '<div style="color:var(--text-muted);font-weight:600">Por</div><div style="color:var(--text-primary)">' +
       escapeHtmlSafe(uploadedBy) +
       '</div>' +
-      '<div style="color:var(--text-muted);font-weight:600">Snapshot</div><div style="color:var(--text-primary);font-family:monospace">' +
+      '<div style="color:var(--text-muted);font-weight:600">Snapshot</div><div style="color:var(--text-primary);font-family:var(--font-app)">' +
       escapeHtmlSafe(yearMonth) +
       '</div>' +
       '<div style="color:var(--text-muted);font-weight:600">SKUs</div><div style="color:var(--text-primary);font-weight:700">' +
@@ -1213,7 +1213,7 @@ function _renderRecoSectionImpl(cont) {
         ';color:#fff;font-size:10px;font-weight:700">' +
         (r.familia === 'rods' ? 'ROD' : 'REEL') +
         '</span></td>' +
-        '<td style="padding:6px 8px;text-align:center;font-family:monospace;font-size:11px;color:var(--text-primary);font-weight:700">' +
+        '<td style="padding:6px 8px;text-align:center;font-family:var(--font-app);font-size:11px;color:var(--text-primary);font-weight:700">' +
         escapeHtmlSafe(r.sku) +
         '</td>' +
         '<td style="padding:6px 8px;font-size:11px;color:var(--text-secondary);max-width:240px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="' +

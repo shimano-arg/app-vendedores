@@ -1,0 +1,57 @@
+/* tipografia.css — la única definición de letra de la app.
+
+   La tipografía corporativa de Shimano es Transformed Frutiger (Corporate
+   Identity Guidelines, 2019). No está en el proyecto y necesita licencia web,
+   así que se usa Inter como alternativa PROVISIONAL: no es la oficial.
+   Para pasar a Frutiger: sumar sus archivos en fonts/, cambiar los @font-face
+   y --font-app de acá, y la lista de scripts/pages/build-pages-site.mjs y sw.js.
+
+   En el resto de la app, nunca un nombre de fuente: `inherit` o var(--font-app).
+
+   size-adjust achica la letra de forma pareja (no la deforma): Inter es más
+   grande que la letra del sistema y sin esto los textos se cortarían. Las
+   alturas son las de Segoe UI (divididas por ese 94%), para no mover nada. */
+@font-face {
+  font-family: 'Inter';
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url('../fonts/inter-latin.woff2') format('woff2');
+  size-adjust: 94%;
+  ascent-override: 114.8%;
+  descent-override: 26.7%;
+  line-gap-override: 0%;
+}
+@font-face {
+  font-family: 'Inter';
+  font-style: italic;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url('../fonts/inter-latin-italic.woff2') format('woff2');
+  size-adjust: 94%;
+  ascent-override: 114.8%;
+  descent-override: 26.7%;
+  line-gap-override: 0%;
+}
+
+:root {
+  --font-app: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif;
+}
+
+/* Números del mismo ancho, como los de la letra anterior: las columnas alinean. */
+body {
+  font-family: var(--font-app);
+  font-variant-numeric: tabular-nums;
+}
+button,
+input,
+select,
+textarea,
+code,
+pre,
+kbd,
+samp,
+.leaflet-container,
+.marker-cluster div {
+  font-family: inherit;
+}

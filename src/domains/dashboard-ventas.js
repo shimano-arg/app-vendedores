@@ -954,8 +954,8 @@ function _cssVar(name, fallback) {
   }
 }
 
-const CHART_FONT =
-  "-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', system-ui, sans-serif";
+// El canvas no hereda la letra de la página: se lee la global.
+const CHART_FONT = _cssVar('--font-app', 'sans-serif');
 const CHART_GRID_LIGHT = 'rgba(0,0,0,.06)';
 
 function _chartGrid() {

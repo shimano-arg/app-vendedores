@@ -265,7 +265,7 @@ async function refreshCampaignsList() {
           const skuSafe = escapeHtml(sku);
           const skuAttr = escapeAttr(sku);
           html +=
-            '<span style="background:var(--bg-muted);padding:2px 6px;border-radius:4px;font-size:10px;font-family:monospace;display:inline-flex;align-items:center;gap:4px">' +
+            '<span style="background:var(--bg-muted);padding:2px 6px;border-radius:4px;font-size:10px;font-family:var(--font-app);display:inline-flex;align-items:center;gap:4px">' +
             skuSafe;
           if (tab === 'active') {
             html +=

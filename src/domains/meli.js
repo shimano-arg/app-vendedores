@@ -297,7 +297,7 @@ function _paintMapSection(el, alerts, state) {
         '">' +
         esc(a.seller_nickname || '—') +
         '</div>' +
-        '<div style="font-family:monospace;font-size:10px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="' +
+        '<div style="font-family:var(--font-app);font-size:10px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="' +
         esc(a.sku || '') +
         '">' +
         esc(a.sku || '—') +

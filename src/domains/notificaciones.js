@@ -802,7 +802,7 @@ window.openClientApplicationDetail = async function (appId, notifId) {
       h +=
         '<input id="ca-cardcode" type="text" placeholder="C-12345 / dejar vacio si todavia no se creo el BP" value="' +
         escapeAttr(preCardCode) +
-        '" style="width:100%;padding:7px 10px;border:1.5px solid var(--border-default);border-radius:5px;font-size:12px;font-family:Consolas,monospace;font-weight:700"/>';
+        '" style="width:100%;padding:7px 10px;border:1.5px solid var(--border-default);border-radius:5px;font-size:12px;font-family:var(--font-app);font-weight:700"/>';
       h +=
         '<div style="font-size:10px;color:var(--text-muted);margin-top:3px">Sin CardCode la tienda aparece en el mapa pero no se puede crear pedido (DTW lo necesita).</div></div>';
       h +=

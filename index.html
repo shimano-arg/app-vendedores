@@ -38,6 +38,7 @@
      en vez de esperar a que el parser llegue al <script> blocking al final
      del <head>. Impacto grande en conexiones lentas (mobile 4G). -->
 <link rel="preload" href="./app.bundle.js" as="script">
+<link rel="preload" href="./fonts/inter-latin.woff2" as="font" type="font/woff2" crossorigin>
 
 <!-- v677 PERF: preload de Leaflet + Firebase (los siguientes mas pesados) -->
 <link rel="preload" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" as="script" crossorigin>
@@ -268,7 +269,7 @@
   body{display:flex;flex-direction:column}
   body > .header, body > .controls, body > #main-tabs{flex-shrink:0}
 }
-body{font-family:"Segoe UI",Calibri,Arial,sans-serif;background:#dbeafe;color:var(--text-primary);touch-action:manipulation;-webkit-text-size-adjust:100%;-ms-text-size-adjust:100%}
+body{font-family:var(--font-app);background:#dbeafe;color:var(--text-primary);touch-action:manipulation;-webkit-text-size-adjust:100%;-ms-text-size-adjust:100%}
 .header{background:var(--bg-elevated);color:var(--text-primary);padding:14px 28px;display:flex;align-items:center;gap:20px;border-bottom:1px solid var(--border-subtle);box-shadow:0 1px 4px rgba(0,0,0,.04);position:relative;border-bottom-left-radius:22px;border-bottom-right-radius:22px}
 .header .logo-text{font-size:11px;font-weight:800;letter-spacing:3px;color:#fff;background:#00A9E0;padding:6px 14px;border-radius:4px;z-index:1}
 .header h1{font-size:20px;font-weight:700;letter-spacing:.5px}
@@ -305,7 +306,7 @@ body{font-family:"Segoe UI",Calibri,Arial,sans-serif;background:#dbeafe;color:va
 /* v417+ (2026-08-06): badges informativos del header (version app + estado SAP).
    Diseño consistente con role-badge (mismo height 32px, tipografia similar). */
 .hdr-info-badges{display:flex;align-items:center;gap:6px;margin-left:6px}
-.hdr-info-badge{display:inline-flex;align-items:center;gap:5px;padding:0 10px;height:32px;border-radius:6px;font-size:11px;font-weight:700;letter-spacing:.3px;box-sizing:border-box;line-height:1;background:var(--bg-muted);color:var(--text-secondary);border:1px solid var(--border-subtle);user-select:none;white-space:nowrap;font-family:"Segoe UI",Calibri,Arial,sans-serif}
+.hdr-info-badge{display:inline-flex;align-items:center;gap:5px;padding:0 10px;height:32px;border-radius:6px;font-size:11px;font-weight:700;letter-spacing:.3px;box-sizing:border-box;line-height:1;background:var(--bg-muted);color:var(--text-secondary);border:1px solid var(--border-subtle);user-select:none;white-space:nowrap;font-family:var(--font-app)}
 .hdr-info-badge .dot{display:inline-block;width:8px;height:8px;border-radius:50%;background:#9ca3af;flex-shrink:0}
 .hdr-info-badge.sap-ok{background:var(--color-success-bg);color:var(--color-success);border-color:#86efac}
 .hdr-info-badge.sap-ok .dot{background:#16a34a;box-shadow:0 0 0 3px rgba(22,163,74,.18)}
@@ -610,7 +611,7 @@ body.role-viewer .viewer-readonly-banner{display:block!important}
 .cu-pedido .plines{font-size:11px}
 .cu-pedido .pline{display:flex;justify-content:space-between;padding:4px 0;border-bottom:1px dashed var(--border-subtle);gap:8px}
 .cu-pedido .pline:last-child{border-bottom:none}
-.cu-pedido .pline .pcode{font-family:ui-monospace,Menlo,monospace;color:#0284c7;font-weight:700;font-size:10px}
+.cu-pedido .pline .pcode{font-family:var(--font-app);color:#0284c7;font-weight:700;font-size:10px}
 .cr-product{background:var(--bg-elevated);border:1px solid var(--border-subtle);border-radius:6px;padding:10px 12px;margin-bottom:8px}
 .cr-product h4{font-size:12px;font-weight:800;color:var(--text-primary);margin-bottom:4px}
 .cr-product .reason{font-size:10px;color:var(--text-muted);line-height:1.45}
@@ -758,7 +759,7 @@ body.role-viewer .viewer-readonly-banner{display:block!important}
 .pdm-det td{overflow-wrap:anywhere}
 .pdm-det th{font-size:10px;text-transform:uppercase;letter-spacing:.4px;color:var(--text-muted);text-align:left;padding:6px 8px;border-bottom:1px solid var(--border-subtle)}
 .pdm-det td{padding:6px 8px;border-bottom:1px solid #f1f5f9;color:var(--text-primary);vertical-align:top}
-.pdm-det td.mono{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-weight:700}
+.pdm-det td.mono{font-family:var(--font-app);font-weight:700}
 .pdm-det tfoot td{font-weight:800;border-top:2px solid var(--border-subtle);border-bottom:none}
 .pdm-doc{display:inline-block;background:#eff6ff;color:#1e40af;border:1px solid #bfdbfe;border-radius:4px;padding:0 5px;font-size:10px;font-weight:700;margin:1px 2px 1px 0;white-space:nowrap}
 .pdm-doc.nc{background:#fef2f2;color:#991b1b;border-color:#fecaca}
@@ -811,7 +812,7 @@ body.role-viewer .viewer-readonly-banner{display:block!important}
 .sap-int-col{background:var(--bg-secondary);border:1px solid var(--border-subtle);border-radius:8px;padding:14px}
 .sap-int-title{font-size:12px;font-weight:800;color:#0c4a6e;margin-bottom:6px;text-transform:uppercase;letter-spacing:.3px}
 .sap-int-hint{font-size:10px;color:var(--text-muted);margin-bottom:10px;line-height:1.45}
-.sap-int-hint code{background:#e0f2fe;color:#075985;padding:1px 5px;border-radius:3px;font-family:'Consolas',monospace;font-size:10px}
+.sap-int-hint code{background:#e0f2fe;color:#075985;padding:1px 5px;border-radius:3px;font-family:var(--font-app);font-size:10px}
 .sap-int-col input[type=file]{width:100%;font-size:11px}
 .sap-int-file-info{font-size:10px;color:var(--text-secondary);margin-top:6px;padding:6px 8px;background:var(--bg-elevated);border-radius:4px;border:1px dashed var(--border-default);font-weight:600}
 .sap-int-file-info.ok{background:var(--color-success-bg);border-color:#86efac;color:var(--color-success)}
@@ -840,7 +841,7 @@ body.role-viewer .viewer-readonly-banner{display:block!important}
 .sap-card-lines{font-size:10px;color:var(--text-secondary);margin-top:6px;background:var(--bg-secondary);padding:6px 8px;border-radius:4px;line-height:1.5}
 .sap-card-line{display:flex;justify-content:space-between;padding:2px 0;border-bottom:1px dashed var(--border-subtle);gap:8px}
 .sap-card-line:last-child{border-bottom:none}
-.sap-card-line .sap-code-tag{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:10px;color:#0284c7;font-weight:700}
+.sap-card-line .sap-code-tag{font-family:var(--font-app);font-size:10px;color:#0284c7;font-weight:700}
 .sap-card-line .sap-code-tag.missing{color:var(--color-danger)}
 .sap-card-line .sap-code-tag.mapped{color:var(--color-success)}
 .sap-tag{font-size:10px;font-weight:800;padding:3px 8px;border-radius:4px;text-transform:uppercase;letter-spacing:.4px;white-space:nowrap}
@@ -859,7 +860,7 @@ body.role-viewer .viewer-readonly-banner{display:block!important}
 .sap-bloqueado-title{font-size:14px;font-weight:800;color:#78350f}
 .sap-assign-row{display:flex;gap:8px;align-items:center;background:var(--bg-elevated);padding:10px 12px;border-radius:6px;margin:8px 0 12px;flex-wrap:wrap}
 .sap-assign-row label{font-size:11px;font-weight:800;color:#78350f;text-transform:uppercase;letter-spacing:.4px;white-space:nowrap}
-.sap-assign-row input{flex:1;min-width:180px;padding:7px 10px;border:1.5px solid #fbbf24;border-radius:4px;font-size:12px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;outline:none;background:#fffbeb}
+.sap-assign-row input{flex:1;min-width:180px;padding:7px 10px;border:1.5px solid #fbbf24;border-radius:4px;font-size:12px;font-family:var(--font-app);outline:none;background:#fffbeb}
 .sap-assign-row input:focus{border-color:#f59e0b;background:var(--bg-elevated)}
 .sap-bloqueado-pedidos{display:flex;flex-direction:column;gap:6px}
 .sap-bloqueado-ped{display:flex;justify-content:space-between;align-items:center;gap:10px;background:var(--bg-elevated);padding:7px 11px;border-radius:4px;border:1px solid #fde68a;font-size:11px;flex-wrap:wrap}
@@ -916,7 +917,7 @@ body.role-viewer .viewer-readonly-banner{display:block!important}
 .targets-table{width:100%;border-collapse:collapse;font-size:12px;min-width:640px}
 .targets-table th{background:var(--bg-muted);padding:8px 10px;text-align:left;font-size:10px;font-weight:800;text-transform:uppercase;letter-spacing:.4px;color:var(--text-secondary);border-bottom:2px solid var(--border-default)}
 .targets-table td{padding:6px 10px;border-bottom:1px solid var(--border-subtle);vertical-align:middle}
-.targets-table input.tgt-input{width:100%;min-width:110px;box-sizing:border-box;padding:8px 12px;border:1.5px solid var(--border-default);border-radius:5px;font-size:13.5px;text-align:right;font-family:ui-monospace,Menlo,monospace;outline:none;letter-spacing:.2px}
+.targets-table input.tgt-input{width:100%;min-width:110px;box-sizing:border-box;padding:8px 12px;border:1.5px solid var(--border-default);border-radius:5px;font-size:13.5px;text-align:right;font-family:var(--font-app);outline:none;letter-spacing:.2px}
 .targets-table input.tgt-input:focus{border-color:#0284c7}
 .targets-table input.tgt-input.changed{border-color:#f59e0b;background:#fffbeb}
 .targets-table input.tgt-input.saving{border-color:#0284c7;background:#eff6ff;opacity:.7}
@@ -971,7 +972,7 @@ body.role-viewer .viewer-readonly-banner{display:block!important}
 .sku-row{display:flex;align-items:center;gap:8px;padding:6px;font-size:12px;cursor:pointer;border-radius:4px}
 .sku-row:hover{background:var(--color-warning-bg)}
 .sku-row input{width:auto!important;flex-shrink:0;margin:0;accent-color:#f59e0b}
-.sku-row .code{font-family:monospace;font-size:11px;font-weight:800;color:var(--color-warning);min-width:80px;flex-shrink:0}
+.sku-row .code{font-family:var(--font-app);font-size:11px;font-weight:800;color:var(--color-warning);min-width:80px;flex-shrink:0}
 .sku-row .desc{color:var(--text-primary);flex:1;font-size:11px;line-height:1.25;word-break:break-word}
 .sku-counter{font-size:11px;color:var(--color-warning);font-weight:800;margin-top:6px;text-align:right}
 @media (max-width:700px){
@@ -1378,7 +1379,7 @@ select.zone-select:focus{box-shadow:0 0 0 3px rgba(0,169,224,.18)}
 .mc-camp-body.open{display:block}
 .mc-sku-row{display:flex;gap:8px;padding:6px 8px;border-bottom:1px dashed var(--border-subtle);font-size:12px;align-items:center}
 .mc-sku-row:last-child{border-bottom:none}
-.mc-sku-code{font-weight:800;font-family:'Consolas',monospace;font-size:11px;color:var(--text-primary);background:#fef9c3;padding:2px 6px;border-radius:3px;border:1px solid #f59e0b;flex-shrink:0}
+.mc-sku-code{font-weight:800;font-family:var(--font-app);font-size:11px;color:var(--text-primary);background:#fef9c3;padding:2px 6px;border-radius:3px;border:1px solid #f59e0b;flex-shrink:0}
 .mc-sku-desc{flex:1;color:var(--text-secondary);font-size:11px;line-height:1.3}
 .mc-sku-cat{font-size:9px;color:var(--text-muted);text-transform:uppercase;font-weight:700;flex-shrink:0}
 .mc-empty{text-align:center;padding:24px;color:var(--color-warning);background:var(--color-warning-bg);border-radius:8px;font-size:13px;font-weight:600}
@@ -1700,7 +1701,7 @@ body.role-vendedor .vfilt-vendor-only,body.role-unassigned .vfilt-vendor-only{di
 /* v1261 (2026-10-14): "Ver en mapa" Apple pill. Mismo tamano/radio/weight
    que .cli-delete-btn + .cli-cat-corner para que convivan uniformes en la
    card. Celeste Shimano con alpha, inset border sutil, transition Apple. */
-.client-card .cli-map-btn{position:absolute;bottom:8px;right:8px;padding:4px 11px;background:rgba(0,169,224,.95);color:#fff;border:none;border-radius:999px;font-size:10px;font-weight:600;cursor:pointer;letter-spacing:-.005em;line-height:1.3;display:inline-flex;align-items:center;gap:4px;box-shadow:0 1px 2px rgba(0,169,224,.22),inset 0 0 0 .5px rgba(255,255,255,.22);transition:transform .18s cubic-bezier(.32,.72,0,1),box-shadow .18s cubic-bezier(.32,.72,0,1),background-color .18s cubic-bezier(.32,.72,0,1);z-index:2;font-family:-apple-system,BlinkMacSystemFont,'SF Pro Text','Segoe UI',system-ui,sans-serif}
+.client-card .cli-map-btn{position:absolute;bottom:8px;right:8px;padding:4px 11px;background:rgba(0,169,224,.95);color:#fff;border:none;border-radius:999px;font-size:10px;font-weight:600;cursor:pointer;letter-spacing:-.005em;line-height:1.3;display:inline-flex;align-items:center;gap:4px;box-shadow:0 1px 2px rgba(0,169,224,.22),inset 0 0 0 .5px rgba(255,255,255,.22);transition:transform .18s cubic-bezier(.32,.72,0,1),box-shadow .18s cubic-bezier(.32,.72,0,1),background-color .18s cubic-bezier(.32,.72,0,1);z-index:2;font-family:var(--font-app)}
 .client-card .cli-map-btn:hover{background:rgba(0,135,179,.98);transform:translateY(-1px);box-shadow:0 2px 6px rgba(0,169,224,.32),inset 0 0 0 .5px rgba(255,255,255,.26)}
 .client-card .cli-map-btn:active{transform:scale(.97);box-shadow:0 1px 2px rgba(0,169,224,.18)}
 .client-card .cli-map-btn[disabled]{background:rgba(203,213,225,.95);color:var(--text-muted);cursor:not-allowed;box-shadow:none}
@@ -1714,7 +1715,7 @@ body.role-vendedor .vfilt-vendor-only,body.role-unassigned .vfilt-vendor-only{di
    v1259 (2026-10-14): restyle Apple pill. Sin uppercase, sin letter-spacing
    agresivo, radio 999 (pill), font-weight 600, border inset sutil + shadow
    mas suave. Mismo verde pero menos saturado y mas pequeno visual. */
-.client-card .cli-delete-btn{position:absolute;top:8px;right:8px;padding:4px 11px;background:rgba(5,150,105,.95);color:#fff;border:none;border-radius:999px;font-size:10px;font-weight:600;cursor:pointer;letter-spacing:-.005em;display:inline-flex;align-items:center;gap:4px;line-height:1.3;box-shadow:0 1px 2px rgba(5,150,105,.22),inset 0 0 0 .5px rgba(255,255,255,.22);transition:transform .18s cubic-bezier(.32,.72,0,1),box-shadow .18s cubic-bezier(.32,.72,0,1),background-color .18s cubic-bezier(.32,.72,0,1);z-index:3;font-family:-apple-system,BlinkMacSystemFont,'SF Pro Text','Segoe UI',system-ui,sans-serif}
+.client-card .cli-delete-btn{position:absolute;top:8px;right:8px;padding:4px 11px;background:rgba(5,150,105,.95);color:#fff;border:none;border-radius:999px;font-size:10px;font-weight:600;cursor:pointer;letter-spacing:-.005em;display:inline-flex;align-items:center;gap:4px;line-height:1.3;box-shadow:0 1px 2px rgba(5,150,105,.22),inset 0 0 0 .5px rgba(255,255,255,.22);transition:transform .18s cubic-bezier(.32,.72,0,1),box-shadow .18s cubic-bezier(.32,.72,0,1),background-color .18s cubic-bezier(.32,.72,0,1);z-index:3;font-family:var(--font-app)}
 .client-card .cli-delete-btn:hover{background:rgba(4,120,87,.98);transform:translateY(-1px);box-shadow:0 2px 6px rgba(5,150,105,.32),inset 0 0 0 .5px rgba(255,255,255,.26)}
 .client-card .cli-delete-btn:active{transform:scale(.97);box-shadow:0 1px 2px rgba(5,150,105,.18)}
 /* v444 (2026-08-11): boton "Envio gratis" arriba del "Ver en mapa".
@@ -1722,7 +1723,7 @@ body.role-vendedor .vfilt-vendor-only,body.role-unassigned .vfilt-vendor-only{di
    Default azul marino oscuro; toggle verde cuando el cliente lo tiene marcado.
    Ancho fijo mismo que cli-map-btn para alinear visualmente. */
 /* v1261 (2026-10-14): "Envio gratis" Apple pill matching cli-map-btn + cli-delete-btn. */
-.client-card .cli-envio-btn{display:none;position:absolute;bottom:38px;right:8px;padding:4px 11px;background:rgba(31,56,100,.95);color:#fff;border:none;border-radius:999px;font-size:10px;font-weight:600;cursor:pointer;letter-spacing:-.005em;line-height:1.3;align-items:center;gap:4px;box-shadow:0 1px 2px rgba(31,56,100,.22),inset 0 0 0 .5px rgba(255,255,255,.22);transition:transform .18s cubic-bezier(.32,.72,0,1),box-shadow .18s cubic-bezier(.32,.72,0,1),background-color .18s cubic-bezier(.32,.72,0,1);z-index:2;font-family:-apple-system,BlinkMacSystemFont,'SF Pro Text','Segoe UI',system-ui,sans-serif}
+.client-card .cli-envio-btn{display:none;position:absolute;bottom:38px;right:8px;padding:4px 11px;background:rgba(31,56,100,.95);color:#fff;border:none;border-radius:999px;font-size:10px;font-weight:600;cursor:pointer;letter-spacing:-.005em;line-height:1.3;align-items:center;gap:4px;box-shadow:0 1px 2px rgba(31,56,100,.22),inset 0 0 0 .5px rgba(255,255,255,.22);transition:transform .18s cubic-bezier(.32,.72,0,1),box-shadow .18s cubic-bezier(.32,.72,0,1),background-color .18s cubic-bezier(.32,.72,0,1);z-index:2;font-family:var(--font-app)}
 body.is-ioannis .client-card .cli-envio-btn{display:inline-flex}
 body.is-ioannis .client-card{padding-bottom:60px}
 /* Perfil operativo PACHI (2026-10-26, v1460): 8 restricciones aplicadas
@@ -1809,7 +1810,7 @@ body.can-revision .pm-back-to-waitlist{display:inline-flex}
 #revision-rows tr.exceed td{background:#fef2f2;color:var(--color-danger-strong);font-weight:700}
 #revision-rows tr.exceed td.exc-cell{background:var(--color-danger);color:#fff}
 #revision-rows tr td{padding:5px 8px;border-top:1px solid #f1f5f9}
-#revision-rows tr td.mono{font-family:monospace;font-size:10px}
+#revision-rows tr td.mono{font-family:var(--font-app);font-size:10px}
 #revision-rows tr td.num{text-align:right;font-weight:600}
 #revision-rows tr.no-data td{background:var(--bg-secondary);color:var(--text-muted);font-style:italic}
 /* v882 (2026-09-11) PERF: mismo que .mc-table — skip layout de rows off-screen
@@ -1914,7 +1915,7 @@ body.can-revision .pm-back-to-waitlist{display:inline-flex}
    td.disp-sap-col + td.pedido-final-col. Sin fondo de fila warning no
    hace falta forzar color específico — queda el hover default blanco de
    apple-design.css:5290-5299. */
-#wcard-rows tr td.mono{font-family:monospace;font-size:10px;text-align:center}
+#wcard-rows tr td.mono{font-family:var(--font-app);font-size:10px;text-align:center}
 #wcard-rows tr td.num{text-align:center;font-weight:600}
 #wcard-rows tr td.left-align{text-align:left}
 /* v575 (2026-08-21): columnas destacadas de celdas de datos. Siempre con
@@ -2014,12 +2015,12 @@ body.can-revision .pm-back-to-waitlist{display:inline-flex}
 .loc-card-meta{font-size:11px;color:var(--text-muted)}
 .loc-card-meta .c{color:var(--text-primary);font-weight:600}
 .loc-card-meta .p{color:var(--text-muted);font-weight:600}
-.leaflet-popup-content{font-family:"Segoe UI",Arial,sans-serif;font-size:12px}
+.leaflet-popup-content{font-family:var(--font-app);font-size:12px}
 .leaflet-popup-content-wrapper{border-radius:8px}
 .shimano-bubble{cursor:pointer!important}
 .leaflet-interactive{cursor:pointer}
 .leaflet-marker-icon.shimano-bubble{z-index:9999!important}
-.click-debug{position:fixed;top:130px;right:360px;background:#0f172a;color:#fff;padding:8px 14px;border-radius:6px;font-size:12px;font-weight:700;z-index:2000;display:none;box-shadow:0 2px 8px rgba(0,0,0,.35);font-family:monospace}
+.click-debug{position:fixed;top:130px;right:360px;background:#0f172a;color:#fff;padding:8px 14px;border-radius:6px;font-size:12px;font-weight:700;z-index:2000;display:none;box-shadow:0 2px 8px rgba(0,0,0,.35);font-family:var(--font-app)}
 .modal-overlay{position:fixed;top:0;left:0;width:100%;height:100%;background:rgba(15,23,42,.55);z-index:3000;display:none;align-items:center;justify-content:center;padding:20px}
 .modal-overlay.open{display:flex}
 /* v882 (2026-09-11) PERF: aislar layout/paint de modales del resto del DOM.
@@ -2114,7 +2115,7 @@ body.can-revision .pm-back-to-waitlist{display:inline-flex}
    §1 feedback pointerdown (scale 0.97 100ms), §7 spatial consistency,
    §12 backdrop blur + saturate, §14 prefers-reduced-motion, §15 typography
    tracking size-specific (letter-spacing negativo en display, 0 body, +ve small). */
-.reparto-apple *{font-family:-apple-system,BlinkMacSystemFont,'SF Pro Display','SF Pro Text','Helvetica Neue',sans-serif}
+.reparto-apple *{font-family:var(--font-app)}
 .reparto-apple-close:hover{background:rgba(120,120,128,.2) !important;color:#1d1d1f}
 .reparto-apple-close:active{transform:scale(.9);background:rgba(120,120,128,.3) !important}
 #reparto-search:focus{border-color:rgba(0,122,255,.5) !important;box-shadow:0 0 0 4px rgba(0,122,255,.1)}
@@ -2438,7 +2439,7 @@ body.can-revision .pm-back-to-waitlist{display:inline-flex}
 .prod-row.in-camp.in-order{background:#fef9c3;border-left:3px solid #f59e0b}
 .camp-badge{display:inline-block;margin-left:5px;background:var(--color-warning);color:#fff;font-size:8px;font-weight:800;padding:1px 5px;border-radius:3px;letter-spacing:.3px;vertical-align:middle}
 .prod-row:last-child{border-bottom:none}
-.prod-row .code{font-family:monospace;font-size:10px;color:var(--text-muted);font-weight:700;white-space:nowrap;display:flex;align-items:center;gap:4px;flex-wrap:nowrap}
+.prod-row .code{font-family:var(--font-app);font-size:10px;color:var(--text-muted);font-weight:700;white-space:nowrap;display:flex;align-items:center;gap:4px;flex-wrap:nowrap}
 .prod-row .pdesc{color:var(--text-primary);line-height:1.3;word-break:break-word}
 .prod-row .pcat{font-size:9px;color:var(--text-muted);text-transform:uppercase;letter-spacing:.4px;display:flex;gap:6px;margin-top:1px}
 .prod-row .add-btn{background:var(--color-success);color:#fff;border:none;border-radius:4px;min-width:24px;height:24px;font-size:13px;font-weight:800;cursor:pointer;line-height:1;padding:0 6px}
@@ -2472,7 +2473,7 @@ body.can-revision .pm-back-to-waitlist{display:inline-flex}
 .pedido-lines{display:flex;flex-direction:column;gap:5px;flex:1;overflow-y:auto}
 .ped-line{display:grid;grid-template-columns:70px 1fr 62px 50px 22px;gap:5px;align-items:center;padding:30px;background:var(--bg-secondary);border:1px solid var(--border-subtle);border-radius:5px;font-size:11px}
 .ped-line .pname{color:var(--text-primary);font-weight:600;line-height:1.25;word-break:break-word}
-.ped-line .pcode{font-family:monospace;font-size:10px;color:var(--text-muted);font-weight:700}
+.ped-line .pcode{font-family:var(--font-app);font-size:10px;color:var(--text-muted);font-weight:700}
 .ped-line input.qty{padding:4px 6px;border:1.5px solid var(--border-default);border-radius:4px;text-align:right;font-size:11px;font-weight:700;color:var(--text-primary);font-family:inherit;outline:none}
 .ped-line input.qty:focus{border-color:var(--color-success)}
 .ped-line .rm-btn{background:transparent;border:none;color:var(--color-danger);cursor:pointer;font-size:14px;line-height:1;padding:2px 4px;font-weight:800}
@@ -2485,7 +2486,7 @@ body.can-revision .pm-back-to-waitlist{display:inline-flex}
 /* v1261 (2026-10-14): subido padding vertical de 2 a 4 para igualar altura
    total con .cli-delete-btn + .cli-map-btn (los 3 ahora comparten padding
    4px 11px + font-size 10px + line-height 1.3). */
-.cli-cat-corner{position:absolute;top:8px;right:10px;font-size:10px;font-weight:600;color:#fff;padding:4px 11px;border-radius:999px;letter-spacing:-.005em;line-height:1.3;z-index:2;box-shadow:0 1px 2px rgba(0,0,0,.08),inset 0 0 0 .5px rgba(255,255,255,.22);pointer-events:none;font-family:-apple-system,BlinkMacSystemFont,'SF Pro Text','Segoe UI',system-ui,sans-serif}
+.cli-cat-corner{position:absolute;top:8px;right:10px;font-size:10px;font-weight:600;color:#fff;padding:4px 11px;border-radius:999px;letter-spacing:-.005em;line-height:1.3;z-index:2;box-shadow:0 1px 2px rgba(0,0,0,.08),inset 0 0 0 .5px rgba(255,255,255,.22);pointer-events:none;font-family:var(--font-app)}
 .pedido-client-card .cli-cat-corner{top:9px;right:11px}
 /* v318+: badge de origen (SAP CXXXXXX o PROVISORIO). Antes iba absolute
    arriba a la derecha pero apretaba el nombre. Ahora inline en la
@@ -2540,7 +2541,7 @@ body.can-revision .pm-back-to-waitlist{display:inline-flex}
 .review-summary .rs-name{font-size:14px;font-weight:800;color:var(--text-primary)}
 .review-summary .rs-meta{font-size:11px;color:#075985;margin-top:2px}
 .review-line{display:grid;grid-template-columns:70px 1fr 80px 60px 30px;gap:6px;align-items:center;padding:8px;background:var(--bg-elevated);border:1px solid var(--border-subtle);border-radius:5px;margin-bottom:5px;font-size:11px}
-.review-line .rl-code{font-family:monospace;font-size:10px;color:var(--text-muted);font-weight:700}
+.review-line .rl-code{font-family:var(--font-app);font-size:10px;color:var(--text-muted);font-weight:700}
 .review-line .rl-name{color:var(--text-primary);font-weight:600;line-height:1.25;word-break:break-word}
 .review-line input{padding:5px 7px;border:1.5px solid var(--border-default);border-radius:4px;font-size:12px;text-align:right;outline:none;width:100%;box-sizing:border-box;font-family:inherit}
 .review-line input:focus{border-color:var(--brand-shimano-blue)}
@@ -2552,8 +2553,8 @@ body.can-revision .pm-back-to-waitlist{display:inline-flex}
 .review-discount .rd-head{font-size:11px;font-weight:800;text-transform:uppercase;letter-spacing:.5px;color:#065f46;margin-bottom:8px;display:flex;justify-content:space-between;align-items:center}
 .review-discount .rd-line{display:flex;justify-content:space-between;padding:3px 0;font-size:12px;line-height:1.4}
 .review-discount .rd-line.rd-sep{border-top:1px dashed #6ee7b7;margin-top:6px;padding-top:8px;font-weight:700}
-.review-discount .rd-pct{color:#047857;font-weight:700;font-family:monospace}
-.review-discount .rd-money{color:#047857;font-weight:700;font-family:monospace}
+.review-discount .rd-pct{color:#047857;font-weight:700;font-family:var(--font-app)}
+.review-discount .rd-money{color:#047857;font-weight:700;font-family:var(--font-app)}
 .review-discount .rd-total{font-weight:800;color:#064e3b;font-size:13px}
 .review-discount .rd-warn{margin-top:8px;padding:6px 8px;background:var(--color-warning-bg);border:1px solid #fde68a;color:var(--color-warning);border-radius:4px;font-size:10px;line-height:1.4}
 .review-discount .rd-empty{padding:4px 0;font-size:11px;color:#065f46;font-style:italic}
@@ -2639,7 +2640,7 @@ body.can-revision .pm-back-to-waitlist{display:inline-flex}
 .suggest-list{display:flex;flex-direction:column;gap:4px;overflow-y:auto}
 .suggest-row{display:grid;grid-template-columns:75px 1fr auto;gap:6px;align-items:center;padding:5px 7px;background:var(--bg-elevated);border:1px solid #fde68a;border-radius:5px;font-size:11px;cursor:pointer;transition:.1s}
 .suggest-row:hover{background:var(--color-warning-bg);transform:translateX(2px);border-color:#f59e0b}
-.suggest-row .code{font-family:monospace;font-size:10px;color:var(--color-warning);font-weight:700}
+.suggest-row .code{font-family:var(--font-app);font-size:10px;color:var(--color-warning);font-weight:700}
 .suggest-row .sname{color:var(--text-primary);font-weight:600;line-height:1.25;word-break:break-word}
 .suggest-row .sinfo{font-size:9px;color:var(--color-warning);font-weight:600;text-transform:uppercase;letter-spacing:.4px;margin-top:1px}
 .suggest-row .add-sg{background:var(--color-warning);color:#fff;border:none;border-radius:4px;width:22px;height:22px;font-size:13px;font-weight:800;cursor:pointer;line-height:1}
@@ -3084,6 +3085,7 @@ body.can-revision .pm-back-to-waitlist{display:inline-flex}
      gigante del <head>, haciendo el HTML 2.04 MB. Ahora el HTML baja a ~1.2 MB
      y el CSS externo se cachea independiente. Cargado como blocking despues
      del <style> legacy para que gane por cascade order + specificity. -->
+<link rel="stylesheet" href="./styles/tipografia.css">
 <link rel="stylesheet" href="./styles/apple-design.css">
 <link rel="stylesheet" href="./styles/apple-global.css">
 <link rel="stylesheet" href="./styles/mobile.css">
@@ -3446,8 +3448,8 @@ body.can-revision .pm-back-to-waitlist{display:inline-flex}
   <div class="modal-box" style="width:min(760px,96vw);height:88vh;max-height:88vh;display:flex;flex-direction:column;box-sizing:border-box;border-radius:18px;overflow:hidden;background:#fbfbfd;box-shadow:0 24px 70px rgba(0,0,0,.18)">
     <div style="padding:22px 26px 18px;background:rgba(251,251,253,.92);-webkit-backdrop-filter:saturate(180%) blur(20px);backdrop-filter:saturate(180%) blur(20px);border-bottom:0.5px solid rgba(0,0,0,.08);display:flex;align-items:flex-start;gap:14px;flex-shrink:0">
       <div style="flex:1;min-width:0">
-        <h2 style="margin:0 0 4px;font-family:-apple-system,BlinkMacSystemFont,'SF Pro Display','SF Pro Text','Helvetica Neue',sans-serif;font-size:22px;font-weight:700;letter-spacing:-0.5px;color:#1d1d1f">Target Altas</h2>
-        <div style="font-family:-apple-system,BlinkMacSystemFont,'SF Pro Text','Helvetica Neue',sans-serif;font-size:13px;letter-spacing:-0.1px;color:#86868b" id="ta-subt">Marcá los clientes que diste de alta en SAP este mes.</div>
+        <h2 style="margin:0 0 4px;font-family:var(--font-app);font-size:22px;font-weight:700;letter-spacing:-0.5px;color:#1d1d1f">Target Altas</h2>
+        <div style="font-family:var(--font-app);font-size:13px;letter-spacing:-0.1px;color:#86868b" id="ta-subt">Marcá los clientes que diste de alta en SAP este mes.</div>
       </div>
       <button onclick="closeTargetAltasModal()" aria-label="Cerrar" style="border:none;background:rgba(120,120,128,.12);width:30px;height:30px;border-radius:50%;cursor:pointer;color:#86868b;font-size:16px;display:flex;align-items:center;justify-content:center;transition:transform .12s ease-out,background .15s ease">&times;</button>
     </div>
@@ -3676,7 +3678,7 @@ body.can-revision .pm-back-to-waitlist{display:inline-flex}
         <div id="stock-preview" style="display:none;background:#ecfdf5;border:1.5px solid #86efac;border-radius:6px;padding:14px;margin-top:14px">
           <div style="font-size:11px;font-weight:800;color:var(--color-success);text-transform:uppercase;letter-spacing:.5px;margin-bottom:8px">Vista previa del CSV</div>
           <div id="stock-preview-stats" style="font-size:13px;color:#14532d;line-height:1.6"></div>
-          <div id="stock-preview-sample" style="font-size:11px;color:var(--text-secondary);margin-top:8px;font-family:Consolas,monospace;background:var(--bg-elevated);border:1px solid #d1fae5;border-radius:4px;padding:8px;max-height:120px;overflow:auto"></div>
+          <div id="stock-preview-sample" style="font-size:11px;color:var(--text-secondary);margin-top:8px;font-family:var(--font-app);background:var(--bg-elevated);border:1px solid #d1fae5;border-radius:4px;padding:8px;max-height:120px;overflow:auto"></div>
         </div>
         <div id="stock-error" style="display:none;background:var(--color-danger-bg);border:1.5px solid #fca5a5;color:var(--color-danger-strong);border-radius:6px;padding:10px 12px;margin-top:14px;font-size:12px;line-height:1.5"></div>
         <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:16px">
@@ -3758,7 +3760,7 @@ body.can-revision .pm-back-to-waitlist{display:inline-flex}
         <div id="precios-preview" style="display:none;background:#ecfdf5;border:1.5px solid #86efac;border-radius:6px;padding:14px;margin-top:14px">
           <div style="font-size:11px;font-weight:800;color:var(--color-success);text-transform:uppercase;letter-spacing:.5px;margin-bottom:8px">Vista previa</div>
           <div id="precios-preview-stats" style="font-size:13px;color:#14532d;line-height:1.6"></div>
-          <div id="precios-preview-sample" style="font-size:11px;color:var(--text-secondary);margin-top:8px;font-family:Consolas,monospace;background:var(--bg-elevated);border:1px solid #d1fae5;border-radius:4px;padding:8px;max-height:140px;overflow:auto"></div>
+          <div id="precios-preview-sample" style="font-size:11px;color:var(--text-secondary);margin-top:8px;font-family:var(--font-app);background:var(--bg-elevated);border:1px solid #d1fae5;border-radius:4px;padding:8px;max-height:140px;overflow:auto"></div>
         </div>
         <div id="precios-error" style="display:none;background:var(--color-danger-bg);border:1.5px solid #fca5a5;color:var(--color-danger-strong);border-radius:6px;padding:10px 12px;margin-top:14px;font-size:12px;line-height:1.5"></div>
         <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:16px">
@@ -4293,7 +4295,7 @@ body.can-revision .pm-back-to-waitlist{display:inline-flex}
       display:flex;align-items:flex-start;justify-content:space-between;gap:16px;
     }
     #cartera-modal .cartera-head h2{
-      font-family:-apple-system,BlinkMacSystemFont,"SF Pro Display","Segoe UI",system-ui,sans-serif;
+      font-family:var(--font-app);
       font-size:19px;font-weight:700;letter-spacing:-.02em;color:#1c1c1e;margin:0;line-height:1.2;
       display:flex;align-items:center;gap:8px;
     }
@@ -4321,7 +4323,7 @@ body.can-revision .pm-back-to-waitlist{display:inline-flex}
       padding:9px 36px 9px 14px;border:1px solid #e5e5ea;border-radius:10px;
       background:#fff url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%2386868b' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'><polyline points='6 9 12 15 18 9'/></svg>") no-repeat right 12px center;
       color:#1c1c1e;font-size:13px;font-weight:500;min-width:260px;
-      font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI",system-ui,sans-serif;
+      font-family:var(--font-app);
       appearance:none;-webkit-appearance:none;cursor:pointer;
       box-shadow:0 1px 2px rgba(0,0,0,.03);
       transition:border-color 150ms ease-out,box-shadow 150ms ease-out;
@@ -4388,7 +4390,7 @@ body.can-revision .pm-back-to-waitlist{display:inline-flex}
     #cartera-modal .cartera-search{
       flex:1;padding:9px 14px 9px 38px;border:1px solid transparent;border-radius:10px;
       background:#f2f2f7;color:#1c1c1e;font-size:13px;
-      font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI",system-ui,sans-serif;
+      font-family:var(--font-app);
       transition:border-color 150ms ease-out,background 150ms ease-out,box-shadow 150ms ease-out;
     }
     #cartera-modal .cartera-search::placeholder{color:#86868b}
@@ -4398,7 +4400,7 @@ body.can-revision .pm-back-to-waitlist{display:inline-flex}
     #cartera-modal .cartera-export-btn{
       padding:9px 18px;background:#34c759;color:#fff;border:none;border-radius:999px;
       cursor:pointer;font-size:13px;font-weight:600;letter-spacing:-.01em;
-      font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI",system-ui,sans-serif;
+      font-family:var(--font-app);
       box-shadow:0 1px 3px rgba(52,199,89,.3);display:inline-flex;align-items:center;gap:6px;
       transition:background 150ms ease-out,transform 100ms ease-out,box-shadow 200ms ease-out;
       -webkit-tap-highlight-color:transparent;
@@ -4409,7 +4411,7 @@ body.can-revision .pm-back-to-waitlist{display:inline-flex}
     /* Table */
     #cartera-modal #cartera-table-wrap{background:#fff}
     #cartera-modal #cartera-table{
-      font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI",system-ui,sans-serif;
+      font-family:var(--font-app);
     }
     #cartera-modal #cartera-table thead th{
       background:#fff;color:#86868b;font-size:11px;font-weight:600;text-transform:uppercase;
@@ -4484,7 +4486,7 @@ body.can-revision .pm-back-to-waitlist{display:inline-flex}
       <style>
         .dash-tabs-wrap{padding:14px 22px 12px;background:var(--bg-elevated);border-bottom:1px solid #f2f2f7;display:flex;justify-content:center}
         .dash-tabs-segment{display:inline-flex;gap:2px;background:#f2f2f7;border-radius:9px;padding:3px}
-        .dash-tab-btn{padding:6px 16px;border:none;border-radius:7px;background:transparent;color:rgba(60,60,67,.6);font-size:13px;font-weight:600;font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI",system-ui,sans-serif;cursor:pointer;transition:background 200ms ease-out,color 200ms ease-out,transform 150ms ease-out;-webkit-tap-highlight-color:transparent;letter-spacing:-.01em}
+        .dash-tab-btn{padding:6px 16px;border:none;border-radius:7px;background:transparent;color:rgba(60,60,67,.6);font-size:13px;font-weight:600;font-family:var(--font-app);cursor:pointer;transition:background 200ms ease-out,color 200ms ease-out,transform 150ms ease-out;-webkit-tap-highlight-color:transparent;letter-spacing:-.01em}
         .dash-tab-btn:hover:not(.active){color:#1c1c1e}
         .dash-tab-btn:active{transform:scale(.96)}
         .dash-tab-btn.active{background:var(--bg-elevated);color:#1c1c1e;box-shadow:0 3px 8px rgba(0,0,0,.04),0 1px 2px rgba(0,0,0,.06)}
@@ -4587,7 +4589,7 @@ body.can-revision .pm-back-to-waitlist{display:inline-flex}
         #dashboard-ventas-body .dv-table th,#dashboard-ventas-body .dv-table td{padding:5px 6px;border-bottom:1px solid var(--border-subtle);text-align:left;color:var(--text-primary)}
         #dashboard-ventas-body .dv-table th{position:sticky;top:0;background:var(--bg-secondary);font-size:11px}
         #dashboard-ventas-body .dv-table .num{text-align:right;white-space:nowrap}
-        #dashboard-ventas-body .dv-table .mono{font-family:ui-monospace,Menlo,monospace}
+        #dashboard-ventas-body .dv-table .mono{font-family:var(--font-app)}
         @media (max-width:700px){
           #dashboard-ventas-body{padding:10px 10px 18px}
           #dashboard-ventas-body .dv-cards{grid-template-columns:repeat(2,minmax(0,1fr))}
@@ -4630,7 +4632,7 @@ body.can-revision .pm-back-to-waitlist{display:inline-flex}
                     onmouseleave="this.style.transform=''"
                     onmouseover="this.style.background='#3A8CC0'"
                     onmouseout="this.style.background='#49A2DA'"
-                    style="background:#49A2DA;color:#ffffff;border:none;border-radius:980px;padding:12px 28px;font-size:14px;font-weight:600;letter-spacing:-0.01em;cursor:pointer;transition:background 150ms ease-out,transform 100ms ease-out;box-shadow:0 1px 2px rgba(73,162,218,0.25);font-family:-apple-system,BlinkMacSystemFont,'SF Pro Text','Segoe UI',sans-serif">Importar Excel</button>
+                    style="background:#49A2DA;color:#ffffff;border:none;border-radius:980px;padding:12px 28px;font-size:14px;font-weight:600;letter-spacing:-0.01em;cursor:pointer;transition:background 150ms ease-out,transform 100ms ease-out;box-shadow:0 1px 2px rgba(73,162,218,0.25);font-family:var(--font-app)">Importar Excel</button>
             <button type="button"
                     onclick="downloadCampaignTemplate()"
                     onmousedown="this.style.transform='scale(0.97)'"
@@ -4639,7 +4641,7 @@ body.can-revision .pm-back-to-waitlist{display:inline-flex}
                     onmouseover="this.style.background='#f5f5f7'"
                     onmouseout="this.style.background='#ffffff'"
                     title="Descargar un Excel vacío con las columnas correctas"
-                    style="background:#ffffff;color:#1d1d1f;border:1px solid rgba(0,0,0,0.1);border-radius:980px;padding:12px 24px;font-size:14px;font-weight:600;letter-spacing:-0.01em;cursor:pointer;transition:background 150ms ease-out,transform 100ms ease-out;font-family:-apple-system,BlinkMacSystemFont,'SF Pro Text','Segoe UI',sans-serif">Descargar template</button>
+                    style="background:#ffffff;color:#1d1d1f;border:1px solid rgba(0,0,0,0.1);border-radius:980px;padding:12px 24px;font-size:14px;font-weight:600;letter-spacing:-0.01em;cursor:pointer;transition:background 150ms ease-out,transform 100ms ease-out;font-family:var(--font-app)">Descargar template</button>
             <input id="camp-import-file" type="file" accept=".xlsx,.xls" style="display:none" onchange="handleCampaignImportFile(event)" />
           </div>
           <div id="camp-import-preview" style="display:none;margin-top:14px"></div>
@@ -5176,7 +5178,7 @@ body.can-revision .pm-back-to-waitlist{display:inline-flex}
                — no hay cambio de schema. -->
           <div style="border-top:1px dashed var(--border-default);margin:14px -2px 10px;padding-top:10px;display:flex;justify-content:center">
             <button type="button" onclick="openFichaClienteFromClientModal()" title="Perfil comercial para segmentar: fidelidad, tama&ntilde;o, especializaci&oacute;n, etc."
-              style="padding:9px 18px;font-size:13px;font-weight:600;background:#007aff;color:#fff;border:none;border-radius:999px;cursor:pointer;display:inline-flex;align-items:center;gap:6px;box-shadow:0 1px 3px rgba(0,122,255,0.22);letter-spacing:-.005em;font-family:-apple-system,BlinkMacSystemFont,'SF Pro Text','Segoe UI',system-ui,sans-serif;transition:background-color .18s cubic-bezier(.32,.72,0,1),transform .18s cubic-bezier(.32,.72,0,1)">
+              style="padding:9px 18px;font-size:13px;font-weight:600;background:#007aff;color:#fff;border:none;border-radius:999px;cursor:pointer;display:inline-flex;align-items:center;gap:6px;box-shadow:0 1px 3px rgba(0,122,255,0.22);letter-spacing:-.005em;font-family:var(--font-app);transition:background-color .18s cubic-bezier(.32,.72,0,1),transform .18s cubic-bezier(.32,.72,0,1)">
               Ficha Cliente
             </button>
           </div>
@@ -6348,7 +6350,7 @@ body.can-revision .pm-back-to-waitlist{display:inline-flex}
   <div class="modal-box" style="width:min(640px,96vw)">
     <div class="modal-head" style="background:linear-gradient(135deg,#0e7490,#0891b2)">
       <div>
-        <h2>Diagnóstico SKU <span id="skudiag-code" style="font-family:monospace">--</span></h2>
+        <h2>Diagnóstico SKU <span id="skudiag-code" style="font-family:var(--font-app)">--</span></h2>
         <div class="subt">Este SKU aparece con stock/precio pero no está en el catálogo local (PRODUCTS). Análisis y acción sugerida.</div>
       </div>
       <button class="modal-close" onclick="closeSkuDiagnostico()">&times;</button>
@@ -6412,8 +6414,8 @@ body.can-revision .pm-back-to-waitlist{display:inline-flex}
   <div class="modal-box reparto-apple" style="width:min(1100px,98vw);height:92vh;max-height:92vh;display:flex;flex-direction:column;box-sizing:border-box;border-radius:18px;overflow:hidden;background:#fbfbfd;box-shadow:0 24px 70px rgba(0,0,0,.18)">
     <div class="reparto-apple-head" style="padding:22px 26px 18px;background:rgba(251,251,253,.92);-webkit-backdrop-filter:saturate(180%) blur(20px);backdrop-filter:saturate(180%) blur(20px);border-bottom:0.5px solid rgba(0,0,0,.08);display:flex;align-items:flex-start;gap:14px">
       <div style="flex:1;min-width:0">
-        <h2 style="margin:0 0 4px;font-family:-apple-system,BlinkMacSystemFont,'SF Pro Display','SF Pro Text','Helvetica Neue',sans-serif;font-size:22px;font-weight:700;letter-spacing:-0.5px;color:#1d1d1f">Reparto de ingresos</h2>
-        <div style="font-family:-apple-system,BlinkMacSystemFont,'SF Pro Text','Helvetica Neue',sans-serif;font-size:13px;letter-spacing:-0.1px;color:#86868b">Repartí manualmente las unidades entre los clientes con backorder.</div>
+        <h2 style="margin:0 0 4px;font-family:var(--font-app);font-size:22px;font-weight:700;letter-spacing:-0.5px;color:#1d1d1f">Reparto de ingresos</h2>
+        <div style="font-family:var(--font-app);font-size:13px;letter-spacing:-0.1px;color:#86868b">Repartí manualmente las unidades entre los clientes con backorder.</div>
       </div>
       <!-- v1511 (2026-10-28): "Exportar reporte" (v1492 §91) removido.
            Reemplazado por "Exportar Excel" (v1505 editable) + "Importar Excel". -->
@@ -6570,7 +6572,7 @@ _logT('script start');
 // Se loguea apenas arranca el script asi en F12 -> Console se ve clarito
 // que version esta corriendo. Tambien chequeamos contra la version del SW
 // para detectar desync (HTML nuevo + SW viejo o viceversa).
-const APP_VERSION = 'v1708';
+const APP_VERSION = 'v1710';
 window.APP_VERSION = APP_VERSION;
 
 // v1581 (2026-11-25): helper debounce global para buscadores pesados.
@@ -7721,7 +7723,7 @@ function _renderVersionMinimaBlockingModal(message) {
   box.style.cssText =
     'background:#fff;max-width:420px;padding:28px 24px;border-radius:16px;' +
     'box-shadow:0 25px 50px -12px rgba(0,0,0,0.4);text-align:center;' +
-    'font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;';
+    'font-family:var(--font-app);';
   box.innerHTML =
     '<div style="font-size:48px;margin-bottom:12px;">🔄</div>' +
     '<h2 style="margin:0 0 10px;font-size:20px;color:#111;font-weight:700;">' +
@@ -7847,7 +7849,7 @@ function _renderPreConfirmReloadModal(minVersion) {
   box.style.cssText =
     'background:#fff;max-width:420px;padding:28px 24px;border-radius:16px;' +
     'box-shadow:0 25px 50px -12px rgba(0,0,0,0.4);text-align:center;' +
-    'font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;';
+    'font-family:var(--font-app);';
   const icon = document.createElement('div');
   icon.style.cssText = 'font-size:48px;margin-bottom:12px;';
   icon.textContent = '🔄';
@@ -7997,7 +7999,7 @@ async function forceUpdateApp(){
     overlay.style.cssText =
       'position:fixed;inset:0;background:rgba(255,255,255,.92);z-index:999999;' +
       'display:flex;flex-direction:column;align-items:center;justify-content:center;' +
-      'font-family:-apple-system,BlinkMacSystemFont,"SF Pro Display","SF Pro Text","Helvetica Neue",sans-serif;' +
+      'font-family:var(--font-app);' +
       'color:#1d1d1f;gap:16px;';
     const spinner = document.createElement('div');
     spinner.style.cssText =
@@ -9894,7 +9896,7 @@ function _clusterIconCreate(cluster) {
     else bg = '#1A5C8F';              // azul oscuro (alta densidad)
   }
   const size = count < 10 ? 34 : count < 100 ? 40 : 46;
-  const html = `<div style="background:${bg};color:#fff;border:2px solid rgba(255,255,255,.85);border-radius:50%;width:${size}px;height:${size}px;display:flex;align-items:center;justify-content:center;font-weight:800;font-family:Arial;font-size:${count > 99 ? 12 : count > 9 ? 13 : 14}px;box-shadow:0 2px 6px rgba(0,0,0,.35)">${count}</div>`;
+  const html = `<div style="background:${bg};color:#fff;border:2px solid rgba(255,255,255,.85);border-radius:50%;width:${size}px;height:${size}px;display:flex;align-items:center;justify-content:center;font-weight:800;font-family:var(--font-app);font-size:${count > 99 ? 12 : count > 9 ? 13 : 14}px;box-shadow:0 2px 6px rgba(0,0,0,.35)">${count}</div>`;
   return L.divIcon({ html, className: 'shimano-cluster', iconSize: [size, size] });
 }
 
@@ -10960,7 +10962,7 @@ function makeBubbleIcon(label, color, size, selected, contactPct){
   const fg = color;
   const brd = color;
   const ring = selected ? ';box-shadow:0 0 0 4px rgba(0,169,224,.35),0 2px 6px rgba(0,0,0,.25)' : ';box-shadow:0 1px 5px rgba(0,0,0,.22)';
-  let html = '<div style="position:relative;background:' + bg + ';color:' + fg + ';border:' + border + 'px solid ' + brd + ';border-radius:50%;width:' + size + 'px;height:' + size + 'px;display:flex;align-items:center;justify-content:center;font-size:' + fontSize + 'px;font-weight:800;font-family:Arial;cursor:pointer;pointer-events:auto' + ring + '">';
+  let html = '<div style="position:relative;background:' + bg + ';color:' + fg + ';border:' + border + 'px solid ' + brd + ';border-radius:50%;width:' + size + 'px;height:' + size + 'px;display:flex;align-items:center;justify-content:center;font-size:' + fontSize + 'px;font-weight:800;font-family:var(--font-app);cursor:pointer;pointer-events:auto' + ring + '">';
   html += label;
   html += '</div>';
   return L.divIcon({className:'shimano-bubble', html: html, iconSize:[size, size], iconAnchor:[radius, radius]});
@@ -12135,7 +12137,7 @@ function _renderClientModalBoAndAsigApp(clientName){
     const left = document.createElement('div');
     left.style.flex = '1';
     const code = document.createElement('div');
-    code.style.cssText = 'font-family:monospace;font-weight:800;color:var(--text-primary);font-size:10.5px';
+    code.style.cssText = 'font-family:var(--font-app);font-weight:800;color:var(--text-primary);font-size:10.5px';
     code.textContent = sku;
     const prod = prodByCode[(sku || '').toUpperCase()];
     const desc = document.createElement('div');
@@ -12619,7 +12621,7 @@ function _renderFichaClienteBuyer() {
         tr.style.borderBottom = '1px solid #f1f5f9';
         const td = (txt, styleExtra) => _fcBuyerMakeEl('td', 'padding:6px 10px;color:#1e293b' + (styleExtra || ''), String(txt));
         tr.appendChild(td(originalRank, ';color:#64748b;font-weight:700'));
-        tr.appendChild(td(s.sku, ';font-family:monospace;font-weight:700'));
+        tr.appendChild(td(s.sku, ';font-family:var(--font-app);font-weight:700'));
         tr.appendChild(td(s.nombre || '', ';max-width:300px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap'));
         tr.appendChild(td(s.categoria || '', ';color:#64748b;font-size:10.5px'));
         tr.appendChild(td(s.qty, ';text-align:right;font-weight:700'));
@@ -14033,12 +14035,12 @@ window.renderAuditTable = function(){
     const detailShort = detailJson.length > 200 ? detailJson.slice(0, 200) + '...' : detailJson;
     const rowBg = i % 2 === 0 ? '#fff' : '#f8fafc';
     html += '<tr style="background:' + rowBg + ';border-bottom:1px solid #f1f5f9">'
-      + '<td style="padding:6px 10px;font-family:Consolas,monospace;white-space:nowrap">' + escapeHtml(tsStr) + '</td>'
+      + '<td style="padding:6px 10px;font-family:var(--font-app);white-space:nowrap">' + escapeHtml(tsStr) + '</td>'
       + '<td style="padding:6px 10px">' + escapeHtml(e.userEmail || e.userUid || '?') + '</td>'
       + '<td style="padding:6px 10px"><span style="background:var(--bg-muted);color:var(--text-secondary);padding:1px 6px;border-radius:4px;font-size:10px;font-weight:700;text-transform:uppercase">' + escapeHtml(e.userRole || '?') + '</span></td>'
       + '<td style="padding:6px 10px;color:' + actColor + ';font-weight:700">' + escapeHtml(actLabel) + '</td>'
       + '<td style="padding:6px 10px"><b>' + escapeHtml(e.entityType || '') + '</b>' + (e.entityName ? '<br><span style="color:var(--text-muted);font-size:10px">' + escapeHtml(e.entityName) + '</span>' : '') + '</td>'
-      + '<td style="padding:6px 10px;font-family:Consolas,monospace;font-size:10px;color:var(--text-secondary);word-break:break-all;max-width:380px" title="' + escapeAttr(detailJson) + '">' + escapeHtml(detailShort) + '</td>'
+      + '<td style="padding:6px 10px;font-family:var(--font-app);font-size:10px;color:var(--text-secondary);word-break:break-all;max-width:380px" title="' + escapeAttr(detailJson) + '">' + escapeHtml(detailShort) + '</td>'
       + '</tr>';
   });
   tbody.innerHTML = html;
@@ -15071,7 +15073,7 @@ window._taRender = function() {
     info.innerHTML = '<div style="font-size:13.5px;font-weight:600;color:#1d1d1f;letter-spacing:-0.1px">' + _escHtml(a.comercio || a.fantasia || '(sin nombre)') + '</div>'
       + '<div style="font-size:11.5px;color:#86868b;margin-top:2px;letter-spacing:-0.05px">'
       + _escHtml(a.localidad || '') + (a.provincia ? ' · ' + _escHtml(a.provincia) : '')
-      + ' · <span style="font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-weight:500">' + _escHtml(a.cardCodeSap || '') + '</span>'
+      + ' · <span style="font-family:var(--font-app);font-weight:500">' + _escHtml(a.cardCodeSap || '') + '</span>'
       + '</div>';
     row.appendChild(info);
     list.appendChild(row);
@@ -19559,7 +19561,7 @@ function _gbRenderLines(){
   box.innerHTML = _gbState.lines.map((l, idx) => (
     '<div style="display:grid;grid-template-columns:1fr 70px 100px 130px 90px 28px;gap:8px;align-items:center;padding:8px 4px;border-bottom:1px solid #f1f5f9">' +
       '<div style="display:flex;flex-direction:column;gap:3px;min-width:0">' +
-        '<input id="gb-line-sku-' + idx + '" class="bo-ctl" list="gb-skus-datalist" placeholder="Buscar SKU (codigo o descripcion)..." value="' + _cpstEsc(l.sku) + '" oninput="_gbChangeSku(' + idx + ')" autocomplete="off" style="font-family:monospace;font-size:13px;padding:10px 12px;width:100%"/>' +
+        '<input id="gb-line-sku-' + idx + '" class="bo-ctl" list="gb-skus-datalist" placeholder="Buscar SKU (codigo o descripcion)..." value="' + _cpstEsc(l.sku) + '" oninput="_gbChangeSku(' + idx + ')" autocomplete="off" style="font-family:var(--font-app);font-size:13px;padding:10px 12px;width:100%"/>' +
         '<div id="gb-line-desc-' + idx + '" style="font-size:11px;color:#475569;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:0 4px">' + _cpstEsc(l.desc || '') + '</div>' +
       '</div>' +
       '<input id="gb-line-qty-' + idx + '" class="bo-ctl" type="number" min="0" step="1" placeholder="Qty" value="' + (l.qty || '') + '" oninput="_gbChangeQty(' + idx + ')" style="font-size:12px;text-align:right"/>' +
@@ -20815,7 +20817,7 @@ function renderCrearList(){
     html += '<div style="flex:1;min-width:0"><div class="ped-name">' + escapeHtml(bigNamePed);
     if (prec.flag) {
       // v1261 (2026-10-14): badge Precaucion a Apple pill matching CAT + Habilitado.
-      html += ' <span title="' + escapeAttr(prec.reason || 'Cliente con precaucion') + '" style="display:inline-block;font-size:10px;color:#fff;font-weight:600;margin-left:4px;background:rgba(217,119,6,.95);padding:4px 11px;border-radius:999px;letter-spacing:-.005em;line-height:1.3;box-shadow:0 1px 2px rgba(0,0,0,.08),inset 0 0 0 .5px rgba(255,255,255,.22);font-family:-apple-system,BlinkMacSystemFont,\'SF Pro Text\',\'Segoe UI\',system-ui,sans-serif">Precauci&oacute;n</span>';
+      html += ' <span title="' + escapeAttr(prec.reason || 'Cliente con precaucion') + '" style="display:inline-block;font-size:10px;color:#fff;font-weight:600;margin-left:4px;background:rgba(217,119,6,.95);padding:4px 11px;border-radius:999px;letter-spacing:-.005em;line-height:1.3;box-shadow:0 1px 2px rgba(0,0,0,.08),inset 0 0 0 .5px rgba(255,255,255,.22);font-family:var(--font-app)">Precauci&oacute;n</span>';
     }
     html += '</div>';
     if (hasFantPed) {
@@ -20831,10 +20833,10 @@ function renderCrearList(){
       // v1261 (2026-10-14): badges Provisorio + Habilitado a Apple pill
       // matching CAT (padding 4x11, radio 999, weight 600, sin uppercase,
       // inset border + shadow suave, font-family SF Pro).
-      html += '<div style="display:inline-block;background:rgba(217,119,6,.95);color:#fff;font-size:10px;font-weight:600;padding:4px 11px;border-radius:999px;letter-spacing:-.005em;line-height:1.3;box-shadow:0 1px 2px rgba(0,0,0,.08),inset 0 0 0 .5px rgba(255,255,255,.22);font-family:-apple-system,BlinkMacSystemFont,\'SF Pro Text\',\'Segoe UI\',system-ui,sans-serif">Provisorio</div>';
-      html += '<div style="font-size:9px;color:var(--color-warning);font-weight:700;font-family:-apple-system,BlinkMacSystemFont,\'SF Pro Text\',\'Segoe UI\',system-ui,sans-serif">Esperando carga SAP</div>';
+      html += '<div style="display:inline-block;background:rgba(217,119,6,.95);color:#fff;font-size:10px;font-weight:600;padding:4px 11px;border-radius:999px;letter-spacing:-.005em;line-height:1.3;box-shadow:0 1px 2px rgba(0,0,0,.08),inset 0 0 0 .5px rgba(255,255,255,.22);font-family:var(--font-app)">Provisorio</div>';
+      html += '<div style="font-size:9px;color:var(--color-warning);font-weight:700;font-family:var(--font-app)">Esperando carga SAP</div>';
     } else {
-      html += '<div style="display:inline-block;background:rgba(16,185,129,.95);color:#fff;font-size:10px;font-weight:600;padding:4px 11px;border-radius:999px;letter-spacing:-.005em;line-height:1.3;box-shadow:0 1px 2px rgba(0,0,0,.08),inset 0 0 0 .5px rgba(255,255,255,.22);font-family:-apple-system,BlinkMacSystemFont,\'SF Pro Text\',\'Segoe UI\',system-ui,sans-serif">Habilitado</div>';
+      html += '<div style="display:inline-block;background:rgba(16,185,129,.95);color:#fff;font-size:10px;font-weight:600;padding:4px 11px;border-radius:999px;letter-spacing:-.005em;line-height:1.3;box-shadow:0 1px 2px rgba(0,0,0,.08),inset 0 0 0 .5px rgba(255,255,255,.22);font-family:var(--font-app)">Habilitado</div>';
     }
     // v862: badge "En curso" removido (ver comentario en items.forEach).
     html += '</div></div>';
@@ -22454,7 +22456,7 @@ function _repartoBuildCard(ing, options){
   chevron.setAttribute('aria-hidden', 'true');
   head.appendChild(chevron);
   const skuEl = document.createElement('div');
-  skuEl.style.cssText = 'font-weight:700;font-size:15px;color:#1d1d1f;letter-spacing:-0.4px;font-family:-apple-system,BlinkMacSystemFont,"SF Pro Display",sans-serif';
+  skuEl.style.cssText = 'font-weight:700;font-size:15px;color:#1d1d1f;letter-spacing:-0.4px;font-family:var(--font-app)';
   skuEl.textContent = ing.sku || '(sin sku)';
   const chipIng = document.createElement('span');
   chipIng.className = 'reparto-apple-chip';
@@ -22595,7 +22597,7 @@ function _repartoBuildCard(ing, options){
     );
     const tr = document.createElement('tr');
     tr.innerHTML = ''
-      + '<td style="text-align:center;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-weight:600;color:#1d1d1f">' + _escHtml(ing.sku || '') + '</td>'
+      + '<td style="text-align:center;font-family:var(--font-app);font-weight:600;color:#1d1d1f">' + _escHtml(ing.sku || '') + '</td>'
       + '<td style="text-align:center"><div style="font-weight:600;color:#1d1d1f;letter-spacing:-0.1px">' + _escHtml(c.clientName || '') + '</div>'
       + '<div style="font-size:11px;color:#86868b;margin-top:1px;letter-spacing:-0.05px">' + _escHtml(c.clientLocality || '') + (c.clientProvince ? ', ' + _escHtml(c.clientProvince) : '') + '</div></td>'
       + '<td style="text-align:center;font-weight:700;color:#b25000">' + _repartoFmtQty(_maxBo) + '</td>'
@@ -24349,7 +24351,7 @@ function _renderDeposito(){
     html += '<div style="background:#fff7ed;border:1px solid #fed7aa;border-radius:6px;padding:8px 12px;margin-bottom:10px;font-size:11px;color:#7c2d12">';
     html += ' <b>Datos de prueba</b> — la conexion con SETUP fallo. Reintenta con "↻ Actualizar" o probar con un rango menor.';
     if (_depositoLastError) {
-      html += '<div style="margin-top:4px;font-size:10px;color:#78350f;font-family:monospace;opacity:.85">' + escapeHtml(_depositoLastError) + '</div>';
+      html += '<div style="margin-top:4px;font-size:10px;color:#78350f;font-family:var(--font-app);opacity:.85">' + escapeHtml(_depositoLastError) + '</div>';
     }
     html += '</div>';
   }
@@ -24392,10 +24394,10 @@ function _renderDeposito(){
     html += '<td style="padding:8px 10px">' + estBadge + '</td>';
     html += '<td style="padding:8px 10px">' + divBadge + '</td>';
     html += '<td style="padding:8px 10px;font-weight:600">' + escapeHtml(m.destinatario || '-') + '<div style="font-size:10px;color:#94a3b8">' + escapeHtml(m.iddestinatario || '') + '</div></td>';
-    html += '<td style="padding:8px 10px;font-family:monospace;font-size:11.5px">' + escapeHtml(m.id_nota_de_venta || '-') + '</td>';
+    html += '<td style="padding:8px 10px;font-family:var(--font-app);font-size:11.5px">' + escapeHtml(m.id_nota_de_venta || '-') + '</td>';
     html += '<td style="padding:8px 10px;color:var(--text-secondary)">' + escapeHtml(fechaStr) + '</td>';
     html += '<td style="padding:8px 10px;text-align:right;font-weight:700">' + itemsCount + '</td>';
-    html += '<td style="padding:8px 10px;font-family:monospace;font-size:11px;color:#64748b">' + escapeHtml(m.ubicacion || '-') + zonaStr + '</td>';
+    html += '<td style="padding:8px 10px;font-family:var(--font-app);font-size:11px;color:#64748b">' + escapeHtml(m.ubicacion || '-') + zonaStr + '</td>';
     html += '</tr>';
   });
   html += '</tbody></table></div>';
@@ -24681,7 +24683,7 @@ function _renderSapAsignadoConStock(w){
     const left = document.createElement('div');
     left.style.flex = '1';
     const code = document.createElement('div');
-    code.style.cssText = 'font-family:monospace;font-weight:800;color:var(--text-primary);font-size:10.5px';
+    code.style.cssText = 'font-family:var(--font-app);font-weight:800;color:var(--text-primary);font-size:10.5px';
     code.textContent = it.sku;
     const desc = document.createElement('div');
     desc.style.cssText = 'color:var(--text-secondary);margin-top:1px;font-size:10.5px';
@@ -24701,7 +24703,7 @@ function _renderSapAsignadoConStock(w){
     sqNum.style.cssText = 'font-weight:800;color:var(--text-primary);font-size:15px;line-height:1.15;letter-spacing:.3px';
     sqNum.textContent = 'SQ #' + (it.sqDocNum || '?');
     const sqDate = document.createElement('div');
-    sqDate.style.cssText = 'font-weight:700;color:var(--text-secondary);font-size:11.5px;line-height:1.15;margin-top:2px;font-family:monospace';
+    sqDate.style.cssText = 'font-weight:700;color:var(--text-secondary);font-size:11.5px;line-height:1.15;margin-top:2px;font-family:var(--font-app)';
     sqDate.textContent = it.sqDocDate || 's/fecha';
     mid.appendChild(sqNum);
     mid.appendChild(sqDate);
@@ -25891,7 +25893,7 @@ function _sugMakeSuggestionRow(suggestion, origSku, faltante, attrsBySku, origAt
 
   const headerLine = _sugMakeEl('div', 'display:flex;align-items:center;gap:8px;margin-bottom:4px');
   headerLine.appendChild(_sugBadgeEl(suggestion.badge));
-  headerLine.appendChild(_sugMakeEl('span', 'font-family:monospace;font-weight:800;color:#1e293b;font-size:12px', suggestion.sku));
+  headerLine.appendChild(_sugMakeEl('span', 'font-family:var(--font-app);font-weight:800;color:#1e293b;font-size:12px', suggestion.sku));
   headerLine.appendChild(_sugMakeEl('span', 'color:#64748b;font-size:11.5px;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap', nombre));
   row.appendChild(headerLine);
 
@@ -26023,7 +26025,7 @@ function _sugRenderBody(bandas, w, attrsBySku, priceBySku) {
     summary.appendChild(chevron);
 
     // SKU
-    const skuEl = _sugMakeEl('span', 'font-family:monospace;font-weight:800;color:#1e293b;font-size:12.5px;flex-shrink:0', f.sku);
+    const skuEl = _sugMakeEl('span', 'font-family:var(--font-app);font-weight:800;color:#1e293b;font-size:12.5px;flex-shrink:0', f.sku);
     summary.appendChild(skuEl);
 
     // Badge tipo
@@ -28365,7 +28367,7 @@ window.waitlistOnAddSearch = function(){
     const left = document.createElement('div');
     left.style.flex = '1';
     const codeEl = document.createElement('div');
-    codeEl.style.cssText = 'font-family:monospace;font-size:10px;color:var(--text-primary);font-weight:700';
+    codeEl.style.cssText = 'font-family:var(--font-app);font-size:10px;color:var(--text-primary);font-weight:700';
     codeEl.textContent = p.code;
     const descEl = document.createElement('div');
     descEl.style.cssText = 'font-size:10.5px;color:var(--text-secondary);margin-top:2px';
@@ -29521,7 +29523,7 @@ async function parseExcelPedidoFile(file){
     if (notFound.length) {
       warnHtml += '<b>' + notFound.length + ' SKU(s) NO estan en el catalogo Shimano:</b><br>';
       warnHtml += '<span style="font-size:11px;color:var(--color-warning)">Se incluyen en el pedido con marca &laquo;REVISAR EN SAP&raquo; para que Administracion los verifique antes de cargarlo.</span><br><br>';
-      warnHtml += notFound.slice(0, 8).map(x => '&middot; <span style="font-family:monospace">' + escapeHtml(x.code) + '</span> (' + x.qty + ' u)').join('<br>');
+      warnHtml += notFound.slice(0, 8).map(x => '&middot; <span style="font-family:var(--font-app)">' + escapeHtml(x.code) + '</span> (' + x.qty + ' u)').join('<br>');
       if (notFound.length > 8) warnHtml += '<br><i>... y ' + (notFound.length - 8) + ' mas</i>';
     }
     if (zerosOrEmpty.length && warnHtml) warnHtml += '<br><br>';
@@ -29533,7 +29535,7 @@ async function parseExcelPedidoFile(file){
     // Tabla de filas parseadas.
     const tbody = document.getElementById('excel-ped-rows');
     tbody.innerHTML = parsed.slice(0, 200).map(l =>
-      '<tr><td style="padding:5px 8px;border-top:1px solid #f1f5f9;font-family:monospace;font-size:10px">' +
+      '<tr><td style="padding:5px 8px;border-top:1px solid #f1f5f9;font-family:var(--font-app);font-size:10px">' +
       escapeHtml(l.code) + '</td><td style="padding:5px 8px;border-top:1px solid #f1f5f9">' + escapeHtml(
         (window.__phase0 && window.__phase0.pure && window.__phase0.pure.resolveLineDesc && window.__phase0.pure.resolveLineDesc.resolveLineDescLive)
           ? window.__phase0.pure.resolveLineDesc.resolveLineDescLive(l, window._getCatalogDescMap ? window._getCatalogDescMap() : {})
@@ -32196,7 +32198,7 @@ window.sendEmailSignInLink = async function(){
     const storedEmail = window.localStorage.getItem(EMAIL_LINK_STORAGE_KEY) || '';
     // Construir overlay sobre la pagina.
     const overlay = document.createElement('div');
-    overlay.style.cssText = 'position:fixed;inset:0;background:rgba(15,23,42,.96);z-index:99999;display:flex;align-items:center;justify-content:center;font-family:Arial,sans-serif;padding:24px;';
+    overlay.style.cssText = 'position:fixed;inset:0;background:rgba(15,23,42,.96);z-index:99999;display:flex;align-items:center;justify-content:center;font-family:var(--font-app);padding:24px;';
     overlay.innerHTML = '<div style="background:var(--bg-elevated);border-radius:14px;max-width:440px;width:100%;padding:28px 24px;box-shadow:0 12px 40px rgba(0,0,0,.4);text-align:center">' +
       '<div style="width:56px;height:56px;background:#dbeafe;border-radius:50%;margin:0 auto 14px;display:flex;align-items:center;justify-content:center;font-size:28px"></div>' +
       '<h2 style="margin:0 0 6px;font-size:20px;color:var(--text-primary)">Confirmar inicio de sesion</h2>' +
@@ -34225,7 +34227,7 @@ window.renderProductMaster = function(){
     const catTxt = p.cat ? ' &middot; ' + escapeHtml(p.cat) : '';
     html += '<div class="pm-master-card" style="background:var(--bg-elevated);border:1px solid var(--border-subtle);border-radius:8px;padding:12px 14px;margin-bottom:8px;display:flex;justify-content:space-between;gap:12px;align-items:center;flex-wrap:wrap">';
     html += '<div class="pm-master-card-left" style="flex:1;min-width:220px">';
-    html += '<div style="font-family:ui-monospace,Menlo,monospace;font-size:12px;font-weight:800;color:var(--text-primary);background:var(--bg-muted);padding:2px 8px;border-radius:4px;display:inline-block;margin-bottom:4px">' + escapeHtml(p.code) + '</div>';
+    html += '<div style="font-family:var(--font-app);font-size:12px;font-weight:800;color:var(--text-primary);background:var(--bg-muted);padding:2px 8px;border-radius:4px;display:inline-block;margin-bottom:4px">' + escapeHtml(p.code) + '</div>';
     html += '<div style="font-size:13px;font-weight:700;color:var(--text-primary);line-height:1.35">' + escapeHtml(p.desc || '(sin descripcion)') + '</div>';
     if (famTxt || subTxt || catTxt) html += '<div style="font-size:10px;color:var(--text-muted);margin-top:2px">' + famTxt + subTxt + catTxt + '</div>';
     html += '</div>';
@@ -36980,7 +36982,7 @@ function renderMisCampsDetalle(){
         const stock = (typeof getStockDisponibleVenta === 'function') ? getStockDisponibleVenta(sku) : null;
         const desc = (prodByCode[key] && prodByCode[key].desc) ? prodByCode[key].desc : '';
         const tr = mk('tr', 'border-bottom:1px solid #f3f4f6');
-        tr.appendChild(mk('td', 'padding:6px 10px;font-family:monospace;font-size:11px', sku));
+        tr.appendChild(mk('td', 'padding:6px 10px;font-family:var(--font-app);font-size:11px', sku));
         tr.appendChild(mk('td', 'padding:6px 10px;color:#4b5563', desc));
         const qtyStyle = qty > 0 ? 'padding:6px 10px;text-align:right;font-weight:700;color:#166534' : 'padding:6px 10px;text-align:right;color:#9ca3af';
         tr.appendChild(mk('td', qtyStyle, fmt(qty)));

@@ -1346,7 +1346,7 @@ function renderTodasRendiciones() {
       }
       if (r.duplicateReason) {
         html +=
-          '<div style="font-size:10px;color:#7f1d1d;margin-bottom:6px;font-family:monospace"><b>Match:</b> ' +
+          '<div style="font-size:10px;color:#7f1d1d;margin-bottom:6px;font-family:var(--font-app)"><b>Match:</b> ' +
           escapeHtml(r.duplicateReason) +
           '</div>';
       }
