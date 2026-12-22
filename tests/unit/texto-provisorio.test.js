@@ -6,11 +6,29 @@ import { describe, expect, it } from 'vitest';
 
 const INDEX = readFileSync(new URL('../../index.html', import.meta.url), 'utf8');
 
+/** Quita los bloques entre `abre` y `cierra` recorriendo el texto (sin regex). */
+function sinBloques(s, abre, cierra) {
+  let out = '';
+  let i = 0;
+  while (i < s.length) {
+    const a = s.indexOf(abre, i);
+    if (a < 0) {
+      out += s.slice(i);
+      break;
+    }
+    out += s.slice(i, a);
+    const c = s.indexOf(cierra, a + abre.length);
+    if (c < 0) break;
+    i = c + cierra.length;
+  }
+  return out;
+}
+
 function sinComentarios(s) {
-  return s
-    .replace(/<!--[\s\S]*?-->/g, '')
-    .replace(/\/\*[\s\S]*?\*\//g, '')
-    .replace(/(^|[^:'"\\])\/\/.*$/gm, '$1');
+  return sinBloques(sinBloques(s, '<!--', '-->'), '/*', '*/').replace(
+    /(^|[^:'"\\])\/\/.*$/gm,
+    '$1'
+  );
 }
 
 describe('la palabra LEAD no aparece en pantalla', () => {
