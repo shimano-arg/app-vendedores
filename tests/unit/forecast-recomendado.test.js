@@ -2,11 +2,13 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import {
+  backorderSinCubrir,
   COLUMNAS,
   esDescontinuado,
   mesAPedir,
   mesesEntre,
   nombreMes,
+  promedioVenta,
   recomendarMes,
 } from '../../src/pure/forecast-recomendado.js';
 
@@ -72,6 +74,45 @@ describe('recomendarMes', () => {
   });
 });
 
+describe('backorder sin cubrir', () => {
+  const x = {
+    stock: 5,
+    transito: 5,
+    backorder: 100,
+    ventaMensual: 0,
+    forecast: { '2026-12': 10, '2027-02': 20, '2027-04': 999 },
+    plan: {},
+    moq: 0,
+    actual: '2026-12',
+    objetivo: '2027-03',
+  };
+  it('es lo que no alcanza con stock, tránsito y lo pedido hasta ese mes', () => {
+    expect(backorderSinCubrir(x)).toBe(60);
+    expect(backorderSinCubrir({ ...x, backorder: 30 })).toBe(0);
+  });
+  it('se suma a lo que falta para el mes, una sola vez', () => {
+    expect(recomendarMes(x)).toBe(60);
+    expect(recomendarMes({ ...x, ventaMensual: 50 })).toBe(110);
+    expect(recomendarMes({ ...x, moq: 50 })).toBe(100);
+    const proximo = { ...x, stock: 0, transito: 0, forecast: {}, objetivo: '2027-01' };
+    expect(recomendarMes({ ...proximo, ventaMensual: 50 })).toBe(150);
+  });
+});
+
+it('el promedio de venta cuenta los meses sin ventas y no el mes en curso', () => {
+  const meses = { '2026-12': { qty: 900 }, '2026-10': { qty: 30 }, '2026-07': { qty: 30 } };
+  expect(promedioVenta(meses, '2026-12', 3)).toBe(10);
+  expect(promedioVenta(meses, '2026-12', 6)).toBe(10);
+  expect(promedioVenta({ '2026-12': { qty: 6 } }, '2027-01', 3)).toBe(2);
+  expect(promedioVenta(undefined, '2026-12', 3)).toBe(0);
+});
+
+it('Forecast lee el backorder de la app, no el de SAP', () => {
+  const src = readFileSync('src/domains/forecast.js', 'utf8');
+  expect(src).toContain('backorderBySkuApp');
+  expect(src).not.toMatch(/backorderBySku\b/);
+});
+
 it('reconoce los descontinuados del Excel', () => {
   for (const x of ['DISC 27 1H', 'Disc 2H 26', 'Discontinued'])
     expect(esDescontinuado(x)).toBe(true);
@@ -88,7 +129,8 @@ it('las columnas y su orden', () => {
     'Stock',
     'Tránsito',
     'Backorder',
-    'Vta/mes',
+    'Vta prom 3m',
+    'Vta prom 6m',
     'Forecast',
     'Plan de demanda',
     'Recomendado',
