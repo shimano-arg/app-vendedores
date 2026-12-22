@@ -4,14 +4,15 @@
  *
  * Cuenta las unidades de esos artículos, facturadas a ese cliente en los 30
  * días siguientes al envío y hasta la cantidad enviada. Las notas de crédito
- * restan. Una misma factura no se cuenta dos veces. Puro, sin Firestore.
+ * restan. Una misma factura no se cuenta dos veces. Lo que se borró de la
+ * espera sin confirmar no suma. Puro, sin Firestore.
  */
 import { diasEntre } from './recomendados-core.js';
 
 export const DIAS_PARA_FACTURAR = 30;
 
 /**
- * @typedef {{ cardCode: string, fecha: string, lineas: { sku: string, cantidad: number, importe: number }[] }} Envio
+ * @typedef {{ recId: string, cardCode: string, fecha: string, lineas: { sku: string, cantidad: number, importe: number }[] }} Envio
  * @typedef {{ fecha: string, uds: number, ars: number }} Factura
  */
 
@@ -51,11 +52,12 @@ export function facturasNetas(clientes) {
 }
 
 /**
- * @param {{ envios: Envio[], clientes: any[], mes: string }} x `mes` como AAAA-MM
+ * @param {{ envios: Envio[], clientes: any[], mes: string, confirmados: Set<string> }} x
+ *   `mes` como AAAA-MM; `confirmados`, los `recId` que tienen un pedido
  * @returns {{ enviados: number, montoEnviado: number, pedidosFacturados: number, facturado: number }}
  *   lo enviado en el mes y lo facturado en el mes, aunque se haya enviado antes
  */
-export function medirRecomendados({ envios, clientes, mes }) {
+export function medirRecomendados({ envios, clientes, mes, confirmados }) {
   const facturas = facturasNetas(clientes);
   const out = { enviados: 0, montoEnviado: 0, pedidosFacturados: 0, facturado: 0 };
   for (const e of [...envios].sort((a, b) => a.fecha.localeCompare(b.fecha))) {
@@ -63,6 +65,7 @@ export function medirRecomendados({ envios, clientes, mes }) {
       out.enviados++;
       out.montoEnviado += e.lineas.reduce((s, l) => s + l.importe, 0);
     }
+    if (!confirmados.has(e.recId)) continue;
     let delMes = 0;
     for (const l of e.lineas) {
       let falta = l.cantidad;

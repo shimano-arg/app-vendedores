@@ -52,17 +52,19 @@ export function makeDb(estado) {
     },
   });
   /** Fuera de la transacción también se puede leer: `where(...).limit(n).get()`. */
-  const consulta = (col, campo, valor, previos = []) => {
-    const filtros = [...previos, ...(campo ? [[campo, valor]] : [])];
+  const consulta = (col, campo, valor, previos = [], op = '==') => {
+    const filtros = [...previos, ...(campo ? [[campo, valor, op]] : [])];
     const q = {
       col,
       campo,
       valor,
       limit: () => q,
-      where: (c, _op, v) => consulta(col, c, v, filtros),
+      where: (c, o, v) => consulta(col, c, v, filtros, o),
       async get() {
         const docs = Object.keys(estado[col] || {})
-          .filter((id) => filtros.every(([c, v]) => (estado[col][id][c] ?? null) === v))
+          .filter((id) =>
+            filtros.every(([c, v, o]) => ((estado[col][id][c] ?? null) === v) === (o !== '!='))
+          )
           .map((id) => leer(col, id));
         return { docs, empty: !docs.length, forEach: (f) => docs.forEach(f) };
       },
@@ -72,7 +74,7 @@ export function makeDb(estado) {
   const fbDb = {
     collection: (col) => ({
       doc: (id) => refDe(col, id ?? `auto-${++autoId}`),
-      where: (campo, _op, valor) => consulta(col, campo, valor),
+      where: (campo, op, valor) => consulta(col, campo, valor, [], op),
       get: () => consulta(col).get(),
     }),
     doc: (ruta) => refDe(...ruta.split('/')),

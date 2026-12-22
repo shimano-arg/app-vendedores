@@ -7,6 +7,7 @@ const cliente = (cardCode, skus) => ({
   skus: Object.entries(skus).map(([sku, facturas]) => ({ sku, facturas })),
 });
 const envio = (cardCode, fecha, lineas) => ({
+  recId: `${cardCode}-${fecha}`,
   cardCode,
   fecha,
   lineas: Object.entries(lineas).map(([sku, cantidad]) => ({
@@ -15,7 +16,8 @@ const envio = (cardCode, fecha, lineas) => ({
     importe: cantidad * 1000,
   })),
 });
-const medir = (envios, clientes, mes = '2026-12') => medirRecomendados({ envios, clientes, mes });
+const medir = (envios, clientes, confirmados = envios.map((e) => e.recId)) =>
+  medirRecomendados({ envios, clientes, mes: '2026-12', confirmados: new Set(confirmados) });
 
 describe('medirRecomendados', () => {
   it('cuenta hasta lo enviado, del mismo cliente y artículo', () => {
@@ -40,6 +42,22 @@ describe('medirRecomendados', () => {
     const r = medir(envios, [cliente('C1', { A: [f('2026-12-06', 5)] })]);
     expect(r.facturado).toBe(5000);
     expect(r.pedidosFacturados).toBe(2);
+  });
+
+  it('un envío que no se confirmó no suma ni le saca la factura a otro', () => {
+    const borrado = envio('C1', '2026-12-01', { A: 4 });
+    const bueno = envio('C1', '2026-12-05', { A: 4 });
+    const c = [cliente('C1', { A: [f('2026-12-06', 4)] })];
+    expect(medir([borrado], c, [])).toEqual({
+      enviados: 1,
+      montoEnviado: 4000,
+      pedidosFacturados: 0,
+      facturado: 0,
+    });
+    expect(medir([borrado, bueno], c, [bueno.recId])).toMatchObject({
+      pedidosFacturados: 1,
+      facturado: 4000,
+    });
   });
 
   it('las notas de crédito restan', () => {
