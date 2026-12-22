@@ -8,6 +8,12 @@
  * La lista guarda solo identificadores y unidades; los datos del cliente los
  * pone el Planner según el rol.
  */
+import {
+  evaluatePedidoCreadoEnParejaInterno,
+  INTERNO_FUERA_DE_PAREJA,
+  INTERNO_FUERA_DE_PAREJA_MESSAGE,
+  makeGetRoleDoc,
+} from './interno-scope.js';
 import { sapGet, sapLogin, sapLogout } from './sap-sl-client.js';
 
 const LISTA = 'app_config/planner_ordenes_sugeridas';
@@ -207,6 +213,16 @@ export async function resolverSugerencia(deps, payload, auth) {
     (accion !== 'vincular' && accion !== 'descartar')
   ) {
     return rechazo('VALIDATION_ERROR', 'No se pudo leer el pedido. Volvé a abrir Config.');
+  }
+  if (auth.role === 'interno') {
+    const pedido = (await deps.fbDb.collection('pedidos').doc(pedidoId).get()).data();
+    const getRoleDoc = makeGetRoleDoc(deps.fbDb);
+    const r = await evaluatePedidoCreadoEnParejaInterno({
+      callerUid: auth.uid,
+      pedido,
+      getRoleDoc,
+    });
+    if (!r.ok) return rechazo(INTERNO_FUERA_DE_PAREJA, INTERNO_FUERA_DE_PAREJA_MESSAGE);
   }
   const ordenId = Number(orderDocEntry);
   const listaRef = deps.fbDb.doc(LISTA);

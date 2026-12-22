@@ -225,3 +225,84 @@ describe('resolver una sugerencia', () => {
     expect(db.datos.get('pedidos/a').transferidoSAP.orderLinkedManually).toBeNull();
   });
 });
+
+describe('quién puede resolver una sugerencia: manda quién creó el pedido', () => {
+  // u1 es el interno que llama (o el admin/gerente, según el rol).
+  const ROLES = {
+    'roles/vde-pareja': { role: 'vendedor', internalPartnerUid: 'u1' },
+    'roles/vde-ajeno': { role: 'vendedor', internalPartnerUid: 'u2' },
+    'roles/u2': { role: 'interno' },
+    'roles/gerente-1': { role: 'gerente' },
+  };
+  const conPedido = async (campos) => {
+    const db = firestore({
+      ...ROLES,
+      [ESTADO]: listo,
+      [FACTURAS]: { mode: 'active', lastInvoiceDocEntry: 30 },
+      'pedidos/a': pedido([linea('SKU1', 10)], campos),
+    });
+    const ordenes = [suelta(11, [['SKU1', 10]])];
+    await correr(db, sap({ ordenes }));
+    expect(items(db)).toHaveLength(1);
+    return { db, s: sap({ ordenes, facturas: [] }) };
+  };
+  const probar = async (campos, role, accion) => {
+    const { db, s } = await conPedido(campos);
+    const r = await resolver(db, s, { accion }, role);
+    const vinculado = db.datos.get('pedidos/a').transferidoSAP.orderDocEntry === 11;
+    return { r, vinculado, quedan: items(db).length };
+  };
+
+  for (const [caso, campos] of [
+    ['propio', { ownerUid: 'u1' }],
+    ['que cargó él para su vendedor', { ownerUid: 'vde-ajeno', cargadoPorUid: 'u1' }],
+    ['de un vendedor de su pareja', { ownerUid: 'vde-pareja' }],
+  ]) {
+    it(`interno: vincula y descarta un pedido ${caso}`, async () => {
+      expect(await probar(campos, 'interno', 'vincular')).toEqual({
+        r: { ok: true },
+        vinculado: true,
+        quedan: 0,
+      });
+      expect(await probar(campos, 'interno', 'descartar')).toEqual({
+        r: { ok: true },
+        vinculado: false,
+        quedan: 0,
+      });
+    });
+  }
+
+  for (const [caso, campos] of [
+    ['de un vendedor de otra pareja', { ownerUid: 'vde-ajeno' }],
+    [
+      'que creó otro para un cliente de su pareja',
+      { ownerUid: 'gerente-1', assignedVendorUid: 'vde-pareja' },
+    ],
+    ['sin dueño', {}],
+  ]) {
+    it(`interno: no vincula ni descarta un pedido ${caso}`, async () => {
+      for (const accion of ['vincular', 'descartar']) {
+        expect(await probar(campos, 'interno', accion)).toMatchObject({
+          r: { ok: false, errorCode: 'INTERNO_FUERA_DE_PAREJA' },
+          vinculado: false,
+          quedan: 1,
+        });
+      }
+    });
+  }
+
+  it('admin y gerente: resuelven el de cualquiera', async () => {
+    for (const role of ['admin', 'gerente']) {
+      expect((await probar({ ownerUid: 'vde-ajeno' }, role, 'vincular')).vinculado).toBe(true);
+    }
+  });
+
+  it('vendedor y viewer: no resuelven ni el propio', async () => {
+    for (const role of ['vendedor', 'viewer']) {
+      expect(await probar({ ownerUid: 'u1' }, role, 'vincular')).toMatchObject({
+        r: { ok: false, errorCode: 'PERMISSION_DENIED' },
+        vinculado: false,
+      });
+    }
+  });
+});

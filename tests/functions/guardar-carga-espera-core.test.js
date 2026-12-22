@@ -54,8 +54,8 @@ const enEspera = (items, extra = {}) => ({
   clientCardCode: 'C100',
   clientName: 'CLIENTE DE EJEMPLO',
   orderNumber: 700,
-  ownerUid: 'otro',
-  ownerEmail: 'otro@example.com',
+  ownerUid: 'vde-1',
+  ownerEmail: 'vde@example.com',
   assignedVendorUid: 'vde-1',
   vendorAssigned: 'VENDEDOR UNO',
   createdAt: '2026-12-01T00:00:00.000Z',
@@ -526,7 +526,7 @@ describe('unificar con la orden abierta', () => {
     const w = estado.revision_waitlist.w1;
     expect(w).toMatchObject({
       orderNumber: 700,
-      ownerUid: 'otro',
+      ownerUid: 'vde-1',
       assignedVendorUid: 'vde-9',
       vendorAssigned: 'VENDEDOR NUEVE',
       createdAt: '2026-12-01T00:00:00.000Z',
@@ -757,7 +757,7 @@ describe('unificar con la orden abierta', () => {
       vendorAssigned: 'VENDEDOR UNO',
       ownerVendor: 'VENDEDOR UNO',
       assignedVendorUid: 'vde-1',
-      ownerUid: 'otro',
+      ownerUid: 'vde-1',
     });
   });
 });
@@ -906,6 +906,44 @@ describe('alcance del interno', () => {
     preparar({ espera: espera() });
     estado.roles = roles;
     expect(await guardar(payload, INT)).toMatchObject({ ok: true, unified: true });
+  });
+});
+
+describe('alcance del vendedor: manda quién cargó la orden', () => {
+  const payload = { unificarCon: 'w1', orden: orden([item('NYLON1', 1)]) };
+  const con = (w1, w0) =>
+    preparar({
+      espera: {
+        w1: enEspera([item('REEL1', 1)], w1),
+        ...(w0 && { w0: enEspera([item('REEL1', 1)], { createdAt: '2026-01-01', ...w0 }) }),
+      },
+    });
+
+  it('no modifica la que cargó otro, aunque el cliente sea suyo', async () => {
+    con({ ownerUid: 'vde-9', assignedVendorUid: 'vde-1' });
+    const r = await rechaza(payload, 'PERMISSION_DENIED');
+    expect(r.message).toMatch(/la cargó otra persona/);
+    expect(r.data).toEqual({ waitlistFueraDeAlcance: 'w1' });
+  });
+
+  it('tampoco absorbe una ajena', async () => {
+    con({ ownerUid: 'vde-1' }, { ownerUid: 'vde-9' });
+    const r = await rechaza(payload, 'PERMISSION_DENIED');
+    expect(r.data).toEqual({ waitlistFueraDeAlcance: 'w0' });
+  });
+
+  it('sí la que cargó él, sea dueño o quien la cargó', async () => {
+    con({ ownerUid: 'vde-1', assignedVendorUid: 'vde-9' });
+    expect(await guardar(payload)).toMatchObject({ ok: true, unified: true });
+    con({ ownerUid: 'vde-9', cargadoPorUid: 'vde-1' });
+    expect(await guardar(payload)).toMatchObject({ ok: true, unified: true });
+  });
+
+  it('admin y gerente: la de cualquiera', async () => {
+    for (const role of ['admin', 'gerente']) {
+      con({ ownerUid: 'vde-9' });
+      expect(await guardar(payload, { ...VDE, uid: 'x', role })).toMatchObject({ unified: true });
+    }
   });
 });
 

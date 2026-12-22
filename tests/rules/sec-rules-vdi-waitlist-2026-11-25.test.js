@@ -8,7 +8,9 @@
  * - No puede "adjudicarse" una orden vieja sin assignedVendorUid de otra
  *   pareja escribiéndole el uid de su VDE pareja.
  * - Borra solo órdenes propias.
- * - Vendedor, admin y gerente sin cambio.
+ * - Admin y gerente sin cambio.
+ * - Vendedor (2026-12-22): edita solo las que cargó él; manda quién la creó,
+ *   no de quién es el cliente.
  *
  * Pareja del seed canónico: UID.vendor.internalPartnerUid = UID.internoPartnered.
  */
@@ -118,8 +120,11 @@ describe('M1 — interno no se adjudica órdenes viejas sin assignedVendorUid', 
     );
   });
 
-  it('el vendedor sigue pudiendo re-resolver una orden vieja (sin cambio, §44)', async () => {
-    await assertSucceeds(upd(UID.vendor, 'wl-legacy-otra', { assignedVendorUid: UID.vendor }));
+  it('el vendedor re-resuelve una orden vieja propia, no una ajena', async () => {
+    await seedDoc('revision_waitlist/wl-legacy-propia', { ownerUid: UID.vendor, items: [] });
+    const cambio = { assignedVendorUid: UID.vendor };
+    await assertSucceeds(upd(UID.vendor, 'wl-legacy-propia', cambio));
+    await assertFails(upd(UID.vendor, 'wl-legacy-otra', cambio));
   });
 });
 
@@ -136,11 +141,39 @@ describe('M2 — interno borra solo órdenes propias', () => {
   });
 });
 
-describe('sin cambio para vendedor, admin y gerente', () => {
-  it('vendedor edita órdenes ajenas (colaborativo) y borra solo las propias', async () => {
-    await assertSucceeds(upd(UID.vendorOther, 'wl-pareja', { items: [] }));
+describe('vendedor: solo las órdenes que cargó él', () => {
+  const editar = { items: [{ code: 'A', qty: 3 }] };
+
+  it('edita y consume la propia, y la que cargó aunque el dueño sea otro', async () => {
+    await seedDoc('revision_waitlist/wl-cargada-vde', {
+      ownerUid: GERENTE_LIKE,
+      cargadoPorUid: UID.vendor,
+      items: [],
+    });
+    await assertSucceeds(upd(UID.vendor, 'wl-pareja', editar));
+    await assertSucceeds(upd(UID.vendor, 'wl-pareja', { stage: 'consumed' }));
+    await assertSucceeds(upd(UID.vendor, 'wl-cargada-vde', editar));
+  });
+
+  it('NO edita ni consume la de otro vendedor', async () => {
+    await assertFails(upd(UID.vendorOther, 'wl-pareja', editar));
+    await assertFails(upd(UID.vendorOther, 'wl-pareja', { stage: 'consumed' }));
+    await assertFails(upd(UID.vendorOther, 'wl-pareja', { orderNumber: 1 }));
+  });
+
+  it('NO edita la que cargó otro aunque el cliente sea suyo', async () => {
+    await assertFails(upd(UID.vendor, 'wl-ger-pareja', editar));
+  });
+
+  it('borra solo las propias', async () => {
     await assertFails(del(UID.vendorOther, 'wl-pareja'));
     await assertSucceeds(del(UID.vendorOther, 'wl-otra'));
+  });
+});
+
+describe('otros roles', () => {
+  it('viewer NO edita órdenes ajenas', async () => {
+    await assertFails(upd(UID.viewer, 'wl-pareja', { items: [] }));
   });
 
   it('admin y gerente editan y borran cualquiera', async () => {

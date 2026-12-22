@@ -21,6 +21,7 @@ const enEspera = (extra = {}) => ({
   clientCardCode: 'C1',
   clientName: 'CASA UNO SRL',
   orderNumber: '700',
+  ownerUid: 'ana',
   assignedVendorUid: 'ana',
   vendorAssigned: 'ANA',
   createdAt: '2026-12-01T00:00:00.000Z',
@@ -140,6 +141,16 @@ describe('enviar a la lista de espera', () => {
     ).toEqual(['A', 'B', 'C', 'Z']);
     expect(ordenes()[0].recomendados).toHaveLength(3);
     expect(ordenes()[0].source).toBeUndefined();
+  });
+
+  it('si la orden abierta la cargó otra persona, no la toca y lo explica', async () => {
+    estado.revision_waitlist.w1 = enEspera({ ownerUid: 'beto' });
+    const r = await enviar();
+    expect(r.ok).toBe(false);
+    expect(r.mensaje).toMatch(/la cargó otra persona/);
+    expect(ordenes()).toHaveLength(1);
+    expect(ordenes()[0].items).toEqual(enEspera().items);
+    expect(evento()).toBeUndefined();
   });
 
   it('tocar dos veces, o dos personas, deja una sola orden', async () => {
