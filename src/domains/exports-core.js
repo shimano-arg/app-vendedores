@@ -219,6 +219,7 @@ window.exportMasterClientes = async function () {
     'FEDERICO CASTELANELLI': 'IOANNIS PALKOUDAKIS',
     'GONZALO DE LA ROSA': 'IOANNIS PALKOUDAKIS',
     'MAURICIO GIL': 'SANTIAGO ESTEBAN',
+    JONATHAN: 'SANTIAGO ESTEBAN',
     PACHI: 'SANTIAGO ESTEBAN',
   };
   function lookupZone(vendorKey) {
@@ -2671,6 +2672,7 @@ window.exportTargetsZonas = async function () {
     'FEDERICO CASTELANELLI': 'IOANNIS PALKOUDAKIS',
     'GONZALO DE LA ROSA': 'IOANNIS PALKOUDAKIS',
     'MAURICIO GIL': 'SANTIAGO ESTEBAN',
+    JONATHAN: 'SANTIAGO ESTEBAN',
     PACHI: 'SANTIAGO ESTEBAN',
   };
   function regionOf(prov) {
