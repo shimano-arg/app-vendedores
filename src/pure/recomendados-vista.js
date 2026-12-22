@@ -55,13 +55,13 @@ export function textoObjetivo(objetivo, facturado) {
 }
 
 /**
- * Por qué un cliente no tiene ese pedido.
+ * Por qué un cliente no tiene ese pedido. Las ventas cargadas empiezan en julio de 2026.
  * @param {'historial'|'zona'} tipo
  * @param {boolean} clienteNuevo
  */
 export function motivoSinPedido(tipo, clienteNuevo) {
   if (tipo === 'zona') return 'Nada nuevo en la zona';
-  return clienteNuevo ? 'Nunca compró' : 'Nada para reponer hoy';
+  return clienteNuevo ? 'Sin compras desde julio' : 'Nada para reponer hoy';
 }
 
 /** Aviso de pedido chico, o ''. */
