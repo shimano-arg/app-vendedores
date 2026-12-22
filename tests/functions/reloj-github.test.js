@@ -72,6 +72,9 @@ describe('trabajos', () => {
   it('ya no manda el correo semanal de cobertura PACHI', () => {
     expect(TRABAJOS.some((t) => t.workflow === 'send-pachi-coverage.yml')).toBe(false);
   });
+  it('ya no corre el control diario de backorder (BO Daily Audit)', () => {
+    expect(TRABAJOS.some((t) => t.workflow === 'bo-daily-audit.yml')).toBe(false);
+  });
 });
 
 describe('ultimoTurno', () => {
@@ -161,12 +164,12 @@ describe('relojGithubCore', () => {
 
   it('anota cómo salió cada trabajo y conserva la última buena', async () => {
     const db = fakeDb({ [RELOJ_DOC]: { turnos } });
-    const wf = 'bo-daily-audit.yml';
+    const wf = 'audit-sobreasig-daily.yml';
     await correr(db, fakeGithub({ runs: [corrida(wf)] }));
     const falla = corrida(wf, { id: 2, conclusion: 'failure', created_at: '2026-01-07T13:00:00Z' });
     const enCurso = corrida(wf, { id: 3, status: 'in_progress', conclusion: null });
     await correr(db, fakeGithub({ runs: [enCurso, falla] }), T + 60000);
-    expect(db.docs['app_config/sync_status'].syncs.ghControlBackorder).toMatchObject({
+    expect(db.docs['app_config/sync_status'].syncs.ghControlAsignacion).toMatchObject({
       ok: false,
       ultimaCorrida: '2026-01-07T13:00:00Z',
       ultimaOk: '2026-01-07T12:00:00Z',

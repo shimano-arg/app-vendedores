@@ -111,7 +111,6 @@ export const SINCRONIZACIONES = Object.freeze([
   },
   { clave: 'ghArchivos', nombre: 'Uso de archivos', ruta: 'Firebase → Panel', cadaMin: 1440 },
   { clave: 'ghControlZonas', nombre: 'Control de zonas', ruta: 'Control', cadaMin: 1440 },
-  { clave: 'ghControlBackorder', nombre: 'Control de backorder', ruta: 'Control', cadaMin: 1440 },
   {
     clave: 'ghControlAsignacion',
     nombre: 'Control de sobreasignación',
