@@ -26,6 +26,7 @@ import {
   fmtUds,
   guardarCarga,
   leerGuardado,
+  opcionesVendedor,
   primerMesConDatos,
   totalesDe,
 } from '../pure/pedidos-del-mes-view.js';
@@ -148,14 +149,36 @@ function fmtFecha(iso) {
   return m ? m[3] + '/' + m[2] + '/' + m[1] : String(iso || '');
 }
 
-function _esStaff() {
-  const r = _role();
-  return r === 'admin' || r === 'gerente';
+/** Vendedor del usuario conectado. */
+function _vendedorPropio() {
+  try {
+    return (typeof assignedVendor !== 'undefined' ? assignedVendor : window.assignedVendor) || '';
+  } catch (_e) {
+    return '';
+  }
+}
+
+/** Vendedores que el usuario puede elegir en la vista abierta. */
+function _opcionesVendedor() {
+  const fuente = state.vista === 'matriz' ? state.matriz : state.data;
+  return opcionesVendedor(fuente, _vendedorPropio());
+}
+
+/** Si el vendedor elegido ya no está entre las opciones, se limpia el filtro. */
+function _limpiarVendedor(/** @type {any} */ fuente) {
+  if (state.vendedor && !opcionesVendedor(fuente, _vendedorPropio()).includes(state.vendedor))
+    state.vendedor = '';
 }
 
 // ---------------------------------------------------------------------------
 // Render
 // ---------------------------------------------------------------------------
+
+function _sinResultados() {
+  return state.vendedor && !state.q
+    ? esc(state.vendedor) + ' no tiene facturación en este período.'
+    : 'Ningún cliente coincide con la búsqueda.';
+}
 
 function _renderFiltros() {
   const box = document.getElementById('pdm-filtros');
@@ -180,12 +203,10 @@ function _renderFiltros() {
       '<option value="' + a + '"' + (a === state.anio ? ' selected' : '') + '>' + a + '</option>';
   }
   let vendSel = '';
-  if (_esStaff()) {
-    const vends = new Set();
-    const fuente = state.vista === 'matriz' ? state.matriz : state.data;
-    for (const c of (fuente && fuente.clientes) || []) if (c.vendedor) vends.add(c.vendedor);
+  const vends = _opcionesVendedor();
+  if (vends.length) {
     let opts = '<option value="">Todos los vendedores</option>';
-    for (const v of [...vends].sort())
+    for (const v of vends)
       opts +=
         '<option value="' +
         esc(v) +
@@ -352,7 +373,7 @@ function _renderLista() {
     body.innerHTML =
       '<div class="pdm-msg">' +
       ((state.data.clientes || []).length
-        ? 'Ningún cliente coincide con la búsqueda.'
+        ? _sinResultados()
         : 'No hay facturación en ' + MESES[state.mes - 1] + ' ' + state.anio + '.') +
       '</div>';
     return;
@@ -513,9 +534,7 @@ function _renderMatriz(body) {
   if (!lista.length) {
     body.innerHTML =
       '<div class="pdm-msg">' +
-      ((m.clientes || []).length
-        ? 'Ningún cliente coincide con la búsqueda.'
-        : 'No hay facturación en estos meses.') +
+      ((m.clientes || []).length ? _sinResultados() : 'No hay facturación en estos meses.') +
       '</div>';
     return;
   }
@@ -532,7 +551,11 @@ function _renderMatriz(body) {
       '<tr class="pdm-mx-row"><td class="pdm-mx-cli"><div class="pdm-nombre">' +
       esc(c.nombre) +
       '</div><div class="pdm-code">' +
-      esc([c.cardCode, c.localidad, _esStaff() && c.vendedor].filter(Boolean).join(' · ')) +
+      esc(
+        [c.cardCode, c.localidad, _opcionesVendedor().length > 0 && c.vendedor]
+          .filter(Boolean)
+          .join(' · ')
+      ) +
       '</div></td>';
     idx.forEach((i, j) => {
       const v = Number(c.porMes[i]) || 0;
@@ -599,11 +622,7 @@ async function cargarMatriz() {
     if (seq !== state.matrizSeq) return;
     state.matriz = (res && res.data) || null;
     if (state.matriz) guardarCarga(_ls(), clave, periodo, state.matriz, Date.now());
-    if (
-      state.vendedor &&
-      !((state.matriz && state.matriz.clientes) || []).some((c) => c.vendedor === state.vendedor)
-    )
-      state.vendedor = '';
+    _limpiarVendedor(state.matriz);
   } catch (e) {
     if (seq !== state.matrizSeq) return;
     console.error('[pedidos-del-mes] matriz fallo:', e);
@@ -686,12 +705,7 @@ async function cargar() {
     if (seq !== state.reqSeq) return;
     state.data = (res && res.data) || null;
     if (state.data) guardarCarga(_ls(), clave, periodo, state.data, Date.now());
-    // Si el vendedor elegido no tiene facturación en el nuevo período, se limpia.
-    if (
-      state.vendedor &&
-      !((state.data && state.data.clientes) || []).some((c) => c.vendedor === state.vendedor)
-    )
-      state.vendedor = '';
+    _limpiarVendedor(state.data);
   } catch (e) {
     if (seq !== state.reqSeq) return;
     console.error('[pedidos-del-mes] pedidosDelMesCF fallo:', e);

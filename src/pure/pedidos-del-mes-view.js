@@ -44,6 +44,36 @@ export function filtrarClientes(clientes, q, vendedor) {
   });
 }
 
+/** Siguen en `roles` pero ya no venden (a MARTIN BOIERO lo reemplazó PACHI). */
+const YA_NO_VENDEN = new Set(['MARTIN BOIERO']);
+
+/**
+ * Opciones del filtro de vendedor según el alcance que devolvió el servidor:
+ * - admin y gerente: los que tienen facturación;
+ * - interno: él primero y después sus parejas, hayan facturado o no;
+ * - vendedor: ninguna (solo recibe sus clientes).
+ * @param {any} datos respuesta de pedidosDelMesCF
+ * @param {string} propio vendedor del usuario
+ * @returns {string[]}
+ */
+export function opcionesVendedor(datos, propio) {
+  const alc = (datos && datos.alcance) || {};
+  const conFacturacion = new Set(
+    ((datos && datos.clientes) || []).map((/** @type {any} */ c) => c.vendedor).filter(Boolean)
+  );
+  if (alc.nacional) return [...conFacturacion].sort();
+  if (!Array.isArray(alc.vendedores) || alc.vendedores.length < 2) return [];
+  const yo = String(propio || '')
+    .trim()
+    .toUpperCase();
+  return alc.vendedores
+    .filter((/** @type {string} */ v) => !YA_NO_VENDEN.has(v) || conFacturacion.has(v))
+    .sort(
+      (/** @type {string} */ a, /** @type {string} */ b) =>
+        Number(b === yo) - Number(a === yo) || a.localeCompare(b)
+    );
+}
+
 /**
  * Totales de la lista filtrada (los KPI del encabezado siguen al filtro).
  * @param {any[]} clientes
