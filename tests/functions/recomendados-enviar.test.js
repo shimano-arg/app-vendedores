@@ -143,8 +143,8 @@ describe('enviar a la lista de espera', () => {
     expect(ordenes()[0].source).toBeUndefined();
   });
 
-  it('si la orden abierta la cargó otra persona, no la toca y lo explica', async () => {
-    estado.revision_waitlist.w1 = enEspera({ ownerUid: 'beto' });
+  it('si la orden abierta es de otro vendedor, no la toca y lo explica', async () => {
+    estado.revision_waitlist.w1 = enEspera({ ownerUid: 'beto', assignedVendorUid: 'beto' });
     const r = await enviar();
     expect(r.ok).toBe(false);
     expect(r.mensaje).toMatch(/la cargó otra persona/);

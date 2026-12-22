@@ -909,7 +909,7 @@ describe('alcance del interno', () => {
   });
 });
 
-describe('alcance del vendedor: manda quién cargó la orden', () => {
+describe('alcance del vendedor: la que cargó él o la de su cliente', () => {
   const payload = { unificarCon: 'w1', orden: orden([item('NYLON1', 1)]) };
   const con = (w1, w0) =>
     preparar({
@@ -919,15 +919,20 @@ describe('alcance del vendedor: manda quién cargó la orden', () => {
       },
     });
 
-  it('no modifica la que cargó otro, aunque el cliente sea suyo', async () => {
+  it('modifica la que cargó otro para un cliente suyo', async () => {
     con({ ownerUid: 'vde-9', assignedVendorUid: 'vde-1' });
+    expect(await guardar(payload)).toMatchObject({ ok: true, unified: true });
+  });
+
+  it('no modifica la que cargó otro para un cliente ajeno', async () => {
+    con({ ownerUid: 'vde-9', assignedVendorUid: 'vde-9' });
     const r = await rechaza(payload, 'PERMISSION_DENIED');
     expect(r.message).toMatch(/la cargó otra persona/);
     expect(r.data).toEqual({ waitlistFueraDeAlcance: 'w1' });
   });
 
   it('tampoco absorbe una ajena', async () => {
-    con({ ownerUid: 'vde-1' }, { ownerUid: 'vde-9' });
+    con({ ownerUid: 'vde-1' }, { ownerUid: 'vde-9', assignedVendorUid: 'vde-9' });
     const r = await rechaza(payload, 'PERMISSION_DENIED');
     expect(r.data).toEqual({ waitlistFueraDeAlcance: 'w0' });
   });
