@@ -44,7 +44,9 @@ describe('artifacts en repo root', () => {
     // v1674 (2026-12-16): mismo techo que el gate oficial (BUDGET_BUNDLE en
     // scripts/ci/bundle-size-check.mjs, ADR-0011). Bundle actual 3.64 M bytes.
     // v1688 (2026-12-20): +16 KB (Plan de demanda; ver historial en ADR-0011).
-    expect(size).toBeLessThanOrEqual(3_686_400);
+    // v1719 (2026-12-22): +16 KB (factura PDF en rendiciones; decisión del
+    // dueño del producto, ver historial en ADR-0011).
+    expect(size).toBeLessThanOrEqual(3_702_784);
   });
 
   it('E3: chunks/*.js existen y cada uno < 400 KB (assert del plan)', () => {

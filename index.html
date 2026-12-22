@@ -5600,10 +5600,10 @@ body.can-revision .pm-back-to-waitlist{display:inline-flex}
         <div style="background:#fef2f2;border:1px solid #fca5a5;border-radius:6px;padding:10px 12px;margin-bottom:12px;font-size:11px;color:var(--color-danger-strong);line-height:1.6">
           <b>Carga un ticket o factura por foto.</b> Si el OCR (Gemini) est&aacute; configurado, los campos se autocompletan. Sino, los llen&aacute;s a mano. Revis&aacute; siempre antes de enviar.
         </div>
-        <div class="ac-row"><label>Foto del ticket / factura <span class="vf-hint">(opcional)</span></label>
+        <div class="ac-row"><label>Foto o PDF del ticket / factura <span class="vf-hint">(opcional)</span></label>
           <div class="photo-grid" id="rd-foto-grid">
             <label class="photo-cell add" style="background:#fce7f3;border-color:#f9a8d4;color:#9d174d;font-size:10px;font-weight:800;letter-spacing:.3px"><input type="file" accept="image/*" capture="environment" style="display:none" onchange="onRendFotoTicket(this)"/>SACAR<br>FOTO</label>
-            <label class="photo-cell add" style="background:#dbeafe;border-color:#93c5fd;color:var(--text-primary);font-size:10px;font-weight:800;letter-spacing:.3px"><input type="file" accept="image/*" style="display:none" onchange="onRendFotoTicket(this)"/>ELEGIR<br>DE GALERÍA</label>
+            <label class="photo-cell add" style="background:#dbeafe;border-color:#93c5fd;color:var(--text-primary);font-size:10px;font-weight:800;letter-spacing:.3px"><input type="file" accept="image/*,application/pdf,.pdf" style="display:none" onchange="onRendFotoTicket(this)"/>ELEGIR FOTO<br>O PDF</label>
           </div>
           <div id="rd-ocr-status" style="margin-top:8px;display:none"></div>
         </div>
@@ -6583,7 +6583,7 @@ _logT('script start');
 // Se loguea apenas arranca el script asi en F12 -> Console se ve clarito
 // que version esta corriendo. Tambien chequeamos contra la version del SW
 // para detectar desync (HTML nuevo + SW viejo o viceversa).
-const APP_VERSION = 'v1718';
+const APP_VERSION = 'v1719';
 window.APP_VERSION = APP_VERSION;
 
 // v1581 (2026-11-25): helper debounce global para buscadores pesados.
