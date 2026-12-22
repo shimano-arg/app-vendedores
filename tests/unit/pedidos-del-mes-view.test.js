@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { filtrarClientes, fmtArs, fmtUds, totalesDe } from '../../src/pure/pedidos-del-mes-view.js';
+import {
+  filtrarClientes,
+  fmtArs,
+  fmtUds,
+  opcionesVendedor,
+  totalesDe,
+} from '../../src/pure/pedidos-del-mes-view.js';
 
 const CLIENTES = [
   {
@@ -117,5 +123,55 @@ describe('carga guardada en el teléfono', async () => {
     guardarCarga(s, 'k', '2026-12', { x: 'a'.repeat(2_100_000) }, T);
     expect(s.m.size).toBe(0);
     expect(() => leerGuardado(null, 'k', '2026-12', T)).not.toThrow();
+  });
+});
+
+describe('opcionesVendedor: quién puede filtrar y por quién', () => {
+  const datos = (/** @type {any} */ alcance, /** @type {string[]} */ vendedores = []) => ({
+    alcance,
+    clientes: vendedores.map((vendedor) => ({ vendedor })),
+  });
+  const IOANNIS = ['FEDERICO CASTELANELLI', 'GONZALO DE LA ROSA', 'IOANNIS PALKOUDAKIS'];
+
+  it('interno: él primero y después sus parejas, aunque no hayan facturado', () => {
+    const d = datos({ nacional: false, vendedor: null, vendedores: IOANNIS }, [IOANNIS[1]]);
+    expect(opcionesVendedor(d, 'Ioannis Palkoudakis')).toEqual([
+      'IOANNIS PALKOUDAKIS',
+      'FEDERICO CASTELANELLI',
+      'GONZALO DE LA ROSA',
+    ]);
+  });
+  it('interno: no ofrece vendedores fuera de su alcance', () => {
+    const d = datos({ nacional: false, vendedor: null, vendedores: IOANNIS }, ['PACHI']);
+    expect(opcionesVendedor(d, 'IOANNIS PALKOUDAKIS')).not.toContain('PACHI');
+  });
+  it('interno: no ofrece a quien ya no vende, salvo que tenga facturación', () => {
+    const alcance = {
+      nacional: false,
+      vendedor: null,
+      vendedores: ['MARTIN BOIERO', 'PACHI', 'SANTIAGO ESTEBAN'],
+    };
+    expect(opcionesVendedor(datos(alcance), 'SANTIAGO ESTEBAN')).toEqual([
+      'SANTIAGO ESTEBAN',
+      'PACHI',
+    ]);
+    expect(opcionesVendedor(datos(alcance, ['MARTIN BOIERO']), 'SANTIAGO ESTEBAN')).toContain(
+      'MARTIN BOIERO'
+    );
+  });
+  it('vendedor: sin filtro, ve solo sus clientes', () => {
+    const d = datos({ nacional: false, vendedor: 'PACHI', vendedores: null }, ['PACHI']);
+    expect(opcionesVendedor(d, 'PACHI')).toEqual([]);
+  });
+  it('admin y gerente: todos los que facturaron, en orden', () => {
+    const d = datos({ nacional: true, vendedor: null, vendedores: null }, [
+      'PACHI',
+      'DIEGO',
+      'PACHI',
+    ]);
+    expect(opcionesVendedor(d, '')).toEqual(['DIEGO', 'PACHI']);
+  });
+  it('sin datos no hay opciones', () => {
+    expect(opcionesVendedor(null, 'PACHI')).toEqual([]);
   });
 });
