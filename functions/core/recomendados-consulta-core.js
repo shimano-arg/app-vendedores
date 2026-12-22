@@ -130,15 +130,24 @@ export async function consultarRecomendados(deps, { auth, data }) {
       );
     if (!envios.length) return { enviados: 0, montoEnviado: 0, pedidosFacturados: 0, facturado: 0 };
     // El mes anterior también: un pedido pudo facturarse en dos partes.
-    const [actual, previo] = await Promise.all([
+    const [actual, previo, conMarca] = await Promise.all([
       deps.facturadoDelMes({ anio, mes }),
       deps.facturadoDelMes(anterior),
+      // Al confirmar, el pedido se lleva la marca de la orden. Facturado sigue
+      // existiendo; si se elimina o vuelve a la espera, deja de contar.
+      db.collection('pedidos').where('recomendados', '!=', null).get(),
     ]);
+    const confirmados = new Set(
+      conMarca.docs.flatMap((/** @type {any} */ d) =>
+        d.data().recomendados.map((/** @type {any} */ m) => m.recId)
+      )
+    );
     return {
       ...medirRecomendados({
         envios,
         clientes: [...actual.clientes, ...previo.clientes],
         mes: hoy.slice(0, 7),
+        confirmados,
       }),
       totalDelMes: actual.kpis.ars,
     };

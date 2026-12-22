@@ -277,20 +277,29 @@ it('el navegador no puede ponerse la marca al guardar una carga', async () => {
 });
 
 describe('resumen', () => {
+  const facturaDeA = async ({ mes }) => ({
+    kpis: { ars: 5000000 },
+    clientes:
+      mes === 12
+        ? [
+            {
+              cardCode: 'C1',
+              skus: [{ sku: 'A', facturas: [{ fecha: '2026-12-16', uds: 4, ars: 380000 }] }],
+            },
+          ]
+        : [],
+  });
+  /** Lo que hace la confirmación: el pedido se lleva la marca y la orden se borra. */
+  const confirmar = (extra = {}) => {
+    const [[id, orden]] = Object.entries(estado.revision_waitlist);
+    estado.pedidos.p1 = { clientCardCode: 'C1', recomendados: orden.recomendados, ...extra };
+    delete estado.revision_waitlist[id];
+  };
+
   it('mide lo enviado contra lo facturado, y cada vendedor ve lo suyo', async () => {
     await enviar();
-    facturadoDelMes.mockImplementation(async ({ mes }) => ({
-      kpis: { ars: 5000000 },
-      clientes:
-        mes === 12
-          ? [
-              {
-                cardCode: 'C1',
-                skus: [{ sku: 'A', facturas: [{ fecha: '2026-12-16', uds: 4, ars: 380000 }] }],
-              },
-            ]
-          : [],
-    }));
+    confirmar({ closedAt: '2026-12-16T12:00:00.000Z', closedReason: 'all_invoiced' });
+    facturadoDelMes.mockImplementation(facturaDeA);
     const r = await pedir('jefe', { accion: 'resumen' });
     expect(r).toEqual({
       enviados: 1,
@@ -304,6 +313,22 @@ describe('resumen', () => {
       { anio: 2026, mes: 11 },
     ]);
     expect(await pedir('beto', { accion: 'resumen' })).toMatchObject({ enviados: 0 });
+  });
+
+  it('en espera, borrado sin confirmar o con el pedido eliminado no suma como facturado', async () => {
+    facturadoDelMes.mockImplementation(facturaDeA);
+    estado.pedidos.otro = { clientCardCode: 'C1', closedAt: null };
+    const facturado = async () => (await pedir('jefe', { accion: 'resumen' })).facturado;
+    await enviar();
+    expect(await facturado()).toBe(0);
+    const espera = { ...estado.revision_waitlist };
+    for (const id of Object.keys(espera)) delete estado.revision_waitlist[id];
+    expect(await facturado()).toBe(0);
+    Object.assign(estado.revision_waitlist, espera);
+    confirmar();
+    expect(await facturado()).toBe(380000);
+    delete estado.pedidos.p1;
+    expect(await facturado()).toBe(0);
   });
 
   it('sin envíos no consulta las ventas', async () => {
