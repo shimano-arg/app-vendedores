@@ -13,7 +13,7 @@ import { esHorarioHabil } from './horario-habil.js';
  * GitHub; sus horarios están en functions/core/reloj-github-core.js.
  * @type {ReadonlyArray<{clave: string, nombre: string, ruta: string, cadaMin: number, cadaMinFuera?: number, frecuencia?: string}>}
  */
-export const SINCRONIZACIONES = Object.freeze([
+export const SINCRONIZACIONES = /* @__PURE__ */ Object.freeze([
   {
     clave: 'plannerRapido',
     nombre: 'Órdenes, facturas y cobros nuevos',
@@ -176,7 +176,23 @@ export function evaluarSync(e, cadaMin, ahoraMs, cadaMinFuera) {
   if (atrasada) return { salud: 'red', texto: e.ok === false ? 'Falla' : 'Detenida' };
   if (e.ok === false) return { salud: 'yellow', texto: 'Falló la última' };
   if (e.errores > 0) return { salud: 'yellow', texto: 'Con errores' };
+  const h = hallazgosVigentes(e);
+  if (h) return { salud: 'yellow', texto: `${h.total} para mirar` };
   return { salud: 'green', texto: 'OK' };
+}
+
+/**
+ * Totales que deja un control al terminar (ej. sobreasignación), si son de la
+ * última corrida y encontraron algo. 2026-12-22: antes el control terminaba en
+ * "falla" para avisar y el panel lo mostraba en rojo todos los días.
+ * @param {any} e
+ * @returns {{total: number, texto: string} | null}
+ */
+export function hallazgosVigentes(e) {
+  const h = e && e.hallazgos;
+  if (!h || !(Number(h.total) > 0)) return null;
+  if (!(Date.parse(h.at || '') >= Date.parse(e.ultimaCorrida || ''))) return null;
+  return { total: Number(h.total), texto: String(h.texto || '') };
 }
 
 /**
@@ -197,7 +213,9 @@ export function resumirSincronizaciones(doc, ahoraMs) {
           : textoFrecuencia(s.cadaMin)),
       ultimaOk: (e && e.ultimaOk) || null,
       duracionMs: e && e.duracionMs != null ? Number(e.duracionMs) || 0 : null,
-      detalle: e ? String((e.ok === false && e.error) || e.detalle || '') : '',
+      detalle: e
+        ? String((e.ok === false && e.error) || hallazgosVigentes(e)?.texto || e.detalle || '')
+        : '',
     };
   });
   return { filas, conProblemas: filas.filter((f) => f.salud === 'red').length };

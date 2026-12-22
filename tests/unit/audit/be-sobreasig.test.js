@@ -198,3 +198,36 @@ describe('el repositorio es público', () => {
     }
   );
 });
+
+// 2026-12-22: totales para el Panel de Control (sin clientes ni productos).
+describe('hallazgosPanel', () => {
+  const { hallazgosPanel } = require('../../../scripts/audit/BE_detect_sobreasig_daily.cjs');
+  const r = {
+    riesgo: [{ faltan: 30 }, { faltan: 8 }],
+    incompletas: [{ afuera: 200 }, { afuera: 32 }, { afuera: 0 }],
+    sapLeido: true,
+  };
+  it('cuenta productos y ofertas, con texto corto', () => {
+    expect(hallazgosPanel(r, '2026-12-22T11:00:00.000Z')).toEqual({
+      at: '2026-12-22T11:00:00.000Z',
+      total: 5,
+      productos: 2,
+      unidadesFaltan: 38,
+      ofertasIncompletas: 3,
+      sapLeido: true,
+      texto:
+        '2 productos con más prometido que stock (38 u.) · 3 ofertas cerradas con unidades afuera',
+    });
+  });
+  it('si no pudo leer SAP lo dice y cuenta como hallazgo', () => {
+    const h = hallazgosPanel({ riesgo: [], incompletas: [], sapLeido: false }, 'x');
+    expect(h.total).toBe(1);
+    expect(h.texto).toBe('No se pudieron leer las ofertas de SAP');
+  });
+  it('sin novedades: total 0', () => {
+    expect(hallazgosPanel({ riesgo: [], incompletas: [], sapLeido: true }, 'x')).toMatchObject({
+      total: 0,
+      texto: 'Sin novedades',
+    });
+  });
+});
