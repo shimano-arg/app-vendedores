@@ -1195,6 +1195,8 @@ WHERE o.document_status = 'bost_Open'
 --   Santiago Esteban      -> 53
 --   Federico Castelanelli -> 54
 --   Martin Boiero         -> 55
+--   Pachi                 -> 99 (sintetico, sin codigo propio en SAP)
+--   Jonathan              -> 98 (sintetico, sin codigo propio en SAP)
 --
 -- HISTORIA / ADVERTENCIA (2026-07-14):
 --   * Firestore sap_vendors tiene el mapeo corrido en -1 (49-54 en vez
@@ -1213,25 +1215,29 @@ WHERE o.document_status = 'bost_Open'
 -- entonces la vista no puede tener duplicados por construccion.
 -- ============================================================
 CREATE OR REPLACE VIEW `app-vendedores-shimano.shimano_app.v_targets` AS
-SELECT
+SELECT src.*,   COALESCE(va.vendedor_key, 'SIN_ASIGNAR') AS vendedor_key,   tc.tasa_usd_ars AS tc_usd,   SAFE_DIVIDE(src.target_ars,          tc.tasa_usd_ars) AS target_usd,   SAFE_DIVIDE(src.target_reel_ars,     tc.tasa_usd_ars) AS target_reel_usd,   SAFE_DIVIDE(src.target_canas_ars,    tc.tasa_usd_ars) AS target_canas_usd,   SAFE_DIVIDE(src.target_lineas_ars,   tc.tasa_usd_ars) AS target_lineas_usd FROM (SELECT
   -- Mapeo canonico app -> SAP. Si SAP asigna otros SlpCodes al crear
   -- los usuarios en PROD, actualizar este CASE (unica fuente de verdad
   -- del mapeo).
-  CASE seller_id
+  CASE UPPER(seller_id)
     WHEN 'GONZALO DE LA ROSA'    THEN 50
     WHEN 'MAURICIO GIL'          THEN 51
     WHEN 'IOANNIS PALKOUDAKIS'   THEN 52
     WHEN 'SANTIAGO ESTEBAN'      THEN 53
     WHEN 'FEDERICO CASTELANELLI' THEN 54
     WHEN 'MARTIN BOIERO'         THEN 55
+    WHEN 'PACHI'                 THEN 99
+    WHEN 'JONATHAN'              THEN 98
   END                                                     AS slp_code,
-  CASE seller_id
+  CASE UPPER(seller_id)
     WHEN 'GONZALO DE LA ROSA'    THEN 'Gonzalo de la Rosa'
     WHEN 'MAURICIO GIL'          THEN 'Mauricio Gil'
     WHEN 'IOANNIS PALKOUDAKIS'   THEN 'Ioannis Palkoudakis'
     WHEN 'SANTIAGO ESTEBAN'      THEN 'Santiago Esteban'
     WHEN 'FEDERICO CASTELANELLI' THEN 'Federico Castelanelli'
     WHEN 'MARTIN BOIERO'         THEN 'Martin Boiero'
+    WHEN 'PACHI'                 THEN 'Pachi'
+    WHEN 'JONATHAN'              THEN 'Jonathan'
   END                                                     AS vendedor,
   year                                                    AS anio,
   month + 1                                               AS mes,   -- 0-11 -> 1-12
@@ -1249,14 +1255,20 @@ SELECT
   target_visitas,
   _sync_timestamp
 FROM `app-vendedores-shimano.shimano_app.targets_raw`
-WHERE seller_id IN (
+WHERE UPPER(seller_id) IN (
   -- 2026-09-09: agregado PACHI (nuevo distribuidor). MARTIN BOIERO se mantiene
   -- para facturas/targets historicos (no borrarlo hasta que se sanee la
   -- serie temporal en Power BI).
+  -- 2026-11-04: PACHI re-agregado con slp_code=99 sintetico (no tiene SAP).
+  -- Match contra Vendedores[SlpCode]=99 del modelo PBI. Destraba targets
+  -- Oct $65,1M + Nov $100,75M que no bajaban por falta de slp_code.
+  -- 2026-12-22: agregado JONATHAN con slp_code=98 sintetico, mismo criterio que
+  -- PACHI: todavia no tiene codigo propio en SAP. Reemplazarlo cuando lo tenga.
   'GONZALO DE LA ROSA','MAURICIO GIL','IOANNIS PALKOUDAKIS',
-  'SANTIAGO ESTEBAN','FEDERICO CASTELANELLI','MARTIN BOIERO'  -- PACHI removido 2026-09-11 (Diego: no es empleado Shimano; cartera va a SANTI, se mide coverage aparte)
+  'SANTIAGO ESTEBAN','FEDERICO CASTELANELLI','MARTIN BOIERO','PACHI',
+  'JONATHAN'
 )
-  AND target_ars > 0;
+  AND target_ars > 0) src LEFT JOIN `app-vendedores-shimano.shimano_app.vendedor_aliases` va ON va.alias = UPPER(TRIM(src.vendedor)) LEFT JOIN `app-vendedores-shimano.shimano_app.v_dim_tipo_cambio_ffill` tc ON tc.fecha = LAST_DAY(DATE(src.anio, src.mes, 1));
 
 
 -- ============================================================
@@ -1534,7 +1546,8 @@ enriquecido AS (
   WHERE ca.assigned_vendor IN (
     -- 2026-09-09: agregado PACHI. MARTIN se mantiene para historico.
     'GONZALO DE LA ROSA', 'MAURICIO GIL', 'IOANNIS PALKOUDAKIS',
-    'SANTIAGO ESTEBAN', 'FEDERICO CASTELANELLI', 'MARTIN BOIERO', 'PACHI'
+    'SANTIAGO ESTEBAN', 'FEDERICO CASTELANELLI', 'MARTIN BOIERO', 'PACHI',
+    'JONATHAN'  -- 2026-12-22
   )
 )
 SELECT
