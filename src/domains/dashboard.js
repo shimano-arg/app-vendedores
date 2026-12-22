@@ -23,7 +23,8 @@ if (typeof window.campaignsCache === 'undefined') window.campaignsCache = [];
 if (typeof window.unsubCampaigns === 'undefined') window.unsubCampaigns = null;
 // v367+: cache de sap_snapshot (BQ -> Firestore agregado por vendedor+mes)
 // alimenta las cards SAP del dashboard con facturado real SAP (neto de
-// credit notes). Actualizado cada 30 min por el cron GH Actions.
+// credit notes). El mes en curso lo actualiza resumenVentasCF cuando entran
+// facturas (hasta cada 15 min); el año completo, la corrida de BigQuery.
 if (typeof window.sapSnapshotCache === 'undefined') window.sapSnapshotCache = {};
 if (typeof window.unsubSapSnapshot === 'undefined') window.unsubSapSnapshot = null;
 
@@ -51,7 +52,7 @@ function listenCampaigns() {
 }
 
 // v367+: listener del snapshot BQ -> Firestore. Populado por
-// sync_sap_to_bigquery.py:sync_dashboard_snapshot_to_firestore() cada 30 min.
+// resumenVentasCF (mes en curso) y sync_sap_to_bigquery.py (año completo).
 // Docs: sap_snapshot/{VENDOR_NORM}_{YYYY}_{MM} con campos facturadoArsNeto,
 // unidadesNeto, ncsArs, facturasCount. Alimenta cards "SAP · Mes en curso"
 // y "SAP · Acumulado YTD" del dashboard.
@@ -72,6 +73,45 @@ function listenSapSnapshot() {
   );
 }
 window.listenSapSnapshot = listenSapSnapshot;
+
+// Hora del último dato de ventas. Se escucha solo con el tablero abierto.
+let _resumenVentas = null;
+let _unsubResumen = null;
+function _escucharHoraResumen() {
+  if (_unsubResumen || typeof fbDb === 'undefined' || !fbDb) return;
+  _unsubResumen = fbDb
+    .collection('app_config')
+    .doc('resumen_ventas')
+    .onSnapshot(
+      (snap) => {
+        _resumenVentas = snap.exists ? snap.data() : null;
+        const texto = _horaResumenTexto();
+        document.querySelectorAll('.dash-hora-resumen').forEach((el) => {
+          el.textContent = texto;
+        });
+      },
+      (err) => {
+        console.warn('resumen_ventas listener', err);
+        _unsubResumen = null;
+      }
+    );
+}
+function _unsubHoraResumen() {
+  if (_unsubResumen) _unsubResumen();
+  _unsubResumen = null;
+}
+function _horaResumenTexto() {
+  const p = (window.__phase0 && window.__phase0.pure) || {};
+  const t = p.textoActualizado
+    ? p.textoActualizado(_resumenVentas && _resumenVentas.revisadoEn, Date.now())
+    : '';
+  return t ? ' · ' + t : '';
+}
+// Solo para el mes en curso: los meses cerrados no cambian durante el día.
+function _horaResumenHtml(esMesActual) {
+  if (!esMesActual) return '';
+  return '<span class="dash-hora-resumen">' + _horaResumenTexto() + '</span>';
+}
 
 // Helper: obtener el doc sap_snapshot de un vendedor para (year, month).
 // month es 0-11 (convención JS Date.getMonth()); el doc ID usa 1-12.
@@ -214,10 +254,12 @@ window.openDashboardModal = function () {
       window.ensureDashboardVisualesListener();
     }
   } catch (_e) {}
+  _escucharHoraResumen();
   renderDashboard();
 };
 
 window.closeDashboardModal = function () {
+  _unsubHoraResumen();
   document.getElementById('dashboard-modal').classList.remove('open');
 };
 
@@ -612,6 +654,7 @@ window.renderDashboard = function () {
       ' ' +
       selYear +
       (isCurrentMonth ? '' : ' (mes seleccionado)') +
+      _horaResumenHtml(isCurrentMonth) +
       '</span></h4>';
     html += '<div class="dash-grid">';
     html +=
@@ -746,7 +789,7 @@ window.renderDashboard = function () {
   // === v367+: Card SAP MES EN CURSO — facturado REAL SAP (neto de credit notes) ===
   // Solo se muestra si hay vendedor especifico seleccionado (para no cargar
   // en la vista consolidada admin/viewer que ya tiene su propia UI).
-  // La data viene de sap_snapshot que el cron BQ actualiza cada 30 min,
+  // La data viene de sap_snapshot (ver listenSapSnapshot),
   // consistente con el TABLERO SAR de Power BI.
   if (dashboardVendorForTargets) {
     // v374+: usa mes seleccionado (default = mes actual)
@@ -765,7 +808,9 @@ window.renderDashboard = function () {
       MESES[selMonthIdx] +
       ' ' +
       selYear +
-      ' &middot; importe l&iacute;neas SAP sin IVA (matches PowerBI)</span></h4>';
+      ' &middot; importe l&iacute;neas SAP sin IVA (matches PowerBI)' +
+      _horaResumenHtml(isCurrentMonth) +
+      '</span></h4>';
     if (sapSnapMes) {
       // v580: importeLineasArsNeto (sin IVA) para matchear PowerBI.
       const facSap = Number(sapSnapMes.importeLineasArsNeto || 0);
@@ -831,7 +876,7 @@ window.renderDashboard = function () {
         selYear +
         '.' +
         (isCurrentMonth
-          ? ' El cron actualiza sap_snapshot cada 30 min.'
+          ? ' Aparece cuando se factura la primera venta del mes.'
           : ' Verificar que el mes seleccionado tenga facturas SAP.') +
         '</div>';
     }
@@ -1143,7 +1188,7 @@ function renderDashboardVisuales(el) {
             renderDashboardVisuales(el); // re-render
           } else {
             info.textContent =
-              'Aun no hay data de visuales. El sync SAP -> BigQuery corre cada 30 min y popula la coleccion dashboard_visuales.';
+              'Todavía no hay datos. Se actualizan de lunes a viernes a las 7:30, 10:30, 13:30 y 16:30, y todos los días a las 22:30.';
           }
         })
         .catch((err) => {
