@@ -7,6 +7,7 @@
 // Cross-scope state: NONE. Sin listeners.
 import { buildExportScope } from '../pure/export-scope.js';
 import { esEmpleadoMaster } from '../pure/master-empleados.js';
+import { esComprobantePdf } from '../pure/rendicion-comprobante.js';
 
 // v1534 (2026-11-02) — alcance por rol de las exportaciones (auditoría 46,
 // Etapa 1). Regla en src/pure/export-scope.js: el vendedor ve solo pedidos de
@@ -1485,6 +1486,13 @@ async function exportRendicionesForMonth(anio, monthIdx) {
       } catch (e) {
         console.warn('embebiendo foto rendicion', it.id, e);
       }
+    } else if (r.fotoTicketUrl && typeof r.fotoTicketUrl === 'string' && esComprobantePdf(r)) {
+      // 2026-12-22: factura PDF. No se puede pegar como imagen: va el enlace.
+      try {
+        const cell = row.getCell(FOTO_COL_IDX + 1);
+        cell.value = { text: 'Abrir factura PDF', hyperlink: r.fotoTicketUrl };
+        cell.font = { color: { argb: 'FF0563C1' }, underline: true };
+      } catch (_e) {}
     } else if (r.fotoTicketUrl && typeof r.fotoTicketUrl === 'string') {
       // v711 (2026-08-28): fetch la foto desde Storage y embeberla como imagen.
       try {
