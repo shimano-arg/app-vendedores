@@ -1193,18 +1193,14 @@ function inferVendorFromProvince(provUp) {
     'LA PAMPA',
     'MENDOZA',
   ];
-  const SANTIAGO_PROVS = [
-    'SAN JUAN',
-    'JUJUY',
-    'SALTA',
-    'CATAMARCA',
-    'SANTIAGO DEL ESTERO',
-    'LA RIOJA',
-    'TUCUMAN',
-  ];
+  // 22/12/2026: Jujuy, Salta, Tucumán y Santiago del Estero pasan a JONATHAN
+  // (VDE Z3, pareja de Santiago).
+  const JONATHAN_PROVS = ['JUJUY', 'SALTA', 'TUCUMAN', 'SANTIAGO DEL ESTERO'];
+  const SANTIAGO_PROVS = ['SAN JUAN', 'CATAMARCA', 'LA RIOJA'];
   // Las PACHI_COVERAGE_PROVS asignan oficialmente a SANTI (Diego 2026-09-10).
   if (PACHI_COVERAGE_PROVS.includes(p)) return 'SANTIAGO ESTEBAN';
   if (IOANNIS_PROVS.includes(p)) return 'IOANNIS PALKOUDAKIS';
+  if (JONATHAN_PROVS.includes(p)) return 'JONATHAN';
   if (SANTIAGO_PROVS.includes(p)) return 'SANTIAGO ESTEBAN';
   if (p === 'ENTRE RIOS') return 'MAURICIO GIL';
   if (p === 'SANTA FE') return 'MAURICIO GIL'; // default; loc del cluster PACHI se re-asigna manual (coverage se maneja aparte)

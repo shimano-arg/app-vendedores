@@ -91,7 +91,7 @@ function _combineVendorsForFilter(vendorKey) {
   const norm = String(vendorKey || '')
     .toUpperCase()
     .trim();
-  if (norm === 'SANTIAGO ESTEBAN') return ['SANTIAGO ESTEBAN', 'PACHI'];
+  if (norm === 'SANTIAGO ESTEBAN') return ['SANTIAGO ESTEBAN', 'PACHI', 'JONATHAN'];
   return [vendorKey];
 }
 window._combineVendorsForFilter = _combineVendorsForFilter;

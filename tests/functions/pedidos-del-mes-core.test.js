@@ -66,7 +66,7 @@ describe('alcance por rol', () => {
     ).toEqual({
       nacional: false,
       vendedor: null,
-      vendedores: ['MARTIN BOIERO', 'MAURICIO GIL', 'PACHI', 'SANTIAGO ESTEBAN'],
+      vendedores: ['JONATHAN', 'MARTIN BOIERO', 'MAURICIO GIL', 'PACHI', 'SANTIAGO ESTEBAN'],
     });
     expect(resolveAlcance({ role: 'interno', vendor: 'IOANNIS PALKOUDAKIS' }).vendedores).toEqual([
       'FEDERICO CASTELANELLI',
@@ -271,8 +271,9 @@ describe('pedidosDelMesCore', () => {
   it('v1552 interno: consulta su zona + parejas', async () => {
     const deps = mkDeps([], { role: 'interno', vendor: 'SANTIAGO ESTEBAN', partnerVendors: [] });
     const r = await pedidosDelMesCore(deps, { auth: { uid: 'i' }, data: {} });
-    expect(r.alcance.vendedores).toEqual(['MAURICIO GIL', 'PACHI', 'SANTIAGO ESTEBAN']);
+    expect(r.alcance.vendedores).toEqual(['JONATHAN', 'MAURICIO GIL', 'PACHI', 'SANTIAGO ESTEBAN']);
     expect(deps.runQuery.mock.calls[0][0].params.vendedores).toEqual([
+      'JONATHAN',
       'MAURICIO GIL',
       'PACHI',
       'SANTIAGO ESTEBAN',

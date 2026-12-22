@@ -136,7 +136,7 @@ export function normalizePeriodo(data, nowMs) {
  */
 export const VDI_PARTNERS_FALLBACK = Object.freeze({
   'IOANNIS PALKOUDAKIS': ['FEDERICO CASTELANELLI', 'GONZALO DE LA ROSA'],
-  'SANTIAGO ESTEBAN': ['MAURICIO GIL', 'PACHI'],
+  'SANTIAGO ESTEBAN': ['MAURICIO GIL', 'PACHI', 'JONATHAN'],
 });
 
 /**
