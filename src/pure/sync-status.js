@@ -52,6 +52,12 @@ export const SINCRONIZACIONES = Object.freeze([
     cadaMin: 5,
   },
   {
+    clave: 'vigentesBq',
+    nombre: 'Fichas de clientes para ventas',
+    ruta: 'App → BigQuery',
+    cadaMin: 60,
+  },
+  {
     clave: 'estadisticas',
     nombre: 'Estadísticas de compra por cliente',
     ruta: 'BigQuery → App',

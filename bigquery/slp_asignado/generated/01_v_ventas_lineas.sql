@@ -11,7 +11,7 @@ SELECT src.*,   COALESCE(vo.vendedor_key_destino, va.vendedor_key, 'SIN_ASIGNAR'
         JSON_VALUE(data, '$.cardCodeSap') AS card_code,
         UPPER(TRIM(JSON_VALUE(data, '$.provincia'))) AS provincia,
         1 AS priority
-      FROM `app-vendedores-shimano.shimano_app.client_applications_raw_raw_latest`
+      FROM `app-vendedores-shimano.shimano_app.client_applications_vigente`
       WHERE JSON_VALUE(data, '$.cardCodeSap') IS NOT NULL
         AND JSON_VALUE(data, '$.provincia') IS NOT NULL
         AND JSON_VALUE(data, '$.provincia') NOT IN ('(sin provincia)', '')
@@ -41,7 +41,7 @@ cliente_app AS (
       ORDER BY document_id
       LIMIT 1
     )[SAFE_OFFSET(0)] AS assigned_vendor_app
-  FROM `app-vendedores-shimano.shimano_app.client_applications_raw_raw_latest`
+  FROM `app-vendedores-shimano.shimano_app.client_applications_vigente`
   WHERE JSON_VALUE(data, '$.cardCodeSap') IS NOT NULL
     AND JSON_VALUE(data, '$.cardCodeSap') != ''
   GROUP BY card_code

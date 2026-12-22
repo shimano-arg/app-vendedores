@@ -124,6 +124,23 @@ for (const vista of ['v_rentabilidad_pesca', 'v_rentabilidad_bike', 'v_dim_clien
   });
 }
 
+// Mejora de velocidad 1, paso A: v_ventas_lineas lee la tabla con la versión
+// actual de cada ficha en lugar de la vista que recorre todo el historial.
+const VIGENTE = '`app-vendedores-shimano.shimano_app.client_applications_vigente`';
+const LATEST = '`app-vendedores-shimano.shimano_app.client_applications_raw_raw_latest`';
+const sinMejora1 = (/** @type {string} */ s) => s.split(VIGENTE).join(LATEST);
+
+describe('mejora 1: v_ventas_lineas lee client_applications_vigente', () => {
+  const sql = nueva('v_ventas_lineas');
+  it('las dos lecturas de fichas usan la tabla vigente', () => {
+    expect(sql.split(VIGENTE)).toHaveLength(3);
+    expect(sql).not.toContain('client_applications_raw_raw_latest');
+  });
+  it('el maestro de clientes sigue leyendo su vista (es chica)', () => {
+    expect(sql).toContain('client_master_raw_raw_latest');
+  });
+});
+
 // Error 6: `x NOT IN (..., NULL)` nunca es verdadero, así que la rama de
 // respaldo de la provincia (maestro de clientes) no devolvía ninguna fila.
 for (const vista of [
@@ -150,7 +167,7 @@ for (const vista of [
     it('el resto de la vista no cambia', () => {
       const sinFiltro = (/** @type {string} */ s) =>
         s.replace(/\s*AND JSON_VALUE\(data, '\$\.provincia'\)[^\n]*/g, '');
-      expect(sinFiltro(sinError7(sql)).replace(/\r/g, '')).toEqual(
+      expect(sinFiltro(sinMejora1(sinError7(sql))).replace(/\r/g, '')).toEqual(
         sinFiltro(respaldo(vista)).replace(/\r/g, '')
       );
     });
