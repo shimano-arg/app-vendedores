@@ -4,11 +4,13 @@
 // porque forecast.js corre en el chunk lazy y window ya está disponible.
 import '../pure/sales-plan-parser.js';
 import {
+  backorderSinCubrir,
   COLUMNAS,
   esDescontinuado,
   mesAPedir,
   mesesEntre,
   nombreMes,
+  promedioVenta,
   recomendarMes,
 } from '../pure/forecast-recomendado.js';
 import { escapeAttr, jsArgAttr } from '../pure/html-safe.js';
@@ -49,7 +51,7 @@ let _forecastStatHistoryCache = null; // { [sub]: [{ds, y}] } cache lazy on-dema
 
 // v1109+ (Fase 3A): Tabla Recomendación de Compra — combina sales plans +
 // stock_snapshot + sku_ventas_snapshot para computar recomendado por SKU.
-let _recoStockSnapshot = null; // {warehouseBreakdown: {sku:{'11':n,'12':n,...}}, backorderBySku: {sku:n}}
+let _recoStockSnapshot = null; // {warehouseBreakdown: {sku:{'11':n,'12':n,...}}, backorder: {sku:n}}
 let _recoVentasSnapshot = null; // { [SKU upper]: {meses: {'YYYY-MM': {qty,ars}}} }
 let _recoFilterMinRec = true; // "solo mostrar SKUs con recomendado > 0"
 let _recoFilterFamilia = 'all'; // 'all' | 'rods' | 'reels'
@@ -60,13 +62,11 @@ let _recoSearchText = '';
 let _discontinuedSkus = null; // Set<string upper> o null si no cargado
 let _discontinuedMeta = null; // {updatedAt, updatedBy}
 
-let _recoOrden = 'recomendado'; // 'recomendado' | 'monto', se cambia desde las tarjetas
+let _recoOrden = 'recomendado'; // 'recomendado' | 'monto' | 'sinCubrir', se cambia desde las tarjetas
 
 // Unidades por SKU y mes que piden todos los vendedores. undefined = sin leer;
 // null = no se pudo leer.
 let _recoPlanDemanda;
-
-const RECO_VENTA_PROMEDIO_WINDOW = 3; // meses hacia atrás para promedio venta
 
 // Whitelist de emails con acceso al modal FORECAST. Replica el patron de
 // "Analisis" (index.html:12625). Solo Mariano; si otro admin lo necesita
@@ -978,26 +978,19 @@ async function _loadRecoData() {
   if (_recoPlanDemanda === undefined) promises.push(_loadPlanDemanda());
   if (!_recoStockSnapshot) {
     promises.push(
-      window.fbDb
-        .collection('app_config')
-        .doc('stock_snapshot')
-        .get()
-        .then((d) => {
-          const data = d.exists ? d.data() : {};
-          let wh = {};
-          let bo = {};
-          try {
-            wh = data.warehouseBreakdown ? JSON.parse(data.warehouseBreakdown) : {};
-          } catch {
-            wh = {};
-          }
-          try {
-            bo = data.backorderBySku ? JSON.parse(data.backorderBySku) : {};
-          } catch {
-            bo = {};
-          }
-          _recoStockSnapshot = { warehouseBreakdown: wh, backorderBySku: bo };
-        })
+      Promise.all(
+        ['stock_snapshot', 'stock_snapshot_app'].map((id) =>
+          window.fbDb.collection('app_config').doc(id).get()
+        )
+      ).then(([stock, app]) => {
+        // Sin esto el recomendado daría cualquier número.
+        const wh = stock.exists && stock.data().warehouseBreakdown;
+        if (!wh) throw new Error('no se pudo leer el stock');
+        // El backorder válido es el que genera la app, no el de SAP.
+        const backorder = app.exists && app.data().backorderBySkuApp;
+        if (!backorder) throw new Error('no se pudo leer el backorder');
+        _recoStockSnapshot = { warehouseBreakdown: JSON.parse(wh), backorder };
+      })
     );
   }
   if (!_recoVentasSnapshot) {
@@ -1017,29 +1010,6 @@ async function _loadRecoData() {
     );
   }
   await Promise.all(promises);
-}
-
-function _computeVentaMensualPromedio(skuUpper) {
-  // Promedio de los últimos RECO_VENTA_PROMEDIO_WINDOW meses cerrados
-  // (excluye el mes actual parcial).
-  const rec = _recoVentasSnapshot && _recoVentasSnapshot[skuUpper];
-  if (!rec || !rec.meses) return 0;
-  const hoy = new Date();
-  const monthsBack = [];
-  for (let i = 1; i <= RECO_VENTA_PROMEDIO_WINDOW; i++) {
-    const d = new Date(hoy.getFullYear(), hoy.getMonth() - i, 1);
-    monthsBack.push(String(d.getFullYear()) + '-' + String(d.getMonth() + 1).padStart(2, '0'));
-  }
-  let sum = 0;
-  let n = 0;
-  monthsBack.forEach((k) => {
-    const m = rec.meses[k];
-    if (m && Number.isFinite(Number(m.qty))) {
-      sum += Number(m.qty);
-      n++;
-    }
-  });
-  return n > 0 ? sum / n : 0;
 }
 
 function _computeSalesPlanFuturo(row) {
@@ -1082,12 +1052,12 @@ function _computeRecommendations() {
       const stockLibre = Number(stockWh['11'] || 0);
       const enTransito = Number(stockWh['12'] || 0);
       const backorder = Number(
-        (_recoStockSnapshot &&
-          _recoStockSnapshot.backorderBySku &&
-          _recoStockSnapshot.backorderBySku[sku]) ||
+        (_recoStockSnapshot && _recoStockSnapshot.backorder && _recoStockSnapshot.backorder[sku]) ||
           0
       );
-      const ventaMensual = _computeVentaMensualPromedio(skuUpper);
+      const ventas = _recoVentasSnapshot[skuUpper]?.meses;
+      const venta3 = promedioVenta(ventas, actual, 3);
+      const venta6 = promedioVenta(ventas, actual, 6);
       const salesPlanFut = _computeSalesPlanFuturo(spRow);
       const moq = Number(spRow.moq || 0);
       const plan = _recoPlanDemanda ? _recoPlanDemanda[skuUpper] || {} : null;
@@ -1099,7 +1069,7 @@ function _computeRecommendations() {
               stock: stockLibre,
               transito: enTransito,
               backorder,
-              ventaMensual,
+              ventaMensual: venta3,
               forecast: spRow.months || {},
               plan,
               moq,
@@ -1115,7 +1085,16 @@ function _computeRecommendations() {
         stockLibre,
         enTransito,
         backorder,
-        ventaMensual: Math.round(ventaMensual * 10) / 10,
+        venta3: Math.round(venta3 * 10) / 10,
+        venta6: Math.round(venta6 * 10) / 10,
+        sinCubrir: backorderSinCubrir({
+          stock: stockLibre,
+          transito: enTransito,
+          backorder,
+          forecast: spRow.months || {},
+          actual,
+          objetivo,
+        }),
         salesPlanFut,
         planDemanda,
         recomendado,
@@ -1186,7 +1165,10 @@ function _renderRecoSectionImpl(cont) {
   const deFamilia = buscadas.filter(
     (r) => _recoFilterFamilia === 'all' || r.familia === _recoFilterFamilia
   );
-  const rows = deFamilia.filter((r) => !_recoFilterMinRec || r.recomendado > 0);
+  // Esa tarjeta muestra todos los que esperan mercadería, también los DISC.
+  const rows = deFamilia.filter((r) =>
+    _recoOrden === 'sinCubrir' ? r.sinCubrir > 0 : !_recoFilterMinRec || r.recomendado > 0
+  );
   const mes = nombreMes(_mesRecomendado());
 
   const header =
@@ -1195,7 +1177,7 @@ function _renderRecoSectionImpl(cont) {
     '</div>' +
     '<div style="font-size:11px;color:var(--text-muted);margin-top:2px">Solo lo que falta para ' +
     mes +
-    ', contando el stock, lo ya pedido y lo que se va a vender antes de ese mes</div></div>';
+    ', contando el stock, lo ya pedido y lo que se va a vender antes, más el backorder sin cubrir</div></div>';
 
   const filters =
     '<div style="display:flex;flex-wrap:wrap;gap:8px;margin-bottom:10px;padding:10px;background:var(--bg-secondary);border-radius:6px">' +
@@ -1259,7 +1241,10 @@ function _renderRecoSectionImpl(cont) {
         _fmtInt(r.backorder) +
         '</td>' +
         '<td style="padding:6px 8px;text-align:center;font-variant-numeric:tabular-nums;color:var(--text-secondary)">' +
-        _fmtInt(r.ventaMensual) +
+        _fmtInt(r.venta3) +
+        '</td>' +
+        '<td style="padding:6px 8px;text-align:center;font-variant-numeric:tabular-nums;color:var(--text-secondary)">' +
+        _fmtInt(r.venta6) +
         '</td>' +
         '<td style="padding:6px 8px;text-align:center;font-variant-numeric:tabular-nums;color:var(--text-primary);font-weight:600">' +
         _fmtInt(r.salesPlanFut) +
@@ -1285,7 +1270,7 @@ function _renderRecoSectionImpl(cont) {
   // queda fuera del viewport sin scroll visible.
   const table =
     '<div style="overflow:auto;max-height:60vh;border:1px solid var(--border-subtle);border-radius:8px">' +
-    '<table style="width:100%;min-width:1260px;border-collapse:collapse;font-size:12px">' +
+    '<table style="width:100%;min-width:1340px;border-collapse:collapse;font-size:12px">' +
     '<thead style="background:#0f172a;color:#fff;position:sticky;top:0;z-index:1"><tr>' +
     COLUMNAS.map(
       (c) =>
@@ -1299,7 +1284,7 @@ function _renderRecoSectionImpl(cont) {
     '</tr></thead><tbody>' +
     (rows.length
       ? rowsHtml
-      : '<tr><td colspan="13" style="padding:40px;text-align:center;color:var(--text-muted)">Sin resultados con los filtros actuales</td></tr>') +
+      : '<tr><td colspan="14" style="padding:40px;text-align:center;color:var(--text-muted)">Sin resultados con los filtros actuales</td></tr>') +
     '</tbody></table></div>';
 
   const footer =
@@ -1347,7 +1332,7 @@ function _botonDescontinuar(r) {
 }
 
 /**
- * Tarjetas sobre la tabla: Unidades y Monto la ordenan; Cañas y Reels la filtran.
+ * Tarjetas sobre la tabla: Unidades y Monto la ordenan; las demás la filtran.
  * @param {any[]} buscadas filas según la búsqueda
  * @param {any[]} deFamilia las mismas, de la familia elegida
  */
@@ -1360,6 +1345,7 @@ function _tarjetas(buscadas, deFamilia) {
   );
   const usd = (n) => (viejos ? '—' : 'US$ ' + _fmtInt(n));
   const conPedido = deFamilia.filter((r) => r.recomendado > 0);
+  const esperan = deFamilia.filter((r) => r.sinCubrir > 0);
   const sinPrecio = conPedido.filter((r) => !r.fob).length;
   const tarjeta = (clave, titulo, valor, detalle, activa, color) =>
     '<button data-tarjeta="' +
@@ -1410,6 +1396,19 @@ function _tarjetas(buscadas, deFamilia) {
       _recoOrden === 'monto',
       '#0d9488'
     ) +
+    tarjeta(
+      'sinCubrir',
+      'Backorder sin cubrir',
+      _fmtInt(suma(deFamilia, 'sinCubrir')) + ' u.',
+      'En ' +
+        _fmtInt(esperan.length) +
+        ' SKUs, ' +
+        _fmtInt(esperan.filter((r) => r.disc === 'DISC').length) +
+        ' DISC · tocá para ' +
+        (_recoOrden === 'sinCubrir' ? 'ver todo' : 'verlos'),
+      _recoOrden === 'sinCubrir',
+      '#dc2626'
+    ) +
     familia('rods', 'Cañas', '#0ea5e9') +
     familia('reels', 'Reels', '#8b5cf6') +
     '</div>' +
@@ -1422,7 +1421,7 @@ function _tarjetas(buscadas, deFamilia) {
 window.onRecoTarjeta = function (clave) {
   if (clave === 'rods' || clave === 'reels')
     _recoFilterFamilia = _recoFilterFamilia === clave ? 'all' : clave;
-  else _recoOrden = clave;
+  else _recoOrden = clave === 'sinCubrir' && _recoOrden === clave ? 'recomendado' : clave;
   _renderRecoSection();
 };
 
@@ -1457,15 +1456,16 @@ window.exportRecoExcel = function () {
   const rows = _computeRecommendations();
   const familias = { rods: 'Rods (Cañas)', reels: 'Reels' };
   const aoa = [
-    [...COLUMNAS.map((c) => c.titulo), 'Precio FOB US$', 'Monto US$'],
+    [...COLUMNAS.map((c) => c.titulo), 'Backorder sin cubrir', 'Precio FOB US$', 'Monto US$'],
     ...rows.map((r) => [
       ...COLUMNAS.map((c) => (c.campo === 'familia' ? familias[r.familia] : r[c.campo])),
+      r.sinCubrir,
       r.fob || null,
       r.fob ? r.monto : null,
     ]),
   ];
   const ws = XLSX.utils.aoa_to_sheet(aoa);
-  ws['!cols'] = [...COLUMNAS.map((c) => ({ wch: c.ancho })), { wch: 15 }, { wch: 12 }];
+  ws['!cols'] = [...COLUMNAS.map((c) => ({ wch: c.ancho })), { wch: 20 }, { wch: 15 }, { wch: 12 }];
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, ws, 'Pedido ' + nombreMes(_mesRecomendado()));
   const hoy = new Date();
