@@ -30,6 +30,14 @@ describe('vistas con lista fija de vendedores', () => {
     });
   }
 
+  it('v_deuda_por_vendedor incluye a todos menos a PACHI, que se sacó a propósito', () => {
+    const sql = sinComentarios(leer('bigquery/etapa0/nueva/v_deuda_por_vendedor.sql'));
+    const lista = sql.match(/\bIN \(\s*('GONZALO[^)]*)\)/)?.[1] ?? '';
+    expect([...lista.matchAll(/'([^']+)'/g)].map((m) => m[1]).sort()).toEqual(
+      VENDEDORES.filter((v) => v !== 'PACHI').sort()
+    );
+  });
+
   it('v_targets da a cada vendedor un código distinto y un nombre', () => {
     const sql = sinComentarios(leer('bigquery/etapa0/nueva/v_targets.sql'));
     const codigos = [...sql.matchAll(/WHEN '([^']+)'\s+THEN (\d+)/g)];

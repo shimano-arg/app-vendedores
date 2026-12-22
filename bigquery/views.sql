@@ -1357,7 +1357,8 @@ enriquecido AS (
     AND ca.assigned_vendor IN (
       -- 2026-09-09: agregado PACHI. MARTIN se mantiene para historico.
       'GONZALO DE LA ROSA', 'MAURICIO GIL', 'IOANNIS PALKOUDAKIS',
-      'SANTIAGO ESTEBAN', 'FEDERICO CASTELANELLI', 'MARTIN BOIERO'  -- PACHI removido 2026-09-11 (Diego)
+      'SANTIAGO ESTEBAN', 'FEDERICO CASTELANELLI', 'MARTIN BOIERO',  -- PACHI removido 2026-09-11 (Diego)
+      'JONATHAN'  -- 2026-12-22
     )
 )
 SELECT
