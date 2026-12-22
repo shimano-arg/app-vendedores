@@ -2718,6 +2718,7 @@ def sync_pedido_estados_to_firestore(bq_client: bigquery.Client,
     pedidos_ref = db.collection('pedidos')
     updated = 0
     unmatched = 0
+    sin_cambios = 0
     batch = db.batch()
     batch_count = 0
     for doc in pedidos_ref.stream():
@@ -2731,9 +2732,16 @@ def sync_pedido_estados_to_firestore(bq_client: bigquery.Client,
         if not estado_info:
             unmatched += 1
             continue  # la SQ existe en el pedido pero no en BQ (fuera de ventana o vieja)
+        estado = estado_info['estado']
+        detalles = {k: v for k, v in estado_info.items() if k != 'estado'}
+        # Reescribir un pedido igual lo vuelve a bajar en cada app abierta y
+        # dispara todas las funciones que escuchan `pedidos`.
+        if data.get('sapEstado') == estado and data.get('sapEstadoDetalles') == detalles:
+            sin_cambios += 1
+            continue
         payload = {
-            'sapEstado': estado_info['estado'],
-            'sapEstadoDetalles': {k: v for k, v in estado_info.items() if k != 'estado'},
+            'sapEstado': estado,
+            'sapEstadoDetalles': detalles,
             'sapEstadoUpdatedAt': firestore.SERVER_TIMESTAMP,
         }
         batch.update(doc.reference, payload)
@@ -2745,7 +2753,7 @@ def sync_pedido_estados_to_firestore(bq_client: bigquery.Client,
             batch_count = 0
     if batch_count > 0:
         batch.commit()
-    log(f'[PEDIDO_ESTADO] {updated} pedidos Firestore actualizados con sapEstado (unmatched: {unmatched})')
+    log(f'[PEDIDO_ESTADO] {updated} pedidos Firestore actualizados con sapEstado (sin cambios: {sin_cambios}, unmatched: {unmatched})')
     return updated
 
 
