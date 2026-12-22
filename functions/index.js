@@ -188,6 +188,7 @@ import { handleTriggerRendicionesEmailManual } from './core/trigger-rendiciones-
 import { unifyWaitlistsCore } from './core/unify-waitlists-core.js';
 // E10 §stock-servidor-atomico (2026-10-23)
 import { updatePedidoLinesCore } from './core/update-pedido-lines-core.js';
+import { refrescarVigentes } from './core/vigentes-bq-core.js';
 // v1280 (2026-10-14): TTL 7d waitlists stock-asignado-batch.
 import { expireStockAsignadoWaitlists } from './core/waitlist-ttl-core.js';
 import { handleWaitlistValidate } from './core/waitlist-validate-core.js';
@@ -337,6 +338,46 @@ export const sapProxy = onCall(
 const conEstado = (nombre, correr) => async () => {
   await registrarCorrida({ db: getFirestore(), nombre }, correr);
 };
+
+/**
+ * Mejora de velocidad 1, paso A: rearma la tabla client_applications_vigente
+ * (versión actual de cada ficha) solo si hubo cambios; a las 23, siempre.
+ * Ver functions/core/vigentes-bq-core.js.
+ * Interruptor: app_config/feature_flags.vigentes_bq_disabled.
+ */
+export const refrescarVigentesBqCF = onSchedule(
+  {
+    region: REGION,
+    schedule: 'every 60 minutes',
+    timeZone: 'America/Argentina/Buenos_Aires',
+    retryCount: 0,
+    maxInstances: 1,
+    memory: '256MiB',
+    timeoutSeconds: 300,
+  },
+  conEstado('vigentesBq', async () => {
+    const db = getFirestore();
+    const estadoRef = db.doc('app_config/vigentes_bq');
+    const flagsSnap = await db.doc('app_config/feature_flags').get();
+    const { BigQuery } = await import('@google-cloud/bigquery');
+    const bq = new BigQuery({ projectId: 'app-vendedores-shimano' });
+    const t0 = Date.now();
+    const r = await refrescarVigentes({
+      async consultar(sql) {
+        const [filas] = await bq.query({ query: sql, location: 'southamerica-east1' });
+        return filas.map((/** @type {any} */ f) => ({
+          ultimo: f.ultimo?.value ?? f.ultimo ?? null,
+        }));
+      },
+      leerEstado: async () => (await estadoRef.get()).data(),
+      guardarEstado: (e) => estadoRef.set(e, { merge: true }).then(() => undefined),
+      flags: flagsSnap.data() || {},
+      nowMs: t0,
+    });
+    console.log('refrescarVigentesBqCF', { ...r, durMs: Date.now() - t0 });
+    return r;
+  })
+);
 
 /**
  * syncSapInvoicesToApp — scheduled cada 15 min (E2 del plan BO/ASIG).
