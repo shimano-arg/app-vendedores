@@ -6583,7 +6583,7 @@ _logT('script start');
 // Se loguea apenas arranca el script asi en F12 -> Console se ve clarito
 // que version esta corriendo. Tambien chequeamos contra la version del SW
 // para detectar desync (HTML nuevo + SW viejo o viceversa).
-const APP_VERSION = 'v1717';
+const APP_VERSION = 'v1718';
 window.APP_VERSION = APP_VERSION;
 
 // v1581 (2026-11-25): helper debounce global para buscadores pesados.
@@ -10087,6 +10087,14 @@ function getEffectiveVendorForSapAlta(a){
   return baseVendor;
 }
 
+// Pedido de Mariano (2026-12-22): con provincia o localidad filtrada, el mapa
+// deja pintadas solo esas altas (antes solo se filtraba por zona).
+function _altaEnFiltroUbicacion(a){
+  if (currentProvince !== 'ALL' && normName(a.provincia) !== normName(currentProvince)) return false;
+  if (currentLocality !== 'ALL' && normName(a.localidadFinal || a.localidad) !== normName(currentLocality)) return false;
+  return true;
+}
+
 function drawSapAltaPins(){
   if (typeof sapAltaPinLayer === 'undefined') return;
   sapAltaPinLayer.clearLayers();
@@ -10116,6 +10124,10 @@ function drawSapAltaPins(){
       if (!effVendor) return;
       if (!effSet.has(effVendor)) return;
     }
+    // Fuera de la provincia/localidad filtrada: no se pinta. Va antes de los
+    // contadores del jitter, que son por provincia/localidad: los pines que
+    // quedan no cambian de lugar.
+    if (!_altaEnFiltroUbicacion(a)) return;
     const nombre = a.comercio || a.fantasia || ('SAP ' + (a.cardCodeSap || '').slice(0, 8));
     const direccion = a.calle || a.address || '';
     const localidad = a.localidadFinal || a.localidad || '';
