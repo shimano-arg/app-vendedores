@@ -6570,7 +6570,7 @@ _logT('script start');
 // Se loguea apenas arranca el script asi en F12 -> Console se ve clarito
 // que version esta corriendo. Tambien chequeamos contra la version del SW
 // para detectar desync (HTML nuevo + SW viejo o viceversa).
-const APP_VERSION = 'v1707';
+const APP_VERSION = 'v1708';
 window.APP_VERSION = APP_VERSION;
 
 // v1581 (2026-11-25): helper debounce global para buscadores pesados.
@@ -15237,15 +15237,22 @@ async function triggerPlannerSyncManual() {
 // functions/core/planner-stage-change-core.js:385-396.
 //
 // State local para edicion (chips in-flight antes del save).
-var _plannerCfgState = {}; // {columnKey: {emails: [...], notifyOnEnter, sendToVdi}}
+var _plannerCfgState = {}; // {columnKey: {emails: [...], notifyOnEnter, sendToVdi, texto}}
+// Con cambios sin guardar, la pantalla se dibuja con esos cambios y no con lo
+// guardado: volver a leerlo en cada toque los borraba antes de "Guardar".
+var _plannerCfgCambios = false;
 
 function renderPlannerConfig() {
   var root = document.getElementById('planner-config-root');
   if (!root) return;
-  var config = plannerResponsablesCache || {};
+  var config = plannerResponsablesCache;
+  if (!config) {
+    root.innerHTML = '<p style="padding:24px 20px;font-size:13px;opacity:.65">Cargando responsables…</p>';
+    return;
+  }
 
   // Inicializar state local con lo que viene de Firestore (merge).
-  PLANNER_COLUMNS.forEach(function(col) {
+  if (!_plannerCfgCambios) PLANNER_COLUMNS.forEach(function(col) {
     var c = config[col.key] || {};
     // Soporta ambos formatos: emails[] nuevo + email string legacy.
     var emails = Array.isArray(c.emails) ? c.emails.slice() : (c.email ? [c.email] : []);
@@ -15253,6 +15260,7 @@ function renderPlannerConfig() {
       emails: emails,
       notifyOnEnter: c.notifyOnEnter !== false,
       sendToVdi: !!c.sendToVdi,
+      texto: '',
     };
   });
 
@@ -15277,7 +15285,8 @@ function renderPlannerConfig() {
     }).join(' ');
 
     var addInputHtml = isConfirmado ? '' :
-      '<input type="email" placeholder="agregar email + Enter"'
+      '<input type="email" placeholder="agregar email + Enter" data-plnr-email="' + col.key + '"'
+      + ' value="' + escapeHtml(st.texto) + '" oninput="_plnrEscribirEmail(\'' + col.key + '\',this.value)"'
       + ' onkeydown="_plnrAddEmailOnEnter(event,\'' + col.key + '\')"'
       + ' style="all:unset;flex:1;min-width:140px;padding:4px 8px;font-size:12.5px;color:inherit;font-family:inherit">';
 
@@ -15348,53 +15357,77 @@ function renderPlannerConfig() {
       + '<h3 style="margin:0 0 4px;font-weight:700;font-size:22px;letter-spacing:-0.02em">Responsables</h3>'
       + '<p style="font-size:13px;opacity:.55;margin:0 0 20px;letter-spacing:-0.005em">Cada columna puede tener varios responsables. El toggle controla si se notifica cuando una card entra.</p>'
       + '<div id="planner-config-cards">' + rowsHtml + '</div>'
-      + '<button type="button" onclick="savePlannerResponsables()" style="margin-top:20px;background:#007AFF;color:#fff;padding:11px 22px;border-radius:999px;border:none;cursor:pointer;font-weight:600;font-family:inherit;font-size:14px;letter-spacing:-0.01em;transition:background .15s" onmouseover="this.style.background=\'#0051d5\'" onmouseout="this.style.background=\'#007AFF\'">Guardar</button>'
+      + '<div style="' + (_plannerCfgCambios ? 'position:sticky;bottom:12px;z-index:1;padding:12px 16px;background:var(--bg-elevated,#fff);border:1px solid rgba(0,0,0,.1);border-radius:14px;box-shadow:0 4px 16px rgba(0,0,0,.12);' : '') + 'margin-top:20px;display:flex;align-items:center;gap:14px">'
+      + '<button type="button" onclick="savePlannerResponsables()" style="background:#007AFF;color:#fff;padding:11px 22px;border-radius:999px;border:none;cursor:pointer;font-weight:600;font-family:inherit;font-size:14px;letter-spacing:-0.01em;transition:background .15s" onmouseover="this.style.background=\'#0051d5\'" onmouseout="this.style.background=\'#007AFF\'">Guardar</button>'
+      + (_plannerCfgCambios ? '<span style="font-size:13px;font-weight:600">Cambios sin guardar</span>' : '')
+      + '</div>'
       + showClosedBlock
     + '</div>';
+}
+
+function _plnrCambio() {
+  _plannerCfgCambios = true;
+  renderPlannerConfig();
+}
+
+window._plnrEscribirEmail = function(colKey, texto) {
+  var st = _plannerCfgState[colKey];
+  if (st) st.texto = texto;
+};
+
+// Pasa el email escrito a la lista. false = está mal escrito.
+function _plnrTomarEmail(colKey) {
+  var st = _plannerCfgState[colKey];
+  var raw = String((st && st.texto) || '').trim().toLowerCase();
+  if (!raw) return true;
+  if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(raw)) {
+    alert('Email inválido: ' + raw);
+    return false;
+  }
+  if (st.emails.indexOf(raw) < 0) st.emails.push(raw);
+  st.texto = '';
+  return true;
 }
 
 window._plnrAddEmailOnEnter = function(ev, colKey) {
   if (ev.key !== 'Enter') return;
   ev.preventDefault();
-  var raw = String(ev.target.value || '').trim().toLowerCase();
-  if (!raw) return;
-  if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(raw)) {
-    alert('Email invalido: ' + raw);
-    return;
-  }
-  var st = _plannerCfgState[colKey];
-  if (!st) return;
-  if (st.emails.indexOf(raw) >= 0) return; // dedup
-  st.emails.push(raw);
-  renderPlannerConfig();
+  _plnrEscribirEmail(colKey, ev.target.value);
+  if (!ev.target.value.trim() || !_plnrTomarEmail(colKey)) return;
+  _plnrCambio();
+  // El campo se volvió a crear: seguir escribiendo en el mismo lugar.
+  document.querySelector('[data-plnr-email="' + colKey + '"]')?.focus();
 };
 
 window._plnrRemoveEmail = function(colKey, idx) {
   var st = _plannerCfgState[colKey];
   if (!st) return;
   st.emails.splice(idx, 1);
-  renderPlannerConfig();
+  _plnrCambio();
 };
 
 window._plnrToggleNotify = function(colKey, checked) {
   var st = _plannerCfgState[colKey];
   if (st) st.notifyOnEnter = !!checked;
-  renderPlannerConfig();
+  _plnrCambio();
 };
 
 window._plnrToggleVdi = function(colKey, checked) {
   var st = _plannerCfgState[colKey];
   if (st) st.sendToVdi = !!checked;
-  renderPlannerConfig();
+  _plnrCambio();
 };
 
 window.savePlannerResponsables = async function() {
+  if (!plannerResponsablesCache) return;
+  // Un email escrito sin apretar Enter también se guarda.
+  if (!PLANNER_COLUMNS.every(function(col) { return _plnrTomarEmail(col.key); })) return;
   try {
     var payload = {};
     for (var i = 0; i < PLANNER_COLUMNS.length; i++) {
       var col = PLANNER_COLUMNS[i];
       var st = _plannerCfgState[col.key] || { emails: [], notifyOnEnter: true, sendToVdi: false };
-      var entry = { notifyOnEnter: !!st.notifyOnEnter };
+      var entry = Object.assign({}, plannerResponsablesCache[col.key], { notifyOnEnter: !!st.notifyOnEnter });
       if (col.key === 'confirmado') {
         entry.emails = ['mariano.erbino@shimano.com.ar'];
         entry.email = 'mariano.erbino@shimano.com.ar'; // legacy compat
@@ -15412,9 +15445,13 @@ window.savePlannerResponsables = async function() {
       payload[col.key] = entry;
     }
     await fbDb.doc('app_config/planner_responsables').set(payload);
+    plannerResponsablesCache = payload;
+    _plannerCfgCambios = false;
+    renderPlannerConfig();
     alert('Config guardada.');
   } catch (err) {
     console.error('[planner] save responsables failed:', err);
+    _plnrCambio();
     alert('Error al guardar: ' + (err && err.message ? err.message : err));
   }
 };
@@ -35602,7 +35639,7 @@ var unsubPlannerWaitlist = null;
 var unsubPlannerConfig = null;
 var plannerPedidosCache = new Map();
 var plannerWaitlistCache = new Map();
-var plannerResponsablesCache = {};
+var plannerResponsablesCache = null; // null = todavía no llegó
 var plannerDragged = null;  // {id, from} of card being dragged
 // v1084 (2026-09-29): toggle para auditar pedidos cerrados (closedAt !== null)
 // que hoy quedan invisibles en el Planner. En Sept 2026 son ~16% (23/143)
@@ -37882,6 +37919,7 @@ function attachPlannerListeners() {
 
   unsubPlannerConfig = db.doc('app_config/planner_responsables').onSnapshot(snap => {
     plannerResponsablesCache = snap.exists ? (snap.data() || {}) : {};
+    renderPlannerConfig();
     renderPlannerKanban();
   }, err => console.warn('planner_responsables listener:', err?.message));
 
