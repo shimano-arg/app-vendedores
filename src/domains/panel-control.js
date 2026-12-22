@@ -17,6 +17,7 @@
 // SEGURIDAD: todos los strings user-supplied (email, action, entityName) van
 // por escapeHtml() antes de innerHTML — mismo patron que el resto del inline.
 
+import { resumirSincronizaciones } from '../pure/sync-status.js';
 import {
   actividadDeLaGente,
   estadoGeneral,
@@ -103,10 +104,9 @@ function _pedirDocsQueFaltan() {
 
 function _renderEstado() {
   const p = _pure();
-  const sync =
-    window.SYNC_STATUS && p.resumirSincronizaciones
-      ? p.resumirSincronizaciones(window.SYNC_STATUS, Date.now()).filas
-      : null;
+  const sync = window.SYNC_STATUS
+    ? resumirSincronizaciones(window.SYNC_STATUS, Date.now()).filas
+    : null;
   const gh = p.summarizeGhActionsStatus(window.GH_ACTIONS_STATUS || null);
   const filas = filasDelSistema({
     ahoraMs: Date.now(),
@@ -621,8 +621,7 @@ function _escucharSyncStatus() {
 
 function _renderSyncStatus() {
   const p = _pure();
-  if (!p.resumirSincronizaciones) return '';
-  const { filas, conProblemas } = p.resumirSincronizaciones(window.SYNC_STATUS, Date.now());
+  const { filas, conProblemas } = resumirSincronizaciones(window.SYNC_STATUS, Date.now());
   const th = (t) =>
     '<th style="text-align:left;padding:6px 8px;font-weight:700;color:var(--text-secondary)">' +
     t +
