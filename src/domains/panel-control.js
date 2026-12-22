@@ -22,6 +22,7 @@ import {
   estadoGeneral,
   filasDelSistema,
   nombreDeCorreo,
+  resumenPedidos,
 } from './panel-control-textos.js';
 import { activarPanelRecomendados, htmlPanelRecomendados } from './recomendados-panel.js';
 
@@ -61,37 +62,6 @@ function _healthDot(status) {
     '<span style="display:inline-block;flex:none;width:10px;height:10px;border-radius:50%;background:' +
     color +
     '"></span>'
-  );
-}
-
-function _kpiCard(title, mainText, subText, color) {
-  const c = color || '#0f172a';
-  return (
-    '<div class="pc-card" style="background:var(--bg-elevated);border:1.5px solid var(--border-subtle);border-radius:8px;padding:14px 16px;min-width:200px;flex:1">' +
-    '<div style="font-size:10.5px;font-weight:700;color:var(--text-secondary);text-transform:uppercase;letter-spacing:.4px;margin-bottom:6px">' +
-    _escHtml(title) +
-    '</div>' +
-    '<div style="font-size:24px;font-weight:800;color:' +
-    c +
-    ';margin-bottom:2px">' +
-    _escHtml(mainText) +
-    '</div>' +
-    '<div style="font-size:11px;color:var(--text-muted)">' +
-    _escHtml(subText) +
-    '</div>' +
-    '</div>'
-  );
-}
-
-function _sectionWrap(title, cardsHtml) {
-  return (
-    '<div class="pc-section" style="margin-bottom:24px">' +
-    '<h3 style="margin:0 0 12px 0;font-size:14px;color:var(--text-primary);font-weight:800;text-transform:uppercase;letter-spacing:.5px">' +
-    _escHtml(title) +
-    '</h3>' +
-    '<div style="display:flex;gap:12px;flex-wrap:wrap">' +
-    cardsHtml +
-    '</div></div>'
   );
 }
 
@@ -263,6 +233,7 @@ function _renderDetalleTecnico() {
   const crece = p.summarizeCollectionsGrowth(window.COLLECTIONS_GROWTH || null);
   const cf = p.summarizeCfHealth(window.CF_HEALTH || null);
   const gh = p.summarizeGhActionsStatus(window.GH_ACTIONS_STATUS || null);
+  const sap = p.computeBackorderTotals(window.STOCK_BACKORDER, null);
   const sinDatos = 'Sin datos';
   const filas = [
     [
@@ -281,6 +252,11 @@ function _renderDetalleTecnico() {
       'Tamaño de la base de datos',
       window.COLLECTIONS_GROWTH ? _num(crece.totalMB) + ' MB (estimado)' : sinDatos,
       crece.worstCollection ? 'Lo que más creció: ' + crece.worstCollection + '.' : '',
+    ],
+    [
+      'Pendiente en SAP',
+      _num(sap.sapQtyTotal) + ' unidades de ' + _num(sap.sapSkuCount) + ' productos',
+      'Lo que falta entregar de las ofertas abiertas en SAP. Se usa para calcular el stock disponible; no es el backorder de la app.',
     ],
     [
       'Procesos del servidor',
@@ -489,82 +465,90 @@ function _renderGhActionsDetail() {
   return html;
 }
 
-function _renderPedidosSection() {
-  const p = _pure();
-  const gp = Array.isArray(window.globalPedidos) ? window.globalPedidos : [];
-  const br = p.computePedidosBreakdown
-    ? p.computePedidosBreakdown(gp)
-    : {
-        total: 0,
-        borrador: 0,
-        pending: 0,
-        confirmed: 0,
-        withTransferSap: 0,
-        viaAppOnly: 0,
-        closed: 0,
-      };
-  return _sectionWrap(
-    'Pedidos',
-    _kpiCard(
-      'Total abiertos',
-      String(br.total - br.closed),
-      br.closed + ' cerrados historicos',
-      '#0f172a'
-    ) +
-      _kpiCard(
-        'En Pendientes',
-        String(br.pending),
-        'stage=pending, sin CONFIRMAR DEFINITIVO',
-        '#d97706'
-      ) +
-      _kpiCard('Confirmados', String(br.confirmed), 'stage=confirmed', '#166534') +
-      _kpiCard(
-        'Con SQ en SAP',
-        String(br.withTransferSap - br.viaAppOnly),
-        'transferidoSAP.via=service_layer_auto',
-        '#1e40af'
-      ) +
-      _kpiCard(
-        '100% BO (app_only)',
-        String(br.viaAppOnly),
-        'sin SQ en SAP, solo backorder app',
-        '#c2410c'
+// Sección con filas de número, qué es y qué significa. Las que valen cero no se
+// muestran, salvo la primera.
+function _seccionNumeros(titulo, filas) {
+  return (
+    '<div class="pc-section" style="margin-bottom:24px"><h3 style="' +
+    _TITULO +
+    '">' +
+    _escHtml(titulo) +
+    '</h3><div style="' +
+    _CAJA +
+    '">' +
+    filas
+      .filter((f, i) => !i || f[0])
+      .map(
+        ([cantidad, que, ayuda, color], i) =>
+          '<div style="display:flex;align-items:baseline;gap:14px;padding:10px 16px;font-size:13px;' +
+          (i ? 'border-top:1px solid var(--border-subtle)' : '') +
+          '"><div style="flex:0 0 64px;text-align:right;font-weight:800;font-size:' +
+          (i ? '15px' : '20px') +
+          ';color:' +
+          (color || 'var(--text-primary)') +
+          '">' +
+          _num(cantidad) +
+          '</div><div style="flex:1;min-width:0;color:var(--text-primary)"><span style="font-weight:600">' +
+          _escHtml(que) +
+          '</span><div style="font-size:12px;color:var(--text-muted);margin-top:2px">' +
+          _escHtml(ayuda) +
+          '</div></div></div>'
       )
+      .join('') +
+    '</div></div>'
   );
 }
 
-function _renderBackorderSection() {
-  const p = _pure();
-  const sapBo = window.STOCK_BACKORDER || {};
-  const appBo = window.STOCK_BACKORDER_APP || {};
-  const t = p.computeBackorderTotals
-    ? p.computeBackorderTotals(sapBo, appBo)
-    : { sapQtyTotal: 0, sapSkuCount: 0, appQtyTotal: 0, appSkuCount: 0 };
-  const gp = Array.isArray(window.globalPedidos) ? window.globalPedidos : [];
-  const overlap = p.computeStrictOverlap
-    ? p.computeStrictOverlap(gp)
-    : { strictDupsCount: 0, strictDupsPedidoIds: [] };
-  const overlapColor = overlap.strictDupsCount > 0 ? '#dc2626' : '#16a34a';
-  return _sectionWrap(
-    'Backorder',
-    _kpiCard(
-      'SAP-source',
-      String(Math.round(t.sapQtyTotal || 0)) + 'u',
-      (t.sapSkuCount || 0) + ' SKUs unicos',
-      '#1e40af'
-    ) +
-      _kpiCard(
-        'APP-source',
-        String(Math.round(t.appQtyTotal || 0)) + 'u',
-        (t.appSkuCount || 0) + ' SKUs unicos',
-        '#7c3aed'
-      ) +
-      _kpiCard(
-        'Duplicaciones STRICT',
-        String(overlap.strictDupsCount),
-        overlap.strictDupsCount === 0 ? 'invariante OK' : 'PEDIDOS afectados',
-        overlapColor
-      )
+function _renderPedidosYBackorder() {
+  const r = resumenPedidos(window.globalPedidos, Date.now());
+  const { backorder: b, vencido: v } = r;
+  return (
+    _seccionNumeros('Pedidos abiertos', [
+      [r.abiertos, 'pedidos abiertos en total', 'Todos los que todavía no se cerraron.'],
+      [r.sinConfirmar, 'sin confirmar', 'Están en Pendientes: falta confirmarlos.', '#d97706'],
+      [
+        r.porEntregar,
+        'con unidades para entregar',
+        'Tienen unidades confirmadas o reservadas que falta facturar.',
+      ],
+      [r.esperando, 'esperando stock', 'Todo lo que les falta está en backorder.'],
+      [
+        r.soloVencido,
+        'con el backorder vencido',
+        'Tienen más de 90 días: ya no se les reserva stock, pero siguen abiertos.',
+        '#d97706',
+      ],
+      [
+        r.sinNada,
+        'sin nada pendiente',
+        'No les queda ninguna unidad por entregar; falta cerrarlos.',
+      ],
+    ]) +
+    _seccionNumeros('Backorder', [
+      [
+        b.unidades,
+        'unidades esperando stock',
+        _num(b.productos) + ' productos distintos, para ' + _num(b.clientes) + ' clientes.',
+      ],
+      [
+        v.unidades,
+        'unidades vencidas',
+        'Pedidas hace más de 90 días: ' +
+          _num(v.pedidos) +
+          ' pedidos de ' +
+          _num(v.clientes) +
+          ' clientes. No se suman a las de arriba.',
+        '#d97706',
+      ],
+      [
+        r.repetidos.length,
+        'pedidos para revisar',
+        'El mismo producto figura en SAP y también en backorder. Puede estar contado dos veces. Órdenes: ' +
+          r.repetidos.slice(0, 10).join(', ') +
+          '.',
+        HEALTH_COLORS.red,
+      ],
+    ])
   );
 }
 
@@ -728,8 +712,7 @@ window.renderPanelControl = function () {
     '<div id="pc-sync-status" class="pc-section" style="margin-bottom:24px">' +
     _renderSyncStatus() +
     '</div>';
-  html += _renderPedidosSection();
-  html += _renderBackorderSection();
+  html += _renderPedidosYBackorder();
   html += _renderDetalleTecnico();
   if (_isMarianoEmail()) {
     html += _renderFeaturesExperimentalesSection();
