@@ -367,3 +367,27 @@ describe('error 8: v_deuda_facturas_detalle toma toda la deuda abierta', () => {
     expect(columnasDeAfuera(sql)).toEqual(AFUERA);
   });
 });
+
+describe('cartera: v_cartera_vendor resta las notas de crédito', () => {
+  const deuda = (/** @type {string} */ sql) =>
+    (sql.match(/deuda_agg AS \(([\s\S]*?)\n\)/)?.[1] ?? '').replace(/--[^\n]*/g, '');
+  const cartera = readFileSync(
+    new URL('../../bigquery/etapa0/nueva/v_cartera_vendor.sql', import.meta.url),
+    'utf8'
+  );
+
+  it('suma todos los saldos, sin descartar los negativos', () => {
+    expect(deuda(cartera)).toMatch(/SUM\(saldo_ars\) AS deuda_abierta/);
+    expect(deuda(cartera)).not.toMatch(/\bWHERE\b/i);
+  });
+
+  it('el resto de la vista es igual a producción', () => {
+    const vieja = readFileSync(
+      new URL('../../bigquery/etapa0/respaldo/v_cartera_vendor.sql', import.meta.url),
+      'utf8'
+    );
+    expect(deuda(vieja)).toMatch(/WHERE saldo_ars > 0/);
+    const resto = (/** @type {string} */ sql) => sql.replace(/deuda_agg AS \([\s\S]*?\n\)/, '');
+    expect(resto(cartera)).toBe(resto(vieja));
+  });
+});

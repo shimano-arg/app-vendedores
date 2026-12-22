@@ -3297,7 +3297,7 @@ WITH cartera AS (
     -- Fuente PRIMARIA: client_applications (fuente real del negocio, misma
     -- que usa PBI via assigned_vendor_app). Cubre clientes con alta app +
     -- cardCodeSap asignado + assignedVendor seteado.
-    -- v1383 (2026-10-21): el nombre del cliente en client_applications vive en
+    -- v1382 (2026-10-21): el nombre del cliente en client_applications vive en
     --   `comercio` (razon social) o `fantasia`, NO en clientName. v1381 uso
     --   clientName -> todos los nombres NULL. COALESCE para fallback.
     --   Tambien localidadFinal como fallback de localidad (varias altas antiguas
@@ -3381,8 +3381,10 @@ deuda_agg AS (
   SELECT
     card_code,
     SUM(saldo_ars) AS deuda_abierta
+  -- 2026-12-22: neto. Las notas de credito vienen con saldo negativo y restan
+  -- (antes `WHERE saldo_ars > 0` las dejaba afuera). Puede dar negativo: saldo
+  -- a favor del cliente.
   FROM `app-vendedores-shimano.shimano_app.v_deuda_facturas_detalle`
-  WHERE saldo_ars > 0
   GROUP BY card_code
 )
 SELECT
