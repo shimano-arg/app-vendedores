@@ -342,3 +342,72 @@ export function estadoGeneral(filas) {
   }
   return { color: 'green', texto: 'Todo funciona bien' };
 }
+
+/** Mismo plazo que usa el servidor para reservar stock (pedido-snapshot-core). */
+const DIAS_BACKORDER = 90;
+
+/**
+ * Pedidos abiertos, cada uno en un solo grupo, y el backorder que generan.
+ * @param {any} pedidos
+ * @param {number} ahoraMs
+ */
+export function resumenPedidos(pedidos, ahoraMs) {
+  const r = {
+    abiertos: 0,
+    sinConfirmar: 0,
+    porEntregar: 0,
+    esperando: 0,
+    soloVencido: 0,
+    sinNada: 0,
+    /** @type {string[]} */
+    repetidos: [],
+  };
+  const vigente = { unidades: 0, clientes: new Set(), productos: new Set() };
+  const vencido = { unidades: 0, clientes: new Set(), pedidos: 0 };
+  for (const p of Array.isArray(pedidos) ? pedidos : []) {
+    if (!p || p.closedAt) continue;
+    r.abiertos++;
+    // Sin fecha cuenta como vigente, igual que en el servidor.
+    const vencio = ahoraMs - aMs(p.createdAt) > DIAS_BACKORDER * 864e5;
+    let espera = false;
+    let entrega = false;
+    /** @type {Map<string, Set<string>>} */
+    const estados = new Map();
+    for (const l of p.lines || []) {
+      const abierto = Number(l?.qtyOpen ?? l?.qty) || 0;
+      if (abierto <= 0) continue;
+      const producto = String(l.code || '').toUpperCase();
+      estados.set(producto, (estados.get(producto) || new Set()).add(l.state));
+      if (l.state !== 'BO') {
+        entrega = true;
+        continue;
+      }
+      espera = true;
+      const grupo = vencio ? vencido : vigente;
+      grupo.unidades += abierto;
+      grupo.clientes.add(p.clientCardCode);
+      if (!vencio) vigente.productos.add(producto);
+    }
+    if (espera && vencio) vencido.pedidos++;
+    if (p.stage === 'pending') r.sinConfirmar++;
+    else if (entrega) r.porEntregar++;
+    else if (!espera) r.sinNada++;
+    else if (vencio) r.soloVencido++;
+    else r.esperando++;
+    const doble = [...estados.values()].some((e) => e.has('confirmed') && e.has('BO'));
+    if (doble && p.transferidoSAP) r.repetidos.push(String(p.orderNumber || p._fsId || '?'));
+  }
+  return {
+    ...r,
+    backorder: {
+      unidades: vigente.unidades,
+      clientes: vigente.clientes.size,
+      productos: vigente.productos.size,
+    },
+    vencido: {
+      unidades: vencido.unidades,
+      clientes: vencido.clientes.size,
+      pedidos: vencido.pedidos,
+    },
+  };
+}
