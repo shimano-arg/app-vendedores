@@ -346,6 +346,7 @@ import {
   mergeLinesFromOrders,
 } from './pure/unificar-ordenes.js';
 import { computeVirtualAsigFifo } from './pure/virtual-asig-fifo.js';
+import * as visitasRapidas from './pure/visitas-rapidas.js';
 // v1466 (2026-10-26): hotfix STOCK_CHANGED loop reportado por Santi ~16:46 ART.
 // Waitlists CPST con pedidosOrigenes[] en doc pero items[].origen vacío → el
 // payload CF llegaba sin origen → fórmula global → qtyBO>0 → STOCK_CHANGED.
@@ -980,6 +981,9 @@ if (typeof window !== 'undefined') {
   // Pantalla "validar backorder al cargar": la abren las cargas del inline.
   // @ts-expect-error — augmentation runtime-only
   window.abrirValidarBackorder = abrirValidarBackorder;
+  // Visita / Contacto rápido en lista para tildar: helpers para el modal inline.
+  // @ts-expect-error — augmentation runtime-only
+  window.visitasRapidas = visitasRapidas;
   // Guardar en lista de espera. `firebase` y las funciones del inline se
   // resuelven al usarlas: todavía no existen cuando carga el bundle.
   const w = /** @type {any} */ (window);
