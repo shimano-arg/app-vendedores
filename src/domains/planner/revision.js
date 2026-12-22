@@ -193,7 +193,7 @@ export async function renderPlannerRevision() {
   const titulo = nodo(
     'h3',
     'Ofertas para revisar',
-    'margin:0 0 4px;font-weight:700;font-size:22px'
+    'margin:0 0 2px;font-weight:700;font-size:18px'
   );
   const aviso = nodo('p', 'Cargando…', 'font-size:13px;opacity:.65;margin:0 0 14px');
   caja.append(titulo, aviso);
