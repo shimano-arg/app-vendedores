@@ -1,5 +1,6 @@
 // Sin la validación de backorder, confirmar deja todo como antes. El archivo de
-// referencia se generó con commit-pedido-core.js de c9e6f72c, sin estos cambios.
+// referencia se generó con commit-pedido-core.js de c9e6f72c, sin estos cambios,
+// salvo el informe de backorder: el BO no vence y cuenta también los pedidos viejos.
 import { expect, it } from 'vitest';
 import { commitPedidoCore } from '../../functions/core/commit-pedido-core.js';
 import { AHORA, asentar, HACE_UN_MINUTO, makeDb } from './commit-pedido-db-falsa.js';

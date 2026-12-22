@@ -267,17 +267,16 @@ describe('computeVirtualAsigFifo', () => {
     expect(result.get('pBo:0')).toBe(2);
   });
 
-  it('v1388 §37: BO expirado (pedido.createdAt > 90d) NO cuenta en FIFO (es cola muerta)', () => {
-    const expiredCreatedAt = NOW_MS - 95 * DAY_MS;
+  it('el BO no vence: el de más de 90 días va primero en la fila', () => {
+    const viejoCreatedAt = NOW_MS - 95 * DAY_MS;
     const freshCreatedAt = NOW_MS - 2 * DAY_MS;
     const pedidos = [
-      mkPedido('pBoExp', 'C1', [{ code: 'SKU', state: 'BO', qtyOpen: 3 }], expiredCreatedAt),
+      mkPedido('pBoViejo', 'C1', [{ code: 'SKU', state: 'BO', qtyOpen: 3 }], viejoCreatedAt),
       mkPedido('pBoFresh', 'C2', [{ code: 'SKU', state: 'BO', qtyOpen: 2 }], freshCreatedAt),
     ];
-    const result = computeVirtualAsigFifo(pedidos, stockMap({ SKU: 2 }), NOW_MS);
-    // BO expirado por red seguridad 90d NO reserva ni compite; el fresco gana el stock.
-    expect(result.has('pBoExp:0')).toBe(false);
-    expect(result.get('pBoFresh:0')).toBe(2);
+    const result = computeVirtualAsigFifo(pedidos, stockMap({ SKU: 4 }), NOW_MS);
+    expect(result.get('pBoViejo:0')).toBe(3);
+    expect(result.get('pBoFresh:0')).toBe(1);
   });
 
   it('v1124: sin nowMs sigue comportamiento previo (no filtra, backwards compat)', () => {

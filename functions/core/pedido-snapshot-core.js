@@ -46,9 +46,8 @@ const OPEN_STATES = new Set(['BO', 'ASIG']);
 // medir prod (153/153 ASIG vivas <= 7d, drift puramente teorico pero
 // sistemico). Test anti-divergencia en tests/unit/audit/ttl-sync.test.js.
 const RESERVA_TTL_DAYS = 7;
-// v1388 (2026-10-21): mirror src/pure (CLAUDE.md §37 BO no vence a 7d / §38
-// confirmed hard cap 60d).
-const _BO_TTL_DAYS = 90;
+// v1388 (2026-10-21): mirror src/pure (§38 confirmed hard cap 60d). El BO no
+// vence.
 const CONFIRMED_HARD_CAP_DAYS = 60;
 // v8 §E1 (2026-11-17 Reparto dep 12): hard cap líneas enTransito ASIG.
 const ASIG_TRANSITO_HARD_CAP_DAYS = 30;
@@ -107,8 +106,7 @@ export function lineReservesStock(line, nowMs, pedido, opts) {
   const state = line.state;
   if (state === 'BO') {
     // v1392 (2026-10-21, CLAUDE.md §40 reemplaza §34): BO NO reserva stock.
-    // Mirror src/pure. TTL §37 90d queda en el bucket backorderApp del
-    // breakdown (cola + forecast), NO en reservas.
+    // Mirror src/pure.
     return false;
   }
   if (state === 'confirmed') {
@@ -271,22 +269,8 @@ export function getStockBreakdown(sku, deps, opts) {
       if (qo <= 0) continue;
       const st = l.state;
       if (st === 'BO' || st === 'confirmed' || st === 'ASIG') {
-        // v1392 §40 mirror: BO al bucket por TTL 90d (cola+forecast), no reserva.
-        let incluir = false;
-        if (st === 'BO') {
-          if (p.createdAt) {
-            const createdMs = typeof p.createdAt === 'string' ? Date.parse(p.createdAt) : null;
-            if (createdMs !== null && (now - createdMs) / DAY_MS <= 90) {
-              incluir = true;
-            } else if (createdMs === null) {
-              incluir = true;
-            }
-          } else {
-            incluir = true;
-          }
-        } else {
-          incluir = lineReservesStock(l, now, p);
-        }
+        // El BO no vence ni reserva: toda línea abierta está en la cola.
+        const incluir = st === 'BO' || lineReservesStock(l, now, p);
         if (incluir) {
           const _map = /** @type {Map<string, any>} */ (
             buckets[/** @type {'BO'|'confirmed'|'ASIG'} */ (st)]
@@ -591,7 +575,8 @@ export function cambianReservas(beforeData, afterData) {
 
 /**
  * Una reserva también vence por el paso del tiempo, sin que nadie guarde el
- * pedido. Pasada diaria sobre los SKUs con cantidades vigentes.
+ * pedido. Pasada diaria sobre los SKUs con cantidades vigentes y los que tienen
+ * líneas abiertas aunque el resumen los dé en cero.
  * @param {SnapshotDeps} deps
  */
 export async function recalcularVigentes(deps) {
@@ -600,13 +585,22 @@ export async function recalcularVigentes(deps) {
   const data = (snap.exists && snap.data()) || {};
   /** @type {Set<string>} */
   const skus = new Set();
+  // Firestore rechaza estos caracteres en un update: uno solo frenaría todo.
+  const agregar = (/** @type {string} */ sku) => {
+    if (sku && !/[~*/[\]]/.test(sku)) skus.add(sku);
+  };
   for (const mapa of [data.asigBySkuApp, data.backorderBySkuApp]) {
-    for (const [sku, n] of Object.entries(mapa || {})) {
-      // Firestore rechaza estos caracteres en un update: uno solo frenaría todo.
-      if (Number(n) > 0 && !/[~*/[\]]/.test(sku)) skus.add(sku);
+    for (const [sku, n] of Object.entries(mapa || {})) if (Number(n) > 0) agregar(sku);
+  }
+  const pedidos = await loadOpenPedidos(deps);
+  for (const p of pedidos) {
+    for (const l of p.lines || []) {
+      if (l && (l.state === 'BO' || l.state === 'ASIG') && Number(l.qtyOpen) > 0) {
+        agregar(String(l.code || '').toUpperCase());
+      }
     }
   }
-  return recalcSnapshotForSkus(deps, skus);
+  return recalcSnapshotForSkus(deps, skus, pedidos);
 }
 
 /**
@@ -660,15 +654,10 @@ export function aggregateForSku(pedidos, sku, nowMs) {
       // getStockRealmenteDisponible que si filtra.
       // v1392 §40: `lineReservesStock('BO')` ahora devuelve false. Para el
       // snapshot informativo (STOCK_BACKORDER_APP + backorderByClientSkuApp),
-      // seguimos CONTANDO BO si está dentro de TTL §37 90d (cola + forecast).
+      // seguimos CONTANDO todo el BO: no vence (cola + forecast).
       // ASIG mantiene el filtro completo de `lineReservesStock` (reserva real).
       const cc = String(p.clientCardCode || '').trim();
       if (l.state === 'BO') {
-        // Filtro TTL §37 90d solo para el bucket informativo.
-        if (p.createdAt) {
-          const createdAtMs = toMillisSafe(p.createdAt);
-          if (createdAtMs !== null && (now - createdAtMs) / DAY_MS > 90) continue;
-        }
         bo += q;
         if (cc) boByClient.set(cc, (boByClient.get(cc) || 0) + q);
       } else if (l.state === 'ASIG') {
@@ -748,7 +737,7 @@ async function loadOpenPedidos(deps) {
  * @param {number} [nowMs]
  * @returns {Map<string, {bo: number, asig: number, asigByClient: Map<string, number>, boByClient: Map<string, number>}>}
  */
-function aggregateManySkus(pedidos, affectedSkus, nowMs) {
+export function aggregateManySkus(pedidos, affectedSkus, nowMs) {
   const now = typeof nowMs === 'number' ? nowMs : Date.now();
   const perSku = new Map();
   // Normaliza las keys del set: upper-case una sola vez.
@@ -772,10 +761,6 @@ function aggregateManySkus(pedidos, affectedSkus, nowMs) {
       if (q <= 0) continue;
       const agg = perSku.get(codeUp);
       if (l.state === 'BO') {
-        if (p.createdAt) {
-          const createdAtMs = toMillisSafe(p.createdAt);
-          if (createdAtMs !== null && (now - createdAtMs) / DAY_MS > 90) continue;
-        }
         agg.bo += q;
         if (cc) agg.boByClient.set(cc, (agg.boByClient.get(cc) || 0) + q);
       } else if (l.state === 'ASIG') {
@@ -989,9 +974,10 @@ async function writeSnapshot(deps, snapshotDocPath, perSku) {
  * Recalcula el snapshot app-source para los SKUs afectados.
  * @param {SnapshotDeps} deps
  * @param {Set<string>} affectedSkus
+ * @param {PedidoDoc[]} [yaLeidos] pedidos abiertos, si quien llama ya los leyó
  * @returns {Promise<{mode: 'shadow'|'active', skusRecalculated: number, snapshotDoc: string, totals: Record<string, {bo: number, asig: number}>, perSkuShadowWritten?: number}>}
  */
-export async function recalcSnapshotForSkus(deps, affectedSkus) {
+export async function recalcSnapshotForSkus(deps, affectedSkus, yaLeidos) {
   const log = deps.log || (() => {});
   if (!affectedSkus.size) {
     return { mode: 'shadow', skusRecalculated: 0, snapshotDoc: '', totals: {} };
@@ -999,7 +985,7 @@ export async function recalcSnapshotForSkus(deps, affectedSkus) {
   const inicio = Date.now();
   const mode = await readSyncMode(deps);
   const snapshotDoc = mode === 'active' ? SNAPSHOT_DOC_ACTIVE : SNAPSHOT_DOC_SHADOW;
-  const pedidos = await loadOpenPedidos(deps);
+  const pedidos = yaLeidos || (await loadOpenPedidos(deps));
 
   /** @type {Record<string, {bo: number, asig: number}>} */
   const totals = {};
