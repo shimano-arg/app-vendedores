@@ -45,3 +45,26 @@ describe('v1540 APP-06 — helpers de Pedidos del mes', () => {
     expect(totalesDe([])).toEqual({ clientes: 0, skus: 0, ars: 0 });
   });
 });
+
+describe('vista Matriz: helpers', async () => {
+  const { fmtCorto, primerMesConDatos, etiquetaMes } = await import(
+    '../../src/pure/pedidos-del-mes-view.js'
+  );
+  it('fmtCorto: millones con una decimal, miles sin decimales, cero y negativos', () => {
+    expect(fmtCorto(1234567)).toBe('1,2M');
+    expect(fmtCorto(12_500_000)).toBe('12,5M');
+    expect(fmtCorto(850_400)).toBe('850k');
+    expect(fmtCorto(999)).toBe('999');
+    expect(fmtCorto(-300_000)).toBe('-300k');
+    expect(fmtCorto(0)).toBe('0');
+  });
+  it('primerMesConDatos: salta los meses del principio sin facturación', () => {
+    expect(primerMesConDatos([0, 0, 0, 5, 0, 7])).toBe(3);
+    expect(primerMesConDatos([1, 0])).toBe(0);
+    expect(primerMesConDatos([0, 0])).toBe(0);
+  });
+  it('etiquetaMes: mes corto y año de dos cifras', () => {
+    expect(etiquetaMes({ anio: 2026, mes: 7 })).toBe('Jul 26');
+    expect(etiquetaMes({ anio: 2027, mes: 1 })).toBe('Ene 27');
+  });
+});
