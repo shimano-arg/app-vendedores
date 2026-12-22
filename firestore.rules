@@ -1581,11 +1581,12 @@ service cloud.firestore {
         // ademas, las de sus clientes; el interno, las de su pareja.
         && (isAdminOrGerente() || waitlistPropia() || waitlistDeMiCliente()
             || (isInterno() && waitlistDeMiParejaVDE()));
-      // Auditoria 2026-11-25 (M2): el interno borra solo ordenes propias
-      // (antes borraba cualquiera). Admin/gerente sin restriccion; el resto,
-      // solo las propias. El vendedor, tambien las de sus clientes.
+      // Auditoria 2026-11-25 (M2): el interno ya no borra cualquiera.
+      // Decision de Mariano 2026-12-22: borra, igual que edita, las propias y
+      // las de su pareja. Admin/gerente sin restriccion. El vendedor, las
+      // propias y las de sus clientes.
       allow delete: if isAdminOrGerente()
-                    || (isInterno() && waitlistPropia())
+                    || (isInterno() && (waitlistPropia() || waitlistDeMiParejaVDE()))
                     || waitlistDeMiCliente()
                     || (isReader() && resource.data.ownerUid == request.auth.uid);
     }
