@@ -88,7 +88,6 @@ export const TRABAJOS = Object.freeze([
     workflow: 'audit-zona-vendor-master.yml',
     horario: { horas: ['05:00'] },
   },
-  { clave: 'ghControlBackorder', workflow: 'bo-daily-audit.yml', horario: { horas: ['07:00'] } },
   {
     clave: 'ghControlAsignacion',
     workflow: 'audit-sobreasig-daily.yml',
