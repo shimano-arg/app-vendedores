@@ -134,3 +134,14 @@ describe('pedidosDelMesCore vista matriz', () => {
     ).rejects.toMatchObject({ code: 'invalid-argument' });
   });
 });
+
+describe('velocidad: localidad desde la copia por hora de las fichas', () => {
+  it('la consulta de un mes lee client_applications_vigente, no la vista pesada', async () => {
+    const { buildPedidosDelMesQuery } = await import(
+      '../../functions/core/pedidos-del-mes-core.js'
+    );
+    const q = buildPedidosDelMesQuery({ anio: 2026, mes: 3 }, { nacional: true, vendedor: null });
+    expect(q.query).toContain('client_applications_vigente');
+    expect(q.query).not.toContain('client_applications_raw_raw_latest');
+  });
+});

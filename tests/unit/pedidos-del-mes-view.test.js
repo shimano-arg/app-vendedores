@@ -72,3 +72,50 @@ describe('vista Matriz: helpers', async () => {
     expect(etiquetaMes({ anio: 2027, mes: 1 })).toBe('Ene 27');
   });
 });
+
+describe('carga guardada en el teléfono', async () => {
+  const { claveGuardada, leerGuardado, guardarCarga } = await import(
+    '../../src/pure/pedidos-del-mes-view.js'
+  );
+  const mem = () => {
+    const m = new Map();
+    return {
+      getItem: (k) => (m.has(k) ? m.get(k) : null),
+      setItem: (k, v) => m.set(k, String(v)),
+      removeItem: (k) => m.delete(k),
+      m,
+    };
+  };
+  const T = Date.parse('2026-12-22T15:00:00Z');
+  it('una clave por usuario y vista', () => {
+    expect(claveGuardada('u1', 'mes')).toBe('pdm:v1:u1:mes');
+    expect(claveGuardada('u1', 'matriz')).toBe('pdm:v1:u1:matriz');
+  });
+  it('guarda y devuelve la misma carga para el mismo período', () => {
+    const s = mem();
+    guardarCarga(s, 'pdm:v1:u1:mes', '2026-12', { kpis: { ars: 5 } }, T);
+    expect(leerGuardado(s, 'pdm:v1:u1:mes', '2026-12', T + 60_000)).toEqual({ kpis: { ars: 5 } });
+  });
+  it('otro período, más de 24 h, texto roto o sin usuario: nada', () => {
+    const s = mem();
+    guardarCarga(s, 'pdm:v1:u1:mes', '2026-12', { a: 1 }, T);
+    expect(leerGuardado(s, 'pdm:v1:u1:mes', '2026-11', T)).toBeNull();
+    expect(leerGuardado(s, 'pdm:v1:u1:mes', '2026-12', T + 25 * 3600_000)).toBeNull();
+    s.setItem('pdm:v1:u1:mes', '{roto');
+    expect(leerGuardado(s, 'pdm:v1:u1:mes', '2026-12', T)).toBeNull();
+    expect(leerGuardado(s, claveGuardada('', 'mes'), '2026-12', T)).toBeNull();
+  });
+  it('si el teléfono no tiene lugar o la carga es enorme, no falla y no guarda', () => {
+    const lleno = {
+      ...mem(),
+      setItem: () => {
+        throw new Error('QuotaExceeded');
+      },
+    };
+    expect(() => guardarCarga(lleno, 'k', '2026-12', { a: 1 }, T)).not.toThrow();
+    const s = mem();
+    guardarCarga(s, 'k', '2026-12', { x: 'a'.repeat(2_100_000) }, T);
+    expect(s.m.size).toBe(0);
+    expect(() => leerGuardado(null, 'k', '2026-12', T)).not.toThrow();
+  });
+});
