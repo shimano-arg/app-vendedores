@@ -54,7 +54,6 @@ export const TRABAJOS = Object.freeze([
   {
     clave: 'ghBigQueryNovedades',
     workflow: 'sync-sap-to-bigquery.yml',
-    // La de 16:30 termina antes del correo del tablero (17:00).
     horario: { horas: ['07:30', '10:30', '13:30', '16:30'], dias: HABILES },
     inputs: { modo: 'novedades', history_months: '12' },
     titulo: 'Sync SAP to BigQuery (novedades)',
@@ -97,11 +96,6 @@ export const TRABAJOS = Object.freeze([
     clave: 'ghCorreoStock',
     workflow: 'send-stock-snapshot-email.yml',
     horario: { horas: ['16:00'], dias: HABILES },
-  },
-  {
-    clave: 'ghCorreoTablero',
-    workflow: 'send-tablero-sar.yml',
-    horario: { horas: ['17:00'], dias: HABILES },
   },
   {
     clave: 'ghCorreoRendiciones',
