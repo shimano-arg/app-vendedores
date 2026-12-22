@@ -15,6 +15,7 @@
  * Plan: docs/superpowers/plans/2026-10-20-cartera-vendor-analisis.md
  */
 
+import { fmtMoney } from '../pure/cartera-money.js';
 import { applyChipFilter, sortClientes } from '../pure/cartera-vendor-filter.js';
 // v1482 §82 (2026-10-27): fuente única de labels Ficha Cliente. La columna
 // TIPO antes mostraba el código ("B") en vez del label legible ("B - sin
@@ -416,14 +417,6 @@ function buildDateCell(fechaIso, dias, dangerThreshold) {
   diasEl.textContent = `${dias}d`;
   td.appendChild(diasEl);
   return td;
-}
-
-/** @param {number} n */
-function fmtMoney(n) {
-  if (!n || n === 0) return '-';
-  if (n >= 1_000_000) return `$ ${(n / 1_000_000).toFixed(1)}M`;
-  if (n >= 1_000) return `$ ${(n / 1_000).toFixed(0)}k`;
-  return `$ ${n}`;
 }
 
 // === UI state helpers ===
