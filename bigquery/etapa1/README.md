@@ -9,6 +9,10 @@ de Power BI, y no hubo errores que nombren esos objetos. Quedan pendientes los 2
 objetos de `sap_clients` de `shimano_app`, que esperan a que se apague su
 exportación. Los `_baja_` se borran después de un cierre de mes completo.
 
+Ese mismo día se desinstaló la exportación `sap-clients-bq` y se dieron de baja
+también `shimano_app.sap_clients_raw_raw_changelog` y `sap_clients_raw_raw_latest`.
+En total quedaron 23 objetos en `_baja_`.
+
 Antes de la baja se probó el ciclo completo (baja, vuelta atrás y comparación)
 con `v_deuda_por_vendedor` y con el par `visits` de `firestore_export`: las dos
 quedaron idénticas en definición, opciones y esquema.
@@ -102,7 +106,8 @@ mensuales hechos. Después se borran.
 
 ## Apagar la exportación de sap_clients
 
-**No se apagó.** Hay que hacerlo antes de correr `baja.py aplicar --sap-clients`.
+**Se apagó el 23/12/2026** y después se corrió `baja.py aplicar --sap-clients`.
+La instancia vieja con error que apuntaba a la misma colección sigue instalada.
 
 La colección `sap_clients` de Firestore la sigue usando la app. Lo que se apaga
 es solo su copia en BigQuery: `sap_clients_raw_raw_changelog` tiene 10 filas, sin
@@ -113,8 +118,11 @@ cambios desde el 26/10, y nadie la lee.
 3. Opcional: también se puede borrar la instancia vieja con error que apuntaba a la misma colección. No tiene funciones y no escribe nada.
 4. Correr `python bigquery/etapa1/baja.py aplicar --sap-clients`. El script comprueba que no quede ninguna instancia activa de `sap_clients` antes de tocar las tablas.
 
-Para volver atrás, se reinstala la instancia con el mismo `.env` y se corre
-`baja.py volver --sap-clients`.
+Para volver atrás:
+1. Recuperar el `.env` del historial: `git show 91ca3e9b^:extensions/sap-clients-bq.env`.
+2. Volver a agregar la instancia a `firebase.json` (`firebase/firestore-bigquery-export@0.3.3`).
+3. Reinstalarla con la CLI de Firebase.
+4. Correr `baja.py volver --sap-clients --solo shimano_app.sap_clients_raw_raw_changelog shimano_app.sap_clients_raw_raw_latest`.
 
 ## Scripts archivados o recortados
 

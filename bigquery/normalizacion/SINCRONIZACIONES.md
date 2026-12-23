@@ -112,6 +112,6 @@ manual de `wa_agent.master_clientes_sap` el 01/12, que es la copia estática.
 
 Hay que tener en cuenta lo siguiente:
 
-- `shimano_app.sap_clients_raw_raw_changelog` y `sap_clients_raw_raw_latest` los escribe la instancia `sap-clients-bq` de la extensión. Si se dan de baja con la exportación prendida, el próximo cambio en la colección `sap_clients` los vuelve a crear. Primero hay que apagarla: ver [`bigquery/etapa1/README.md`](../etapa1/README.md).
+- `shimano_app.sap_clients_raw_raw_changelog` y `sap_clients_raw_raw_latest` los escribía la instancia `sap-clients-bq` de la extensión. Se desinstaló el 23/12/2026, antes de dar de baja los dos objetos.
 - `shimano_app.campaigns_raw_raw_latest` la mantiene la instancia `campaigns-bq`, que sigue en uso. Por eso salió de la lista de la etapa 1.
 - `firestore_export.*` no lo escribe ninguna instancia: las 7 instancias activas y las 4 viejas con error exportan a `shimano_app`.
