@@ -34,7 +34,6 @@
         "firestore-bigquery-export-tkx3": "fbf4999e6b6f455e0687c02fcc7695338895e57ed8af7ef9833cbe05535dec9e",
         "pedidos-bq": "76c4f7864f0a9abd943c74cf758cf562b7e2811339fe7c2137ec777812614da1",
         "rendiciones-bq": "8fe7213bd43406bbd5f34fba6746f49a0e3b9dd7fc960e25a8e5e745c1f14471",
-        "sap-clients-bq": "8e94ed023235d52fbf12b504c558572d6ffafe70dc6f973bbe99a30335c4efa1",
         "visits-bq": "bf01571cbaa6efe2bb6f768599970f51febcd3464cb170721ef5b16a66f64c41"
       }
     }
