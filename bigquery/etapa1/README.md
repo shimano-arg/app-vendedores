@@ -1,7 +1,17 @@
 # Etapa 1: baja de objetos sin uso real
 
-Es la etapa 1 del plan de normalización de BigQuery. **Todavía no se aplicó
-nada en producción:** espera el OK sobre la lista final.
+Es la etapa 1 del plan de normalización de BigQuery.
+
+**Estado (23/12/2026).** Se aplicó la baja de 21 objetos, en tandas: primero
+`firestore_export`, después las vistas de `shimano_app` y al final las tablas.
+Después de cada tanda se revisó el historial de BigQuery, de este proyecto y del
+de Power BI, y no hubo errores que nombren esos objetos. Quedan pendientes los 2
+objetos de `sap_clients` de `shimano_app`, que esperan a que se apague su
+exportación. Los `_baja_` se borran después de un cierre de mes completo.
+
+Antes de la baja se probó el ciclo completo (baja, vuelta atrás y comparación)
+con `v_deuda_por_vendedor` y con el par `visits` de `firestore_export`: las dos
+quedaron idénticas en definición, opciones y esquema.
 
 ## Lista final: 23 objetos
 
