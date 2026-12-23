@@ -622,11 +622,14 @@ export const syncDepositoNurCF = onSchedule(
         detalle:
           `${r.leidos} remitos, ${r.cambiados} con cambios, ${r.faltan + r.sinEnlace} por completar` +
           (r.ultimoCambioEl
-            ? `. Último cambio en la planilla: ${new Date(r.ultimoCambioEl).toLocaleString('es-AR', {
-                timeZone: 'America/Argentina/Buenos_Aires',
-                dateStyle: 'short',
-                timeStyle: 'short',
-              })}`
+            ? `. Último cambio en la planilla: ${new Date(r.ultimoCambioEl).toLocaleString(
+                'es-AR',
+                {
+                  timeZone: 'America/Argentina/Buenos_Aires',
+                  dateStyle: 'short',
+                  timeStyle: 'short',
+                }
+              )}`
             : ''),
       };
     })();
