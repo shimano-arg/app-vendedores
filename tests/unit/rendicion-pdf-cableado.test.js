@@ -28,6 +28,14 @@ describe('factura PDF al rendir un gasto', () => {
     expect(js).toContain('fotoTicketTipo:');
     expect(js).toContain('MAX_PDF_BYTES');
   });
+  it('al elegir un PDF se lee solo, igual que una foto', () => {
+    const a = js.indexOf('window.onRendFotoTicket = ');
+    const pdf = js.slice(js.indexOf('if (esPdf) {', a), js.indexOf("rdGastoFotoNombre = '';", a));
+    expect(pdf).toContain('runRendGastoOcr(false)');
+    expect(js).not.toContain('solo funciona con fotos');
+    const b = js.indexOf('async function extractTicketDataWithGemini(');
+    expect(js.slice(b, js.indexOf('\n}\n', b))).toContain('datosComprobante(dataUrl)');
+  });
   it('la subida acepta PDF', () => {
     const a = js.indexOf('async function uploadRendicionFotoToStorage(');
     const cuerpo = js.slice(a, js.indexOf('\n}\n', a));

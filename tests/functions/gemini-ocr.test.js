@@ -98,6 +98,35 @@ describe('runGeminiOcr — auth', () => {
   });
 });
 
+describe('runGeminiOcr — factura en PDF', () => {
+  const partes = (deps) => JSON.parse(deps.fetch.mock.calls[0][1].body).contents[0].parts;
+
+  it('manda el PDF con su tipo y avisa que las copias no se suman', async () => {
+    const deps = makeDeps();
+    const res = await runGeminiOcr(deps, validAuth(), {
+      imageBase64: 'JVBERi0xLjQK',
+      mimeType: 'application/pdf',
+    });
+    expect(res.importe).toBe(12500.5);
+    const [texto, archivo] = partes(deps);
+    expect(archivo.inline_data).toEqual({ mime_type: 'application/pdf', data: 'JVBERi0xLjQK' });
+    expect(texto.text).toContain('NO sumes los totales');
+  });
+
+  it('acepta un PDF de 8 MB justos, el tope del cliente', async () => {
+    const deps = makeDeps();
+    const base64 = Buffer.alloc(8 * 1024 * 1024).toString('base64');
+    await runGeminiOcr(deps, validAuth(), { imageBase64: base64, mimeType: 'application/pdf' });
+    expect(deps.fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it('con foto el pedido sigue igual que antes', async () => {
+    const deps = makeDeps();
+    await runGeminiOcr(deps, validAuth(), validInput());
+    expect(partes(deps)[0].text).not.toContain('NO sumes los totales');
+  });
+});
+
 describe('runGeminiOcr — config', () => {
   it('sin apiKey → failed-precondition', async () => {
     const deps = makeDeps({ apiKey: '' });
@@ -489,9 +518,17 @@ describe('toClientOcrError (H4)', () => {
     });
   });
 
+  it('PDF demasiado grande → mensaje del core tal cual', async () => {
+    const e = await errOf({}, { imageBase64: 'A'.repeat(11_200_000), mimeType: 'application/pdf' });
+    expect(toClientOcrError(e)).toEqual({
+      code: 'invalid-argument',
+      message: 'PDF demasiado grande (max 8 MB)',
+    });
+  });
+
   it('tipo de archivo no soportado → mensaje del core', async () => {
-    const e = await errOf({}, { imageBase64: 'AAAA', mimeType: 'application/pdf' });
-    expect(toClientOcrError(e).message).toBe('mimeType no soportado (jpeg/png/webp/heic/heif)');
+    const e = await errOf({}, { imageBase64: 'AAAA', mimeType: 'video/mp4' });
+    expect(toClientOcrError(e).message).toBe('mimeType no soportado (jpeg/png/webp/heic/heif/pdf)');
   });
 
   it('tiempo agotado → mensaje con sugerencia de completar a mano', () => {
