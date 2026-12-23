@@ -133,7 +133,7 @@ def respaldo_vista(ds, nombre):
 
 def referencia(ds, nombre):
     """Regex que encuentra `proyecto.ds.nombre`, ds.nombre o `ds`.`nombre` en SQL."""
-    return re.compile(r'(?<![\w])`?(?:' + re.escape(PROYECTO) + r'`?\s*\.\s*`?)?' + re.escape(ds)
+    return re.compile(r'(?<![\w.])`?(?:' + re.escape(PROYECTO) + r'`?\s*\.\s*`?)?' + re.escape(ds)
                       + r'`?\s*\.\s*`?' + re.escape(nombre) + r'`?(?![\w])', re.I)
 
 
@@ -162,8 +162,38 @@ def sentencias_volver(obj):
     if tipo == 'TABLE':
         return f'ALTER TABLE `{PROYECTO}.{ds}.{PREFIJO}{nombre}` RENAME TO `{nombre}`;'
     sentencia, cuerpo = respaldo_vista(ds, nombre)
+    opciones = opciones_vista(ds, nombre)
+    if opciones:
+        sentencia = sentencia.replace(f'`{PROYECTO}.{ds}.{nombre}`', f'`{PROYECTO}.{ds}.{nombre}`\nOPTIONS({opciones})', 1)
     return (sentencia.strip().rstrip(';') + ';', (ds, nombre, cuerpo),
             f'DROP VIEW `{PROYECTO}.{ds}.{PREFIJO}{nombre}`;')
+
+
+def meta_vista(ds, nombre):
+    """Descripción, friendly_name y labels que tenía la vista original (respaldo/<ds>.<v>.meta.json)."""
+    f = RESPALDO / f'{ds}.{nombre}.meta.json'
+    return json.loads(f.read_text(encoding='utf-8-sig')) if f.exists() else {}
+
+
+def opciones_vista(ds, nombre):
+    m = meta_vista(ds, nombre)
+    texto = lambda v: "'" + str(v).replace('\\', '\\\\').replace("'", "\\'") + "'"
+    partes = []
+    if m.get('friendlyName'):
+        partes.append(f"friendly_name={texto(m['friendlyName'])}")
+    if m.get('description'):
+        partes.append(f"description={texto(m['description'])}")
+    if m.get('labels'):
+        partes.append('labels=[' + ', '.join(f'({texto(k)}, {texto(v)})' for k, v in m['labels'].items()) + ']')
+    return ', '.join(partes)
+
+
+def comprobar_meta(ds, nombre):
+    m = meta_vista(ds, nombre)
+    info = bq_show(ds, nombre) or {}
+    for clave in ('friendlyName', 'description', 'labels'):
+        if (m.get(clave) or None) != (info.get(clave) or None):
+            raise Falla(f'{ds}.{nombre}: {clave} no quedó como en la original')
 
 
 def definicion_actual(ds, nombre):
@@ -181,7 +211,7 @@ def comprobar_vista(ds, nombre, esperado):
 
 
 def esquema(campos):
-    return [{k: c.get(k) for k in ('name', 'type', 'mode')}
+    return [{'name': c.get('name'), 'type': c.get('type'), 'mode': c.get('mode') or 'NULLABLE'}
             | ({'fields': esquema(c['fields'])} if c.get('fields') else {}) for c in campos]
 
 
@@ -260,10 +290,16 @@ def controles(objs, modo):
         baja = inv.get((ds, PREFIJO + n))
         esperado = 'VIEW' if tipo == 'VIEW' else 'BASE TABLE'
         if modo == 'volver':
-            if actual:
-                errores.append(f'{ds}.{n}: ya existe con el nombre original')
-            if not baja:
-                errores.append(f'{ds}.{n}: no existe {PREFIJO}{n} para volver atrás')
+            # Reintentable: lo ya restaurado se saltea; una vista recreada que quedó con su
+            # _baja_ (corte a mitad) solo necesita borrar la copia.
+            if actual and not baja:
+                avisos.append(f'YA RESTAURADO: {ds}.{n}')
+            elif actual and baja and tipo == 'VIEW' and normalizar(actual['view_definition'] or '') == normalizar(respaldo_vista(ds, n)[1]):
+                avisos.append(f'SOLO FALTA BORRAR {PREFIJO}{n}: {ds}.{n}')
+            elif actual:
+                errores.append(f'{ds}.{n}: existen el original y {PREFIJO}{n}; revisar a mano')
+            elif not baja:
+                errores.append(f'{ds}.{n}: no existe ni el original ni {PREFIJO}{n}')
             continue
         if not actual:
             errores.append(f'{ds}.{n}: no existe')
@@ -330,6 +366,9 @@ def main():
     if a.modo == 'volver':
         # Primero las tablas (las vistas originales las leen), después las vistas.
         orden = [o for o in objs if o[2] == 'TABLE'] + [o for o in objs if o[2] == 'VIEW']
+        hechos = {x.split(': ', 1)[1] for x in avisos if x.startswith('YA RESTAURADO')}
+        solo_borrar = {x.split(': ', 1)[1] for x in avisos if x.startswith('SOLO FALTA BORRAR')}
+        orden = [o for o in orden if f'{o[0]}.{o[1]}' not in hechos]
         plan = [(o, sentencias_volver(o)) for o in orden]
     else:
         # Primero las tablas, así la copia _baja_ de cada vista ya puede leer la tabla _baja_.
@@ -350,8 +389,11 @@ def main():
             comprobar_tabla(ds, n if a.modo == 'volver' else PREFIJO + n, n)
         else:
             crear, (cds, cnom, esperado), borrar = sql
-            bq(crear, formato_json=False)
+            if f'{ds}.{n}' not in (solo_borrar if a.modo == 'volver' else ()):
+                bq(crear, formato_json=False)
             comprobar_vista(cds, cnom, esperado)
+            if a.modo == 'volver':
+                comprobar_meta(ds, n)
             bq(borrar, formato_json=False)
         print('    ok')
     if a.modo != 'revisar':

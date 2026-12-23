@@ -71,8 +71,17 @@ Antes de tocar cada objeto, el script controla:
 - que no tenga datos en el búfer de streaming;
 - que nadie lo haya consultado desde el 23/12, en los dos historiales.
 
-**Qué hace `volver`.** Renombra las tablas a su nombre original, recrea cada
-vista desde `respaldo/` y después borra la copia `_baja_`.
+**Qué hace `volver`.** Renombra las tablas a su nombre original y compara su
+esquema con el guardado. Recrea cada vista desde `respaldo/`, le devuelve la
+descripción, el `friendly_name` y las etiquetas que tenía (`<vista>.meta.json`),
+comprueba que quedó igual y recién después borra la copia `_baja_`.
+
+Las tablas conservan todo con el renombre. Las vistas no tenían permisos
+propios ni eran vistas autorizadas de ningún dataset (revisado el 23/12); solo
+las 5 de `firestore_export` tenían `friendly_name`.
+
+Se puede volver a correr si se corta a mitad: lo ya restaurado se saltea, y una
+vista recreada que todavía tiene su `_baja_` solo borra la copia.
 
 Los `_baja_` quedan hasta pasar un cierre de mes completo, con los informes
 mensuales hechos. Después se borran.
