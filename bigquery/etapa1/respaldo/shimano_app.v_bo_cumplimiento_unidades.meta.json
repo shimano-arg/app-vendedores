@@ -1,1 +1,31 @@
-{"description":null,"friendlyName":null,"labels":null}
+{
+ "description": null,
+ "friendlyName": null,
+ "labels": null,
+ "schema": [
+  {
+   "name": "mes",
+   "type": "DATE"
+  },
+  {
+   "name": "unidades_totales",
+   "type": "FLOAT"
+  },
+  {
+   "name": "unidades_via_stock_asig",
+   "type": "FLOAT"
+  },
+  {
+   "name": "tasa_cumplimiento_pct",
+   "type": "FLOAT"
+  },
+  {
+   "name": "monto_total_ars",
+   "type": "FLOAT"
+  },
+  {
+   "name": "monto_via_stock_asig_ars",
+   "type": "FLOAT"
+  }
+ ]
+}

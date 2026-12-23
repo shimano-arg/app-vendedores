@@ -1,1 +1,23 @@
-{"description":null,"friendlyName":null,"labels":null}
+{
+ "description": null,
+ "friendlyName": null,
+ "labels": null,
+ "schema": [
+  {
+   "name": "mes",
+   "type": "DATE"
+  },
+  {
+   "name": "pedidos_totales_confirmed",
+   "type": "INTEGER"
+  },
+  {
+   "name": "pedidos_via_stock_asig",
+   "type": "INTEGER"
+  },
+  {
+   "name": "tasa_cumplimiento_pct",
+   "type": "FLOAT"
+  }
+ ]
+}

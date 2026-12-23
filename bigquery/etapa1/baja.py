@@ -40,6 +40,7 @@ import os
 import re
 import subprocess
 import sys
+import urllib.error
 import urllib.request
 from pathlib import Path
 
@@ -145,15 +146,22 @@ def cuerpo_baja(ds, nombre, cuerpo, tablas_en_baja):
     return cuerpo
 
 
+def cuerpo_vista(cuerpo):
+    """Texto de la consulta tal como lo guarda BigQuery: sin el espacio inicial ni el ; final."""
+    return cuerpo.strip().rstrip(';').rstrip()
+
+
+# Las vistas se crean con la API (tables.insert) y no con DDL: CREATE VIEW descarta los
+# comentarios que van antes del SELECT (las *_raw_raw_latest de la extensión empiezan así)
+# y la vista no quedaría idéntica. La API guarda el texto tal cual.
 def sentencias_aplicar(obj, tablas_en_baja):
     ds, nombre, tipo, _ = obj
     if tipo == 'TABLE':
         return f'ALTER TABLE `{PROYECTO}.{ds}.{nombre}` RENAME TO `{PREFIJO}{nombre}`;'
     _, cuerpo = respaldo_vista(ds, nombre)
-    nuevo = cuerpo_baja(ds, nombre, cuerpo, tablas_en_baja).strip().rstrip(';')
+    nuevo = cuerpo_vista(cuerpo_baja(ds, nombre, cuerpo, tablas_en_baja))
     desc = f'Baja etapa 1 de normalización. Original: {ds}.{nombre}. Volver: bigquery/etapa1/baja.py volver'
-    crear = (f'CREATE VIEW `{PROYECTO}.{ds}.{PREFIJO}{nombre}`\n'
-             f"OPTIONS(description='{desc}')\nAS {nuevo};")
+    crear = {'ds': ds, 'nombre': PREFIJO + nombre, 'query': nuevo, 'description': desc}
     return crear, (ds, PREFIJO + nombre, nuevo), f'DROP VIEW `{PROYECTO}.{ds}.{nombre}`;'
 
 
@@ -161,12 +169,42 @@ def sentencias_volver(obj):
     ds, nombre, tipo, _ = obj
     if tipo == 'TABLE':
         return f'ALTER TABLE `{PROYECTO}.{ds}.{PREFIJO}{nombre}` RENAME TO `{nombre}`;'
-    sentencia, cuerpo = respaldo_vista(ds, nombre)
-    opciones = opciones_vista(ds, nombre)
-    if opciones:
-        sentencia = sentencia.replace(f'`{PROYECTO}.{ds}.{nombre}`', f'`{PROYECTO}.{ds}.{nombre}`\nOPTIONS({opciones})', 1)
-    return (sentencia.strip().rstrip(';') + ';', (ds, nombre, cuerpo),
-            f'DROP VIEW `{PROYECTO}.{ds}.{PREFIJO}{nombre}`;')
+    _, cuerpo = respaldo_vista(ds, nombre)
+    m = meta_vista(ds, nombre)
+    crear = {'ds': ds, 'nombre': nombre, 'query': cuerpo_vista(cuerpo), 'description': m.get('description'),
+             'friendlyName': m.get('friendlyName'), 'labels': m.get('labels'), 'schema': m.get('schema')}
+    return crear, (ds, nombre, cuerpo_vista(cuerpo)), f'DROP VIEW `{PROYECTO}.{ds}.{PREFIJO}{nombre}`;'
+
+
+def token():
+    tok = subprocess.run('gcloud auth print-access-token', capture_output=True, shell=True)
+    if tok.returncode:
+        raise Falla('no se pudo obtener un token de gcloud')
+    return tok.stdout.decode().strip()
+
+
+def crear_vista(c):
+    """Crea una vista con la API. Falla si ya existe (no reemplaza nada)."""
+    cuerpo = {'tableReference': {'projectId': PROYECTO, 'datasetId': c['ds'], 'tableId': c['nombre']},
+              'view': {'query': c['query'], 'useLegacySql': False}}
+    for k in ('description', 'friendlyName', 'labels'):
+        if c.get(k):
+            cuerpo[k] = c[k]
+    req = urllib.request.Request(
+        f'https://bigquery.googleapis.com/bigquery/v2/projects/{PROYECTO}/datasets/{c["ds"]}/tables',
+        data=json.dumps(cuerpo).encode('utf-8'), method='POST',
+        headers={'Authorization': 'Bearer ' + token(), 'Content-Type': 'application/json; charset=utf-8'})
+    try:
+        urllib.request.urlopen(req, timeout=120).read()
+        # Las descripciones de columnas de una vista solo se pueden poner después de crearla.
+        if any(f.get('description') for f in c.get('schema') or []):
+            req = urllib.request.Request(
+                f'https://bigquery.googleapis.com/bigquery/v2/projects/{PROYECTO}/datasets/{c["ds"]}/tables/{c["nombre"]}',
+                data=json.dumps({'schema': {'fields': c['schema']}}).encode('utf-8'), method='PATCH',
+                headers={'Authorization': 'Bearer ' + token(), 'Content-Type': 'application/json; charset=utf-8'})
+            urllib.request.urlopen(req, timeout=120).read()
+    except urllib.error.HTTPError as e:
+        raise Falla(f'no se pudo crear {c["ds"]}.{c["nombre"]}: {e.code} {e.read().decode("utf-8", "replace")[:500]}')
 
 
 def meta_vista(ds, nombre):
@@ -194,6 +232,8 @@ def comprobar_meta(ds, nombre):
     for clave in ('friendlyName', 'description', 'labels'):
         if (m.get(clave) or None) != (info.get(clave) or None):
             raise Falla(f'{ds}.{nombre}: {clave} no quedó como en la original')
+    if m.get('schema') and m['schema'] != info.get('schema', {}).get('fields'):
+        raise Falla(f'{ds}.{nombre}: el esquema (columnas o sus descripciones) no quedó como en la original')
 
 
 def definicion_actual(ds, nombre):
@@ -208,6 +248,8 @@ def comprobar_vista(ds, nombre, esperado):
         raise Falla(f'{ds}.{nombre} no quedó creada; no se borra nada')
     if normalizar(actual) != normalizar(esperado):
         raise Falla(f'{ds}.{nombre} quedó con otra definición; no se borra nada')
+    if actual != esperado:
+        raise Falla(f'{ds}.{nombre} quedó con espacios distintos a los esperados; no se borra nada')
 
 
 def esquema(campos):
@@ -380,7 +422,7 @@ def main():
             if tipo == 'VIEW':
                 _, cuerpo = respaldo_vista(ds, n)
                 bq(cuerpo.strip().rstrip(';'), dry_run=True)  # la definición respaldada compila hoy
-            primera = sql if tipo == 'TABLE' else sql[0]
+            primera = sql if tipo == 'TABLE' else f"crear vista {sql[0]['ds']}.{sql[0]['nombre']} con la API; {sql[2]}"
             print(f'  plan {ds}.{n} ({tipo}):\n    ' + primera.splitlines()[0][:150])
             continue
         print(f'  {a.modo} {ds}.{n} ({tipo})...', flush=True)
@@ -390,7 +432,7 @@ def main():
         else:
             crear, (cds, cnom, esperado), borrar = sql
             if f'{ds}.{n}' not in (solo_borrar if a.modo == 'volver' else ()):
-                bq(crear, formato_json=False)
+                crear_vista(crear)
             comprobar_vista(cds, cnom, esperado)
             if a.modo == 'volver':
                 comprobar_meta(ds, n)

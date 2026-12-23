@@ -1,1 +1,43 @@
-{"description":null,"friendlyName":null,"labels":null}
+{
+ "description": null,
+ "friendlyName": null,
+ "labels": null,
+ "schema": [
+  {
+   "name": "mes",
+   "type": "DATE"
+  },
+  {
+   "name": "unidades_entraron_flujo",
+   "type": "FLOAT"
+  },
+  {
+   "name": "unidades_llegaron_a_sap",
+   "type": "FLOAT"
+  },
+  {
+   "name": "unidades_perdidas",
+   "type": "FLOAT"
+  },
+  {
+   "name": "tasa_cumplimiento_pct",
+   "type": "FLOAT"
+  },
+  {
+   "name": "monto_entraron_ars",
+   "type": "FLOAT"
+  },
+  {
+   "name": "monto_llegaron_sap_ars",
+   "type": "FLOAT"
+  },
+  {
+   "name": "clientes_entraron_flujo",
+   "type": "INTEGER"
+  },
+  {
+   "name": "clientes_cumplidos",
+   "type": "INTEGER"
+  }
+ ]
+}

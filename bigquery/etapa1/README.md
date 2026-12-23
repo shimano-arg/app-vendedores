@@ -73,12 +73,16 @@ Antes de tocar cada objeto, el script controla:
 
 **Qué hace `volver`.** Renombra las tablas a su nombre original y compara su
 esquema con el guardado. Recrea cada vista desde `respaldo/`, le devuelve la
-descripción, el `friendly_name` y las etiquetas que tenía (`<vista>.meta.json`),
+descripción, el `friendly_name`, las etiquetas y las descripciones de columnas
+que tenía (`<vista>.meta.json`),
 comprueba que quedó igual y recién después borra la copia `_baja_`.
 
 Las tablas conservan todo con el renombre. Las vistas no tenían permisos
 propios ni eran vistas autorizadas de ningún dataset (revisado el 23/12); solo
-las 5 de `firestore_export` tenían `friendly_name`.
+las 5 de `firestore_export` tenían `friendly_name` y descripciones de columnas.
+
+Las vistas se crean con la API y no con `CREATE VIEW`: el DDL descarta los
+comentarios que van antes del `SELECT`, y las vistas de la extensión empiezan así.
 
 Se puede volver a correr si se corta a mitad: lo ya restaurado se saltea, y una
 vista recreada que todavía tiene su `_baja_` solo borra la copia.
