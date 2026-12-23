@@ -1,10 +1,13 @@
+import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 import { computeColumn as serverComputeColumn } from '../../functions/core/planner-compute-column.js';
 import { computeColumn as clientComputeColumn } from '../../src/domains/planner/compute-column.js';
+import { computeColumnDeIndex } from './helpers/planner-tablero.js';
 
 const implementations = [
   { name: 'server', fn: serverComputeColumn },
   { name: 'client', fn: clientComputeColumn },
+  { name: 'index.html', fn: computeColumnDeIndex },
 ];
 
 implementations.forEach(({ name, fn }) => {
@@ -135,4 +138,69 @@ implementations.forEach(({ name, fn }) => {
       ).toBe('oferta');
     });
   });
+});
+
+// Columna Depósito: lo que sigue en NUR. Solo cuenta si se la pide.
+const facturado = { transferidoSAP: { docNum: 1, orderDocEntry: 2 }, lines: [{ qtyInvoiced: 1 }] };
+const cobrado = { ...facturado, paidStatus: 'paid' };
+const enNur = { remito: '100', estado: 'preparado', pendiente: true };
+const salio = { remito: '101', estado: 'despachado', pendiente: false };
+const CON = { deposito: true };
+
+implementations.forEach(({ name, fn }) => {
+  describe(`computeColumn con Depósito (${name})`, () => {
+    it.each([
+      ['facturado sin remito en la planilla', facturado, 'facturar'],
+      ['cobrado sin remito en la planilla', cobrado, 'cobrado'],
+      ['facturado con remito sin salir', { ...facturado, depositoNur: [enNur] }, 'deposito'],
+      ['cobrado con remito sin salir', { ...cobrado, depositoNur: [enNur] }, 'deposito'],
+      [
+        'cobrado a mano con remito sin salir',
+        { ...facturado, plannerStage: 'cobrado_parcial', depositoNur: [enNur] },
+        'deposito',
+      ],
+      ['despachado y cobrado', { ...cobrado, depositoNur: [salio] }, 'cobrado'],
+      ['despachado sin cobrar', { ...facturado, depositoNur: [salio] }, 'facturar'],
+      ['varios remitos, uno sin salir', { ...cobrado, depositoNur: [salio, enNur] }, 'deposito'],
+      ['varios remitos, todos afuera', { ...facturado, depositoNur: [salio, salio] }, 'facturar'],
+      [
+        'sin facturar no puede estar en el depósito',
+        { transferidoSAP: { docNum: 1 }, depositoNur: [enNur] },
+        'oferta',
+      ],
+      ['dato con otra forma', { ...facturado, depositoNur: { pendiente: true } }, 'facturar'],
+      ['lista con huecos', { ...facturado, depositoNur: [null] }, 'facturar'],
+    ])('%s → %s', (_n, pedido, columna) => expect(fn(pedido, CON)).toBe(columna));
+
+    it('usada en un map (segundo argumento numérico) no activa Depósito', () => {
+      expect([{ ...facturado, depositoNur: [enNur] }].map(fn)).toEqual(['facturar']);
+    });
+  });
+});
+
+const pedidoAlAzar = fc.record(
+  {
+    plannerStage: fc.constantFrom(null, 'cobrado_parcial', 'cobrado_full', 'listo_facturar'),
+    paidStatus: fc.constantFrom(null, 'partial', 'paid'),
+    lines: fc.array(fc.record({ qtyInvoiced: fc.integer({ min: 0, max: 2 }) }), { maxLength: 2 }),
+    transferidoSAP: fc.record({
+      docNum: fc.constantFrom(null, 1),
+      orderDocEntry: fc.constantFrom(null, 2),
+    }),
+    depositoNur: fc.array(fc.record({ pendiente: fc.boolean() }), { maxLength: 3 }),
+  },
+  { requiredKeys: [] }
+);
+
+it('las tres copias coinciden, y sin pedir Depósito el dato nuevo no cambia nada', () => {
+  fc.assert(
+    fc.property(pedidoAlAzar, (p) => {
+      const { depositoNur: _n, ...sinDato } = p;
+      for (const { fn } of implementations) {
+        expect(fn(p)).toBe(clientComputeColumn(sinDato));
+        expect(fn(p, { deposito: false })).toBe(clientComputeColumn(sinDato));
+        expect(fn(p, CON)).toBe(clientComputeColumn(p, CON));
+      }
+    })
+  );
 });

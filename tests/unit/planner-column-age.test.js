@@ -652,3 +652,41 @@ describe('columnStats', () => {
     });
   });
 });
+
+describe('Depósito', () => {
+  const NOW = Date.parse('2026-12-23T15:00:00.000Z');
+  const pedido = {
+    createdAt: '2026-12-01T15:00:00.000Z',
+    lines: [{ qtyInvoiced: 1 }],
+    firstInvoicedAt: '2026-12-10T15:00:00.000Z',
+    depositoNur: [
+      { remito: '1', pendiente: false, recibidoEl: '2026-12-11T15:00:00.000Z' },
+      { remito: '2', pendiente: true, recibidoEl: '2026-12-21T15:00:00.000Z' },
+      { remito: '3', pendiente: true, recibidoEl: '2026-12-20T15:00:00.000Z' },
+    ],
+  };
+  it('mide desde la recepción más vieja de lo que no salió', () => {
+    expect(columnEnteredAt(pedido, 'deposito')).toBe(Date.parse('2026-12-20T15:00:00.000Z'));
+  });
+  it('sin fecha de recepción no inventa una', () => {
+    expect(
+      columnEnteredAt(
+        { ...pedido, depositoNur: [{ pendiente: true, recibidoEl: null }] },
+        'deposito'
+      )
+    ).toBe(null);
+    expect(columnEnteredAt({ createdAt: pedido.createdAt }, 'deposito')).toBe(null);
+  });
+  it('columnStats cuenta Depósito solo si se lo pide', () => {
+    expect(columnStats([pedido], 'deposito', NOW)).toBe(null);
+    expect(columnStats([pedido], 'deposito', NOW, { deposito: true })).toMatchObject({
+      count: 1,
+      maxMs: 3 * 86400000,
+    });
+    expect(columnStats([pedido], 'facturar', NOW, { deposito: true })).toBe(null);
+    expect(columnStats([pedido], 'facturar', NOW)).toMatchObject({ count: 1 });
+  });
+  it('el recorrido por columna no cambia', () => {
+    expect(columnBreakdown(pedido, NOW).map((r) => r.column)).toEqual(['lista_espera', 'facturar']);
+  });
+});

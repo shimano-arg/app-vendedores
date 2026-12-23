@@ -14708,7 +14708,14 @@ window.setTab = function(name){
 // Bug BIANCHINI SAP:2000120: qtyInvoiced=15/78u pero plannerStage='confirmado'
 // lo trababa en la columna Confirmado. Ahora si SAP facturó la card se
 // promueve sola aunque el drag manual haya quedado seteado.
-function computeColumn(pedido) {
+// Con opciones.deposito === true: lo facturado que todavía no salió de NUR.
+function computeColumn(pedido, opciones) {
+  const columna = _columnaBase(pedido);
+  if (opciones?.deposito !== true || (columna !== 'facturar' && columna !== 'cobrado')) return columna;
+  const remitos = pedido?.depositoNur;
+  return Array.isArray(remitos) && remitos.some(r => r?.pendiente === true) ? 'deposito' : columna;
+}
+function _columnaBase(pedido) {
   if (pedido?.plannerStage === 'cobrado_parcial') return 'cobrado';
   if (pedido?.plannerStage === 'cobrado_full') return 'cobrado';
   if (pedido?.paidStatus === 'partial' || pedido?.paidStatus === 'paid') return 'cobrado';

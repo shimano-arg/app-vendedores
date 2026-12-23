@@ -76,6 +76,18 @@ function toMillisSafe(value) {
   return null;
 }
 
+/** @param {any} pedido @returns {number | null} */
+function recepcionMasVieja(pedido) {
+  const remitos = Array.isArray(pedido?.depositoNur) ? pedido.depositoNur : [];
+  /** @type {number[]} */
+  const fechas = [];
+  for (const r of remitos) {
+    const ms = r?.pendiente === true ? toMillisSafe(r.recibidoEl) : null;
+    if (ms !== null) fechas.push(ms);
+  }
+  return fechas.length ? Math.min(...fechas) : null;
+}
+
 /**
  * Cadenas de fallback por columna. Cada entrada lista los paths "en orden
  * de preferencia". El primer path cuyo valor normaliza a un ms válido gana.
@@ -109,6 +121,8 @@ const COLUMN_FALLBACK = {
   ],
   oferta: [(p) => p && p.transferidoSAP && p.transferidoSAP.transferredAt, (p) => p && p.createdAt],
   lista_espera: [(p) => p && p.createdAt],
+  // La recepción más vieja en NUR de lo que todavía no salió. Sin fecha, no se inventa.
+  deposito: [recepcionMasVieja],
 };
 
 /**
@@ -305,10 +319,11 @@ export function columnBreakdown(pedido, nowMs) {
  * @param {Array<any>} pedidos
  * @param {string} column - una de las 5 columnas canónicas
  * @param {number} [nowMs=Date.now()]
+ * @param {{deposito?: boolean}} [opciones] las mismas de computeColumn
  * @returns {ColumnStats | null}
  *   null si no hay pedidos en esa columna o ninguno tiene timestamp resoluble.
  */
-export function columnStats(pedidos, column, nowMs) {
+export function columnStats(pedidos, column, nowMs, opciones) {
   if (!Array.isArray(pedidos) || pedidos.length === 0) return null;
   const now = typeof nowMs === 'number' && Number.isFinite(nowMs) ? nowMs : Date.now();
 
@@ -318,7 +333,7 @@ export function columnStats(pedidos, column, nowMs) {
     if (!p) continue;
     let col;
     try {
-      col = computeColumn(p);
+      col = computeColumn(p, opciones);
     } catch (_e) {
       continue;
     }
