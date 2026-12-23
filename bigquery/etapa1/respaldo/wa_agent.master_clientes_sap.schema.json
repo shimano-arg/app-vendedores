@@ -1,0 +1,152 @@
+[
+  {
+    "mode": "REQUIRED",
+    "name": "card_code",
+    "type": "STRING"
+  },
+  {
+    "mode": "NULLABLE",
+    "name": "nombre_tienda",
+    "type": "STRING"
+  },
+  {
+    "mode": "NULLABLE",
+    "name": "tipo_cliente",
+    "type": "STRING"
+  },
+  {
+    "mode": "NULLABLE",
+    "name": "provincia",
+    "type": "STRING"
+  },
+  {
+    "mode": "NULLABLE",
+    "name": "localidad",
+    "type": "STRING"
+  },
+  {
+    "mode": "NULLABLE",
+    "name": "direccion",
+    "type": "STRING"
+  },
+  {
+    "mode": "NULLABLE",
+    "name": "tipo_de_cliente_detalle",
+    "type": "STRING"
+  },
+  {
+    "mode": "NULLABLE",
+    "name": "tamano",
+    "type": "STRING"
+  },
+  {
+    "mode": "NULLABLE",
+    "name": "especializacion",
+    "type": "STRING"
+  },
+  {
+    "mode": "NULLABLE",
+    "name": "tipo_de_local",
+    "type": "STRING"
+  },
+  {
+    "mode": "NULLABLE",
+    "name": "preferencias_contacto",
+    "type": "STRING"
+  },
+  {
+    "mode": "NULLABLE",
+    "name": "credito_cheque",
+    "type": "STRING"
+  },
+  {
+    "mode": "NULLABLE",
+    "name": "facturacion_12m",
+    "type": "FLOAT"
+  },
+  {
+    "mode": "NULLABLE",
+    "name": "frecuencia_compra_dias",
+    "type": "FLOAT"
+  },
+  {
+    "mode": "NULLABLE",
+    "name": "ultima_compra",
+    "type": "STRING"
+  },
+  {
+    "mode": "NULLABLE",
+    "name": "vendedor_asignado",
+    "type": "STRING"
+  },
+  {
+    "mode": "NULLABLE",
+    "name": "ultima_visita_fecha",
+    "type": "STRING"
+  },
+  {
+    "mode": "NULLABLE",
+    "name": "sap_razon_social",
+    "type": "STRING"
+  },
+  {
+    "mode": "NULLABLE",
+    "name": "sap_nombre_comercial",
+    "type": "STRING"
+  },
+  {
+    "mode": "NULLABLE",
+    "name": "sap_activo",
+    "type": "STRING"
+  },
+  {
+    "mode": "NULLABLE",
+    "name": "telefono_raw",
+    "type": "STRING"
+  },
+  {
+    "mode": "NULLABLE",
+    "name": "telefono_normalizado",
+    "type": "STRING"
+  },
+  {
+    "mode": "NULLABLE",
+    "name": "email",
+    "type": "STRING"
+  },
+  {
+    "mode": "NULLABLE",
+    "name": "saldo_cuenta",
+    "type": "FLOAT"
+  },
+  {
+    "mode": "NULLABLE",
+    "name": "limite_credito",
+    "type": "FLOAT"
+  },
+  {
+    "mode": "NULLABLE",
+    "name": "sap_fecha",
+    "type": "STRING"
+  },
+  {
+    "mode": "NULLABLE",
+    "name": "sap_calle",
+    "type": "STRING"
+  },
+  {
+    "mode": "NULLABLE",
+    "name": "sap_cp",
+    "type": "STRING"
+  },
+  {
+    "mode": "NULLABLE",
+    "name": "entrega_calle",
+    "type": "STRING"
+  },
+  {
+    "mode": "NULLABLE",
+    "name": "entrega_cp",
+    "type": "STRING"
+  }
+]

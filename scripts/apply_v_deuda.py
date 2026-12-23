@@ -1,10 +1,8 @@
-"""Aplica v_deuda_por_vendedor + v_deuda_facturas_detalle a BigQuery prod
-y corre verificaciones.
+"""Aplica v_deuda_facturas_detalle a BigQuery prod y corre una verificación.
 
-Verificaciones que esperamos (basadas en el diagnostico previo):
-- 3 vendedores con deuda (Gonzalo, Federico, Martin)
-- Deuda total pesca ~$42.4M ARS
-- Detalle: 4 facturas
+Etapa 1 de la normalización (23/12/2026): v_deuda_por_vendedor se dio de baja
+(sin uso real) y este script ya no la crea. Su definición quedó en
+bigquery/etapa1/respaldo/shimano_app.v_deuda_por_vendedor.sql.
 """
 import json
 import re
@@ -45,8 +43,8 @@ def extract_view(view_name, sql_text):
         i += 1
     return None
 
-# Extraer y aplicar solo las 2 vistas nuevas
-for view_name in ('v_deuda_por_vendedor', 'v_deuda_facturas_detalle'):
+# v_deuda_por_vendedor se dio de baja en la etapa 1: solo queda el detalle.
+for view_name in ('v_deuda_facturas_detalle',):
     sql = extract_view(view_name, VIEWS)
     if not sql:
         print(f'[FAIL] No encontre {view_name} en views.sql')
@@ -59,29 +57,6 @@ print()
 print('=' * 70)
 print('VERIFICACIONES')
 print('=' * 70)
-
-print()
-print('>>> v_deuda_por_vendedor (agregado por vendedor):')
-r = list(client.query(f'''
-    SELECT * FROM `{TBL}.v_deuda_por_vendedor`
-    ORDER BY deuda_total_ars DESC
-''').result())
-if not r:
-    print('  (vacia) - raro, esperabamos 3 vendedores con deuda')
-else:
-    for row in r:
-        d = dict(row.items())
-        print(f'  {d["assigned_vendor"]:<28} '
-              f'{d["facturas_pendientes"]:>3} facturas  '
-              f'{d["clientes_con_deuda"]:>2} clientes  '
-              f'deuda_total=${d["deuda_total_ars"]:>15,.2f}  '
-              f'vencida=${d["deuda_vencida_ars"]:>15,.2f}  '
-              f'al_dia=${d["deuda_al_dia_ars"]:>15,.2f}  '
-              f'prox_venc={d["proxima_vencimiento"]}')
-
-    total = sum(dict(row.items())['deuda_total_ars'] for row in r)
-    print(f'\n  TOTAL DEUDA PESCA: ${total:,.2f}')
-    print(f'  (esperado en diagnostico: ~$42.4M)')
 
 print()
 print('>>> v_deuda_facturas_detalle (detalle factura por factura):')

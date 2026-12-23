@@ -1,0 +1,44 @@
+[
+  {
+    "description": "The commit timestamp of this change in Cloud Firestore. If the operation is IMPORT, this timestamp is epoch to ensure that any operation on an imported document supersedes the IMPORT.",
+    "mode": "REQUIRED",
+    "name": "timestamp",
+    "type": "TIMESTAMP"
+  },
+  {
+    "description": "The ID of the document change event that triggered the Cloud Function created by the extension. Empty for imports.",
+    "mode": "REQUIRED",
+    "name": "event_id",
+    "type": "STRING"
+  },
+  {
+    "description": "The full name of the changed document, for example, projects/collection/databases/(default)/documents/users/me).",
+    "mode": "REQUIRED",
+    "name": "document_name",
+    "type": "STRING"
+  },
+  {
+    "description": "One of CREATE, UPDATE, IMPORT, or DELETE.",
+    "mode": "REQUIRED",
+    "name": "operation",
+    "type": "STRING"
+  },
+  {
+    "description": "The full JSON representation of the document state after the indicated operation is applied. This field will be null for DELETE operations.",
+    "mode": "NULLABLE",
+    "name": "data",
+    "type": "STRING"
+  },
+  {
+    "description": "The full JSON representation of the document state before the indicated operation is applied. This field will be null for CREATE operations.",
+    "mode": "NULLABLE",
+    "name": "old_data",
+    "type": "STRING"
+  },
+  {
+    "description": "The document id as defined in the firestore database.",
+    "mode": "NULLABLE",
+    "name": "document_id",
+    "type": "STRING"
+  }
+]

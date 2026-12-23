@@ -8,7 +8,9 @@
  *
  * Lugares que usan `leadEstado` (confirmado grep 2026-10-22):
  *   - index.html:openSapAltaInfoModal: SOLO lectura (curLeadEstado) sin render.
- *   - bigquery/views.sql:2081: `JSON_VALUE(data, '$.leadEstado')` para PowerBI.
+ *   - client_applications_view (bigquery/etapa0/nueva/client_applications_view.sql): columna lead_estado.
+ *     v_leads_contactos_mensual también lo leía; se dio de baja en la etapa 1 de la
+ *     normalización de BigQuery (23/12/2026), sin lecturas de Power BI.
  *   - firestore.rules:481+: permiso edición VDE propio.
  *   - tests/rules/rules.test.js: tests de rules.
  * NO se usa en: mapa pines, Target Altas, Planner, exports Excel del app.
@@ -17,7 +19,7 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 
 const INDEX_HTML = readFileSync('index.html', 'utf8');
-const BQ_VIEWS = readFileSync('bigquery/views.sql', 'utf8');
+const BQ_VIEWS = readFileSync('bigquery/etapa0/nueva/client_applications_view.sql', 'utf8');
 const RULES = readFileSync('firestore.rules', 'utf8');
 
 describe('v1424 §58 — bloque "Estado del LEAD" removido del modal Alta SAP', () => {
@@ -76,7 +78,7 @@ describe('v1424 §58 — campo + helpers preservados (backend intacto)', () => {
     expect(RULES).toMatch(/leadEstadoAt/);
   });
 
-  it('BQ view sigue extrayendo $.leadEstado para PowerBI', () => {
+  it('BQ view sigue extrayendo $.leadEstado (client_applications_view)', () => {
     expect(BQ_VIEWS).toMatch(/JSON_VALUE\(data,\s*'\$\.leadEstado'\)/);
   });
 });
