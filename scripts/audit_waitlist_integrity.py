@@ -1,11 +1,13 @@
 """audit_waitlist_integrity.py
 
-Chequea invariantes del sistema waitlist/pedidos post-v953:
-  1. NO deberia haber 2+ pedidos con el mismo orderNumber.
-  2. NO deberia haber revision_waitlist docs con orderNumber que YA
-     exista como pedido confirmed (waitlist zombie).
-  3. NO deberia haber revision_waitlist docs con stage='consumed' vivos
-     hace mas de 1h (delete deberia haberse ejecutado).
+Avisa solo de problemas reales de la lista de espera y los pedidos:
+  1. Dos o más pedidos vigentes con el mismo número de orden.
+  2. Una orden en espera todavía abierta cuyo número ya tiene un pedido
+     vigente: se puede volver a confirmar y duplicar el pedido.
+
+No son problema, y no avisan: los pedidos cancelados y las órdenes en espera
+cerradas (stage 'consumed' o closedAt). La app las conserva a propósito y las
+ignora; no hay que borrarlas.
 
 Uso local:
     export FIREBASE_SERVICE_ACCOUNT="$(cat ~/Downloads/app-vendedores-shimano-firebase-adminsdk-fbsvc-71fc15072e.json)"
@@ -22,17 +24,15 @@ Salida:
 import json
 import os
 import sys
-from datetime import datetime, timedelta, timezone
 
-import firebase_admin
-from firebase_admin import credentials, firestore
-from registro_publico import priv  # noqa: E402
-
-# Config
-STALE_CONSUMED_HOURS = 1  # docs stage=consumed vivos hace mas de N horas
+from registro_publico import priv
 
 
 def init_firestore():
+    # Acá adentro para que las pruebas usen evaluar() sin instalar Firebase.
+    import firebase_admin
+    from firebase_admin import credentials, firestore
+
     sa_json = os.environ.get('FIREBASE_SERVICE_ACCOUNT')
     if not sa_json:
         print('ERROR: FIREBASE_SERVICE_ACCOUNT env var no seteada')
@@ -47,87 +47,59 @@ def init_firestore():
     return firestore.client()
 
 
+def _vigente(pedido):
+    """Falso si está cancelado, entero o línea por línea. Ante la duda, vigente."""
+    if pedido.get('stage') == 'cancelled':
+        return False
+    lineas = pedido.get('lines') or []
+    return not lineas or any(l.get('state') != 'cancelled' for l in lineas)
+
+
+def _abierta(orden):
+    """Mismo criterio que la app (src/pure/waitlist-filter.js)."""
+    return not orden.get('closedAt') and orden.get('stage') != 'consumed'
+
+
+def evaluar(pedidos, espera):
+    """Sin red: recibe los documentos como dicts con 'id' y devuelve lo que hay que revisar."""
+    por_orden = {}
+    for p in pedidos:
+        if p.get('orderNumber') not in (None, '') and _vigente(p):
+            por_orden.setdefault(str(p['orderNumber']), []).append(p)
+    abiertas = [w for w in espera if _abierta(w)]
+    return {
+        'duplicados': [(n, ps) for n, ps in por_orden.items() if len(ps) > 1],
+        'abiertas_con_pedido': [w for w in abiertas if str(w.get('orderNumber')) in por_orden],
+        'abiertas': len(abiertas),
+        'cerradas': len(espera) - len(abiertas),
+    }
+
+
 def main():
-    print('===== AUDIT waitlist/pedidos integrity =====\n')
+    print('===== Control de lista de espera y pedidos =====\n')
     db = init_firestore()
-    alerts = []
 
-    # 1) Duplicados de orderNumber en pedidos.
-    print('1) Buscando pedidos con orderNumber duplicado...')
-    all_pedidos = list(db.collection('pedidos').stream())
-    by_order = {}
-    for d in all_pedidos:
-        data = d.to_dict() or {}
-        on = data.get('orderNumber')
-        if on is None or on == '':
-            continue
-        key = str(on)
-        by_order.setdefault(key, []).append({'id': d.id, **data})
-    dupes = [(on, arr) for on, arr in by_order.items() if len(arr) > 1]
-    print(f'   Total pedidos con orderNumber: {len(by_order)}')
-    print(f'   Duplicados: {len(dupes)}')
-    for on, arr in dupes:
-        print(f'   ⚠️  ORDEN {on}: {len(arr)} pedidos')
-        for p in arr:
+    def leer(coleccion):
+        return [{**(d.to_dict() or {}), 'id': d.id} for d in db.collection(coleccion).stream()]
+
+    pedidos = leer('pedidos')
+    r = evaluar(pedidos, leer('revision_waitlist'))
+    print(f'Pedidos: {len(pedidos)}')
+    print(f'Lista de espera: {r["abiertas"]} abiertas, {r["cerradas"]} cerradas\n')
+
+    for orden, ps in r['duplicados']:
+        print(f'⚠️  ORDEN {orden}: {len(ps)} pedidos vigentes')
+        for p in ps:
             sap = (p.get('transferidoSAP') or {}).get('docNum') or '(no SAP)'
-            print(f'      - id={p["id"]} client={priv(p.get("clientName"))} SAP={sap}')
-        alerts.append(f'ORDEN {on}: {len(arr)} pedidos duplicados')
-    if not dupes:
-        print('   ✅ OK — no hay duplicados')
+            print(f'      - id={p["id"]} cliente={priv(p.get("clientName"))} SAP={sap}')
+    for w in r['abiertas_con_pedido']:
+        print(f'⚠️  ORDEN {w["orderNumber"]}: sigue abierta en espera (id={w["id"]}) y ya tiene pedido')
 
-    # 2) Waitlist zombies.
-    print('\n2) Buscando waitlist zombie (orderNumber ya en pedidos)...')
-    wl_docs = list(db.collection('revision_waitlist').stream())
-    zombies = []
-    for d in wl_docs:
-        data = d.to_dict() or {}
-        on = data.get('orderNumber')
-        if on and str(on) in by_order:
-            zombies.append({
-                'id': d.id,
-                'orderNumber': on,
-                'clientName': data.get('clientName'),
-                'stage': data.get('stage'),
-            })
-    print(f'   Total waitlist docs: {len(wl_docs)}')
-    print(f'   Zombie: {len(zombies)}')
-    for z in zombies:
-        print(f'   ⚠️  {z["id"]} — ORDEN {z["orderNumber"]} {priv(z["clientName"])} stage="{z["stage"] or "sin-stage"}"')
-        alerts.append(f'Waitlist zombie ORDEN {z["orderNumber"]} ({priv(z["clientName"])})')
-    if not zombies:
-        print('   ✅ OK — no hay zombies')
-
-    # 3) Waitlist docs stage=consumed vivos hace >1h.
-    print(f'\n3) Buscando waitlist stage=consumed vivos >{STALE_CONSUMED_HOURS}h...')
-    cutoff = datetime.now(timezone.utc) - timedelta(hours=STALE_CONSUMED_HOURS)
-    stale_consumed = []
-    for d in wl_docs:
-        data = d.to_dict() or {}
-        if data.get('stage') == 'consumed':
-            consumed_at = data.get('consumedAt')
-            if consumed_at is None or (hasattr(consumed_at, 'timestamp') and consumed_at < cutoff):
-                stale_consumed.append({
-                    'id': d.id,
-                    'orderNumber': data.get('orderNumber'),
-                })
-    print(f'   Consumed viejos: {len(stale_consumed)}')
-    for c in stale_consumed:
-        print(f'   ⚠️  {c["id"]} — ORDEN {c["orderNumber"]}')
-        alerts.append(f'Waitlist consumed no borrado ({c["id"]})')
-    if not stale_consumed:
-        print('   ✅ OK — ningun consumed vivo')
-
-    # Resumen
-    print('\n===== RESUMEN =====')
-    if not alerts:
-        print('✅ Sistema OK — todos los invariantes se cumplen')
-        sys.exit(0)
-    else:
-        print(f'⚠️  {len(alerts)} alertas:')
-        for a in alerts:
-            print(f'   - {a}')
-        print('\nAccion: revisar los casos manual + correr cleanup script (scripts/cleanup-*.cjs).')
+    total = len(r['duplicados']) + len(r['abiertas_con_pedido'])
+    if total:
+        print(f'\n{total} para revisar a mano, una por una. No borrar en lote.')
         sys.exit(2)
+    print('✅ Todo en orden')
 
 
 if __name__ == '__main__':

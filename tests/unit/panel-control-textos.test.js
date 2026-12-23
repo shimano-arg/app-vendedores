@@ -22,6 +22,17 @@ describe('actividadDeLaGente', () => {
     expect(r).toEqual([]);
   });
 
+  it('muestra quién borró una orden en espera', () => {
+    const [f] = actividadDeLaGente([
+      op('2026-12-22T19:10:00Z', {
+        action: 'borrar_orden_espera',
+        entityType: 'revision_waitlist/w1',
+        entityName: 'Cliente Uno',
+      }),
+    ]);
+    expect(f.texto).toBe('borró una orden de la lista de espera de Cliente Uno');
+  });
+
   it('cuenta la acción en palabras, con hora de Argentina y nombre', () => {
     const [f] = actividadDeLaGente([
       op('2026-12-22T19:10:00Z', {

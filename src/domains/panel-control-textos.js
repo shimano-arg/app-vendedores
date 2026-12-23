@@ -27,6 +27,7 @@ export function nombreDeCorreo(correo) {
 const ACCIONES = Object.freeze({
   backorder_carga: 'decidió qué hacer con el backorder{de}',
   enviar_borrador_a_lista_espera: 'mandó a la lista de espera un borrador{de}',
+  borrar_orden_espera: 'borró una orden de la lista de espera{de}',
   volver_a_lista_espera: 'devolvió a la lista de espera un pedido{de}',
   volver_a_borrador: 'volvió a borrador un pedido{de}',
   cancelar_borrador_pedido: 'canceló un borrador{de}',

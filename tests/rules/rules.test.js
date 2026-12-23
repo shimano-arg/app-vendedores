@@ -29,6 +29,7 @@ import {
   UID,
   updateDoc,
   where,
+  writeBatch,
 } from './setup.js';
 
 beforeAll(async () => {
@@ -1323,6 +1324,35 @@ describe('/revision_waitlist (v926 E1.4 HIGH-06)', () => {
   it('CRIT: vendor NO puede delete waitlist ajeno (defensa contra wipe cross-vendor)', async () => {
     await seedDoc('revision_waitlist/w-other', { ownerUid: UID.vendorOther, items: [] });
     await assertFails(deleteDoc(doc(authedDb(UID.vendor), 'revision_waitlist', 'w-other')));
+  });
+  // index.html _borrarOrdenEspera: borrado y registro en el mismo batch.
+  it('borrar con registro: pasa si la orden es propia y no deja registro si es ajena', async () => {
+    await seedDoc('revision_waitlist/w-other', { ownerUid: UID.vendorOther, items: [] });
+    const borrar = (/** @type {string} */ id) => {
+      const db = authedDb(UID.vendor);
+      const batch = writeBatch(db);
+      batch.delete(doc(db, 'revision_waitlist', id));
+      batch.set(doc(db, 'operations_log', `borrado-${id}`), {
+        action: 'borrar_orden_espera',
+        entityType: `revision_waitlist/${id}`,
+        entityName: 'PRUEBA',
+        details: { orderNumber: '1', cardCode: 'C1', cargadaPor: '', productos: ['SKU-A x1'] },
+        userUid: UID.vendor,
+        userEmail: '',
+        userRole: 'vendedor',
+        timestamp: 't',
+      });
+      return batch.commit();
+    };
+    await assertSucceeds(borrar('w-vendor'));
+    await assertFails(borrar('w-other'));
+    const admin = authedDb(UID.admin);
+    const guardado = await getDoc(doc(admin, 'operations_log', 'borrado-w-vendor'));
+    const ajeno = await getDoc(doc(admin, 'operations_log', 'borrado-w-other'));
+    if (process.env.REQUIRE_EMULATOR === '1') {
+      expect(guardado.exists()).toBe(true);
+      expect(ajeno.exists()).toBe(false);
+    }
   });
   it('viewer NO puede delete waitlist (no es owner ni admin/gerente/interno)', async () => {
     await assertFails(deleteDoc(doc(authedDb(UID.viewer), 'revision_waitlist', 'w-vendor')));
