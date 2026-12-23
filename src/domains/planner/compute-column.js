@@ -10,6 +10,10 @@
  * Used to render the Planner Kanban board with 5 columns:
  * 'lista_espera' | 'oferta' | 'ordenes' | 'facturar' | 'cobrado'
  *
+ * Con `opciones.deposito === true` hay una sexta, 'deposito': lo facturado (esté
+ * cobrado o no) que todavía no salió de NUR. Sin esa opción nada cambia: los
+ * mails del servidor la llaman sin opciones.
+ *
  * Algorithm priority (top-down):
  * 1. plannerStage === 'cobrado_parcial' || 'cobrado_full' → 'cobrado'
  * 2. paidStatus === 'partial' || 'paid' → 'cobrado'
@@ -29,6 +33,7 @@
  * @property {Array<{qtyInvoiced?: number}>} [lines] pedidos schema real
  * @property {Array<{qtyInvoiced?: number}>} [items] fallback histórico
  * @property {{orderDocEntry?: number, docNum?: number}} [transferidoSAP]
+ * @property {Array<{pendiente?: boolean}>} [depositoNur] remitos que NUR tiene o tuvo
  */
 
 /**
@@ -37,7 +42,7 @@
  * @param {PlannerPedido} [pedido] - The pedido document (optional for robustness)
  * @returns {'lista_espera' | 'oferta' | 'ordenes' | 'facturar' | 'cobrado'}
  */
-export function computeColumn(pedido) {
+function columnaBase(pedido) {
   if (!pedido) {
     return 'lista_espera';
   }
@@ -76,4 +81,21 @@ export function computeColumn(pedido) {
 
   // Rule 6: default
   return 'lista_espera';
+}
+
+/**
+ * Columna del pedido. Ver columnaBase; agrega Depósito solo si se lo pide.
+ *
+ * @param {PlannerPedido} [pedido]
+ * @param {{deposito?: boolean}} [opciones]
+ * @returns {'lista_espera' | 'oferta' | 'ordenes' | 'facturar' | 'deposito' | 'cobrado'}
+ */
+export function computeColumn(pedido, opciones) {
+  const columna = columnaBase(pedido);
+  if (opciones?.deposito !== true || (columna !== 'facturar' && columna !== 'cobrado'))
+    return columna;
+  const remitos = pedido?.depositoNur;
+  return Array.isArray(remitos) && remitos.some((r) => r?.pendiente === true)
+    ? 'deposito'
+    : columna;
 }

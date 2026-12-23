@@ -2816,6 +2816,12 @@ body.can-revision .pm-back-to-waitlist{display:inline-flex}
 .planner-orden + .planner-orden { margin-top: 24px; padding-top: 16px; border-top: 2px solid rgba(0,0,0,0.12); }
 .planner-orden-titulo { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 10px; font-size: 14px; }
 .planner-badge.planner-badge-sin-factura { background: #6B2FA0; color: #fff; font-weight: 700; }
+.planner-badge.planner-badge-nur { background: #DCEBFF; color: #1d4f91; font-weight: 700; }
+.planner-badge.planner-badge-cobro { background: #C8F0D4; color: #14532d; font-weight: 700; }
+.planner-card[draggable="false"] { cursor: pointer; }
+.planner-envios { margin-bottom: 16px; padding: 12px; border-radius: 10px; background: rgba(0,122,255,0.07); font-size: 13px; }
+.planner-envios > div { display: flex; flex-wrap: wrap; gap: 2px 10px; margin-top: 8px; }
+.planner-envios small { flex-basis: 100%; font-size: 12px; opacity: 0.7; }
 .planner-kanban-empty { padding: 48px; text-align: center; opacity: 0.55; font-size: 13px; }
 .planner-card-toggles {
   display: flex; gap: 6px; margin-top: 8px;
@@ -6585,7 +6591,7 @@ _logT('script start');
 // Se loguea apenas arranca el script asi en F12 -> Console se ve clarito
 // que version esta corriendo. Tambien chequeamos contra la version del SW
 // para detectar desync (HTML nuevo + SW viejo o viceversa).
-const APP_VERSION = 'v1732';
+const APP_VERSION = 'v1733';
 window.APP_VERSION = APP_VERSION;
 
 // v1581 (2026-11-25): helper debounce global para buscadores pesados.
@@ -14708,7 +14714,14 @@ window.setTab = function(name){
 // Bug BIANCHINI SAP:2000120: qtyInvoiced=15/78u pero plannerStage='confirmado'
 // lo trababa en la columna Confirmado. Ahora si SAP facturó la card se
 // promueve sola aunque el drag manual haya quedado seteado.
-function computeColumn(pedido) {
+// Con opciones.deposito === true: lo facturado que todavía no salió de NUR.
+function computeColumn(pedido, opciones) {
+  const columna = _columnaBase(pedido);
+  if (opciones?.deposito !== true || (columna !== 'facturar' && columna !== 'cobrado')) return columna;
+  const remitos = pedido?.depositoNur;
+  return Array.isArray(remitos) && remitos.some(r => r?.pendiente === true) ? 'deposito' : columna;
+}
+function _columnaBase(pedido) {
   if (pedido?.plannerStage === 'cobrado_parcial') return 'cobrado';
   if (pedido?.plannerStage === 'cobrado_full') return 'cobrado';
   if (pedido?.paidStatus === 'partial' || pedido?.paidStatus === 'paid') return 'cobrado';
@@ -35740,6 +35753,9 @@ var unsubVendorOverrides = null;
 var unsubPlannerPedidos = null;
 var unsubPlannerWaitlist = null;
 var unsubPlannerConfig = null;
+var unsubPlannerDeposito = null;
+// Columna Depósito: si está prendida (feature_flags) y la última lectura buena de NUR.
+window.plannerDeposito = { activo: false, ultimaOk: null };
 var plannerPedidosCache = new Map();
 var plannerWaitlistCache = new Map();
 var plannerResponsablesCache = null; // null = todavía no llegó
@@ -37696,8 +37712,151 @@ const PLANNER_COLUMNS = [
 // migra automático desde SAP via paidStatus).
 const PLANNER_MANUAL_TARGETS = new Set(['cobrado']);
 
+// Columnas del tablero. PLANNER_COLUMNS sigue con las cinco de siempre: Config
+// y los avisos por mail no cambian con Depósito.
+function _plannerColumnas() {
+  if (!window.plannerDeposito?.activo) return PLANNER_COLUMNS;
+  return PLANNER_COLUMNS.flatMap(c => c.key === 'facturar' ? [c, { key: 'deposito', label: 'Depósito' }] : [c]);
+}
+const _plannerOpciones = () => ({ deposito: window.plannerDeposito.activo });
+
+// Textos de la columna Depósito: en qué estado está cada envío que NUR tiene o
+// tuvo (pedido.depositoNur, lo escribe functions/core/deposito-nur-sync-core.js).
+const _plannerNur = (() => {
+  const MINUTO = 60000;
+  const HORA_VIEJA = 60;
+  // Del más atrasado al más avanzado.
+  const NOMBRES = {
+    pendiente: 'Pendiente',
+    preparado: 'Preparado',
+    listo_retirar: 'Listo para retirar',
+    despachado: 'Despachado',
+    entregado: 'Entregado',
+  };
+  const AVANCE = Object.keys(NOMBRES);
+
+
+  const enviosDe = (pedido) =>
+    Array.isArray(pedido?.depositoNur) ? pedido.depositoNur.filter(Boolean) : [];
+
+  // Fecha en hora de Argentina (UTC-3 todo el año).
+  function partes(iso) {
+    const ms = Date.parse(iso || '');
+    if (Number.isNaN(ms)) return null;
+    const t = new Date(ms - 180 * MINUTO).toISOString();
+    return { dia: `${t.slice(8, 10)}/${t.slice(5, 7)}`, hora: t.slice(11, 16) };
+  }
+
+  const dia = (iso) => partes(iso)?.dia || '';
+
+
+  function textoEstado(e) {
+    const nombre = NOMBRES[e.estado || ''] || '';
+    return e.estado === 'despachado' ? `${nombre} ${dia(e.despachadoEl)}`.trim() : nombre;
+  }
+
+  // Renglón del detalle.
+  function textoEnvio(e) {
+    const pasos = [
+      e.recibidoEl && `llegó ${dia(e.recibidoEl)}`,
+      e.despachadoEl && `salió ${dia(e.despachadoEl)}`,
+      e.entregadoEl && `entregado ${dia(e.entregadoEl)}`,
+    ].filter(Boolean);
+    return {
+      titulo: `Remito ${e.remito}`,
+      estado: NOMBRES[e.estado || ''] || 'Sin estado informado',
+      fechas: pasos.join(' · '),
+    };
+  }
+
+  // Si pasó más de una hora de trabajo desde la última lectura, cuándo fue.
+
+  function datoViejo(ultimaOk, ahora) {
+    const p = partes(ultimaOk);
+    if (!p) return '';
+    let minutos = 0;
+    for (let t = Date.parse(ultimaOk); t < ahora; t += MINUTO) {
+      if (window.__phase0?.pure?.esHorarioHabil?.(t) && ++minutos > HORA_VIEJA) return `según NUR al ${p.dia} ${p.hora}`;
+    }
+    return '';
+  }
+
+  // Etiqueta de la tarjeta: el envío más atrasado. En Cobrado no va ninguna.
+  function etiquetaDeposito(pedido, columna, { ultimaOk, ahora }) {
+    if (columna !== 'deposito' && columna !== 'facturar') return '';
+    const [e] = enviosDe(pedido)
+      .filter((x) => x.estado && (columna === 'facturar' || x.pendiente))
+      .sort((a, b) => AVANCE.indexOf(a.estado || '') - AVANCE.indexOf(b.estado || ''));
+    if (!e) return '';
+    return [textoEstado(e), datoViejo(ultimaOk, ahora)].filter(Boolean).join(' · ');
+  }
+
+  // Marca de cobro de una tarjeta que sigue en Depósito.
+  function marcaCobro(pedido) {
+    if (pedido?.paidStatus === 'partial') return 'Cobrado en parte';
+    const aMano = String(pedido?.plannerStage || '').startsWith('cobrado_');
+    return pedido?.paidStatus === 'paid' || aMano ? 'Cobrado' : '';
+  }
+
+  // Tiempo en NUR: desde la primera recepción hasta la última salida, o hasta ahora si queda algo adentro.
+  function tiempoEnDeposito(pedido, ahora) {
+    const envios = enviosDe(pedido);
+    const fechas = l =>
+      l.map((f) => Date.parse(f || '')).filter((n) => !Number.isNaN(n));
+    const llegadas = fechas(envios.map((e) => e.recibidoEl));
+    if (!llegadas.length) return null;
+    const salidas = fechas(envios.map((e) => e.despachadoEl || e.entregadoEl));
+    const fin = envios.some((e) => e.pendiente) || !salidas.length ? ahora : Math.max(...salidas);
+    return Math.max(0, fin - Math.min(...llegadas));
+  }
+  return { enviosDe, textoEnvio, datoViejo, etiquetaDeposito, marcaCobro, tiempoEnDeposito };
+})();
+
+// Prende y apaga la columna Depósito sin recargar. La hora de la última lectura
+// se pide cada 10 minutos: ese documento cambia todo el tiempo y escucharlo sería caro.
+function _plannerEscucharDeposito(db) {
+  let reloj = null;
+  const pedirHora = () => db.doc('app_config/sync_status').get().then(snap => {
+    const hora = snap.data()?.syncs?.depositoNur?.ultimaOk || null;
+    if (hora === window.plannerDeposito.ultimaOk) return;
+    window.plannerDeposito.ultimaOk = hora;
+    renderPlannerKanban();
+  }).catch(err => console.warn('planner depósito hora:', err?.message));
+  const corte = db.doc('app_config/feature_flags').onSnapshot(snap => {
+    const activo = snap.data()?.planner_deposito_enabled === true;
+    if (activo === window.plannerDeposito.activo) return;
+    window.plannerDeposito.activo = activo;
+    clearInterval(reloj);
+    if (activo) {
+      pedirHora();
+      reloj = setInterval(pedirHora, 10 * 60000);
+    }
+    renderPlannerKanban();
+  }, err => console.warn('planner depósito listener:', err?.message));
+  unsubPlannerDeposito = () => {
+    clearInterval(reloj);
+    window.plannerDeposito.activo = false;
+    corte();
+  };
+}
+
+// Detalle: todos los envíos del pedido que NUR tiene o tuvo.
+function _plannerEnviosHtml(pedido) {
+  const envios = window.plannerDeposito?.activo ? _plannerNur.enviosDe(pedido) : [];
+  if (!envios.length) return '';
+  const viejo = _plannerNur.datoViejo(window.plannerDeposito.ultimaOk, Date.now());
+  return '<div class="planner-envios"><b>Envíos en el depósito</b>' +
+    envios.map(e => {
+      const t = _plannerNur.textoEnvio(e);
+      return '<div><span>' + escapeHtml(t.titulo) + '</span><strong>' + escapeHtml(t.estado) + '</strong>' +
+        (t.fechas ? '<small>' + escapeHtml(t.fechas) + '</small>' : '') + '</div>';
+    }).join('') +
+    (viejo ? '<small>' + escapeHtml(viejo) + '</small>' : '') + '</div>';
+}
+
 function onPlannerCardDragStart(ev) {
   const el = ev.currentTarget;
+  if (el.dataset.column === 'deposito') { ev.preventDefault(); return; }
   plannerDragged = { id: el.dataset.pedidoId, from: el.dataset.column };
   el.classList.add('dragging');
   ev.dataTransfer.effectAllowed = 'move';
@@ -37912,6 +38071,10 @@ async function onPlannerColDrop(ev) {
   col.classList.remove('drop-target', 'drop-blocked');
   if (!draggedId || from === dst) return;
 
+  if (dst === 'deposito') {
+    alert('La columna Depósito es automática: se llena con lo que informa el depósito de NUR.');
+    return;
+  }
   if (!PLANNER_MANUAL_TARGETS.has(dst)) {
     alert('La columna "' + dst + '" es automática — se llena según el estado del pedido en SAP. No se puede mover manualmente.');
     return;
@@ -38025,6 +38188,7 @@ function attachPlannerListeners() {
     renderPlannerConfig();
     renderPlannerKanban();
   }, err => console.warn('planner_responsables listener:', err?.message));
+  _plannerEscucharDeposito(db);
 
   _subscribePlannerPedidos();
 
@@ -38099,9 +38263,10 @@ function renderPlannerKanban() {
   try { renderPlannerMonthFilterOptions(); } catch (e) { /* swallow */ }
   renderPlannerVendorFilterOptions();
 
-  const byCol = { lista_espera: [], oferta: [], ordenes: [], confirmado: [], facturar: [], cobrado: [] };
+  const columnas = _plannerColumnas();
+  const byCol = Object.fromEntries(columnas.map(c => [c.key, []]));
   for (const p of plannerPedidosCache.values()) {
-    const col = computeColumn(p);
+    const col = computeColumn(p, _plannerOpciones());
     // v1029 (2026-09-22): "Lista de espera" del Planner debe coincidir EXACTO
     // con el sidebar-left "PEDIDOS EN ESPERA" — solo revision_waitlist entries.
     // Los pedidos de `pedidos` que caen en Rule 7 (default 'lista_espera') son
@@ -38116,7 +38281,8 @@ function renderPlannerKanban() {
     // (Sept). Ahora si el user filtra "Septiembre", solo ve pedidos de
     // Septiembre en todas las columnas del pipeline. Lista de espera se
     // maneja con el sidebar-left (siempre entradas frescas).
-    if (!_plannerPedidoInMonth(p, plannerMonthFilter)) {
+    // Depósito no filtra por mes: lo que sigue en NUR interesa sea de cuando sea.
+    if (col !== 'deposito' && !_plannerPedidoInMonth(p, plannerMonthFilter)) {
       continue;
     }
     // v1023 (2026-09-22): filtros de busqueda por cliente + orderNumber.
@@ -38158,7 +38324,7 @@ function renderPlannerKanban() {
   // v1662: openPlannerColumnDetail lee este global; sin esto el detalle salia vacio.
   window.byCol = byCol;
 
-  const html = PLANNER_COLUMNS.map(col => {
+  const html = columnas.map(col => {
     // v1032 (2026-09-22): removido chip con email del responsable del header
     // — Mariano pidio menos ruido visual. La config del responsable sigue en
     // Firestore (app_config/planner_responsables) y se ve/edita desde el
@@ -38178,7 +38344,7 @@ function renderPlannerKanban() {
     let subtotal = 0;
     for (const p of byCol[col.key]) {
       let t;
-      if (col.key === 'facturar') t = _plannerComputeInvoicedTotal(p);
+      if (col.key === 'facturar' || col.key === 'deposito') t = _plannerComputeInvoicedTotal(p);
       else if (col.key === 'cobrado') t = _plannerComputePaidTotal(p);
       else t = _plannerComputeTotal(p);
       if (typeof t === 'number' && !isNaN(t)) subtotal += t;
@@ -38195,6 +38361,7 @@ function renderPlannerKanban() {
       oferta: { verde: 3, amarillo: 7 },
       facturar: { verde: 1, amarillo: 3 }, // Pendiente de facturar
       facturado: { verde: 2, amarillo: 5 },
+      deposito: { verde: 2, amarillo: 5 },
       cobrado: { verde: 7, amarillo: 15 },
     };
     var _statsChipHtml = '';
@@ -38202,7 +38369,7 @@ function renderPlannerKanban() {
     try {
       var _pureStats = window.__phase0 && window.__phase0.pure;
       if (_pureStats && typeof _pureStats.columnStats === 'function' && typeof _pureStats.formatAge === 'function') {
-        var _stats = _pureStats.columnStats(byCol[col.key], col.key);
+        var _stats = _pureStats.columnStats(byCol[col.key], col.key, undefined, _plannerOpciones());
         if (_stats && _stats.count > 0) {
           // v1231: USAR MEDIANA en vez de promedio.
           var _medTxt = _pureStats.formatAge(0, _stats.medianMs);
@@ -38335,7 +38502,7 @@ function renderPlannerCard(pedido, column) {
   // v1040 (2026-09-22): Cobrado usa paidAmount real (mismo pattern).
   // Consistente con el subtotal de columna. Matchea PowerBI/SAP.
   let totalNum;
-  if (column === 'facturar') totalNum = _plannerComputeInvoicedTotal(pedido);
+  if (column === 'facturar' || column === 'deposito') totalNum = _plannerComputeInvoicedTotal(pedido);
   else if (column === 'cobrado') totalNum = _plannerComputePaidTotal(pedido);
   else totalNum = pedido._juntas ? _plannerTotalJuntas(pedido._juntas) : _plannerComputeTotal(pedido);
   const total = totalNum != null
@@ -38343,6 +38510,12 @@ function renderPlannerCard(pedido, column) {
     : '—';
   const badges = [];
   const juntas = pedido._juntas || [pedido];
+  if (window.plannerDeposito?.activo) {
+    const estado = _plannerNur.etiquetaDeposito(pedido, column, { ultimaOk: window.plannerDeposito.ultimaOk, ahora: Date.now() });
+    if (estado) badges.push({ text: estado, cls: 'planner-badge planner-badge-nur' });
+    const cobro = column === 'deposito' ? _plannerNur.marcaCobro(pedido) : '';
+    if (cobro) badges.push({ text: cobro, cls: 'planner-badge planner-badge-cobro' });
+  }
   // v1025 (2026-09-22): SAP:X y SO:Y primero (contexto del sistema contable);
   // ORDEN N al final con estilo destacado (rojo Ferrari #D40000) porque es el
   // ID del negocio que Mariano usa para trackear el pedido de un vistazo.
@@ -38426,7 +38599,7 @@ function renderPlannerCard(pedido, column) {
     '<div class="planner-card ' + stateClass + '"' +
       ' data-pedido-id="' + escapeHtml(pedido.id) + '"' +
       ' data-column="' + column + '"' +
-      ' draggable="true"' +
+      ' draggable="' + (column !== 'deposito') + '"' +
       ' onclick="openPlannerCardModal(\'' + escapeAttr(pedido.id) + '\')">' +
       '<div class="planner-card-cliente">' + cliente + '</div>' +
       (column === 'ordenes' ? _plannerFacturaHtml(pedido) : '') +
@@ -38665,7 +38838,7 @@ function renderPlannerModal() {
 
   if (_plannerModalTab === 'lineas') {
     body.innerHTML = _plannerUnirHtml(pedido) +
-      _plannerPorOrden(pedido, p => _plannerObservacionesHtml(p) + renderPlannerModalLineas(p));
+      _plannerPorOrden(pedido, p => _plannerEnviosHtml(p) + _plannerObservacionesHtml(p) + renderPlannerModalLineas(p));
   } else if (_plannerModalTab === 'adjuntos') {
     body.innerHTML = _plannerPorOrden(pedido, renderPlannerModalAdjuntos);
   } else if (_plannerModalTab === 'historial') {
@@ -39107,6 +39280,13 @@ function renderPlannerModalHistorial(pedido) {
             '</div>'
           );
         }).join('');
+        // Se superpone con Facturado y Cobrado: va aparte y no suma al total.
+        var _msNur = window.plannerDeposito?.activo ? _plannerNur.tiempoEnDeposito(pedido, Date.now()) : null;
+        var _enDepositoHtml = _msNur === null ? '' :
+          '<div style="display:flex;justify-content:space-between;padding:8px 0 0;font-size:13px;opacity:.7;">' +
+            '<div>En depósito (ya incluido arriba)</div>' +
+            '<div style="font-variant-numeric:tabular-nums;">' + escapeHtml(_pureBd.formatAge(0, _msNur)) + '</div>' +
+          '</div>';
         var _totalTxt = _pureBd.formatAge(0, _totalMs); // mismo truco: delta=totalMs
         _breakdownHtml =
           '<h4 style="font-size:11px;text-transform:uppercase;letter-spacing:.05em;opacity:.55;margin:0 0 8px;font-weight:600;">Timeline por columna</h4>' +
@@ -39116,6 +39296,7 @@ function renderPlannerModalHistorial(pedido) {
               '<div style="font-size:13px;">Total</div>' +
               '<div style="font-size:13px;font-variant-numeric:tabular-nums;">' + escapeHtml(_totalTxt) + '</div>' +
             '</div>' +
+            _enDepositoHtml +
           '</div>';
       }
     }
@@ -39436,6 +39617,7 @@ function detachFirebaseListeners(){
   n += off('unsubPlannerPedidos', unsubPlannerPedidos, () => unsubPlannerPedidos = null);
   n += off('unsubPlannerWaitlist', unsubPlannerWaitlist, () => unsubPlannerWaitlist = null);
   n += off('unsubPlannerConfig', unsubPlannerConfig, () => unsubPlannerConfig = null);
+  n += off('unsubPlannerDeposito', unsubPlannerDeposito, () => unsubPlannerDeposito = null);
   // v1342 (2026-10-15): cleanup del listener de Reparto para que no quede vivo
   // despues de logout si admin cerro sesion con modal abierto. CLAUDE.md regla 12.
   n += off('_unsubReparto', _unsubReparto, () => _unsubReparto = null);

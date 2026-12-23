@@ -1688,6 +1688,12 @@ service cloud.firestore {
       allow read, write: if false;
     }
 
+    // Remitos de la planilla de NUR y su configuracion. Solo Cloud Functions.
+    // El tablero usa el resumen que queda en cada pedido (depositoNur).
+    match /remitos_nur/{id} {
+      allow read, write: if false;
+    }
+
     // v1346 Telemetria del modal de sugerencias. Cada apertura crea un doc;
     // acciones se appendean mientras el modal esta abierto; cierra con closedAt.
     // Create/update solo del propio vendedor (email match). Read admin/gerente.

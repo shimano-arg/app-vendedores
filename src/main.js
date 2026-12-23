@@ -109,6 +109,7 @@ import {
 // revision_waitlist/ZPvU3dOUKtkMeNf1lnq)". Replica el fix v1469 server-side
 // pero para el cliente web SDK v8 (compat).
 import { isSanitizedPath, stripUndefined } from './pure/firestore-sanitize.js';
+import { esHorarioHabil } from './pure/horario-habil.js';
 import { L_BO_ENTRY_TEXTS } from './pure/l_bo_entry_texts.js';
 // v1471 §68 (2026-10-26): mensajes humanos para vendedores. Unica fuente de
 // verdad de los textos de error que ven en alert/confirm. Sin códigos, sin
@@ -878,6 +879,7 @@ const phase0 = {
     columnBreakdown,
     columnStats,
     formatAge,
+    esHorarioHabil,
     renderSkeletonRowsPure,
     reportCriticalErrorPure,
     stockAgregados: { buildAgregadosDeps, isVistaParcial, reservasDesactualizadas },

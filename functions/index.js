@@ -70,6 +70,9 @@ import { dashboardVentasCore } from './core/dashboard-ventas-core.js';
 // v1056 (2026-09-24): denormaliza attrs comerciales de la última visita al doc
 // del cliente en client_master. Última visita gana (LWW por fecha).
 import { denormVisitToClientMaster } from './core/denorm-visit-to-client-master-core.js';
+import { leerPlanilla } from './core/deposito-nur-sheets-client.js';
+import { sincronizarDeposito } from './core/deposito-nur-sync-core.js';
+import { CONFIG as DEPOSITO_NUR_CONFIG, vigilarDeposito } from './core/deposito-nur-vigia-core.js';
 // S-7 P0-A Fase 2 (2026-11-25): directory de users sin secretos. Cierra S04
 // para pantallas afectadas por #1445 (Planner + Master Clientes).
 import { getUsersDirectoryCore } from './core/directory-core.js';
@@ -559,6 +562,102 @@ export const plannerFastSyncToApp = onSchedule(
       };
     })
   )
+);
+
+/**
+ * Columna Depósito del Planner: lee la planilla de seguimiento de NUR y deja
+ * en cada pedido en qué estado están sus remitos (core/deposito-nur-*.js).
+ *
+ * Apagada mientras `app_config/feature_flags.deposito_nur_lectura_enabled` no
+ * sea true: no lee la planilla, no consulta SAP y no anota corridas.
+ */
+export const syncDepositoNurCF = onSchedule(
+  {
+    region: REGION,
+    schedule: 'every 10 minutes',
+    timeZone: 'America/Argentina/Buenos_Aires',
+    retryCount: 0,
+    maxInstances: 1,
+    memory: '512MiB',
+    timeoutSeconds: 300,
+    secrets: [SAP_SL_PASSWORD],
+  },
+  conHorario({ getDb: getFirestore, clave: 'depositoNur', cadaMinFuera: 60 }, async () => {
+    const db = getFirestore();
+    const flags = (await db.doc('app_config/feature_flags').get()).data() || {};
+    if (flags.deposito_nur_lectura_enabled !== true) return;
+    await conEstado('depositoNur', async () => {
+      const [sapSnap, configSnap] = await Promise.all([
+        db.doc('app_config/sap_integration').get(),
+        db.doc(DEPOSITO_NUR_CONFIG).get(),
+      ]);
+      const sl = (sapSnap.data() || {}).serviceLayer || {};
+      const { planillaId, cuenta } = configSnap.data() || {};
+      if (!sl.url || !sl.companyDB || !planillaId || !cuenta) {
+        return { ok: false, error: 'sin configurar' };
+      }
+      const r = await sincronizarDeposito({
+        fetch: globalThis.fetch,
+        sapConfig: {
+          url: sl.url,
+          companyDB: sl.companyDB,
+          userName: sl.username || sl.userName,
+          password: SAP_SL_PASSWORD.value(),
+        },
+        fbDb: db,
+        leerPlanilla: () => leerPlanilla({ fetch: globalThis.fetch, planillaId, cuenta }),
+        sesion: flags.sap_session_pool_disabled === true ? undefined : sesionReusada('depositoNur'),
+        log: (msg, extra) => console.log(msg, extra || {}),
+      });
+      const { avisos, ...resumen } = r;
+      if (r.cambiados || r.errores.length) {
+        console.log('syncDepositoNurCF', {
+          ...resumen,
+          avisos: avisos.length,
+          primerosAvisos: avisos.slice(0, 20),
+        });
+      }
+      return {
+        errores: r.errores.length,
+        detalle:
+          `${r.leidos} remitos, ${r.cambiados} con cambios, ${r.faltan + r.sinEnlace} por completar` +
+          (r.ultimoCambioEl
+            ? `. Último cambio en la planilla: ${new Date(r.ultimoCambioEl).toLocaleString(
+                'es-AR',
+                {
+                  timeZone: 'America/Argentina/Buenos_Aires',
+                  dateStyle: 'short',
+                  timeStyle: 'short',
+                }
+              )}`
+            : ''),
+      };
+    })();
+  })
+);
+
+/** Un mail si la planilla de NUR pasa más de una hora de trabajo sin leerse. */
+export const vigilarDepositoNurCF = onSchedule(
+  {
+    region: REGION,
+    schedule: 'every 30 minutes',
+    timeZone: 'America/Argentina/Buenos_Aires',
+    retryCount: 0,
+    maxInstances: 1,
+    memory: '256MiB',
+    timeoutSeconds: 60,
+    secrets: [GMAIL_APP_PASSWORD],
+  },
+  async () => {
+    const user = 'bot.shimano.pesca@gmail.com';
+    await vigilarDeposito({
+      db: getFirestore(),
+      enviar: (mail) =>
+        nodemailer
+          .createTransport({ service: 'gmail', auth: { user, pass: GMAIL_APP_PASSWORD.value() } })
+          .sendMail({ from: user, ...mail, to: mail.to.join(', ') }),
+    });
+  }
 );
 
 /**
