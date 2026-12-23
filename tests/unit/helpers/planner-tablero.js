@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { computeColumn } from '../../../src/domains/planner/compute-column.js';
 import * as plannerGrupos from '../../../src/domains/planner/grupos.js';
+import { esHorarioHabil } from '../../../src/pure/horario-habil.js';
 import { escapeHtml } from '../../../src/pure/normalize.js';
 import * as parseDateFlexible from '../../../src/pure/parse-date-flexible.js';
 import * as edad from '../../../src/pure/planner-column-age.js';
@@ -68,7 +69,7 @@ export function armarTablero({
   const window = {
     plannerGrupos,
     SYNC_STATUS: syncStatus,
-    __phase0: { pure: { ...edad, computeColumn, parseDateFlexible } },
+    __phase0: { pure: { ...edad, computeColumn, parseDateFlexible, esHorarioHabil } },
   };
   const api = new Function(
     'window',
