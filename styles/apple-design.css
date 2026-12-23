@@ -6992,6 +6992,12 @@
   min-width: 260px !important;
   max-width: none !important;
 }
+/* Con Depósito son seis: que entren todas en una pantalla de 1440. */
+@media (min-width: 769px) {
+  #planner-board-modal .planner-kanban:has([data-col="deposito"]) .planner-col {
+    min-width: 206px !important;
+  }
+}
 
 
 /* ============================================================
