@@ -255,7 +255,7 @@ describe('PR E v1577 §Decisión-1 — Interno crea pedidos solo para clientes p
     expect(r.errorCode === 'INTERNO_CLIENTE_FUERA_DE_PAREJA').toBe(false);
   });
 
-  it('cartera propia reasignada en Master Clientes pasa aunque la alta histórica sea vieja', async () => {
+  it('cartera propia reasignada en Master Clientes pasa aunque client_master sea viejo', async () => {
     const ownUid = 'int-own-master-uid';
     const deps = makeDeps({
       callerRole: 'interno',
@@ -276,7 +276,7 @@ describe('PR E v1577 §Decisión-1 — Interno crea pedidos solo para clientes p
         {
           cardCodeSap: 'C-MASTER-REASSIGNED',
           comercio: 'CLIENTE REASIGNADO',
-          assignedVendor: 'MAURICIO GIL',
+          assignedVendor: 'SANTIAGO ESTEBAN',
           status: 'approved',
         },
       ],
@@ -284,12 +284,11 @@ describe('PR E v1577 §Decisión-1 — Interno crea pedidos solo para clientes p
         {
           sapCardCode: 'C-MASTER-REASSIGNED',
           clientName: 'CLIENTE REASIGNADO',
-          vendor: 'SANTIAGO ESTEBAN',
+          vendor: 'MAURICIO GIL',
         },
       ],
     });
-    // Master Clientes is the current authoritative assignment; the approved
-    // alta deliberately remains stale to reproduce a reassignment.
+    // Reasignar en Master Clientes cambia el alta; client_master queda viejo.
     const payload = makePayload({
       ownerUid: 'forged-payload-uid',
       cardCode: 'C-MASTER-REASSIGNED',
@@ -322,7 +321,7 @@ describe('PR E v1577 §Decisión-1 — Interno crea pedidos solo para clientes p
         {
           cardCodeSap: 'C-REASSIGNED-AWAY',
           comercio: 'CLIENTE CAMBIO DE CARTERA',
-          assignedVendor: 'SANTIAGO ESTEBAN',
+          assignedVendor: 'MAURICIO GIL',
           status: 'approved',
         },
       ],
@@ -330,7 +329,7 @@ describe('PR E v1577 §Decisión-1 — Interno crea pedidos solo para clientes p
         {
           sapCardCode: 'C-REASSIGNED-AWAY',
           clientName: 'CLIENTE CAMBIO DE CARTERA',
-          vendor: 'MAURICIO GIL',
+          vendor: 'SANTIAGO ESTEBAN',
         },
       ],
       writeCalls: writes,

@@ -506,10 +506,13 @@ export async function resolveClientVendorServerSide(args) {
   //   1. override scope=shop con clientName match.
   //   2. override scope=loc con province + locName match.
   //   3. override scope=prov con province match.
-  //   4. `client_master.vendor` (cache del POINT; lo más cercano a OCRD base
+  //   4. alta SAP (`client_applications`) con ese CardCode. Al reasignar un
+  //      cliente la app cambia el alta y no toca `client_master`, que queda con
+  //      el vendedor de antes.
+  //   5. `client_master.vendor` (cache del POINT; lo más cercano a OCRD base
   //      que el server puede leer sin POINTS inline).
   //
-  // Si ninguna de las 4 fuentes resuelve → fallthrough al PASO 3 (pure con
+  // Si ninguna de las 5 fuentes resuelve → fallthrough al PASO 3 (pure con
   // approvedAltas) que preserva el comportamiento histórico para altas SAP.
 
   /** @type {any} */
@@ -599,7 +602,13 @@ export async function resolveClientVendorServerSide(args) {
       }
     }
   }
-  // 2.5d — client_master.vendor como aproximación del POINT cacheado.
+  // 2.5d — alta SAP con ese CardCode.
+  const alta = finalVendorKey ? null : findMasterRow({ cardCode, approvedAltas })?.alta;
+  if (alta) {
+    finalVendorKey = String(alta.assignedVendor).trim();
+    finalSource = 'approved_alta';
+  }
+  // 2.5e — client_master.vendor como aproximación del POINT cacheado.
   if (!finalVendorKey && clientMasterData) {
     const cmVendor = String(clientMasterData.vendor || '').trim();
     if (cmVendor) {
