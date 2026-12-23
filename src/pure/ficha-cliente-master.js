@@ -186,8 +186,10 @@ export function buildFichaClienteMaster(input) {
     add(ident, 'Tipo en SAP', first(a.sapCardType));
     if (a.sapValid !== undefined || a.sapFrozen !== undefined) {
       const est = [];
-      if (a.sapValid !== undefined) est.push(a.sapValid ? 'Activo' : 'Inactivo');
-      if (a.sapFrozen) est.push('Bloqueado');
+      // SAP manda 'tYES' / 'tNO' como texto: 'tNO' no puede contar como sí.
+      const si = (/** @type {any} */ v) => v === true || txt(v).toUpperCase() === 'TYES';
+      if (txt(a.sapValid)) est.push(si(a.sapValid) ? 'Activo' : 'Inactivo');
+      if (si(a.sapFrozen)) est.push('Bloqueado');
       add(ident, 'Estado en SAP', est.join(' · '));
     }
     add(ident, 'División SAP', first(a.sapDivision));
