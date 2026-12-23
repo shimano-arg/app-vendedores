@@ -46,6 +46,13 @@ export const SINCRONIZACIONES = /* @__PURE__ */ Object.freeze([
   { clave: 'importes', nombre: 'Importes de documentos', ruta: 'SAP → App', cadaMin: 30 },
   { clave: 'cobros', nombre: 'Cobros (revisión completa)', ruta: 'SAP → App', cadaMin: 60 },
   {
+    clave: 'depositoNur',
+    nombre: 'Estado de los envíos en NUR',
+    ruta: 'Planilla de NUR → App',
+    cadaMin: 10,
+    cadaMinFuera: 60,
+  },
+  {
     clave: 'facturasBq',
     nombre: 'Facturas y notas de crédito',
     ruta: 'SAP → BigQuery',
