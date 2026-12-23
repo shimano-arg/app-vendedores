@@ -40,3 +40,20 @@ describe('Categoría D', () => {
     expect(calcClientDiscount({ cliTipo: 'D' }, 1000000, 'CONTADO').pctTotal).toBe(0);
   });
 });
+
+describe('Estado en SAP', () => {
+  /** @param {any} alta */
+  const estado = (alta) => {
+    const secs = buildFichaClienteMaster({ entry: { nombre: 'X', tipo: 'sap_alta' }, alta });
+    const rows = (secs.find((s) => s.key === 'identificacion') || { rows: [] }).rows;
+    return (rows.find((r) => r.label === 'Estado en SAP') || {}).value;
+  };
+  it('tNO no cuenta como bloqueado ni como activo', () => {
+    expect(estado({ sapValid: 'tYES', sapFrozen: 'tNO' })).toBe('Activo');
+    expect(estado({ sapValid: 'tNO', sapFrozen: 'tYES' })).toBe('Inactivo · Bloqueado');
+  });
+  it('sigue aceptando valores sí/no y no inventa si falta el dato', () => {
+    expect(estado({ sapValid: true, sapFrozen: false })).toBe('Activo');
+    expect(estado({ sapValid: '', sapFrozen: '' })).toBeUndefined();
+  });
+});
