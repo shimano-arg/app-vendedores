@@ -1,0 +1,35 @@
+{
+ "description": null,
+ "friendlyName": null,
+ "labels": null,
+ "schema": [
+  {
+   "name": "mes",
+   "type": "DATE"
+  },
+  {
+   "name": "assigned_vendor",
+   "type": "STRING"
+  },
+  {
+   "name": "leads_contactados_con_doc_mes",
+   "type": "INTEGER"
+  },
+  {
+   "name": "leads_contactados_sin_doc_mes",
+   "type": "INTEGER"
+  },
+  {
+   "name": "leads_contactados_total_mes",
+   "type": "INTEGER"
+  },
+  {
+   "name": "leads_convertidos_ever",
+   "type": "INTEGER"
+  },
+  {
+   "name": "pct_conversion_ever",
+   "type": "FLOAT"
+  }
+ ]
+}

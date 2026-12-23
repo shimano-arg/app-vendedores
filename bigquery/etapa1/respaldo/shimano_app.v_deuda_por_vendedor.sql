@@ -1,5 +1,7 @@
-CREATE OR REPLACE VIEW `app-vendedores-shimano.shimano_app.v_deuda_por_vendedor` AS
-WITH facturas_abiertas AS (
+-- Respaldo etapa 1: definición de producción al 23/12/2026 (INFORMATION_SCHEMA.VIEWS).
+-- Volver a crearla tal cual: bigquery/etapa1/baja.py volver
+CREATE OR REPLACE VIEW `app-vendedores-shimano.shimano_app.v_deuda_por_vendedor`
+AS WITH facturas_abiertas AS (
   SELECT
     inv.card_code,
     inv.doc_entry,
@@ -62,4 +64,5 @@ SELECT
   MIN(doc_due_date) AS proxima_vencimiento,
   MAX(_sync_timestamp) AS _sync_timestamp
 FROM enriquecido
-GROUP BY assigned_vendor;
+GROUP BY assigned_vendor
+;

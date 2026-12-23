@@ -1,0 +1,75 @@
+{
+ "description": null,
+ "friendlyName": null,
+ "labels": null,
+ "schema": [
+  {
+   "name": "doc_id",
+   "type": "STRING"
+  },
+  {
+   "name": "cardcode",
+   "type": "STRING"
+  },
+  {
+   "name": "cliente",
+   "type": "STRING"
+  },
+  {
+   "name": "vendor",
+   "type": "STRING"
+  },
+  {
+   "name": "provincia",
+   "type": "STRING"
+  },
+  {
+   "name": "localidad",
+   "type": "STRING"
+  },
+  {
+   "name": "cli_tipo",
+   "type": "STRING"
+  },
+  {
+   "name": "credito_cheque_ars",
+   "type": "INTEGER"
+  },
+  {
+   "name": "fidelidad",
+   "type": "STRING"
+  },
+  {
+   "name": "pref_contacto",
+   "type": "STRING"
+  },
+  {
+   "name": "tamano",
+   "type": "STRING"
+  },
+  {
+   "name": "especializacion",
+   "type": "STRING"
+  },
+  {
+   "name": "tipo_local",
+   "type": "STRING"
+  },
+  {
+   "name": "updated_by",
+   "type": "STRING"
+  },
+  {
+   "name": "updated_at",
+   "type": "TIMESTAMP"
+  },
+  {
+   "name": "en_sap",
+   "type": "BOOLEAN"
+  },
+  {
+   "name": "perfil_completo",
+   "type": "BOOLEAN"
+  }
+ ]
+}

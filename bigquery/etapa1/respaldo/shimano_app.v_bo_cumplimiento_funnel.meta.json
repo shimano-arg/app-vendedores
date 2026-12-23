@@ -1,0 +1,39 @@
+{
+ "description": null,
+ "friendlyName": null,
+ "labels": null,
+ "schema": [
+  {
+   "name": "mes",
+   "type": "DATE"
+  },
+  {
+   "name": "total_pedidos_mes",
+   "type": "INTEGER"
+  },
+  {
+   "name": "pedidos_con_bo_historico",
+   "type": "INTEGER"
+  },
+  {
+   "name": "pedidos_con_bo_que_llegaron_a_sap",
+   "type": "INTEGER"
+  },
+  {
+   "name": "pedidos_via_stock_asig_batch",
+   "type": "INTEGER"
+  },
+  {
+   "name": "pedidos_via_stock_asig_batch_en_sap",
+   "type": "INTEGER"
+  },
+  {
+   "name": "tasa_bo_a_sap_pct",
+   "type": "FLOAT"
+  },
+  {
+   "name": "tasa_adopcion_stock_asig_pct",
+   "type": "FLOAT"
+  }
+ ]
+}

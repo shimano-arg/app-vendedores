@@ -1,0 +1,49 @@
+{
+ "description": null,
+ "friendlyName": "campaigns_raw_raw_latest",
+ "labels": null,
+ "schema": [
+  {
+   "name": "document_name",
+   "type": "STRING",
+   "mode": "NULLABLE",
+   "description": "The full name of the changed document, for example, projects/collection/databases/(default)/documents/users/me)."
+  },
+  {
+   "name": "document_id",
+   "type": "STRING",
+   "mode": "NULLABLE",
+   "description": "The document id as defined in the firestore database."
+  },
+  {
+   "name": "timestamp",
+   "type": "TIMESTAMP",
+   "mode": "NULLABLE",
+   "description": "The commit timestamp of this change in Cloud Firestore. If the operation is IMPORT, this timestamp is epoch to ensure that any operation on an imported document supersedes the IMPORT."
+  },
+  {
+   "name": "event_id",
+   "type": "STRING",
+   "mode": "NULLABLE",
+   "description": "The ID of the most-recent document change event that triggered the Cloud Function created by the extension. Empty for imports."
+  },
+  {
+   "name": "operation",
+   "type": "STRING",
+   "mode": "NULLABLE",
+   "description": "One of CREATE, UPDATE, IMPORT."
+  },
+  {
+   "name": "data",
+   "type": "STRING",
+   "mode": "NULLABLE",
+   "description": "The full JSON representation of the current document state."
+  },
+  {
+   "name": "old_data",
+   "type": "STRING",
+   "mode": "NULLABLE",
+   "description": "The full JSON representation of the document state before the indicated operation is applied."
+  }
+ ]
+}

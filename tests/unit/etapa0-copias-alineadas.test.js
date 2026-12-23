@@ -62,7 +62,6 @@ const SENTENCIAS = {
     'v_deuda_facturas_detalle',
     'v_cartera_vendor',
     'v_targets',
-    'v_deuda_por_vendedor',
     'v_facturado_cobrado_deuda_por_vendedor',
   ],
   // Lo despliega deploy_cobranzas.py entero: con la versión vieja deshace el error 8.
