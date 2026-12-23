@@ -6585,7 +6585,7 @@ _logT('script start');
 // Se loguea apenas arranca el script asi en F12 -> Console se ve clarito
 // que version esta corriendo. Tambien chequeamos contra la version del SW
 // para detectar desync (HTML nuevo + SW viejo o viceversa).
-const APP_VERSION = 'v1732';
+const APP_VERSION = 'v1733';
 window.APP_VERSION = APP_VERSION;
 
 // v1581 (2026-11-25): helper debounce global para buscadores pesados.
@@ -19143,6 +19143,60 @@ var _qvmClientes = [];
 var _qvmMarcados = new Set();
 var _qvmGuardados = new Set();
 var _qvmMeses = [];
+// VDI: visitas que cargó él (propias y en nombre de sus parejas VDE). Las que
+// van a nombre del VDE no están en visitsCache (que filtra por ownerUid).
+var _qvmVisitasCreadas = [];
+let unsubQvmCreadas = null;
+
+function _qvmEsVdi(){
+  return typeof userRole !== 'undefined' && userRole === 'interno';
+}
+
+function _qvmParejas(){
+  return (typeof myExternalPartners !== 'undefined' && Array.isArray(myExternalPartners)) ? myExternalPartners : [];
+}
+
+function _qvmEscucharCreadas(){
+  if (unsubQvmCreadas || !_qvmEsVdi() || typeof fbDb === 'undefined' || !fbDb || !currentUser) return;
+  unsubQvmCreadas = fbDb.collection('visits').where('createdByUid', '==', currentUser.uid)
+    .onSnapshot(qs => {
+      _qvmVisitasCreadas = [];
+      qs.forEach(d => _qvmVisitasCreadas.push(d.data()));
+      const el = document.getElementById('quick-visita-modal');
+      if (el && el.classList.contains('open')) _qvmRender(true);
+    }, err => console.warn('qvm visitas creadas', err));
+}
+
+// Nombre corto del vendedor para el filtro: "Z5 - Mauricio Gil".
+function _qvmNombreVendedor(clave){
+  const v = (typeof VENDORS !== 'undefined' && Array.isArray(VENDORS)) ? VENDORS.find(x => x.key === clave) : null;
+  return v && v.label ? String(v.label).split(' (')[0] : clave;
+}
+
+function _qvmLlenarVendedores(){
+  const wrap = document.getElementById('qvm-vendedor-wrap');
+  const sel = document.getElementById('qvm-vendedor');
+  if (!wrap || !sel) return;
+  while (sel.firstChild) sel.removeChild(sel.firstChild);
+  const vendedores = window.visitasRapidas.vendedoresDeLista(_qvmClientes);
+  if (!_qvmEsVdi() || vendedores.length < 2) { wrap.style.display = 'none'; return; }
+  const todos = document.createElement('option');
+  todos.value = ''; todos.textContent = 'Todos (' + _qvmClientes.length + ')';
+  sel.appendChild(todos);
+  vendedores.forEach(v => {
+    const opt = document.createElement('option');
+    opt.value = v.clave; opt.textContent = _qvmNombreVendedor(v.clave) + ' (' + v.cantidad + ')';
+    sel.appendChild(opt);
+  });
+  sel.value = '';
+  wrap.style.display = '';
+}
+
+function _qvmVendedorSel(){
+  const sel = document.getElementById('qvm-vendedor');
+  const wrap = document.getElementById('qvm-vendedor-wrap');
+  return (sel && wrap && wrap.style.display !== 'none') ? (sel.value || '') : '';
+}
 
 function _qvmMesSel(){
   const sel = document.getElementById('qvm-mes');
@@ -19156,7 +19210,8 @@ function _qvmRegistrados(){
   const partner = (typeof getActingVendorPartner === 'function') ? getActingVendorPartner() : null;
   const visitas = [].concat(
     (typeof visitsCache !== 'undefined' && Array.isArray(visitsCache)) ? visitsCache : [],
-    (partner && typeof visitsCachePartner !== 'undefined' && Array.isArray(visitsCachePartner)) ? visitsCachePartner : []
+    (partner && typeof visitsCachePartner !== 'undefined' && Array.isArray(visitsCachePartner)) ? visitsCachePartner : [],
+    _qvmEsVdi() ? _qvmVisitasCreadas : []
   );
   const out = vr.yaRegistrados(visitas, { mes: m.mes, anio: m.anio, tipo: _qvmMode });
   const pre = _qvmMode + '|' + m.value + '|';
@@ -19175,11 +19230,10 @@ window.openQuickVisitaModal = function(mode){
   if (head) head.style.background = isContacto ? 'linear-gradient(135deg,#0f766e,#14b8a6)' : 'linear-gradient(135deg,#f59e0b,#d97706)';
   if (title) title.textContent = isContacto ? 'Contacto Rápido' : 'Visita Rápida';
   if (subt) subt.textContent = isContacto ? 'Tildá los clientes que contactaste en el mes.' : 'Tildá los clientes que visitaste en el mes.';
-  // Cartera: la del vendedor por el que se carga (pareja), o la permitida.
-  const partner = (typeof getActingVendorPartner === 'function') ? getActingVendorPartner() : null;
-  const permitidos = partner
-    ? new Set([String(partner.vendor || '').toUpperCase().trim()])
-    : ((typeof getMyAllowedVendorKeys === 'function') ? getMyAllowedVendorKeys() : null);
+  // Cartera: la permitida. El VDI ve la suya y la de sus parejas VDE, y la
+  // achica con el filtro Vendedor; cada visita queda a nombre del VDE dueño
+  // del cliente (ver _qvmGuardarUno).
+  const permitidos = (typeof getMyAllowedVendorKeys === 'function') ? getMyAllowedVendorKeys() : null;
   _qvmClientes = vr.clientesParaTildar({
     puntos: (typeof POINTS !== 'undefined' && POINTS) ? POINTS : [],
     altas: (typeof approvedAltasList !== 'undefined' && Array.isArray(approvedAltasList)) ? approvedAltasList : [],
@@ -19188,6 +19242,8 @@ window.openQuickVisitaModal = function(mode){
     codigoDe: (n) => (typeof sapGetClienteCode === 'function') ? (sapGetClienteCode(n) || '') : '',
     permitidos: permitidos,
   });
+  _qvmLlenarVendedores();
+  _qvmEscucharCreadas();
   _qvmMeses = vr.mesesRapidos(new Date());
   const selMes = document.getElementById('qvm-mes');
   if (selMes) {
@@ -19206,6 +19262,9 @@ window.openQuickVisitaModal = function(mode){
   if (comentarioEl) comentarioEl.value = '';
   _qvmRender();
   document.getElementById('quick-visita-modal').classList.add('open');
+  // Con el modal oculto el navegador ignora el scroll: volver arriba ya abierto.
+  const listEl = document.getElementById('qvm-list');
+  if (listEl) listEl.scrollTop = 0;
 };
 
 window.closeQuickVisitaModal = function(){
@@ -19231,26 +19290,39 @@ window._qvmOnMes = function(){
   _qvmRender();
 };
 
-window._qvmRender = function(){
+// Resumen, botón Guardar y aviso de cambios. Se llama solo al tildar, sin
+// rehacer la lista: rehacerla la llevaba arriba de todo y parecía que el
+// cliente tildado cambiaba de lugar.
+function _qvmActualizarResumen(reg, visibles, filtrado){
   const vr = window.visitasRapidas;
-  const list = document.getElementById('qvm-list');
-  if (!list || !vr) return;
-  const q = (document.getElementById('qvm-search') || {}).value || '';
-  const visibles = vr.filtrarClientesRapidos(_qvmClientes, q);
-  const reg = _qvmRegistrados();
   let ya = 0;
-  _qvmClientes.forEach(c => { if (reg.has(window.visitasRapidas.claveCliente(c.nombre))) ya++; });
+  _qvmClientes.forEach(c => { if (reg.has(vr.claveCliente(c.nombre))) ya++; });
   const stats = document.getElementById('qvm-stats');
-  if (stats) stats.textContent = vr.textoResumen(_qvmMarcados.size, ya, _qvmClientes.length) + (q.trim() ? ' (filtrados: ' + visibles.length + ')' : '');
+  if (stats) stats.textContent = vr.textoResumen(_qvmMarcados.size, ya, _qvmClientes.length) + (filtrado ? ' (filtrados: ' + visibles.length + ')' : '');
   const btn = document.getElementById('qvm-submit-btn');
   const info = document.getElementById('qvm-dirty-info');
   if (btn) { btn.disabled = !_qvmMarcados.size; btn.style.opacity = _qvmMarcados.size ? '1' : '0.5'; btn.style.cursor = _qvmMarcados.size ? 'pointer' : 'not-allowed'; }
   if (info) info.textContent = _qvmMarcados.size ? 'Cambios sin guardar' : '';
+}
+
+// mantenerScroll: true al redibujar por un guardado o un dato nuevo, para
+// que la lista quede donde estaba. Al cambiar búsqueda o filtro vuelve arriba.
+window._qvmRender = function(mantenerScroll){
+  const vr = window.visitasRapidas;
+  const list = document.getElementById('qvm-list');
+  if (!list || !vr) return;
+  const scrollPrevio = mantenerScroll === true ? list.scrollTop : 0;
+  const q = (document.getElementById('qvm-search') || {}).value || '';
+  const vendedorSel = _qvmVendedorSel();
+  const visibles = vr.filtrarClientesRapidos(_qvmClientes, q, vendedorSel);
+  const filtrado = !!(q.trim() || vendedorSel);
+  const reg = _qvmRegistrados();
+  _qvmActualizarResumen(reg, visibles, filtrado);
   while (list.firstChild) list.removeChild(list.firstChild);
   if (!visibles.length) {
     const empty = document.createElement('div');
     empty.style.cssText = 'padding:30px;text-align:center;color:#86868b;font-size:13px';
-    empty.textContent = q.trim() ? 'Sin resultados para "' + q.trim() + '".' : 'No hay clientes en tu cartera.';
+    empty.textContent = q.trim() ? 'Sin resultados para "' + q.trim() + '".' : (vendedorSel ? 'Ese vendedor no tiene clientes para tildar.' : 'No hay clientes en tu cartera.');
     list.appendChild(empty);
     return;
   }
@@ -19267,7 +19339,8 @@ window._qvmRender = function(){
     cb.style.cssText = 'width:18px;height:18px;accent-color:#007aff;flex-shrink:0;cursor:' + (yaReg ? 'default' : 'pointer');
     cb.addEventListener('change', function(){
       if (cb.checked) _qvmMarcados.add(c.nombre); else _qvmMarcados.delete(c.nombre);
-      _qvmRender();
+      row.style.background = cb.checked ? 'rgba(0,122,255,.05)' : '';
+      _qvmActualizarResumen(reg, visibles, filtrado);
     });
     row.appendChild(cb);
     const infoEl = document.createElement('div');
@@ -19284,6 +19357,7 @@ window._qvmRender = function(){
     row.appendChild(infoEl);
     list.appendChild(row);
   });
+  list.scrollTop = scrollPrevio;
 };
 
 // Guarda UNA visita/contacto rápido: el mismo documento que el flujo de
@@ -19291,7 +19365,9 @@ window._qvmRender = function(){
 async function _qvmGuardarUno(cli, mes, anio, comentario){
   const isContacto = _qvmMode === 'contacto';
   const now = new Date();
-  const actingPartner = (typeof getActingVendorPartner === 'function') ? getActingVendorPartner() : null;
+  // VDI: la visita va a nombre del VDE dueño del cliente si es su pareja;
+  // si el cliente es suyo (o de un vendedor sin pareja cargada), a su nombre.
+  const actingPartner = _qvmEsVdi() ? window.visitasRapidas.parejaDuenaDelCliente(cli, _qvmParejas()) : null;
   const ownerUid = actingPartner ? actingPartner.uid : currentUser.uid;
   const ownerEmail = actingPartner ? actingPartner.email || '' : currentUser.email || '';
   const vendorKey = actingPartner ? actingPartner.vendor || '' : ((typeof assignedVendor !== 'undefined') ? (assignedVendor || '') : '');
@@ -19357,7 +19433,7 @@ async function _qvmGuardarUno(cli, mes, anio, comentario){
   const ref = await fbDb.collection('visits').add(data);
   try {
     if (typeof logOp === 'function') logOp('visit_quick_create', 'visits/' + ref.id, cli.nombre, {
-      cliente: cli.nombre, mes, anio, mode: _qvmMode,
+      cliente: cli.nombre, mes, anio, mode: _qvmMode, enNombreDe: actingPartner ? (actingPartner.vendor || '') : '',
     });
   } catch (_e) {}
 }
@@ -19369,7 +19445,17 @@ window.submitQuickVisita = async function(){
   if (!m || !elegidos.length) return;
   const isContacto = _qvmMode === 'contacto';
   const palabra = isContacto ? (elegidos.length === 1 ? 'contacto' : 'contactos') : (elegidos.length === 1 ? 'visita' : 'visitas');
-  if (!confirm('¿Guardar ' + elegidos.length + ' ' + palabra + ' de ' + m.label + '?')) return;
+  let aNombre = '';
+  if (_qvmEsVdi()) {
+    const cuenta = new Map();
+    elegidos.forEach(c => {
+      const p = window.visitasRapidas.parejaDuenaDelCliente(c, _qvmParejas());
+      const k = p ? (p.displayName || p.vendor) : 'Vos';
+      cuenta.set(k, (cuenta.get(k) || 0) + 1);
+    });
+    aNombre = '\n\nQuedan a nombre de:\n' + [...cuenta.entries()].map(([k, n]) => '· ' + k + ': ' + n).join('\n');
+  }
+  if (!confirm('¿Guardar ' + elegidos.length + ' ' + palabra + ' de ' + m.label + '?' + aNombre)) return;
   const comentario = String((document.getElementById('qvm-comentario') || {}).value || '').trim();
   if (btn) { btn.disabled = true; btn.textContent = 'Guardando…'; }
   let ok = 0;
@@ -19388,7 +19474,7 @@ window.submitQuickVisita = async function(){
     alert('Se guardaron ' + ok + ' de ' + elegidos.length + '. Los que faltan siguen tildados: volvé a tocar Guardar.\n\nError: ' + (e.message || e));
   } finally {
     if (btn) btn.textContent = 'Guardar';
-    _qvmRender();
+    _qvmRender(true);
   }
 };
 
@@ -39386,6 +39472,7 @@ function detachFirebaseListeners(){
   n += off('unsubMyNotifs', unsubMyNotifs, () => unsubMyNotifs = null);
   n += off('unsubMyExternalPartners', unsubMyExternalPartners, () => unsubMyExternalPartners = null);
   n += off('unsubVisitsPartner', unsubVisitsPartner, () => unsubVisitsPartner = null);
+  n += off('unsubQvmCreadas', unsubQvmCreadas, () => { unsubQvmCreadas = null; _qvmVisitasCreadas = []; });
   // v1584 §17 §108: unsubMySentTasks + unsubAltaCliMine viven en chunk lazy
   // `notificaciones`. Si el user hace logout sin haber abierto el panel, el
   // chunk nunca cargó y las free refs tiran ReferenceError que CORTA el detach
@@ -41962,9 +42049,16 @@ if ('serviceWorker' in navigator) {
       <button class="modal-close" onclick="closeQuickVisitaModal()">&times;</button>
     </div>
     <div style="padding:16px 26px 20px;display:flex;flex-direction:column;gap:12px;flex:1 1 0;overflow:hidden;min-height:0;box-sizing:border-box">
-      <div style="flex-shrink:0">
-        <label style="font-size:11px;color:#86868b;display:block;margin-bottom:4px;font-weight:600;text-transform:uppercase">Mes</label>
-        <select id="qvm-mes" onchange="_qvmOnMes()" style="width:100%;max-width:280px;padding:9px 12px;border:0.5px solid rgba(0,0,0,.12);border-radius:10px;font-size:14px;background:#fff;outline:none;font-family:inherit"></select>
+      <div style="flex-shrink:0;display:flex;gap:12px;flex-wrap:wrap">
+        <div style="flex:1 1 200px;max-width:280px">
+          <label style="font-size:11px;color:#86868b;display:block;margin-bottom:4px;font-weight:600;text-transform:uppercase">Mes</label>
+          <select id="qvm-mes" onchange="_qvmOnMes()" style="width:100%;padding:9px 12px;border:0.5px solid rgba(0,0,0,.12);border-radius:10px;font-size:14px;background:#fff;outline:none;font-family:inherit"></select>
+        </div>
+        <!-- Filtro Vendedor: solo para VDI (ve la cartera de sus parejas VDE). -->
+        <div id="qvm-vendedor-wrap" style="flex:1 1 200px;max-width:320px;display:none">
+          <label style="font-size:11px;color:#86868b;display:block;margin-bottom:4px;font-weight:600;text-transform:uppercase">Vendedor</label>
+          <select id="qvm-vendedor" onchange="_qvmRender()" style="width:100%;padding:9px 12px;border:0.5px solid rgba(0,0,0,.12);border-radius:10px;font-size:14px;background:#fff;outline:none;font-family:inherit"></select>
+        </div>
       </div>
       <input type="search" id="qvm-search" placeholder="Buscar cliente por nombre, localidad o código…" oninput="_qvmRender()" style="padding:11px 16px;border:0.5px solid rgba(0,0,0,.1);border-radius:10px;font-size:14px;font-family:inherit;outline:none;flex-shrink:0;box-sizing:border-box;width:100%">
       <div id="qvm-stats" style="padding:9px 14px;background:rgba(0,122,255,.06);border:0.5px solid rgba(0,122,255,.14);border-radius:10px;font-size:12px;color:#007aff;flex-shrink:0;font-family:inherit">0 nuevos</div>
