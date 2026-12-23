@@ -6583,7 +6583,7 @@ _logT('script start');
 // Se loguea apenas arranca el script asi en F12 -> Console se ve clarito
 // que version esta corriendo. Tambien chequeamos contra la version del SW
 // para detectar desync (HTML nuevo + SW viejo o viceversa).
-const APP_VERSION = 'v1728';
+const APP_VERSION = 'v1729';
 window.APP_VERSION = APP_VERSION;
 
 // v1581 (2026-11-25): helper debounce global para buscadores pesados.
@@ -13947,6 +13947,7 @@ let auditLogCache = []; // entradas del operations_log ordenadas por timestamp d
 const AUDIT_ACTION_LABELS = {
   backorder_carga: 'Decidir backorder',
   backorder_carga_sin_decision: 'Backorder sin decidir',
+  borrar_orden_espera: 'Borrar orden en espera',
   dtw_export: 'Export ZIP DTW',
   role_change: 'Cambio de rol',
   role_create: 'Alta de rol',
@@ -28023,6 +28024,31 @@ window.waitlistEditOrden = async function(){
   }
 };
 
+// Borra una orden en espera y deja registro de quién, cuándo y qué tenía. Van en
+// el mismo batch: si uno falla no se hace ninguno, no hay borrado sin registro.
+// Las órdenes que se borran porque ya se confirmaron no pasan por acá.
+window._borrarOrdenEspera = async function(w, action, extra){
+  if (!currentUser) throw new Error('Sin sesión');
+  const batch = fbDb.batch();
+  batch.delete(fbDb.collection('revision_waitlist').doc(w._id));
+  batch.set(fbDb.collection('operations_log').doc(), {
+    action,
+    entityType: 'revision_waitlist/' + w._id,
+    entityName: w.clientName || '',
+    details: Object.assign({
+      orderNumber: String(w.orderNumber || ''),
+      cardCode: w.clientCardCode || '',
+      cargadaPor: w.ownerEmail || '',
+      productos: (w.items || []).map(i => i.code + ' x' + i.qty),
+    }, extra || {}),
+    userUid: currentUser.uid,
+    userEmail: currentUser.email || '',
+    userRole: userRole || '',
+    timestamp: firebase.firestore.FieldValue.serverTimestamp(),
+  });
+  await batch.commit();
+};
+
 // Borrar pedido en espera (con confirmacion).
 // v1398 §40.6: branchear por tipo de waitlist. CPST (source=stock-asignado-batch
 // o pedidosOrigenes/items[].asigRefs populated) abre modal con 2 opciones. Normal
@@ -28036,7 +28062,7 @@ window.waitlistDeleteCurrent = async function(){
     // Flow histórico para órdenes normales.
     if (!confirm('Borrar este pedido en espera de ' + w.clientName + '?\n\nEsta accion es irreversible.')) return;
     try {
-      await fbDb.collection('revision_waitlist').doc(w._id).delete();
+      await window._borrarOrdenEspera(w, 'borrar_orden_espera');
       showSyncTag('Pedido en espera borrado');
       closeWaitlistCardModal();
     } catch(e) {
@@ -28185,7 +28211,9 @@ window._wcardDeleteChoicePick = async function(choice){
     } else {
       // 'solo_borrador': NO toca pedidos ajenos — solo borra el waitlist.
       // No pasa por la CF (isReader cubre delete/update de waitlist propio).
-      await fbDb.collection('revision_waitlist').doc(w._id).delete();
+      await window._borrarOrdenEspera(w, 'cpst_delete_solo_borrador', {
+        unidadesReservadasSiguenVigentes: refs.reduce((s, r) => s + (Number(r.qtyAsignada) || 0), 0),
+      });
     }
     if (choice === 'rechazo_cpst') {
       if (typeof showSyncTag === 'function') showSyncTag('Pedido borrado · ' + unitsCancelled + 'u ASIG canceladas');
@@ -28202,14 +28230,6 @@ window._wcardDeleteChoicePick = async function(choice){
       } catch (_e) {}
     } else {
       if (typeof showSyncTag === 'function') showSyncTag('Pedido borrado · ASIG sigue reservada');
-      try {
-        if (typeof logOp === 'function') logOp('cpst_delete_solo_borrador', 'revision_waitlist/' + w._id, w.clientName, {
-          cliente: w.clientName,
-          cardCode: w.clientCardCode,
-          orderNumber: w.orderNumber,
-          unidadesReservadasSiguenVigentes: refs.reduce((s, r) => s + (Number(r.qtyAsignada) || 0), 0),
-        });
-      } catch (_e) {}
     }
     if (modal) modal.classList.remove('open');
     window._wcardDeleteChoicePending = null;
@@ -28371,7 +28391,7 @@ window.waitlistRemoveItem = async function(docId, idx){
       return;
     }
     try {
-      await fbDb.collection('revision_waitlist').doc(docId).delete();
+      await window._borrarOrdenEspera(w, 'borrar_orden_espera');
       showSyncTag('Pedido en espera borrado (sin productos)');
       closeWaitlistCardModal();
     } catch(e) {
