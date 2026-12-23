@@ -114,4 +114,4 @@ Hay que tener en cuenta lo siguiente:
 
 - `shimano_app.sap_clients_raw_raw_changelog` y `sap_clients_raw_raw_latest` los escribía la instancia `sap-clients-bq` de la extensión. Se desinstaló el 23/12/2026, antes de dar de baja los dos objetos.
 - `shimano_app.campaigns_raw_raw_latest` la mantiene la instancia `campaigns-bq`, que sigue en uso. Por eso salió de la lista de la etapa 1.
-- `firestore_export.*` no lo escribe ninguna instancia: las 7 instancias activas y las 4 viejas con error exportan a `shimano_app`.
+- `firestore_export.*` no lo escribe ninguna instancia: las 6 instancias activas exportan a `shimano_app`. La de `sap_clients` y las 4 viejas con error se desinstalaron el 23/12/2026.
