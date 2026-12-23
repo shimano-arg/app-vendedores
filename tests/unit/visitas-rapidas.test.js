@@ -4,7 +4,9 @@ import {
   clientesParaTildar,
   filtrarClientesRapidos,
   mesesRapidos,
+  parejaDuenaDelCliente,
   textoResumen,
+  vendedoresDeLista,
   yaRegistrados,
 } from '../../src/pure/visitas-rapidas.js';
 
@@ -100,5 +102,55 @@ describe('buscador, meses y resumen', () => {
   it('resumen', () => {
     expect(textoResumen(3, 2, 85)).toBe('3 nuevos · 2 ya registrados · 85 clientes');
     expect(textoResumen(1, 0, 1)).toBe('1 nuevo · 1 cliente');
+  });
+});
+
+describe('filtro por vendedor (VDI)', () => {
+  const base = {
+    puntos: PUNTOS,
+    altas: [{ comercio: 'ALTA SAP', cardCodeSap: 'C9', assignedVendor: ' vend c ' }],
+    esConfirmado: confirmado,
+    vendedorDe,
+    permitidos: null,
+  };
+  it('cada cliente trae la clave de su vendedor en mayúsculas', () => {
+    const r = clientesParaTildar(base);
+    expect(Object.fromEntries(r.map((c) => [c.nombre, c.vendedor]))).toEqual({
+      'ALTA SAP': 'VEND C',
+      'CLIENTE DOS': 'VEND A',
+      'CLIENTE TRES': 'VEND B',
+      'CLIENTE UNO': 'VEND A',
+    });
+  });
+  it('lista los vendedores con su cantidad, ordenados', () => {
+    expect(vendedoresDeLista(clientesParaTildar(base))).toEqual([
+      { clave: 'VEND A', cantidad: 2 },
+      { clave: 'VEND B', cantidad: 1 },
+      { clave: 'VEND C', cantidad: 1 },
+    ]);
+    expect(vendedoresDeLista([{ nombre: 'X', vendedor: '' }])).toEqual([]);
+  });
+  it('filtra por vendedor y combina con la búsqueda, sin cambiar el orden', () => {
+    const r = clientesParaTildar(base);
+    expect(filtrarClientesRapidos(r, '', 'vend a').map((c) => c.nombre)).toEqual([
+      'CLIENTE DOS',
+      'CLIENTE UNO',
+    ]);
+    expect(filtrarClientesRapidos(r, 'uno', 'VEND A').map((c) => c.nombre)).toEqual([
+      'CLIENTE UNO',
+    ]);
+    expect(filtrarClientesRapidos(r, 'uno', 'VEND B')).toEqual([]);
+    expect(filtrarClientesRapidos(r, '', '')).toBe(r);
+  });
+  it('la visita va a nombre de la pareja VDE dueña del cliente', () => {
+    const parejas = [
+      { uid: 'u-a', vendor: 'Vend A' },
+      { uid: '', vendor: 'VEND B' },
+    ];
+    expect(parejaDuenaDelCliente({ nombre: 'X', vendedor: 'VEND A' }, parejas)).toBe(parejas[0]);
+    // Sin uid no hay a quién asignarla: queda a nombre de quien la carga.
+    expect(parejaDuenaDelCliente({ nombre: 'X', vendedor: 'VEND B' }, parejas)).toBeNull();
+    expect(parejaDuenaDelCliente({ nombre: 'X', vendedor: 'VEND Z' }, parejas)).toBeNull();
+    expect(parejaDuenaDelCliente({ nombre: 'X', vendedor: '' }, parejas)).toBeNull();
   });
 });
