@@ -168,6 +168,7 @@ function getClientCategoryBadgeHtml(province, locName, name, opts) {
       A: { bg: '#059669', title: 'A - 3% fijo + 3% CONTADO' },
       B: { bg: '#0284c7', title: 'B - sin descuento' },
       C: { bg: '#64748b', title: 'C - sin descuento' },
+      D: { bg: '#64748b', title: 'D - sin descuento' },
     };
     const s = styles[tipo];
     if (!s) return '';

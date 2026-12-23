@@ -15,7 +15,7 @@
 
 /**
  * Categoría comercial del cliente (impacta descuentos).
- * @typedef {'P' | 'A' | 'B' | 'C' | ''} ClientTipo
+ * @typedef {'P' | 'A' | 'B' | 'C' | 'D' | ''} ClientTipo
  */
 
 /**

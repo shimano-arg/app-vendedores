@@ -4891,6 +4891,7 @@ body.can-revision .pm-back-to-waitlist{display:inline-flex}
           <option value="A">Cat A</option>
           <option value="B">Cat B</option>
           <option value="C">Cat C</option>
+          <option value="D">Cat D</option>
           <option value="__none__">(sin categoria)</option>
         </select>
         <select id="mc-filt-fidelidad" onchange="renderMasterClientesTable()" style="display:none">
@@ -5388,6 +5389,7 @@ body.can-revision .pm-back-to-waitlist{display:inline-flex}
             <option value="A">A - fijo 3% / anticipado 3%</option>
             <option value="B">B - sin descuento</option>
             <option value="C">C - sin descuento</option>
+            <option value="D">D - sin descuento</option>
           </select>
         </div>
         <div style="margin-bottom:10px">
@@ -6583,7 +6585,7 @@ _logT('script start');
 // Se loguea apenas arranca el script asi en F12 -> Console se ve clarito
 // que version esta corriendo. Tambien chequeamos contra la version del SW
 // para detectar desync (HTML nuevo + SW viejo o viceversa).
-const APP_VERSION = 'v1729';
+const APP_VERSION = 'v1730';
 window.APP_VERSION = APP_VERSION;
 
 // v1581 (2026-11-25): helper debounce global para buscadores pesados.

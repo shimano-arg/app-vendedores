@@ -14,12 +14,12 @@
  */
 
 /** @type {Record<string, number>} */
-const FIJO_PCT = { P: 6, A: 3, B: 0, C: 0 };
+const FIJO_PCT = { P: 6, A: 3, B: 0, C: 0, D: 0 };
 /** @type {Record<string, number>} */
-const ANTIC_PCT = { P: 5, A: 3, B: 0, C: 0 };
+const ANTIC_PCT = { P: 5, A: 3, B: 0, C: 0, D: 0 };
 
 /**
- * @typedef {'P'|'A'|'B'|'C'|''|null} ClientTipo
+ * @typedef {'P'|'A'|'B'|'C'|'D'|''|null} ClientTipo
  * @typedef {{ cliTipo?: ClientTipo }} ClientData
  * @typedef {{
  *   tipo: string,
