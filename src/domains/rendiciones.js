@@ -50,11 +50,10 @@ import { chequearMatchDuplicado, normalizarTicket } from '../pure/rendicion-dupl
 // invoca geminiOcrProxy (functions/index.js) que la usa server-side.
 // GEMINI_MODEL + prompt viven en functions/core/gemini-ocr-core.js.
 async function extractTicketDataWithGemini(dataUrl) {
-  // dataUrl: 'data:image/jpeg;base64,...'
-  const m = /^data:(image\/\w+);base64,(.+)$/.exec(dataUrl || '');
-  if (!m) throw new Error('Formato de imagen invalido');
-  const mimeType = m[1];
-  const imageBase64 = m[2];
+  // dataUrl: 'data:image/jpeg;base64,...' o 'data:application/pdf;base64,...'
+  const d = datosComprobante(dataUrl);
+  if (!d) throw new Error('Formato de archivo invalido');
+  const { mimeType, base64: imageBase64 } = d;
 
   // Region matchea el deploy del CF (southamerica-east1). Sin region
   // firebase.functions() default us-central1 y da 404. Ver
@@ -333,8 +332,8 @@ function refreshRendAdjGrid() {
 window.onRendFotoTicket = async function (input) {
   const f = input.files && input.files[0];
   if (!f) return;
-  // 2026-12-22: factura en PDF. Va tal cual (sin compresión) y sin lectura
-  // con IA, que solo lee fotos: los campos se completan a mano.
+  // Factura en PDF: va tal cual (sin compresión) y se lee con IA igual que
+  // las fotos (2026-12-23).
   const esPdf = f.type === 'application/pdf' || /\.pdf$/i.test(f.name || '');
   if (esPdf) {
     input.value = '';
@@ -358,12 +357,7 @@ window.onRendFotoTicket = async function (input) {
       return;
     }
     refreshRendFotoGrid();
-    const statusEl = document.getElementById('rd-ocr-status');
-    if (statusEl) {
-      statusEl.textContent =
-        'PDF cargado. Completá los campos a mano: la lectura automática solo funciona con fotos.';
-      statusEl.style.cssText = 'margin-top:8px;font-size:11px;color:var(--text-secondary)';
-    }
+    runRendGastoOcr(false);
     return;
   }
   rdGastoFotoNombre = '';
@@ -398,11 +392,7 @@ window.reRunRendGastoOcr = function () {
 
 async function runRendGastoOcr(isManualRetry) {
   if (!rdGastoFoto) {
-    alert('Primero subi una foto del ticket.');
-    return;
-  }
-  if (datosComprobante(rdGastoFoto)?.tipo === 'pdf') {
-    alert('La lectura automática solo funciona con fotos. Con PDF completá los campos a mano.');
+    alert('Primero subi una foto o PDF del ticket.');
     return;
   }
   const statusEl = document.getElementById('rd-ocr-status');
@@ -412,7 +402,10 @@ async function runRendGastoOcr(isManualRetry) {
     statusEl.style.display = '';
   }
   try {
-    const data = await extractTicketDataWithGemini(rdGastoFoto);
+    const leido = rdGastoFoto;
+    const data = await extractTicketDataWithGemini(leido);
+    // Si mientras tanto sacó o cambió el archivo, no pisar los campos.
+    if (rdGastoFoto !== leido) return;
     fillRendGastoFormFromOcr(data);
     if (statusEl) {
       statusEl.innerHTML =
