@@ -8,13 +8,15 @@ Uso (desde la raíz del repo):
   python bigquery/etapa1/baja.py revisar [--sap-clients]
       Solo lectura. Corre los controles y muestra qué haría. Es lo que se corre
       primero y lo único que se puede correr sin el OK de Mariano.
-  python bigquery/etapa1/baja.py aplicar [--sap-clients] [--forzar-uso]
+  python bigquery/etapa1/baja.py aplicar [--sap-clients] [--forzar-uso] [--solo ds.nombre ...]
       Corre los controles y, si pasan todos, aplica la baja objeto por objeto.
-      Se detiene en el primer error.
+      Se detiene en el primer error. Una vista original se borra solo después de
+      comprobar que su copia _baja_ existe y tiene la definición esperada.
   python bigquery/etapa1/baja.py volver [--sap-clients] [--solo ds.nombre ...]
       Vuelta atrás: renombra las tablas a su nombre original y recrea cada vista
       desde bigquery/etapa1/respaldo/ (definición de producción del 23/12/2026),
-      y recién después borra la copia _baja_.
+      comprueba que quedó igual al respaldo y recién después borra la copia _baja_.
+      Las tablas se comparan contra su esquema guardado.
 
 --sap-clients suma sap_clients_raw_raw_changelog y sap_clients_raw_raw_latest de
 shimano_app. Solo se puede usar después de desinstalar la exportación de sap_clients
@@ -150,17 +152,46 @@ def sentencias_aplicar(obj, tablas_en_baja):
     _, cuerpo = respaldo_vista(ds, nombre)
     nuevo = cuerpo_baja(ds, nombre, cuerpo, tablas_en_baja).strip().rstrip(';')
     desc = f'Baja etapa 1 de normalización. Original: {ds}.{nombre}. Volver: bigquery/etapa1/baja.py volver'
-    return (f'CREATE VIEW `{PROYECTO}.{ds}.{PREFIJO}{nombre}`\n'
-            f"OPTIONS(description='{desc}')\nAS {nuevo};\n"
-            f'DROP VIEW `{PROYECTO}.{ds}.{nombre}`;')
+    crear = (f'CREATE VIEW `{PROYECTO}.{ds}.{PREFIJO}{nombre}`\n'
+             f"OPTIONS(description='{desc}')\nAS {nuevo};")
+    return crear, (ds, PREFIJO + nombre, nuevo), f'DROP VIEW `{PROYECTO}.{ds}.{nombre}`;'
 
 
 def sentencias_volver(obj):
     ds, nombre, tipo, _ = obj
     if tipo == 'TABLE':
         return f'ALTER TABLE `{PROYECTO}.{ds}.{PREFIJO}{nombre}` RENAME TO `{nombre}`;'
-    sentencia, _ = respaldo_vista(ds, nombre)
-    return sentencia.strip().rstrip(';') + f';\nDROP VIEW `{PROYECTO}.{ds}.{PREFIJO}{nombre}`;'
+    sentencia, cuerpo = respaldo_vista(ds, nombre)
+    return (sentencia.strip().rstrip(';') + ';', (ds, nombre, cuerpo),
+            f'DROP VIEW `{PROYECTO}.{ds}.{PREFIJO}{nombre}`;')
+
+
+def definicion_actual(ds, nombre):
+    filas = bq(f"SELECT view_definition FROM `{PROYECTO}.{ds}`.INFORMATION_SCHEMA.VIEWS "
+               f"WHERE table_name = '{nombre}'")
+    return filas[0]['view_definition'] if filas else None
+
+
+def comprobar_vista(ds, nombre, esperado):
+    actual = definicion_actual(ds, nombre)
+    if actual is None:
+        raise Falla(f'{ds}.{nombre} no quedó creada; no se borra nada')
+    if normalizar(actual) != normalizar(esperado):
+        raise Falla(f'{ds}.{nombre} quedó con otra definición; no se borra nada')
+
+
+def esquema(campos):
+    return [{k: c.get(k) for k in ('name', 'type', 'mode')}
+            | ({'fields': esquema(c['fields'])} if c.get('fields') else {}) for c in campos]
+
+
+def comprobar_tabla(ds, nombre_actual, nombre_respaldo):
+    info = bq_show(ds, nombre_actual)
+    if not info:
+        raise Falla(f'{ds}.{nombre_actual} no existe después del renombre')
+    guardado = json.loads((RESPALDO / f'{ds}.{nombre_respaldo}.schema.json').read_text(encoding='utf-8-sig'))
+    if esquema(info['schema']['fields']) != esquema(guardado):
+        raise Falla(f'{ds}.{nombre_actual}: el esquema no coincide con el respaldo')
 
 
 def inventario():
@@ -269,13 +300,11 @@ def main():
     ap.add_argument('modo', choices=['revisar', 'aplicar', 'volver'], nargs='?', default='revisar')
     ap.add_argument('--sap-clients', action='store_true')
     ap.add_argument('--forzar-uso', action='store_true')
-    ap.add_argument('--solo', nargs='*', default=None, help='limitar a ds.nombre (solo para volver)')
+    ap.add_argument('--solo', nargs='*', default=None, help='limitar a ds.nombre (aplicar y volver)')
     a = ap.parse_args()
 
     objs = [o for o in LISTA if o[3] == 'general' or a.sap_clients]
     if a.solo is not None:
-        if a.modo != 'volver':
-            sys.exit('--solo solo se usa con volver')
         objs = [o for o in objs if f'{o[0]}.{o[1]}' in a.solo]
         if len(objs) != len(a.solo):
             sys.exit('algún --solo no está en la lista')
@@ -295,7 +324,9 @@ def main():
     if errores or (a.modo == 'aplicar' and usos and not a.forzar_uso):
         sys.exit('No se aplica nada: corregir lo de arriba (o --forzar-uso si el uso ya se revisó).')
 
-    tablas = [(ds, n) for ds, n, t, _ in objs if t == 'TABLE']
+    inv = inventario()
+    tablas = [(ds, n) for ds, n, t, g in LISTA if t == 'TABLE' and (g == 'general' or a.sap_clients)
+              and ((ds, n, t, g) in objs or (ds, PREFIJO + n) in inv)]
     if a.modo == 'volver':
         # Primero las tablas (las vistas originales las leen), después las vistas.
         orden = [o for o in objs if o[2] == 'TABLE'] + [o for o in objs if o[2] == 'VIEW']
@@ -310,10 +341,18 @@ def main():
             if tipo == 'VIEW':
                 _, cuerpo = respaldo_vista(ds, n)
                 bq(cuerpo.strip().rstrip(';'), dry_run=True)  # la definición respaldada compila hoy
-            print(f'  plan {ds}.{n} ({tipo}):\n    ' + sql.splitlines()[0][:150])
+            primera = sql if tipo == 'TABLE' else sql[0]
+            print(f'  plan {ds}.{n} ({tipo}):\n    ' + primera.splitlines()[0][:150])
             continue
         print(f'  {a.modo} {ds}.{n} ({tipo})...', flush=True)
-        bq(sql, formato_json=False)
+        if tipo == 'TABLE':
+            bq(sql, formato_json=False)
+            comprobar_tabla(ds, n if a.modo == 'volver' else PREFIJO + n, n)
+        else:
+            crear, (cds, cnom, esperado), borrar = sql
+            bq(crear, formato_json=False)
+            comprobar_vista(cds, cnom, esperado)
+            bq(borrar, formato_json=False)
         print('    ok')
     if a.modo != 'revisar':
         print('Listo.')
