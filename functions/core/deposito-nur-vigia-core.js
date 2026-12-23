@@ -27,21 +27,28 @@ function pasoElLimite(desde, hasta) {
  */
 export async function vigilarDeposito({ db, enviar, now = Date.now }) {
   const ahora = now();
-  if (!esHorarioHabil(ahora)) return { aviso: false, motivo: 'fuera de horario' };
-  const flags = (await db.doc('app_config/feature_flags').get()).data() || {};
-  if (flags.deposito_nur_lectura_enabled !== true) return { aviso: false, motivo: 'apagado' };
-  const [estadoSnap, avisoSnap, configSnap] = await Promise.all([
-    db.doc('app_config/sync_status').get(),
+  const [flagsSnap, avisoSnap] = await Promise.all([
+    db.doc('app_config/feature_flags').get(),
     db.doc(AVISO).get(),
+  ]);
+  const previo = avisoSnap.data() || {};
+  if (flagsSnap.data()?.deposito_nur_lectura_enabled !== true) {
+    // Se anota para que, al volver a prenderla, no cuente el tiempo apagada.
+    if (!previo.apagada) await db.doc(AVISO).set({ apagada: true });
+    return { aviso: false, motivo: 'apagado' };
+  }
+  if (!esHorarioHabil(ahora)) return { aviso: false, motivo: 'fuera de horario' };
+  const [estadoSnap, configSnap] = await Promise.all([
+    db.doc('app_config/sync_status').get(),
     db.doc(CONFIG).get(),
   ]);
   const estado = estadoSnap.data()?.syncs?.depositoNur || {};
-  const previo = avisoSnap.data() || {};
-  const desde = estado.ultimaOk || previo.sinLecturaDesde;
-  if (!desde) {
-    await db.doc(AVISO).set({ sinLecturaDesde: new Date(ahora).toISOString() });
-    return { aviso: false, motivo: 'todavía no leyó' };
+  if (previo.apagada || (!estado.ultimaOk && !previo.prendidaEl)) {
+    await db.doc(AVISO).set({ prendidaEl: new Date(ahora).toISOString() });
+    return { aviso: false, motivo: 'recién prendida' };
   }
+  // Las dos son horas ISO: la mayor es la más nueva.
+  const desde = [estado.ultimaOk, previo.prendidaEl].filter(Boolean).sort().reverse()[0];
   if (previo.corteDesde === desde) return { aviso: false, motivo: 'ya avisado' };
   if (!pasoElLimite(Date.parse(desde), ahora)) return { aviso: false, motivo: 'al día' };
   const to = configSnap.data()?.avisarA;
@@ -59,6 +66,6 @@ export async function vigilarDeposito({ db, enviar, now = Date.now }) {
       `Último error: ${estado.error || 'sin detalle, la lectura no está corriendo'}.\n\n` +
       'Los pedidos quedan con el último estado conocido. Este aviso se manda una sola vez por corte.',
   });
-  await db.doc(AVISO).set({ corteDesde: desde });
+  await db.doc(AVISO).set({ ...previo, corteDesde: desde });
   return { aviso: true, motivo: 'corte' };
 }

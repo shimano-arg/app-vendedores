@@ -282,6 +282,98 @@ describe('fallas', () => {
   });
 });
 
+describe('hallazgos de la revisión', () => {
+  it('muchos remitos ajenos a la app no frenan a los demás', async () => {
+    const db = firestore({ 'pedidos/a': pedido([50]) });
+    const filas = Array.from({ length: 450 }, (_, i) => fila(100001 + i));
+    const s = sapRemitos({ 100001: 50 }); // el más viejo es el único de la app
+    for (let i = 0; i < 4; i++) {
+      await correr(db, s, filas);
+      ahora += 10 * MIN;
+    }
+    expect(deposito(db, 'a')).toHaveLength(1);
+  });
+  it('un pedido que recibe la factura después que otro también entra', async () => {
+    const db = firestore({ 'pedidos/a': pedido([50]), 'pedidos/b': pedido([]) });
+    const s = sapRemitos({ 100001: 50 });
+    await correr(db, s, [fila(100001)]);
+    db.datos.set('pedidos/b', pedido([50]));
+    ahora += 61 * MIN;
+    const r = await correr(db, s, [fila(100001)]);
+    expect(deposito(db, 'b')).toHaveLength(1);
+    expect(r).toMatchObject({ pedidosEscritos: 1, enlazados: 0, sinEnlace: 0 });
+    ahora = T0 + 8 * DIA;
+    await correr(db, s, [fila(100001)]);
+    expect(JSON.parse(db.datos.get(INDICE).pendientes)).toEqual({});
+  });
+  it('el orden de los campos guardados no cuenta como cambio', async () => {
+    const alReves = (v) =>
+      Array.isArray(v)
+        ? v.map(alReves)
+        : v && typeof v === 'object'
+          ? Object.fromEntries(
+              Object.entries(v)
+                .reverse()
+                .map(([k, x]) => [k, alReves(x)])
+            )
+          : v;
+    const db = firestore({ 'pedidos/a': pedido([50]) });
+    const s = sapRemitos({ 100001: 50 });
+    await correr(db, s, [fila(100001)]);
+    for (const id of ['pedidos/a', 'remitos_nur/100001']) {
+      db.datos.set(id, alReves(db.datos.get(id)));
+    }
+    db.datos.delete(INDICE);
+    const n = db.escritos.length;
+    expect((await correr(db, s, [fila(100001)])).pedidosEscritos).toBe(0);
+    expect(db.escritos.length - n).toBe(1); // solo el índice
+  });
+  it('una fecha que no se puede leer conserva la que ya se sabía', async () => {
+    const db = firestore({ 'pedidos/a': pedido([50]) });
+    const s = sapRemitos({ 100001: 50 });
+    await correr(db, s, [fila(100001)], [{ remito: 100001, despacho: '22/12/2026' }]);
+    await correr(db, s, [fila(100001)], [{ remito: 100001, despacho: '#REF!' }]);
+    expect(deposito(db, 'a')[0]).toMatchObject({ estado: 'despachado', pendiente: false });
+    expect(db.datos.get('remitos_nur/100001').salida).not.toHaveProperty('noLeidos');
+  });
+  it('si de golpe desaparecen muchas salidas, no guarda nada', async () => {
+    const db = firestore({});
+    const filas = Array.from({ length: 30 }, (_, i) => fila(100001 + i));
+    const entregas = filas.map((f) => ({ remito: f.remito, despacho: '22/12/2026' }));
+    await correr(db, sapRemitos({}), filas, entregas);
+    const n = db.escritos.length;
+    await expect(correr(db, sapRemitos({}), filas, [])).rejects.toThrow('30 remitos');
+    expect(db.escritos.length).toBe(n);
+  });
+  it('dos filas de entrega del mismo remito se completan entre sí', () => {
+    const { remitos } = juntarFilas(
+      [fila(100001)],
+      [
+        { remito: 100001, despacho: '22/12/2026' },
+        { remito: 100001, despacho: '', transportista: 'T' },
+      ]
+    );
+    expect(remitos.get('100001')).toMatchObject({
+      transportista: 'T',
+      salida: { estado: 'despachado' },
+    });
+  });
+  it('si corrigen la categoría de bike a pesca, se enlaza', async () => {
+    const db = firestore({ 'pedidos/a': pedido([50]) });
+    const s = sapRemitos({ 100001: 50 });
+    await correr(db, s, [fila(100001, { categoria: 'B' })]);
+    await correr(db, s, [fila(100001)]);
+    expect(deposito(db, 'a')).toHaveLength(1);
+  });
+  it('informa cuándo cambió algo por última vez', async () => {
+    const db = firestore({});
+    await correr(db, sapRemitos({}), [fila(100001)]);
+    ahora += DIA;
+    const r = await correr(db, sapRemitos({}), [fila(100001)]);
+    expect(r.ultimoCambioEl).toBe(new Date(T0).toISOString());
+  });
+});
+
 describe('buscarFacturas', () => {
   const deps = (s) => ({ fetch: s.fetch, sapConfig: { url: 'https://sap.test' } });
   it('pide de a 20 y descarta anulados', async () => {

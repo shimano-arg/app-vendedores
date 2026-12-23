@@ -7,7 +7,12 @@
  * Primero pide los encabezados y después solo las columnas necesarias, así
  * CUIT, razón social y domicilio nunca salen de la planilla.
  */
-import { filasDesdeGrilla, juntarFilas, ubicarColumnas } from './deposito-nur-planilla-core.js';
+import {
+  filasDesdeGrilla,
+  juntarFilas,
+  leerRemito,
+  ubicarColumnas,
+} from './deposito-nur-planilla-core.js';
 
 export const MAX_FILAS = 20000;
 const ESPERA_MS = 30000;
@@ -116,6 +121,10 @@ export async function leerPlanilla(deps) {
     const indices = Object.fromEntries(columnas.map(([campo], i) => [campo, i]));
     return filasDesdeGrilla({ primeraFila: 1, columnas: indices }, grilla);
   });
+  // Sin esta hoja, todo lo que ya salió volvería a figurar en el depósito.
+  if (!entregas.some((f) => leerRemito(f.remito))) {
+    throw new Error('Datos Entregas: vino sin remitos');
+  }
   const r = juntarFilas(seguimiento, entregas);
   const desde = hojas[0].primeraFila;
   return { ...r, avisos: r.avisos.map((a) => ({ ...a, fila: a.fila + desde })) };

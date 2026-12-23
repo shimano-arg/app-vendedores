@@ -23,7 +23,7 @@ const DIA = 86400000;
 export function simular({ hojas, pedidos, remitosSap, ahora }) {
   /** @param {'seguimiento' | 'entregas'} hoja */
   const leer = (hoja) => {
-    const u = ubicarColumnas(hoja, hojas[hoja].slice(0, hoja === 'entregas' ? 5 : 2));
+    const u = ubicarColumnas(hoja, hojas[hoja].slice(0, 2));
     if (!u.ok) throw new Error(`Faltan columnas en ${hoja}: ${u.faltan.join(', ')}`);
     return filasDesdeGrilla(u, hojas[hoja]);
   };

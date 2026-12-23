@@ -9,6 +9,8 @@
 import { estadoDe } from './deposito-nur-estado-core.js';
 
 /** @typedef {import('./deposito-nur-estado-core.js').Salida} Salida */
+/** `noLeidos`: fechas que están cargadas pero no se entienden. */
+/** @typedef {Salida & {noLeidos?: string[]}} SalidaLeida */
 /** @typedef {{ok: true, primeraFila: number, columnas: Record<string, number>}} Ubicadas */
 /** @typedef {Ubicadas | {ok: false, faltan: string[]}} Ubicacion */
 /** @typedef {{fila: number, motivo: string, valor?: string}} Aviso */
@@ -17,8 +19,8 @@ import { estadoDe } from './deposito-nur-estado-core.js';
  * @property {string} remito
  * @property {string | null} categoria
  * @property {string | null} transportista
- * @property {Salida | null} salida
- * @property {Salida | null} segundaSalida
+ * @property {SalidaLeida | null} salida
+ * @property {SalidaLeida | null} segundaSalida
  */
 
 const BLOQUE_SETUP = 'STATUS SISTEMA';
@@ -222,7 +224,11 @@ export function juntarFilas(seguimiento, entregas) {
   const porEntrega = new Map();
   for (const f of entregas) {
     const n = leerRemito(f.remito);
-    if (n) porEntrega.set(`${n.remito}|${n.segunda}`, f);
+    if (!n) continue;
+    const id = `${n.remito}|${n.segunda}`;
+    const junta = porEntrega.get(id) || {};
+    for (const [campo, v] of Object.entries(f)) if (texto(v)) junta[campo] = v;
+    porEntrega.set(id, junta);
   }
   /** @type {Map<string, {fila: number, n: {remito: string, segunda: boolean}, datos: Record<string, unknown>}>} */
   const porSalida = new Map();
@@ -247,25 +253,40 @@ export function juntarFilas(seguimiento, entregas) {
   const remitos = new Map();
   for (const [id, { fila, n, datos }] of porSalida) {
     const entrega = porEntrega.get(id) || {};
-    /** @param {Record<string, unknown>} de @param {string} campo */
-    const fecha = (de, campo) => {
-      const iso = leerFecha(de[campo]);
-      if (!iso && texto(de[campo]).length > 1) {
-        avisos.push({ fila, motivo: 'fecha ilegible', valor: campo });
+    /** @type {string[]} */
+    const noLeidos = [];
+    /** La primera fecha que se entienda. @param {string} destino @param {Array<[Record<string, unknown>, string]>} fuentes */
+    const fecha = (destino, fuentes) => {
+      let ilegible = false;
+      for (const [de, campo] of fuentes) {
+        const iso = leerFecha(de[campo]);
+        if (iso) return iso;
+        if (texto(de[campo]).length > 1) {
+          ilegible = true;
+          avisos.push({ fila, motivo: 'fecha ilegible', valor: campo });
+        }
       }
-      return iso;
+      if (ilegible) noLeidos.push(destino);
+      return null;
     };
-    const despachadoEl = fecha(entrega, 'despacho') || fecha(datos, 'despacho');
-    const entregadoEl = fecha(entrega, 'entrega') || fecha(datos, 'conforme');
+    const despachadoEl = fecha('despachadoEl', [
+      [entrega, 'despacho'],
+      [datos, 'despacho'],
+    ]);
+    const entregadoEl = fecha('entregadoEl', [
+      [entrega, 'entrega'],
+      [datos, 'conforme'],
+    ]);
     const { estado, desconocido } = estadoDe({ setup: datos.estado, despachadoEl, entregadoEl });
     if (desconocido) avisos.push({ fila, motivo: 'estado desconocido', valor: desconocido });
-    /** @type {Salida} */
+    /** @type {SalidaLeida} */
     const salida = {
       estado,
-      recibidoEl: fecha(datos, 'recibido'),
+      recibidoEl: fecha('recibidoEl', [[datos, 'recibido']]),
       despachadoEl,
       entregadoEl,
     };
+    if (noLeidos.length) salida.noLeidos = noLeidos;
     const r = remitos.get(n.remito) || {
       remito: n.remito,
       categoria: null,

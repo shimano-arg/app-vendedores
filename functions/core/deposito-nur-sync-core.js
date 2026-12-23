@@ -12,13 +12,16 @@
  * se borra: si un remito desaparece de la planilla queda su último estado.
  */
 import { createHash } from 'node:crypto';
-import { resumenPedido } from './deposito-nur-estado-core.js';
+import { isDeepStrictEqual } from 'node:util';
+import { estaPendiente, resumenPedido } from './deposito-nur-estado-core.js';
 import { sapGet, sapLogin, sapLogout } from './sap-sl-client.js';
 
 /** @typedef {import('./deposito-nur-planilla-core.js').RemitoLeido} RemitoLeido */
 /** @typedef {import('./deposito-nur-planilla-core.js').Aviso} Aviso */
 /** @typedef {import('./deposito-nur-estado-core.js').Salida} Salida */
-/** @typedef {{desde: number, proximo: number}} Pendiente */
+/** @typedef {import('./deposito-nur-planilla-core.js').SalidaLeida} SalidaLeida */
+/** `proximo` 0: todavía no se intentó. `ok`: enlazado, se sigue mirando por si falta otro pedido. */
+/** @typedef {{desde: number, proximo: number, ok?: boolean}} Pendiente */
 /**
  * @typedef {Object} DepositoDeps
  * @property {any} fbDb
@@ -33,7 +36,8 @@ import { sapGet, sapLogin, sapLogout } from './sap-sl-client.js';
 export const REMITOS = 'remitos_nur';
 export const INDICE = `${REMITOS}/_indice`;
 
-const DIA_MS = 24 * 60 * 60 * 1000;
+const HORA_MS = 60 * 60 * 1000;
+const DIA_MS = 24 * HORA_MS;
 const POR_CORRIDA = 200;
 const A_LA_VEZ = 10;
 const POR_CONSULTA_SAP = 20; // Service Layer no entrega más por página.
@@ -41,6 +45,8 @@ const POR_CONSULTA_FS = 30;
 const DIAS_NUEVOS = 90;
 const DIAS_REINTENTO = 7;
 const MAX_HISTORIAL = 50;
+/** Más salidas borradas que estas en una lectura es una planilla rota, no correcciones. */
+const MAX_VUELTAS = 20;
 
 /** @template T @param {T[]} lista @param {number} n @returns {T[][]} */
 const enGrupos = (lista, n) =>
@@ -120,20 +126,39 @@ async function conFacturas(fbDb, coleccion, campo, facturas) {
 const CAMPOS = /** @type {const} */ (['estado', 'recibidoEl', 'despachadoEl', 'entregadoEl']);
 
 /**
+ * Una fecha cargada que no se entiende no borra la que ya se sabía.
+ * @param {SalidaLeida | null} leida
+ * @param {Salida | null | undefined} antes
+ * @returns {Salida | null}
+ */
+function salidaCon(leida, antes) {
+  if (!leida) return antes || null;
+  const { noLeidos = [], ...s } = leida;
+  for (const c of /** @type {const} */ (['recibidoEl', 'despachadoEl', 'entregadoEl'])) {
+    if (noLeidos.includes(c)) s[c] = antes?.[c] || null;
+  }
+  if (s.entregadoEl) s.estado = 'entregado';
+  else if (s.despachadoEl) s.estado = 'despachado';
+  return s;
+}
+
+/**
  * Documento del remito con lo nuevo de la planilla y qué cambió.
  * @param {any} anterior
  * @param {RemitoLeido} leido
  * @param {string} ahora
  */
 function mezclar(anterior, leido, ahora) {
+  // Si corrigen la categoría de bike a pesca, hay que buscarlo.
+  const enlace = anterior?.enlace === 'no_aplica' && leido.categoria ? null : anterior?.enlace;
   const doc = {
     remito: leido.remito,
     categoria: leido.categoria || anterior?.categoria || null,
     transportista: leido.transportista || anterior?.transportista || null,
-    salida: leido.salida || anterior?.salida || null,
-    segundaSalida: leido.segundaSalida || anterior?.segundaSalida || null,
+    salida: salidaCon(leido.salida, anterior?.salida),
+    segundaSalida: salidaCon(leido.segundaSalida, anterior?.segundaSalida),
     facturaDocEntries: anterior?.facturaDocEntries || [],
-    enlace: anterior?.enlace || (leido.categoria === 'B' ? 'no_aplica' : 'pendiente'),
+    enlace: enlace || (leido.categoria === 'B' ? 'no_aplica' : 'pendiente'),
   };
   /** @type {any[]} */
   const cambios = [];
@@ -161,7 +186,7 @@ function leerJson(texto) {
 /**
  * @param {DepositoDeps} deps
  * @returns {Promise<{leidos: number, cambiados: number, faltan: number, enlazados: number,
- *   pedidosEscritos: number, sinEnlace: number, errores: string[], avisos: Aviso[]}>}
+ *   pedidosEscritos: number, sinEnlace: number, ultimoCambioEl: string | null, errores: string[], avisos: Aviso[]}>}
  */
 export async function sincronizarDeposito(deps) {
   const { fbDb } = deps;
@@ -191,22 +216,42 @@ export async function sincronizarDeposito(deps) {
   // 1. Guardar el estado de los que cambiaron.
   /** @type {Map<string, any>} */
   const docs = new Map();
+  /** @type {Map<string, any>} */
+  const guardados = new Map();
   await deADiez(lote, async (r) => {
-    const ref = fbDb.collection(REMITOS).doc(r.remito);
-    const anterior = (await ref.get()).data();
-    const doc = mezclar(anterior, r, ahoraIso);
-    if (JSON.stringify(doc) !== JSON.stringify(anterior)) await ref.set(doc);
-    docs.set(r.remito, doc);
+    guardados.set(r.remito, (await fbDb.collection(REMITOS).doc(r.remito).get()).data());
+    docs.set(r.remito, mezclar(guardados.get(r.remito), r, ahoraIso));
+  });
+  const vuelven = lote.filter(({ remito }) => {
+    const antes = guardados.get(remito);
+    return ['salida', 'segundaSalida'].some(
+      (c) =>
+        antes?.[c] &&
+        !estaPendiente({ remito, salida: antes[c], segundaSalida: null }) &&
+        estaPendiente({ remito, salida: docs.get(remito)[c], segundaSalida: null })
+    );
+  });
+  if (vuelven.length > MAX_VUELTAS) {
+    throw new Error(`${vuelven.length} remitos perdieron su fecha de salida: revisar la planilla`);
+  }
+  await deADiez(lote, async (r) => {
+    const doc = docs.get(r.remito);
+    // Firestore no conserva el orden de los campos: comparar por contenido.
+    if (!isDeepStrictEqual(doc, guardados.get(r.remito))) {
+      await fbDb.collection(REMITOS).doc(r.remito).set(doc);
+    }
     huellas[r.remito] = huella(r);
     if (doc.enlace !== 'ok' && doc.enlace !== 'no_aplica' && !pendientes[r.remito]) {
-      pendientes[r.remito] = { desde: ahoraMs, proximo: ahoraMs };
+      pendientes[r.remito] = { desde: ahoraMs, proximo: 0 };
     }
   });
 
   // 2. Buscar la factura de los que no la tienen.
+  // Primero los nunca intentados; después, el que hace más que espera. Así los
+  // que no son de la app no tapan a los demás.
   const porEnlazar = Object.keys(pendientes)
     .filter((r) => pendientes[r].proximo <= ahoraMs)
-    .sort((a, b) => Number(b) - Number(a))
+    .sort((a, b) => pendientes[a].proximo - pendientes[b].proximo || Number(b) - Number(a))
     .slice(0, POR_CORRIDA);
   await deADiez(
     porEnlazar.filter((r) => !docs.has(r)),
@@ -260,7 +305,7 @@ export async function sincronizarDeposito(deps) {
       r.facturaDocEntries.some((/** @type {number} */ f) => propias.includes(f))
     );
     const resumen = resumenPedido(suyos);
-    if (JSON.stringify(resumen) === JSON.stringify(p.depositoNur)) return;
+    if (isDeepStrictEqual(resumen, p.depositoNur)) return;
     try {
       await fbDb.collection('pedidos').doc(id).update({ depositoNur: resumen });
       pedidosEscritos++;
@@ -280,19 +325,25 @@ export async function sincronizarDeposito(deps) {
     const tieneFactura = doc?.facturaDocEntries?.length > 0;
     if (!tieneFactura && !sapOk) return; // no cuenta como intento
     const { desde } = pendientes[r];
+    const ok =
+      tieneFactura && doc.facturaDocEntries.some((/** @type {number} */ f) => enlazadas.has(f));
+    const vencido = ahoraMs - desde >= DIAS_REINTENTO * DIA_MS;
     let enlace = '';
-    if (tieneFactura && doc.facturaDocEntries.some((/** @type {number} */ f) => enlazadas.has(f))) {
-      enlace = 'ok';
-      enlazados++;
-    } else if (ahoraMs - desde >= DIAS_REINTENTO * DIA_MS) {
-      enlace = tieneFactura ? 'sin_pedido' : 'sin_factura';
-    }
-    if (enlace) {
+    if (ok) enlace = 'ok';
+    else if (vencido) enlace = tieneFactura ? 'sin_pedido' : 'sin_factura';
+    if (enlace && enlace !== doc?.enlace) {
       await fbDb.collection(REMITOS).doc(r).update({ enlace });
-      delete pendientes[r];
-    } else if (ahoraMs - desde >= DIA_MS) {
-      pendientes[r] = { desde, proximo: ahoraMs + DIA_MS };
+      if (ok) enlazados++;
     }
+    if (vencido) {
+      delete pendientes[r];
+      return;
+    }
+    // Una factura puede tener varios pedidos y cada uno la recibe a su tiempo:
+    // el enlazado se vuelve a mirar, con menos frecuencia.
+    let espera = ok ? HORA_MS : 0;
+    if (ahoraMs - desde >= DIA_MS) espera = DIA_MS;
+    pendientes[r] = { desde, proximo: ahoraMs + espera, ...(ok && { ok }) };
   });
 
   const nuevo = {
@@ -309,7 +360,8 @@ export async function sincronizarDeposito(deps) {
     faltan: nuevos.length - lote.length,
     enlazados,
     pedidosEscritos,
-    sinEnlace: Object.keys(pendientes).length,
+    sinEnlace: Object.values(pendientes).filter((p) => !p.ok).length,
+    ultimoCambioEl: nuevo.ultimoCambioEl,
     errores,
     avisos,
   };

@@ -104,6 +104,11 @@ describe('leerPlanilla', () => {
     await expect(leer(g)).rejects.toThrow('Seguimiento: falta "Numero Pedido"');
     expect(g.pedidos.filter((p) => p.url.hostname === 'sheets.googleapis.com')).toHaveLength(1);
   });
+  it('Datos Entregas sin remitos es un error', async () => {
+    await expect(leer(google({ entregas: [ENTREGAS[0]] }))).rejects.toThrow(
+      'Datos Entregas: vino sin remitos'
+    );
+  });
   it('más filas que el tope es un error', async () => {
     const muchas = [
       BLOQUES,
@@ -156,6 +161,22 @@ describe('vigilarDeposito', () => {
   it('si nunca leyó, cuenta desde que se prendió', async () => {
     const db = armar(undefined);
     expect((await vigilar(db, '2026-12-23T13:00:00Z')).enviar).not.toHaveBeenCalled();
+    expect((await vigilar(db, '2026-12-23T14:30:00Z')).enviar).toHaveBeenCalledTimes(1);
+  });
+  it('si nunca leyó, tampoco repite el mail', async () => {
+    const db = armar(undefined);
+    const enviar = vi.fn();
+    for (const h of ['13:00', '14:30', '15:00', '16:30', '17:00', '19:00']) {
+      await vigilar(db, `2026-12-23T${h}:00Z`, enviar);
+    }
+    expect(enviar).toHaveBeenCalledTimes(1);
+  });
+  it('al volver a prenderla cuenta desde ese momento', async () => {
+    const db = armar('2026-12-16T13:00:00.000Z', false);
+    await vigilar(db, '2026-12-23T12:30:00Z');
+    db.datos.get(FLAGS).deposito_nur_lectura_enabled = true;
+    expect((await vigilar(db, '2026-12-23T13:00:00Z')).enviar).not.toHaveBeenCalled();
+    expect((await vigilar(db, '2026-12-23T13:30:00Z')).enviar).not.toHaveBeenCalled();
     expect((await vigilar(db, '2026-12-23T14:30:00Z')).enviar).toHaveBeenCalledTimes(1);
   });
   it('si el mail falla, lo reintenta', async () => {
