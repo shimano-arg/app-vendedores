@@ -107,7 +107,7 @@ mensuales hechos. Después se borran.
 ## Apagar la exportación de sap_clients
 
 **Se apagó el 23/12/2026** y después se corrió `baja.py aplicar --sap-clients`.
-La instancia vieja con error que apuntaba a la misma colección sigue instalada.
+Las 4 instancias viejas con error de la extensión, entre ellas la de `sap_clients`, se desinstalaron el mismo día.
 
 La colección `sap_clients` de Firestore la sigue usando la app. Lo que se apaga
 es solo su copia en BigQuery: `sap_clients_raw_raw_changelog` tiene 10 filas, sin
@@ -115,7 +115,7 @@ cambios desde el 26/10, y nadie la lee.
 
 1. Desinstalar la instancia `sap-clients-bq` de la extensión firestore-bigquery-export, con la CLI de Firebase (`firebase ext:uninstall sap-clients-bq`) o desde la consola de Firebase, en Extensiones. Al desinstalarla se borran sus funciones (`ext-sap-clients-bq-*`). La tabla y la vista de BigQuery no se tocan.
 2. En el mismo cambio, sacar `sap-clients-bq` de `firebase.json` y borrar `extensions/sap-clients-bq.env`. Si no, un `firebase deploy --only extensions` la vuelve a instalar. El workflow de deploy del repo no despliega extensiones.
-3. Opcional: también se puede borrar la instancia vieja con error que apuntaba a la misma colección. No tiene funciones y no escribe nada.
+3. Opcional: también se puede borrar la instancia vieja con error que apuntaba a la misma colección. No tiene funciones y no escribe nada. (Hecho el 23/12/2026.)
 4. Correr `python bigquery/etapa1/baja.py aplicar --sap-clients`. El script comprueba que no quede ninguna instancia activa de `sap_clients` antes de tocar las tablas.
 
 Para volver atrás:
