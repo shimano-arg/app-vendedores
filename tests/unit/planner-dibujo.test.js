@@ -124,13 +124,7 @@ function armar({ abierto = true, politica = () => true, rol = 'admin' } = {}) {
        abrir: openPlannerBoardModal, cerrar: closePlannerBoardModal,
        fecha: _plannerFmtDate, pesos: _plannerArs, tarjeta: renderPlannerCard,
      };`
-  )(
-    window,
-    document,
-    Option,
-    { collection: consulta, doc: () => consulta('config') },
-    rol
-  );
+  )(window, document, Option, { collection: consulta, doc: () => consulta('config') }, rol);
   return {
     ...api,
     window,
@@ -331,13 +325,16 @@ describe('cuándo se dibuja', () => {
     expect(p.dibujos()).toBeGreaterThanOrEqual(2);
   });
 
-  it.each(['pedidos', 'revision_waitlist'])('%s: el primer aviso dibuja aunque venga vacío', (c) => {
-    const p = armar();
-    p.escuchar();
-    p.avisos[c](aviso([]));
-    pasar();
-    expect(p.dibujos()).toBe(1);
-  });
+  it.each(['pedidos', 'revision_waitlist'])(
+    '%s: el primer aviso dibuja aunque venga vacío',
+    (c) => {
+      const p = armar();
+      p.escuchar();
+      p.avisos[c](aviso([]));
+      pasar();
+      expect(p.dibujos()).toBe(1);
+    }
+  );
 
   it.each([
     ['pedidos', PEDIDOS],

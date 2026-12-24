@@ -37780,13 +37780,6 @@ const PLANNER_COLUMNS = [
   { key: 'cobrado',      label: 'Cobrado' },
 ];
 
-// Uno solo para todo el tablero: crearlos en cada tarjeta era casi todo el
-// tiempo de armado.
-const _plannerFechaFmt = new Intl.DateTimeFormat('es-AR', { day: '2-digit', month: '2-digit' });
-const _plannerArsFmt = new Intl.NumberFormat('es-AR', {
-  style: 'currency', currency: 'ARS', maximumFractionDigits: 0,
-});
-
 // v1006 Planner: drag-drop handlers. Only manual columns accept drop.
 // v1037: solo 'cobrado' queda como manual (raramente usado; ya casi todo
 // migra automático desde SAP via paidStatus).
@@ -37912,6 +37905,12 @@ function _plannerObservacionesHtml(pedido) {
   }).join('');
 }
 
+// Uno solo para todo el tablero: crearlos en cada tarjeta era casi todo el
+// tiempo de armado.
+const _plannerFechaFmt = new Intl.DateTimeFormat('es-AR', { day: '2-digit', month: '2-digit' });
+const _plannerArsFmt = new Intl.NumberFormat('es-AR', {
+  style: 'currency', currency: 'ARS', maximumFractionDigits: 0,
+});
 const _plannerArs = (n) => _plannerArsFmt.format(Number(n) || 0);
 const _plannerTotalJuntas = (juntas) =>
   juntas.reduce((s, p) => s + (Number(_plannerComputeTotal(p)) || 0), 0);
