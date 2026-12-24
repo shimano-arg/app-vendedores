@@ -90,15 +90,22 @@ function cuidarDeposito() {
   }).observe(caja, { childList: true });
 }
 
-/** Se engancha a las funciones del index; se llama una vez al iniciar. */
-export function prepararPlanner() {
+/**
+ * Se engancha a las funciones del index; se llama una vez al iniciar.
+ * @param {MediaQueryList} movil
+ */
+export function prepararPlanner(movil) {
   const w = /** @type {any} */ (window);
   const tablero = w.renderPlannerKanban;
   if (typeof tablero === 'function') {
     w.renderPlannerKanban = () => {
       tablero();
-      pintarEtapas();
+      if (movil.matches) pintarEtapas();
     };
+    // Al girar una tablet el tablero ya está dibujado, pero sin etapas.
+    movil.addEventListener('change', () => {
+      if (movil.matches) pintarEtapas();
+    });
   }
   cuidarDeposito();
 }

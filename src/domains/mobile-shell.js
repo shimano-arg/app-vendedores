@@ -527,7 +527,7 @@ function iniciar() {
     cerrar.focus();
     return true;
   };
-  prepararPlanner();
+  prepararPlanner(window.matchMedia(MOVIL));
   w.mvRendirGasto = () => {
     w.setTab('rendiciones');
     w.setRendSubtab('gasto');
