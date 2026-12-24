@@ -1,0 +1,60 @@
+[
+  {
+    "id": "PED-SIM-0001",
+    "vendorKey": "VEND-SIM-01",
+    "cardCode": "CARD-0001",
+    "state": "confirmed",
+    "docNum": 100001,
+    "notas": "sintetico-sim",
+    "lines": [
+      { "sku": "SIM-PRD-001", "qty": 2, "precioUnit": 1000.00, "origen": "app" },
+      { "sku": "SIM-PRD-003", "qty": 1, "precioUnit": 2500.00, "origen": "app" }
+    ],
+    "updatedAt": "2026-11-20T10:00:00Z"
+  },
+  {
+    "id": "PED-SIM-0002",
+    "vendorKey": "VEND-SIM-02",
+    "cardCode": "CARD-0003",
+    "state": "pending",
+    "docNum": null,
+    "notas": null,
+    "lines": [
+      { "sku": "SIM-PRD-002", "qty": 5, "precioUnit": 1500.50, "origen": "app" }
+    ],
+    "updatedAt": "2026-11-22T10:00:00Z"
+  },
+  {
+    "id": "PED-SIM-0003",
+    "vendorKey": "VEND-SIM-03",
+    "cardCode": "CARD-0005",
+    "state": "backorder",
+    "docNum": null,
+    "lines": [
+      { "sku": "SIM-PRD-005", "qty": 10, "precioUnit": 50.00, "origen": "asig" },
+      { "sku": "SIM-PRD-006", "qty": 3,  "precioUnit": 125.00, "origen": "app" }
+    ],
+    "updatedAt": "2026-11-24T10:00:00Z"
+  },
+  {
+    "id": "PED-SIM-0004",
+    "vendorKey": "VEND-SIM-01",
+    "cardCode": "CARD-0008",
+    "state": "invoiced",
+    "docNum": 100002,
+    "lines": [
+      { "sku": "SIM-PRD-007", "qty": 2, "precioUnit": 800.00, "origen": "sap" }
+    ],
+    "updatedAt": "2026-11-26T10:00:00Z"
+  },
+  {
+    "id": "PED-SIM-0005-ORPHAN",
+    "vendorKey": "VEND-SIM-99",
+    "cardCode": "CARD-9999",
+    "state": "pending",
+    "lines": [
+      { "sku": "SIM-PRD-010", "qty": 1, "precioUnit": 9999.99, "origen": "app" }
+    ],
+    "updatedAt": "2026-11-27T10:00:00Z"
+  }
+]

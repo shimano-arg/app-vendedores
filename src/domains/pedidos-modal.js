@@ -155,6 +155,7 @@ window.cancelPedido = function () {
   const keyToDelete = currentOrderKey;
   // 1) Local: borrar la key del objeto en memoria + localStorage.
   delete orders[keyToDelete];
+  if (window._soltarOrdenEspera) window._soltarOrdenEspera(keyToDelete);
   try {
     localStorage.setItem(ORDERS_KEY, JSON.stringify(orders));
   } catch (_e) {}
@@ -241,6 +242,7 @@ window.openReviewDialog = function (mode) {
   const feSel = document.getElementById('rv-forma-entrega');
   if (feSel) feSel.value = '';
   [
+    'rv-observaciones',
     'rv-transp-nombre',
     'rv-transp-direccion',
     'rv-cliente-direccion',
@@ -450,6 +452,8 @@ window.validateReviewAndPasarAPendientes = async function () {
     });
     // Limpiar cualquier error anterior visible.
     showReviewError('');
+    // Cada borrador tiene su orden en espera: cargar la de este antes de compararla.
+    if (window._usarBorrador) window._usarBorrador(currentOrderKey);
     // 1) Sanity: hay pedido con lineas?
     let ord = [];
     if (currentOrderClient && currentOrderClient.stage === 'pending') {
@@ -598,7 +602,12 @@ window.validateReviewAndPasarAPendientes = async function () {
           }
           // Unificar: mergear items al pedido actual + marcar waitlist consumed.
           try {
-            const ord = orders[currentOrderKey] || [];
+            // N4 (auditoría 2026-11-25): se mezcla sobre una COPIA de las
+            // líneas; el pedido local recién se reemplaza cuando Firestore
+            // confirma el update de la orden. Si falla (ej. orden de otro
+            // vendedor), el pedido local queda como estaba y reintentar no
+            // duplica líneas.
+            const ord = (orders[currentOrderKey] || []).slice();
             const mergeRes = _unifyPure
               ? _unifyPure.mergeWaitlistIntoOrderLines(ord, target)
               : (() => {
@@ -624,8 +633,6 @@ window.validateReviewAndPasarAPendientes = async function () {
                   }
                   return { added, totalUnidades: totalU };
                 })();
-            orders[currentOrderKey] = ord;
-            if (typeof saveOrders === 'function') saveOrders();
             const nowIso = new Date().toISOString();
             const _unifiedBy =
               typeof currentUser !== 'undefined' && currentUser
@@ -644,6 +651,8 @@ window.validateReviewAndPasarAPendientes = async function () {
             // serverTimestamp aparte (no es puro).
             updatePayload.updatedAt = firebase.firestore.FieldValue.serverTimestamp();
             await fbDb.collection('revision_waitlist').doc(target._id).update(updatePayload);
+            orders[currentOrderKey] = ord;
+            if (typeof saveOrders === 'function') saveOrders();
             console.warn(
               '[§42.2 review guard] unificado ORDEN ' +
                 target.orderNumber +
@@ -672,6 +681,15 @@ window.validateReviewAndPasarAPendientes = async function () {
             return;
           } catch (eUnify) {
             console.error('[§42.2 review guard] fallo unificacion:', eUnify);
+            // §68: sin permiso (orden de otro vendedor) → texto humano.
+            const _permTxt =
+              typeof window !== 'undefined' && typeof window._waitlistEditErrorText === 'function'
+                ? window._waitlistEditErrorText(eUnify)
+                : null;
+            if (_permTxt) {
+              showReviewError(_permTxt);
+              return;
+            }
             showReviewError(
               'No se pudo unificar la ORDEN ' +
                 target.orderNumber +
@@ -1342,12 +1360,14 @@ function renderReviewLines() {
       badgeReview +
       badgeNoStock +
       '</div>';
+    html += '<span class="m-solo m-rotulo">Precio</span>';
     html +=
       '<input type="number" min="0" step="any" value="' +
       p +
       '" placeholder="$" onchange="setOrderPrice(\'' +
       escapeAttr(l.code) +
       '\', this.value);renderReviewLines()" title="Precio unitario"/>';
+    html += '<span class="m-solo m-rotulo">Cant.</span>';
     html +=
       '<input type="number" min="0" step="1" value="' +
       q +

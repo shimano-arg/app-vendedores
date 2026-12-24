@@ -20,6 +20,11 @@
  *     app_config/sap_sync_state.lastInvoiceDocEntry
  *   - Query: /Invoices?$filter=DocEntry gt cursor&$orderby=DocEntry&$top=100
  *
+ * RECHECK:
+ *   - El cursor lee cada Invoice una sola vez. Las que no se pudieron resolver
+ *     quedan en app_config/sap_sync_state.recheckInvoiceDocEntries y se vuelven
+ *     a leer, una por una, en las corridas siguientes.
+ *
  * Testeable con mocks de fetch + fbDb (Firestore).
  */
 
@@ -29,14 +34,57 @@ const BASE_TYPE_ORDER = 17; // Sales Order (Invoice -> SO)
 const BASE_TYPE_QUOTATION = 23; // Sales Quotation (SO -> SQ)
 const DEFAULT_BATCH_SIZE = 100;
 const SYNC_STATE_DOC = 'app_config/sap_sync_state';
+const RECHECK_BATCH = 40;
+
+function deleteOrNull(/** @type {any} */ deps) {
+  return deps.FieldValue && typeof deps.FieldValue.delete === 'function'
+    ? deps.FieldValue.delete()
+    : null;
+}
+
+function isAutomaticManualClosure(/** @type {any} */ data) {
+  const t = data && data.transferidoSAP ? data.transferidoSAP : {};
+  return (
+    data &&
+    data.closedReason === 'sap_manual_close' &&
+    data.closedBy === 'cf-auto/syncSapQuotationClosures' &&
+    t.closedManuallyInSap === true
+  );
+}
+
+function appendClosureRepairHistory(
+  /** @type {any} */ data,
+  /** @type {any} */ match,
+  /** @type {string} */ nowIso
+) {
+  const t = data && data.transferidoSAP ? data.transferidoSAP : {};
+  const history = Array.isArray(t.sapClosureHistory) ? [...t.sapClosureHistory] : [];
+  history.push({
+    closedAt: data.closedAt || null,
+    closedReason: data.closedReason || null,
+    closedBy: data.closedBy || null,
+    repairedAt: nowIso,
+    repairReason: 'linked_sap_invoice',
+    evidence: {
+      sqDocEntry: match.sqDocEntry,
+      soDocEntry: match.soDocEntry,
+      invoiceDocEntry: match.invoiceDocEntry,
+      invoiceDocNum: match.invoiceDocNum,
+    },
+  });
+  return history;
+}
 
 /**
  * @typedef {Object} InvoiceSyncDeps
  * @property {(url: string, init?: RequestInit) => Promise<Response>} fetch
  * @property {{ url: string, companyDB: string, userName: string, password: string }} sapConfig
  * @property {any} fbDb Firestore Admin instance.
+ * @property {any} [FieldValue] firestore.FieldValue (para limpiar cierres automáticos falsos).
  * @property {(msg: string, extra?: Record<string, unknown>) => void} [log]
  * @property {number} [batchSize] Cuantas Invoices por corrida (default 100).
+ * @property {{cookie: string}} [session] Sesión ya abierta; la cierra quien la abrió.
+ * @property {boolean} [omitirRelectura] No releer las pendientes (consulta rápida).
  *
  * @typedef {Object} SyncMatch
  * @property {number} invoiceDocEntry
@@ -47,6 +95,7 @@ const SYNC_STATE_DOC = 'app_config/sap_sync_state';
  * @property {number|null} soDocEntry
  * @property {string} pedidoAppId
  * @property {Array<{itemCode: string, qty: number, lineNum: number}>} lines
+ * @property {boolean} [recheck] Invoice releída después de que pasó el cursor.
  *
  * @typedef {Object} SyncOrphan
  * @property {number} invoiceDocEntry
@@ -127,6 +176,56 @@ async function fetchInvoices(session, cursor, batchSize, deps) {
 }
 
 /**
+ * Invoices anotadas para volver a leer.
+ * @param {InvoiceSyncDeps} deps
+ * @returns {Promise<number[]>}
+ */
+async function readRecheck(deps) {
+  const data = (await deps.fbDb.doc(SYNC_STATE_DOC).get()).data() || {};
+  const list = Array.isArray(data.recheckInvoiceDocEntries) ? data.recheckInvoiceDocEntries : [];
+  return list.map(Number).filter((/** @type {number} */ n) => n > 0);
+}
+
+/**
+ * Saca las resueltas y agrega las que fallaron. En transacción: el sync manual
+ * y el programado pueden correr a la vez.
+ * @param {InvoiceSyncDeps} deps
+ * @param {Set<number>} resueltas
+ * @param {Set<number>} fallidas
+ */
+async function updateRecheck(deps, resueltas, fallidas) {
+  if (resueltas.size === 0 && fallidas.size === 0) return;
+  const ref = deps.fbDb.doc(SYNC_STATE_DOC);
+  await deps.fbDb.runTransaction(async (/** @type {any} */ tx) => {
+    const data = (await tx.get(ref)).data() || {};
+    const prev = Array.isArray(data.recheckInvoiceDocEntries) ? data.recheckInvoiceDocEntries : [];
+    const next = prev.map(Number).filter((/** @type {number} */ n) => !resueltas.has(n));
+    for (const n of fallidas) if (!next.includes(n)) next.push(n);
+    tx.set(ref, { recheckInvoiceDocEntries: next }, { merge: true });
+  });
+}
+
+/**
+ * Una Invoice puntual. A diferencia del listado, trae `Cancelled`.
+ * @param {any} session
+ * @param {number} docEntry
+ * @param {InvoiceSyncDeps} deps
+ * @returns {Promise<any>}
+ */
+async function fetchInvoice(session, docEntry, deps) {
+  const select = 'DocEntry,DocNum,DocDate,DocumentStatus,Cancelled,CardCode,CardName,DocumentLines';
+  const res = await sapGet(
+    session,
+    `/b1s/v1/Invoices(${docEntry})?$select=${encodeURIComponent(select)}`,
+    deps
+  );
+  if (res.status !== 200 || !Array.isArray(res.body?.DocumentLines)) {
+    throw new Error(`fetchInvoice ${docEntry} status=${res.status}`);
+  }
+  return res.body;
+}
+
+/**
  * Query SAP: /Orders({soDocEntry})?$select=DocEntry,DocumentLines
  * @param {any} session
  * @param {number} soDocEntry
@@ -136,8 +235,31 @@ async function fetchInvoices(session, cursor, batchSize, deps) {
 async function fetchSalesOrder(session, soDocEntry, deps) {
   const endpoint = `/b1s/v1/Orders(${soDocEntry})?$select=DocEntry,DocumentLines`;
   const res = await sapGet(session, endpoint, deps);
-  if (res.status !== 200) return null;
+  if (res.status === 404) return null;
+  // Un error transitorio no es "sin orden": el caller la anota para reintentar.
+  if (res.status !== 200) throw new Error(`fetchSalesOrder ${soDocEntry} status=${res.status}`);
   return res.body || null;
+}
+
+/**
+ * Oferta del pedido al que alguien vinculó a mano una orden que en SAP no
+ * salió de ninguna oferta. 0 si no hay exactamente uno.
+ * @param {number} soDocEntry
+ * @param {InvoiceSyncDeps} deps
+ * @returns {Promise<number>}
+ */
+async function ofertaDeOrdenVinculada(soDocEntry, deps) {
+  const snap = await deps.fbDb
+    .collection('pedidos')
+    .where('transferidoSAP.orderDocEntry', '==', soDocEntry)
+    .get();
+  /** @type {number[]} */
+  const ofertas = [];
+  snap.forEach((/** @type {any} */ d) => {
+    const t = (d.data() || {}).transferidoSAP || {};
+    if (t.orderLinkedManually && Number(t.docEntry) > 0) ofertas.push(Number(t.docEntry));
+  });
+  return ofertas.length === 1 ? ofertas[0] : 0;
 }
 
 /**
@@ -161,7 +283,7 @@ async function resolveLineage(session, invoice, deps) {
   const soCache = new Map();
 
   for (const line of lines) {
-    if (line.BaseType !== BASE_TYPE_ORDER) continue; // solo lineas Invoice->SO
+    if (Number(line.BaseType) !== BASE_TYPE_ORDER) continue; // solo lineas Invoice->SO
     const soDocEntry = Number(line.BaseEntry);
     if (!soDocEntry) continue;
 
@@ -171,6 +293,12 @@ async function resolveLineage(session, invoice, deps) {
       so = soCache.get(soDocEntry);
     } else {
       so = await fetchSalesOrder(session, soDocEntry, deps);
+      const conOferta = (so?.DocumentLines || []).some(
+        (/** @type {any} */ l) => Number(l.BaseType) === BASE_TYPE_QUOTATION
+      );
+      if (so && !conOferta) {
+        so = { ...so, ofertaVinculada: await ofertaDeOrdenVinculada(soDocEntry, deps) };
+      }
       soCache.set(soDocEntry, so);
     }
     if (!so || !Array.isArray(so.DocumentLines)) continue;
@@ -180,9 +308,10 @@ async function resolveLineage(session, invoice, deps) {
       (/** @type {any} */ l) => Number(l.LineNum) === Number(line.BaseLine)
     );
     if (!soLine) continue;
-    if (soLine.BaseType !== BASE_TYPE_QUOTATION) continue;
-
-    const sqDocEntry = Number(soLine.BaseEntry);
+    const sqDocEntry =
+      Number(soLine.BaseType) === BASE_TYPE_QUOTATION
+        ? Number(soLine.BaseEntry)
+        : so.ofertaVinculada;
     if (!sqDocEntry) continue;
 
     out.push({
@@ -198,21 +327,17 @@ async function resolveLineage(session, invoice, deps) {
 }
 
 /**
- * Busca pedidos-app ABIERTOS que matcheen los sqDocEntry dados. Devuelve
+ * Busca pedidos-app que matcheen los sqDocEntry dados. Incluye pedidos con
+ * `closedAt`: una factura de reserva puede llegar después del cierre automático
+ * falso y debe reparar ese estado dentro de la misma transacción. Devuelve
  * un Map<sqDocEntry, [pedidoAppId]> (puede haber multiples pedidos que
  * apunten al mismo sqDocEntry — anomalia, se reporta como orphan).
  *
  * EXPORTED para testing (regression Bug #1).
  *
- * FILTRO closedAt==null (Bug #1 fix): Firestore combinar `in` con otro `==`
- * en el mismo query requiere composite index + puede violar la restriccion
- * de 1 `in`/`array-contains` por query. Resolvemos filtrando in-memory
- * tras el `in` — chunks de 30 maximo, el overhead es despreciable y evita
- * el riesgo de que una Invoice tardia o nota de credito post-cierre
- * mutule un pedido ya cerrado (via sqCancelExpiredCF, recycle manual, o
- * closure por all_invoiced). SKIP_STATES en applyInvoiceMatch protege
- * cancelled/recycled lines, pero confirmed/invoiced lines quedan expuestos
- * a overflow de qtyInvoiced si no filtramos closedAt aca.
+ * No se filtra `closedAt`: la evidencia de lineage SAP es la autorización para
+ * reconciliar. La idempotencia por `appliedInvoiceDocEntries` evita duplicar
+ * cantidades en reintentos.
  *
  * @param {InvoiceSyncDeps} deps
  * @param {number[]} sqDocEntries
@@ -233,9 +358,6 @@ export async function findPedidosBySqDocEntry(deps, sqDocEntries) {
       .get();
     snap.forEach((/** @type {any} */ doc) => {
       const data = doc.data() || {};
-      // Bug #1: skip pedidos ya cerrados. Una Invoice tardia no debe
-      // mutar un pedido que ya cerro (closedAt seteado).
-      if (data.closedAt) return;
       const de = Number(data.transferidoSAP && data.transferidoSAP.docEntry);
       if (!de) return;
       const list = result.get(de) || [];
@@ -381,13 +503,41 @@ export async function applyInvoiceMatch(deps, match) {
     // Idempotente: solo se escribe cuando appliedInvoiceDocEntries estaba vacío
     // ANTES de este match, y preserva la primera fecha ante invoices subsiguientes.
     if (applied.length === 0 && !data.firstInvoicedAt) {
-      update.firstInvoicedAt = nowIso;
+      const docDate = match.recheck ? Date.parse(match.invoiceDocDate) : Number.NaN;
+      update.firstInvoicedAt = Number.isFinite(docDate) ? new Date(docDate).toISOString() : nowIso;
+    }
+    const autoManualClosure = isAutomaticManualClosure(data);
+    if (autoManualClosure) {
+      // La factura vinculada demuestra que el cierre automático era falso.
+      // Preservamos el evento en transferidoSAP.sapClosureHistory y solo
+      // limpiamos el estado activo; nunca borramos líneas ni demanda.
+      update['transferidoSAP.closedManuallyInSap'] = deleteOrNull(deps);
+      update['transferidoSAP.sapDocumentStatus'] = deleteOrNull(deps);
+      update['transferidoSAP.closedManuallyDetectedAt'] = deleteOrNull(deps);
+      update['transferidoSAP.sapClosureHistory'] = appendClosureRepairHistory(data, match, nowIso);
+      update['transferidoSAP.sapClosureRepair'] = {
+        repairedAt: nowIso,
+        reason: 'linked_sap_invoice',
+        sqDocEntry: match.sqDocEntry,
+        soDocEntry: match.soDocEntry,
+        invoiceDocEntry: match.invoiceDocEntry,
+        invoiceDocNum: match.invoiceDocNum,
+      };
     }
     let closed = false;
-    if (!anyStillOpen && !data.closedAt) {
+    if (!anyStillOpen && (!data.closedAt || autoManualClosure)) {
       update.closedAt = nowIso;
       update.closedReason = 'all_invoiced';
+      update.closedBy = deleteOrNull(deps);
       closed = true;
+    } else if (autoManualClosure) {
+      // Facturación parcial: vuelve al flujo normal para que las unidades
+      // restantes no queden ocultas por un candado de cierre manual.
+      // null, no borrado: las búsquedas de abiertos (closedAt == null) no
+      // encuentran un documento sin el campo.
+      update.closedAt = null;
+      update.closedReason = deleteOrNull(deps);
+      update.closedBy = deleteOrNull(deps);
     }
     tx.update(pedidoRef, update);
     return { closed };
@@ -414,7 +564,7 @@ export async function syncSapInvoices(deps) {
 
   let session;
   try {
-    session = await sapLogin(deps);
+    session = deps.session || (await sapLogin(deps));
   } catch (e) {
     errors.push(`sapLogin: ${String(e)}`);
     return {
@@ -435,6 +585,21 @@ export async function syncSapInvoices(deps) {
     const invoices = await fetchInvoices(session, cursorBefore, batchSize, deps);
     invoicesRead = invoices.length;
 
+    /** @type {Set<number>} */
+    const rechecked = new Set();
+    /** @type {Set<number>} */
+    const toRecheck = new Set();
+    if (mode === 'active' && !deps.omitirRelectura) {
+      for (const docEntry of (await readRecheck(deps)).slice(0, RECHECK_BATCH)) {
+        try {
+          invoices.push(await fetchInvoice(session, docEntry, deps));
+          rechecked.add(docEntry);
+        } catch (e) {
+          errors.push(`recheck: ${String(e)}`); // sigue anotada
+        }
+      }
+    }
+
     // 1) Resolver lineage de cada invoice
     /** @type {Map<number, {invoice: any, lineage: Array<{sqDocEntry: number, soDocEntry: number, itemCode: string, qty: number, lineNum: number}>}>} */
     const perInvoice = new Map();
@@ -442,6 +607,9 @@ export async function syncSapInvoices(deps) {
     for (const inv of invoices) {
       const docEntry = Number(inv.DocEntry);
       if (docEntry > maxDocEntry) maxDocEntry = docEntry;
+      // Una factura anulada no es evidencia de entrega/facturación. Se deja
+      // pasar el cursor, pero no se arma lineage ni se muta ningún pedido.
+      if (String(inv.Cancelled || inv.Canceled || '') === 'tYES') continue;
       try {
         const lineage = await resolveLineage(session, inv, deps);
         perInvoice.set(docEntry, { invoice: inv, lineage });
@@ -455,6 +623,7 @@ export async function syncSapInvoices(deps) {
           });
         }
       } catch (e) {
+        toRecheck.add(docEntry);
         orphans.push({
           invoiceDocEntry: docEntry,
           invoiceDocNum: inv.DocNum,
@@ -509,6 +678,7 @@ export async function syncSapInvoices(deps) {
             qty: l.qty,
             lineNum: l.lineNum,
           })),
+          ...(rechecked.has(docEntry) ? { recheck: true } : {}),
         });
       }
     }
@@ -541,12 +711,16 @@ export async function syncSapInvoices(deps) {
           errors.push(
             `applyInvoiceMatch pedidoAppId=${match.pedidoAppId} invoice=${match.invoiceDocEntry}: ${String(e)}`
           );
-          failedInvoiceDocEntries.push(Number(match.invoiceDocEntry) || 0);
+          // Una releída no puede mover el cursor: vuelve a la lista.
+          if (match.recheck) toRecheck.add(Number(match.invoiceDocEntry));
+          else failedInvoiceDocEntries.push(Number(match.invoiceDocEntry) || 0);
         }
       }
     }
 
-    // 5) Escribir cursor
+    // 5) Escribir cursor (antes, la lista de reintento: si esto falla, la
+    // corrida siguiente vuelve a leer las mismas Invoices).
+    if (mode === 'active') await updateRecheck(deps, rechecked, toRecheck);
     // v1172 Backend H1: si hay errors en applyInvoiceMatch, retroceder el
     // cursor para que proxima run reintente desde la minima Invoice fallida.
     // Si todo OK, avanzar a maxDocEntry normal.
@@ -570,7 +744,7 @@ export async function syncSapInvoices(deps) {
   } catch (e) {
     errors.push(`syncSapInvoices: ${String(e)}`);
   } finally {
-    await sapLogout(session, deps);
+    if (!deps.session) await sapLogout(session, deps);
   }
 
   log('syncSapInvoices done', {

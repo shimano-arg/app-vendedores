@@ -1,0 +1,55 @@
+# syntax=docker/dockerfile:1.7
+# ============================================================
+# Dockerfile.web - Next.js 16 standalone
+# Multi-stage para imagen final minima (~150 MB).
+# Target: Cloud Run (NO deploy aqui, solo build).
+# ============================================================
+
+ARG NODE_VERSION=20.11.0
+
+# ------------- stage: deps -------------
+FROM node:${NODE_VERSION}-slim AS deps
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
+RUN corepack enable && corepack prepare pnpm@9.12.0 --activate
+
+WORKDIR /repo
+COPY pnpm-workspace.yaml package.json ./
+COPY apps/web/package.json           apps/web/
+COPY packages/shared/package.json    packages/shared/
+COPY packages/db/package.json        packages/db/
+RUN pnpm fetch
+
+# ------------- stage: build -------------
+FROM deps AS build
+WORKDIR /repo
+COPY . .
+RUN pnpm install --offline --frozen-lockfile=false
+RUN pnpm --filter @shimano/shared build
+RUN pnpm --filter @shimano/web build
+
+# ------------- stage: runner -------------
+FROM node:${NODE_VERSION}-slim AS runner
+ENV NODE_ENV=production
+ENV NEXT_TELEMETRY_DISABLED=1
+ENV PORT=3000
+
+RUN groupadd --system --gid 1001 nodejs \
+ && useradd --system --uid 1001 --gid nodejs nextjs
+
+WORKDIR /app
+
+# Copia output standalone (solo lo necesario).
+COPY --from=build --chown=nextjs:nodejs /repo/apps/web/.next/standalone ./
+COPY --from=build --chown=nextjs:nodejs /repo/apps/web/.next/static ./apps/web/.next/static
+COPY --from=build --chown=nextjs:nodejs /repo/apps/web/public       ./apps/web/public
+
+USER nextjs
+EXPOSE 3000
+
+# Healthcheck opcional (Cloud Run lo ignora pero sirve en docker-compose).
+HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
+  CMD node -e "fetch('http://localhost:3000/').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"
+
+CMD ["node", "apps/web/server.js"]

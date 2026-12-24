@@ -139,7 +139,7 @@ function baseStateWithStock(sku, fisico, pedidos = []) {
 describe('v<X> §57 commitPedidoCore con waitlistOrigenId', () => {
   it('T1 — confirmar desde waitlist X única abierta → OK + waitlist consumed/closedAt in same tx', async () => {
     const state = baseStateWithStock('SKU-A', 10, []);
-    state.revision_waitlist['wl_X'] = {
+    state.revision_waitlist.wl_X = {
       clientCardCode: 'C001',
       orderNumber: 445,
       items: [{ code: 'SKU-A', qty: 3 }],
@@ -168,6 +168,36 @@ describe('v<X> §57 commitPedidoCore con waitlistOrigenId', () => {
     expect(wlUpdate.data.closedReason).toBe('consumed_by_commitPedidoCF');
   });
 
+  it('la marca de Pedidos recomendados pasa de la orden al pedido, no del navegador', async () => {
+    const recomendados = [{ recId: 'r1', sku: 'SKU-A', qty: 3, at: 'x' }];
+    for (const deLaOrden of [recomendados, null]) {
+      const state = baseStateWithStock('SKU-A', 10, []);
+      state.revision_waitlist.wl_X = {
+        clientCardCode: 'C001',
+        orderNumber: 445,
+        items: [{ code: 'SKU-A', qty: 3 }],
+        closedAt: null,
+        stage: 'pending',
+        ...(deLaOrden && { recomendados }),
+      };
+      const { fbDb } = makeMockDb(state);
+      const r = await commitPedidoCore(
+        { fbDb, now: () => nowRef },
+        {
+          draftId: 'd_rec',
+          cardCode: 'C001',
+          origen: 'cpst',
+          lines: [{ sku: 'SKU-A', cantidad: 3, precio: 100 }],
+          clientVersion: 'v1430',
+          waitlistOrigenId: 'wl_X',
+          recomendados: [{ recId: 'inventado', sku: 'SKU-A' }],
+        }
+      );
+      expect(r.ok).toBe(true);
+      expect(state.pedidos[r.pedidoId].recomendados).toEqual(deLaOrden || undefined);
+    }
+  });
+
   it('T2 — confirmar origen=cpst SIN waitlistOrigenId → VALIDATION_ERROR', async () => {
     const state = baseStateWithStock('SKU-A', 10, []);
     const { fbDb } = makeMockDb(state);
@@ -189,7 +219,7 @@ describe('v<X> §57 commitPedidoCore con waitlistOrigenId', () => {
 
   it('T3 — confirmar X excluyéndola + otra Y abierta → CLIENT_HAS_OPEN_WAITLIST con id Y', async () => {
     const state = baseStateWithStock('SKU-A', 10, []);
-    state.revision_waitlist['wl_X'] = {
+    state.revision_waitlist.wl_X = {
       clientCardCode: 'C001',
       orderNumber: 445,
       items: [{ code: 'SKU-A', qty: 3 }],
@@ -197,7 +227,7 @@ describe('v<X> §57 commitPedidoCore con waitlistOrigenId', () => {
       stage: 'pending',
       createdAt: '2026-10-23T10:00:00Z',
     };
-    state.revision_waitlist['wl_Y'] = {
+    state.revision_waitlist.wl_Y = {
       clientCardCode: 'C001',
       orderNumber: 446,
       items: [{ code: 'SKU-B', qty: 2 }],
@@ -225,7 +255,7 @@ describe('v<X> §57 commitPedidoCore con waitlistOrigenId', () => {
 
   it('T4 — origen=manual con waitlistOrigenId (waitlist→pending flow): excluye self', async () => {
     const state = baseStateWithStock('SKU-A', 10, []);
-    state.revision_waitlist['wl_X'] = {
+    state.revision_waitlist.wl_X = {
       clientCardCode: 'C001',
       orderNumber: 445,
       items: [{ code: 'SKU-A', qty: 1 }],
@@ -252,7 +282,7 @@ describe('v<X> §57 commitPedidoCore con waitlistOrigenId', () => {
 
   it('T5 — origen=manual SIN waitlistOrigenId: comportamiento histórico (todas abiertas bloquean)', async () => {
     const state = baseStateWithStock('SKU-A', 10, []);
-    state.revision_waitlist['wl_X'] = {
+    state.revision_waitlist.wl_X = {
       clientCardCode: 'C001',
       orderNumber: 445,
       items: [{}],
@@ -299,13 +329,13 @@ describe('v<X> §57 commitPedidoCore con waitlistOrigenId', () => {
 
   it('T7 — idempotencia: segundo commit mismo draftId → OK sin writes nuevos', async () => {
     const state = baseStateWithStock('SKU-A', 10, []);
-    state.pedidos['already_123'] = {
+    state.pedidos.already_123 = {
       _draftId: 'd_T7',
       stage: 'confirmed',
       clientCardCode: 'C001',
       lines: [{ code: 'SKU-A', qty: 1, state: 'confirmed' }],
     };
-    state.revision_waitlist['wl_X'] = {
+    state.revision_waitlist.wl_X = {
       clientCardCode: 'C001',
       items: [{}],
       closedAt: null,
@@ -340,7 +370,7 @@ describe('v<X> §57 commitPedidoCore con waitlistOrigenId', () => {
     // adivinar). El cliente SIEMPRE debe mandar waitlistOrigenId cuando
     // origen=cpst.
     const state = baseStateWithStock('SKU-A', 10, []);
-    state.revision_waitlist['wl_self'] = {
+    state.revision_waitlist.wl_self = {
       clientCardCode: 'C001',
       orderNumber: 524,
       items: [{ code: 'SKU-A', qty: 1 }],

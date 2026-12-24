@@ -152,9 +152,12 @@ export function slBody(res, what) {
  *
  * @param {SqCancelDeps} deps
  * @param {string} docNum
+ * @param {number} [unidadesVencidas] unidades confirmed que la app da por
+ *   vencidas. Si viene, tienen que ser TODAS las de la SQ: /Cancel anula el
+ *   documento entero, no líneas sueltas.
  * @returns {Promise<{canCancel: boolean, reason: string}>}
  */
-export async function verifySqCanBeCancelled(deps, docNum) {
+export async function verifySqCanBeCancelled(deps, docNum, unidadesVencidas) {
   if (!deps.slFetch) {
     return { canCancel: false, reason: 'slFetch no inyectado (shadow mode)' };
   }
@@ -197,6 +200,34 @@ export async function verifySqCanBeCancelled(deps, docNum) {
     );
     if (hasDelivery) {
       return { canCancel: false, reason: 'SQ tiene Delivery/Order generada (base de otro doc)' };
+    }
+    // 2026-12-24: esta company NO devuelve TargetType, así que lo de arriba no
+    // alcanza. Falla cerrada: solo se cancela una SQ intacta, con todas las
+    // líneas abiertas y sin unidades consumidas por una orden o factura.
+    if (lineas.length === 0) {
+      return { canCancel: false, reason: 'SAP no devolvió las líneas de la SQ' };
+    }
+    const intacta = lineas.every(
+      (/** @type {any} */ l) =>
+        l &&
+        l.LineStatus === 'bost_Open' &&
+        typeof l.Quantity === 'number' &&
+        l.RemainingOpenQuantity === l.Quantity
+    );
+    if (!intacta) {
+      return { canCancel: false, reason: 'SQ usada en parte (o sin datos para comprobarlo)' };
+    }
+    if (unidadesVencidas !== undefined) {
+      const enSap = lineas.reduce(
+        (/** @type {number} */ s, /** @type {any} */ l) => s + l.Quantity,
+        0
+      );
+      if (enSap !== unidadesVencidas) {
+        return {
+          canCancel: false,
+          reason: `La SQ tiene ${enSap} unidades en SAP y ${unidadesVencidas} vencidas en la app`,
+        };
+      }
     }
     return { canCancel: true, reason: '' };
   } catch (e) {
@@ -437,7 +468,7 @@ export async function runSqCancelExpired(deps) {
 
   if (mode === 'active') {
     for (const c of candidates) {
-      const check = await verifySqCanBeCancelled(deps, c.sapDocNum);
+      const check = await verifySqCanBeCancelled(deps, c.sapDocNum, c.totalUnits);
       if (!check.canCancel) {
         skipped.push({ pedidoId: c.pedidoId, reason: check.reason });
         continue;

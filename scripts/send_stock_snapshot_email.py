@@ -41,6 +41,7 @@ from firebase_admin import credentials, firestore
 from openpyxl import Workbook
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
+from registro_publico import priv  # noqa: E402
 
 # ============================================================
 # Config
@@ -669,7 +670,7 @@ Detalle completo adjunto (Excel). Este correo se ve mejor en HTML.
     )
 
     all_rcpts = MAIL_TO + MAIL_CC
-    log(f'[SMTP] enviando a {all_rcpts}... subject={subject!r}')
+    log(f'[SMTP] enviando a {all_rcpts}... subject={priv(subject)!r}')
     with smtplib.SMTP_SSL('smtp.gmail.com', 465, timeout=30) as smtp:
         smtp.login(MAIL_FROM, GMAIL_APP_PASSWORD)
         smtp.send_message(msg, from_addr=MAIL_FROM, to_addrs=all_rcpts)

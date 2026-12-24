@@ -10,7 +10,8 @@
  *   5. Dark mode: colores de modal preservan contraste.
  *
  * Usuario: `pruebas.gerente@shimano.com.ar` (crear con
- * `scripts/create-pruebas-gerente-user.cjs`). Password hardcoded Shimano2025.
+ * `scripts/create-pruebas-gerente-user.cjs`). Contraseña por variable de entorno
+ * E2E_PRUEBAS_PASSWORD; sin ella los tests con login se saltean.
  *
  * Si el usuario no existe en Auth o no hay repartos activos, los tests que
  * tocan Firestore se saltean (`test.skip`); los tests que validan DOM/pure
@@ -28,7 +29,7 @@ const __dirname = dirname(fileURLToPath(import.meta.url));
 
 // Credenciales del user de prueba (ver scripts/create-pruebas-gerente-user.cjs).
 const E2E_EMAIL = process.env.E2E_PRUEBAS_EMAIL || 'pruebas.gerente@shimano.com.ar';
-const E2E_PASS = process.env.E2E_PRUEBAS_PASSWORD || 'Shimano2025';
+const E2E_PASS = process.env.E2E_PRUEBAS_PASSWORD || '';
 
 const DATE_SLUG = new Date().toISOString().slice(0, 10);
 const EVIDENCE_DIR = join('tests', 'e2e', 'evidencia', DATE_SLUG, 'v1514_pablo_import_reparto');
@@ -185,42 +186,7 @@ test.describe('v1514 §T4 — Import Reparto Pablo (5 puntos)', () => {
     await screen(page, 'p2_consistency_error');
   });
 
-  test('P5 — Dark mode preserva colores del modal', async ({ page }) => {
-    await doLogin(page);
-
-    const hasHelpers = await page.evaluate(() => {
-      return typeof (window as any).openRepartoImportDialog === 'function';
-    });
-    if (!hasHelpers) {
-      test.skip(true, 'Reparto chunk no cargado');
-      return;
-    }
-
-    // Toggle a dark (asume helper global o botón). Si no hay toggle fácil, setea data-theme.
-    await page.evaluate(() => {
-      document.documentElement.setAttribute('data-theme', 'dark');
-      document.body.classList.add('dark');
-    });
-
-    try {
-      await abrirModalImport(page);
-    } catch (e) {
-      test.skip(true, 'No hay repartos activos: ' + (e as Error).message);
-      return;
-    }
-
-    // Verifica que la modal-box tiene background que respeta la var dark.
-    const bg = await page.evaluate(() => {
-      const box = document.querySelector('#reparto-import-modal .modal-box') as HTMLElement;
-      if (!box) return null;
-      return getComputedStyle(box).backgroundColor;
-    });
-    expect(bg).toBeTruthy();
-    // En dark, el background NO debe ser blanco puro (255,255,255).
-    expect(bg).not.toBe('rgb(255, 255, 255)');
-
-    await screen(page, 'p5_dark_mode');
-  });
+  // P5 "Dark mode preserva colores" ELIMINADO en v1580 (dark mode removido).
 
   test('P1 — Preview numbers coinciden con suma del Excel (requiere repartos activos)', async ({
     page,
@@ -302,7 +268,7 @@ test.describe('v1514 §T4 — Import Reparto Pablo (5 puntos)', () => {
     await screen(page, 'p1_preview_numbers');
   });
 
-  test('P3 — Aplicar modifica Firestore (requiere reparto real)', async ({ page }) => {
+  test('P3 — Aplicar modifica Firestore (requiere reparto real)', async ({ page: _page }) => {
     // Este test completa P1 con un click en Aplicar; marked como requirement
     // real environment. Si corren junto con P1 pueden chocar — correr una
     // vez a la vez o aislar el ingreso.

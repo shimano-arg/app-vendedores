@@ -1,6 +1,14 @@
 name: Sync SAP to BigQuery
+# El reloj distingue las dos corridas por este título.
+run-name: Sync SAP to BigQuery (${{ inputs.modo }})
 
-# Corre cada 30 min. Complementa al sync-sap-catalog-stock.yml (que va a
+# Owner: Mariano
+# SLA: ver schedule — tolerar 1 fallo
+# Criticality: critical
+# On failure: 3 fallos seguidos → email a Owner
+
+# Una recarga completa por noche y, en días hábiles, varias corridas de
+# novedades (scripts/bq_incremental.py). Complementa al sync-sap-catalog-stock.yml (que va a
 # Firestore para el frontend). Este va directo a BigQuery para el pipeline
 # Power BI:
 #
@@ -16,21 +24,15 @@ name: Sync SAP to BigQuery
 #                              backfill 2026-07-07.
 
 on:
-  schedule:
-    # v757 (2026-08-31): vuelta a cada 30 min (era cada 15 desde v508).
-    # Motivo: los weekends GitHub Actions cron scheduler skipea runs cuando
-    # el runner esta saturado — el 2026-08-31 hubo un gap de 4.5 horas sin
-    # sync (Mariano reporto facturas ausentes en tablero SAR). Con intervalo
-    # de 15 min contra runs de 33-37 min, la concurrency guard skipea 100%
-    # de las alternantes; el intervalo real efectivo era ~30 min anyway.
-    # Volver a 30 min explicito reduce load del GH scheduler + hace explicito
-    # el intervalo real.
-    #
-    # Offset :08/:38 para NO chocar con sync-sap-catalog-stock (que corre en
-    # :02/:07/:12/:17/... cada 5 min).
-    - cron: '8,38 * * * *'
+  # El horario lo lleva relojGithubCF (functions/core/reloj-github-core.js).
   workflow_dispatch:
     inputs:
+      modo:
+        description: 'completa = 12 meses; novedades = solo lo que pudo cambiar'
+        type: choice
+        options: [completa, novedades]
+        required: false
+        default: completa
       dry_run:
         description: 'Modo dry-run (no escribe a BigQuery, solo loguea)'
         type: boolean
@@ -46,9 +48,9 @@ on:
         required: false
         default: '0'
       history_months:
-        description: 'Meses de historial de Invoices/Quotations (default 24)'
+        description: 'Meses de historial de Invoices/Quotations'
         required: false
-        default: '24'
+        default: '12'
 
 permissions:
   contents: read
@@ -68,7 +70,13 @@ jobs:
     # inicial ~7-10 min extra con 9k+ deliveries en ventana 12 meses) +
     # margen si SAP viene lento (hoy los otros fetches tardaron 40 min vs
     # 3-4 normal - problema de red intermitente en Seidor).
-    timeout-minutes: 60
+    # 2026-11-05 (v1553): subido a 180 min despues de agregar fetch per-doc
+    # paralelo de PaymentInvoices (RCT2) sobre ~14k pagos del bloque COBRANZAS-B.
+    # El primer run post-v1553 fue cancelled a 60 min exactos sin llegar a
+    # escribir `sap_incoming_payment_invoices_raw` (quedo procesando la pag 28
+    # de IncomingPayments headers). Con 8 workers, el fetch de RCT2 agrega
+    # ~15-20 min sobre el baseline anterior. 180 da margen holgado.
+    timeout-minutes: 180
     steps:
       - name: Checkout repo
         uses: actions/checkout@v4
@@ -88,8 +96,64 @@ jobs:
         env:
           FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
           SAP_SL_PASSWORD: ${{ secrets.SAP_SL_PASSWORD }}
+          MODO: ${{ inputs.modo }}
           DRY_RUN: ${{ inputs.dry_run }}
           SL_INSECURE: ${{ inputs.sl_insecure }}
           SL_MAX_DOCS: ${{ inputs.max_docs }}
           HISTORY_MONTHS: ${{ inputs.history_months }}
+          # 2026-11-19: alineado con functions/certs/godaddy_bundle.pem (fix Node
+          # PR #1374). Seidor renovo el cert Tomcat el 2026-11-17 y su cadena
+          # no incluye el root Go Daddy G2 → urllib3 reporta "self-signed" y
+          # falla en sl_login. Apuntando session.verify al PEM provisto por
+          # Seidor cerramos la cadena manteniendo TLS validado.
+          # Fix Python: PR #1389 (mergeado en main 2026-11-19).
+          SL_CA_BUNDLE: functions/certs/godaddy_bundle.pem
         run: python scripts/sync_sap_to_bigquery.py
+
+      - name: Notify failure (email a erbinomariano@gmail.com)
+        # 2026-11-19 fix post-incidente BQ: cuando el sync falla, mandamos email
+        # para no perder 3 días silenciosos como en el incidente 2026-11-17 que
+        # no se notó hasta el refresh manual de Power BI el 2026-11-19.
+        # Patrón replicado de sync-sap-catalog-stock.yml (v1456 §60 UPDATE).
+        if: ${{ failure() }}
+        env:
+          GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
+          MAIL_FROM: bot.shimano.pesca@gmail.com
+          MAIL_TO: erbinomariano@gmail.com
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          RUN_ID: ${{ github.run_id }}
+          REPO: ${{ github.repository }}
+          TRIGGER: ${{ github.event_name }}
+        run: |
+          python - <<'PY'
+          import os, smtplib
+          from email.mime.text import MIMEText
+          pwd = os.environ.get('GMAIL_APP_PASSWORD', '')
+          if not pwd:
+              print('::warning::GMAIL_APP_PASSWORD no configurada; skip notify')
+              raise SystemExit(0)
+          body = (
+              f"Workflow 'Sync SAP to BigQuery' fallo.\n\n"
+              f"Repo:    {os.environ.get('REPO','')}\n"
+              f"Trigger: {os.environ.get('TRIGGER','')}\n"
+              f"Run:     {os.environ.get('RUN_URL','')}\n\n"
+              f"Impacto: tablas sap_*_raw en BigQuery desactualizadas →\n"
+              f"Power BI muestra datos viejos para toda la organización.\n\n"
+              f"Revisa los logs del run para causa raiz (conexion SL, SSL,\n"
+              f"HTTP 400 por schema items, timeout, etc.).\n\n"
+              f"Si el fallo persiste, considerar quitar el trabajo de TRABAJOS\n"
+              f"(functions/core/reloj-github-core.js)\n"
+              f"hasta resolver la causa."
+          )
+          msg = MIMEText(body, 'plain', 'utf-8')
+          msg['Subject'] = (
+              f"[APP VENDEDORES] Sync SAP → BigQuery FALLO "
+              f"({os.environ.get('TRIGGER','?')}, run {os.environ.get('RUN_ID','')})"
+          )
+          msg['From'] = os.environ.get('MAIL_FROM', '')
+          msg['To']   = os.environ.get('MAIL_TO', '')
+          with smtplib.SMTP_SSL('smtp.gmail.com', 465, timeout=30) as s:
+              s.login(os.environ['MAIL_FROM'], pwd)
+              s.send_message(msg)
+          print(f"notify email enviado a {os.environ.get('MAIL_TO','')}")
+          PY

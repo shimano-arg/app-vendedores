@@ -21,7 +21,7 @@
  *
  * Output:
  *   Prints table con median/p95/max por función.
- *   Sobreescribe perf-baseline.md con los números.
+ *   Sobreescribe docs/perf/perf-baseline.md con los números.
  *
  * Exit codes:
  *   0 = ejecutó OK.
@@ -37,7 +37,7 @@
  */
 
 import { performance } from 'node:perf_hooks';
-import { writeFileSync } from 'node:fs';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 
@@ -270,10 +270,12 @@ function main() {
   console.log('');
   console.log(`Total bench time: ${totalMs.toFixed(0)} ms`);
 
-  // Escribir perf-baseline.md
+  // Escribir docs/perf/perf-baseline.md
   const __filename = fileURLToPath(import.meta.url);
   const repoRoot = join(dirname(__filename), '..');
-  const outPath = join(repoRoot, 'perf-baseline.md');
+  const outDir = join(repoRoot, 'docs', 'perf');
+  mkdirSync(outDir, { recursive: true });
+  const outPath = join(outDir, 'perf-baseline.md');
   const md = renderMarkdown({ startedAt, RUNS, ITERATIONS, fixture, results, totalMs });
   writeFileSync(outPath, md, 'utf-8');
   console.log(`Written: ${outPath}`);

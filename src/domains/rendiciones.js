@@ -7,6 +7,17 @@
 // Record compartido).
 // 2026-09-09 anti-duplicados (Fase 3): import de logica pura + chequeo
 // pre-submit contra Firestore por ticketNormalizado.
+import { safeDownloadHref, safeImgSrc } from '../pure/html-safe.js';
+import {
+  formatMensajeConCodigo,
+  getServerErrorCode,
+  isRoleRequiredError,
+} from '../pure/mensajes-vendedor.js';
+import {
+  datosComprobante,
+  esComprobantePdf,
+  MAX_PDF_BYTES,
+} from '../pure/rendicion-comprobante.js';
 import { chequearMatchDuplicado, normalizarTicket } from '../pure/rendicion-duplicate.js';
 
 // Módulo extraído verbatim: tipado real fuera de scope E2.e.
@@ -39,11 +50,10 @@ import { chequearMatchDuplicado, normalizarTicket } from '../pure/rendicion-dupl
 // invoca geminiOcrProxy (functions/index.js) que la usa server-side.
 // GEMINI_MODEL + prompt viven en functions/core/gemini-ocr-core.js.
 async function extractTicketDataWithGemini(dataUrl) {
-  // dataUrl: 'data:image/jpeg;base64,...'
-  const m = /^data:(image\/\w+);base64,(.+)$/.exec(dataUrl || '');
-  if (!m) throw new Error('Formato de imagen invalido');
-  const mimeType = m[1];
-  const imageBase64 = m[2];
+  // dataUrl: 'data:image/jpeg;base64,...' o 'data:application/pdf;base64,...'
+  const d = datosComprobante(dataUrl);
+  if (!d) throw new Error('Formato de archivo invalido');
+  const { mimeType, base64: imageBase64 } = d;
 
   // Region matchea el deploy del CF (southamerica-east1). Sin region
   // firebase.functions() default us-central1 y da 404. Ver
@@ -73,6 +83,15 @@ async function extractTicketDataWithGemini(dataUrl) {
         'Gemini tardo demasiado. Completa el formulario manualmente y envia el gasto.'
       );
     }
+    if (isRoleRequiredError(e)) {
+      // Gate de rol server-side: el usuario no tiene rol aprobado. No es App
+      // Check; reintentar o borrar datos del sitio no lo resuelve.
+      throw new Error(formatMensajeConCodigo('ROLE_REQUIRED'));
+    }
+    if (getServerErrorCode(e) === 'ROLE_CHECK_UNAVAILABLE') {
+      // Falla transitoria al verificar el permiso: tampoco es App Check.
+      throw new Error(formatMensajeConCodigo('ROLE_CHECK_UNAVAILABLE'));
+    }
     if (code === 'functions/unauthenticated' || code === 'functions/permission-denied') {
       // v985 (2026-09-17): Fix reporte VDE. Antes solo mostrabamos el error
       // sin intentar recovery. Ahora hacemos 2 cosas:
@@ -88,6 +107,8 @@ async function extractTicketDataWithGemini(dataUrl) {
         msg,
       });
       let retryOk = false;
+      /** @type {string|null} */
+      let retryRoleMsg = null;
       try {
         if (typeof firebase !== 'undefined' && firebase.appCheck) {
           // force refresh — devuelve un token nuevo o lanza si throttle real
@@ -101,7 +122,15 @@ async function extractTicketDataWithGemini(dataUrl) {
           retryCode: retryErr && retryErr.code,
           retryMsg: retryErr && retryErr.message,
         });
+        // Si el reintento ya pasó App Check y lo rechazó el gate de rol, el
+        // problema es de permiso, no de App Check: mostrar ese mensaje.
+        if (isRoleRequiredError(retryErr)) {
+          retryRoleMsg = formatMensajeConCodigo('ROLE_REQUIRED');
+        } else if (getServerErrorCode(retryErr) === 'ROLE_CHECK_UNAVAILABLE') {
+          retryRoleMsg = formatMensajeConCodigo('ROLE_CHECK_UNAVAILABLE');
+        }
       }
+      if (retryRoleMsg) throw new Error(retryRoleMsg);
       if (!retryOk) {
         const instrucciones =
           'Hace esto en tu telefono:\n' +
@@ -122,6 +151,12 @@ async function extractTicketDataWithGemini(dataUrl) {
     } else {
       // v961: log detallado para diagnostico. Mantener el mensaje al user simple.
       console.warn('[OCR rendicion] callable failed', { code, msg, err: e });
+      // GEMINI_OCR_FAILED con code 'internal': el servidor manda un texto
+      // genérico; se muestra el mensaje §68. Con otro code (imagen grande,
+      // tipo no soportado) el servidor manda un texto fijo y útil: se conserva.
+      if (getServerErrorCode(e) === 'GEMINI_OCR_FAILED' && code === 'functions/internal') {
+        throw new Error(formatMensajeConCodigo('GEMINI_OCR_FAILED'));
+      }
       throw new Error('OCR fallo: ' + msg);
     }
   }
@@ -187,7 +222,8 @@ function fillRendGastoFormFromOcr(d) {
 }
 
 let rdSolicitudAdj = null; // base64 del adjunto Excel/PDF/imagen
-let rdGastoFoto = null; // base64 del ticket
+let rdGastoFoto = null; // base64 del ticket (foto o, desde 2026-12-22, PDF)
+let rdGastoFotoNombre = ''; // nombre del PDF, para mostrarlo
 let misRendiciones = [];
 if (typeof window.unsubMisRendiciones === 'undefined') window.unsubMisRendiciones = null;
 
@@ -279,7 +315,7 @@ function refreshRendAdjGrid() {
   if (rdSolicitudAdj) {
     const isImg = rdSolicitudAdj.type && rdSolicitudAdj.type.startsWith('image/');
     const preview = isImg
-      ? '<img src="' + rdSolicitudAdj.data + '"/>'
+      ? '<img src="' + safeImgSrc(rdSolicitudAdj.data) + '"/>'
       : '<div style="font-size:9px;text-align:center;padding:14px 4px;color:var(--text-secondary);word-break:break-all"><br>' +
         escapeHtml(rdSolicitudAdj.name) +
         '</div>';
@@ -296,6 +332,35 @@ function refreshRendAdjGrid() {
 window.onRendFotoTicket = async function (input) {
   const f = input.files && input.files[0];
   if (!f) return;
+  // Factura en PDF: va tal cual (sin compresión) y se lee con IA igual que
+  // las fotos (2026-12-23).
+  const esPdf = f.type === 'application/pdf' || /\.pdf$/i.test(f.name || '');
+  if (esPdf) {
+    input.value = '';
+    if (f.size > MAX_PDF_BYTES) {
+      alert('El PDF pesa más de 8 MB. Probá con uno más chico o sacale una foto.');
+      return;
+    }
+    try {
+      const dataUrl = await new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = (e) => resolve(String(e.target?.result || ''));
+        reader.onerror = reject;
+        reader.readAsDataURL(f);
+      });
+      // Algunos celulares mandan el PDF sin tipo: se lo ponemos.
+      rdGastoFoto = String(dataUrl).replace(/^data:[^;]*;base64,/, 'data:application/pdf;base64,');
+      rdGastoFotoNombre = f.name || 'factura.pdf';
+    } catch (e) {
+      console.warn('pdf ticket', e);
+      alert('No se pudo leer el PDF. Probá de nuevo o sacale una foto.');
+      return;
+    }
+    refreshRendFotoGrid();
+    runRendGastoOcr(false);
+    return;
+  }
+  rdGastoFotoNombre = '';
   // v562 (2026-08-20): baja compresion 1400/0.78 -> 1000/0.7 (~200 KB) para
   // evitar OOM en dispositivos modestos (Federico reporto tab crash + "espacio
   // insuficiente" del sistema al enviar rendicion — kill del proceso web
@@ -327,7 +392,7 @@ window.reRunRendGastoOcr = function () {
 
 async function runRendGastoOcr(isManualRetry) {
   if (!rdGastoFoto) {
-    alert('Primero subi una foto del ticket.');
+    alert('Primero subi una foto o PDF del ticket.');
     return;
   }
   const statusEl = document.getElementById('rd-ocr-status');
@@ -337,7 +402,10 @@ async function runRendGastoOcr(isManualRetry) {
     statusEl.style.display = '';
   }
   try {
-    const data = await extractTicketDataWithGemini(rdGastoFoto);
+    const leido = rdGastoFoto;
+    const data = await extractTicketDataWithGemini(leido);
+    // Si mientras tanto sacó o cambió el archivo, no pisar los campos.
+    if (rdGastoFoto !== leido) return;
     fillRendGastoFormFromOcr(data);
     if (statusEl) {
       statusEl.innerHTML =
@@ -420,6 +488,7 @@ async function runRendGastoOcr(isManualRetry) {
 }
 window.removeRendFotoTicket = function () {
   rdGastoFoto = null;
+  rdGastoFotoNombre = '';
   refreshRendFotoGrid();
   const statusEl = document.getElementById('rd-ocr-status');
   if (statusEl) {
@@ -430,15 +499,20 @@ window.removeRendFotoTicket = function () {
 function refreshRendFotoGrid() {
   const grid = document.getElementById('rd-foto-grid');
   if (!grid) return;
-  if (rdGastoFoto) {
+  if (rdGastoFoto && datosComprobante(rdGastoFoto)?.tipo === 'pdf') {
+    grid.innerHTML =
+      '<div class="photo-cell"><div style="font-size:9px;text-align:center;padding:10px 4px;color:var(--text-secondary);word-break:break-all"><b style="display:block;font-size:13px;color:#b91c1c">PDF</b>' +
+      escapeHtml(rdGastoFotoNombre || 'factura.pdf') +
+      '</div><button type="button" class="rm" onclick="removeRendFotoTicket()">&times;</button></div>';
+  } else if (rdGastoFoto) {
     grid.innerHTML =
       '<div class="photo-cell"><img src="' +
-      rdGastoFoto +
+      safeImgSrc(rdGastoFoto) +
       '"/><button type="button" class="rm" onclick="removeRendFotoTicket()">&times;</button></div>';
   } else {
     grid.innerHTML =
       '<label class="photo-cell add" style="background:#fce7f3;border-color:#f9a8d4;color:#9d174d;font-size:10px;font-weight:800;letter-spacing:.3px"><input type="file" accept="image/*" capture="environment" style="display:none" onchange="onRendFotoTicket(this)"/>SACAR<br>FOTO</label>' +
-      '<label class="photo-cell add" style="background:#dbeafe;border-color:#93c5fd;color:#1e40af;font-size:10px;font-weight:800;letter-spacing:.3px"><input type="file" accept="image/*" style="display:none" onchange="onRendFotoTicket(this)"/>ELEGIR<br>DE GALERÍA</label>';
+      '<label class="photo-cell add" style="background:#dbeafe;border-color:#93c5fd;color:#1e40af;font-size:10px;font-weight:800;letter-spacing:.3px"><input type="file" accept="image/*,application/pdf,.pdf" style="display:none" onchange="onRendFotoTicket(this)"/>ELEGIR FOTO<br>O PDF</label>';
   }
 }
 
@@ -489,17 +563,30 @@ async function resolveMyRendicionesApprover() {
   } catch (e) {
     console.warn('resolve approver via directory', e);
   }
+  // S-7 P0-A Fase 2B (2026-11-25): callable getUsersDirectoryCF con filtro
+  // uids=[approverUid] en vez de /roles/{uid} directo. Post-#1445, VDE
+  // (rinde) solo puede leer su propio roles doc + el del VDI partner; para
+  // casos borde (admin aprobando VDE sin cache ni directorio publico) el
+  // callable valida permission server-side y strippa secretos.
+  // Fail-closed: si la callable falla, devolvemos null → caller registra
+  // sin aprobador y admin lo reasigna manualmente.
   try {
-    const snap = await fbDb.collection('roles').doc(myRendicionesApproverUid).get();
-    if (!snap.exists) return null;
-    const data = snap.data() || {};
+    const callable = firebase
+      .app()
+      .functions('southamerica-east1')
+      .httpsCallable('getUsersDirectoryCF');
+    const result = await callable({ uids: [myRendicionesApproverUid] });
+    const users =
+      result && result.data && Array.isArray(result.data.users) ? result.data.users : [];
+    const u = users.find((x) => x && x.uid === myRendicionesApproverUid);
+    if (!u) return null;
     return {
       uid: myRendicionesApproverUid,
-      email: data.email || '',
-      name: data.displayName || data.email || '',
+      email: u.email || '',
+      name: u.displayName || u.email || '',
     };
   } catch (e) {
-    console.warn('resolve approver via roles', e);
+    console.warn('[getUsersDirectoryCF] resolve approver fallo', e);
     return null;
   }
 }
@@ -713,17 +800,19 @@ function _storageErrorMessageEs(err) {
 
 async function uploadRendicionFotoToStorage(dataUrl, ownerUid) {
   if (!dataUrl || typeof dataUrl !== 'string') return '';
-  const m = /^data:image\/(\w+);base64,(.+)$/i.exec(dataUrl);
-  if (!m) throw new Error('Formato de imagen invalido (esperado data:image/*;base64,...)');
-  let ext = (m[1] || 'jpg').toLowerCase().replace('jpeg', 'jpg');
-  const b64 = m[2];
+  // 2026-12-22: foto o factura PDF.
+  const comp = datosComprobante(dataUrl);
+  if (!comp) throw new Error('Formato invalido (esperado foto o PDF)');
+  let ext = comp.ext;
+  const b64 = comp.base64;
   // Convertir base64 a Blob (mas eficiente que putString para archivos grandes)
   const bin = atob(b64);
   const bytes = new Uint8Array(bin.length);
   for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-  let blob = new Blob([bytes], { type: 'image/' + ext });
+  let blob = new Blob([bytes], { type: comp.mimeType });
   // v1008 defensa #1: comprimir si supera 5 MB (rule limite 10 MB con margen).
-  if (blob.size > RENDICION_MAX_UPLOAD_BYTES) {
+  // El PDF no se comprime: ya se limitó a 8 MB al elegirlo.
+  if (comp.tipo === 'imagen' && blob.size > RENDICION_MAX_UPLOAD_BYTES) {
     const compressed = await _compressImageBlobIfNeeded(blob);
     if (compressed && compressed !== blob) {
       blob = compressed;
@@ -747,7 +836,7 @@ async function uploadRendicionFotoToStorage(dataUrl, ownerUid) {
   // soporta AbortController directo pero Promise.race con setTimeout resuelve
   // el bloqueo. Sin timeout el boton "Subiendo foto..." quedaba pegado
   // infinito si Storage colgaba (red rota / rules deny / foto muy grande).
-  const putPromise = ref.put(blob, { contentType: blob.type || 'image/' + ext });
+  const putPromise = ref.put(blob, { contentType: blob.type || comp.mimeType });
   const timeoutPromise = new Promise((_resolve, reject) => {
     setTimeout(() => {
       try {
@@ -909,7 +998,8 @@ window.submitRendGasto = async function () {
     btn.textContent = 'Subiendo foto...';
   }
   let fotoTicketUrl = '';
-  if (rdGastoFoto && typeof rdGastoFoto === 'string' && rdGastoFoto.startsWith('data:image/')) {
+  const _comp = datosComprobante(rdGastoFoto);
+  if (_comp) {
     try {
       fotoTicketUrl = await uploadRendicionFotoToStorage(rdGastoFoto, currentUser.uid);
     } catch (e) {
@@ -938,6 +1028,7 @@ window.submitRendGasto = async function () {
     divisionGasto: read('rg-divGasto'), // dropdown: GASTO LOCAL / GASTO REGIONAL
     observaciones: read('rg-obs'),
     fotoTicketUrl: fotoTicketUrl, // v308+: URL de Storage, no base64
+    fotoTicketTipo: fotoTicketUrl && _comp ? _comp.tipo : '', // 2026-12-22: 'pdf' o 'imagen'
     ownerUid: currentUser.uid,
     ownerEmail: currentUser.email || '',
     ownerName: currentUser.displayName || currentUser.email || '',
@@ -1066,6 +1157,7 @@ window.submitRendGasto = async function () {
     );
     document.getElementById('rd-gasto-form').reset();
     rdGastoFoto = null;
+    rdGastoFotoNombre = '';
     refreshRendFotoGrid();
     setRendSubtab('mias');
   } catch (e) {
@@ -1101,8 +1193,8 @@ function renderMisRendiciones() {
     const tipoTag = r.tipo === 'gasto' ? 'GASTO' : 'SOLICITUD';
     const ttl =
       r.tipo === 'gasto'
-        ? (r.descripcion || '-') + ' &middot; ' + (r.tipoGasto || '')
-        : (r.tipoOperacion || '-') + ' &middot; ' + (r.motivo || '');
+        ? (r.descripcion || '-') + ' · ' + (r.tipoGasto || '')
+        : (r.tipoOperacion || '-') + ' · ' + (r.motivo || '');
     const rId = r._fsId || r._id || r.id || '';
     // Card clickeable -> abre modal con detalle completo (incluye foto del
     // ticket / adjunto). Reutiliza openRendicionDetail que ya usa el admin
@@ -1274,8 +1366,8 @@ function renderTodasRendiciones() {
     const tipoTag = r.tipo === 'gasto' ? 'GASTO' : 'SOLICITUD';
     const ttl =
       r.tipo === 'gasto'
-        ? (r.descripcion || '-') + ' &middot; ' + (r.tipoGasto || '')
-        : (r.tipoOperacion || '-') + ' &middot; ' + (r.motivo || '');
+        ? (r.descripcion || '-') + ' · ' + (r.tipoGasto || '')
+        : (r.tipoOperacion || '-') + ' · ' + (r.motivo || '');
     const rId = r._fsId || r._id || r.id || '';
     const vendorLbl = r.ownerName || r.ownerEmail || '(sin owner)';
     html +=
@@ -1302,7 +1394,7 @@ function renderTodasRendiciones() {
       }
       if (r.duplicateReason) {
         html +=
-          '<div style="font-size:10px;color:#7f1d1d;margin-bottom:6px;font-family:monospace"><b>Match:</b> ' +
+          '<div style="font-size:10px;color:#7f1d1d;margin-bottom:6px;font-family:var(--font-app)"><b>Match:</b> ' +
           escapeHtml(r.duplicateReason) +
           '</div>';
       }
@@ -1540,6 +1632,9 @@ window.openRendicionDetail = async function (rendId, notifId) {
     }
     const r = Object.assign({ _id: rendId }, snap.data());
     const c = document.getElementById('ca-detail-content');
+    // La ventana se comparte con el alta de clientes: cada uno pone su título.
+    const titulo = document.querySelector('#ca-detail-modal h2');
+    if (titulo) titulo.textContent = 'Detalle de rendición';
     let h =
       '<div style="padding:18px 20px;font-size:12px;color:var(--text-primary);line-height:1.6">';
     h +=
@@ -1578,7 +1673,14 @@ window.openRendicionDetail = async function (rendId, notifId) {
       h += '</div>';
       // v308+: preferir fotoTicketUrl (Firebase Storage) sobre fotoTicket
       // (base64 legacy). Docs viejos siguen funcionando via fallback.
-      const _tSrc = r.fotoTicketUrl || r.fotoTicket || '';
+      // sec 2026-11-24: src saneado (solo data:image/* o https:).
+      const _pdfHref = esComprobantePdf(r) ? safeDownloadHref(r.fotoTicketUrl) : '';
+      const _tSrc = _pdfHref ? '' : safeImgSrc(r.fotoTicketUrl || r.fotoTicket || '');
+      if (_pdfHref)
+        h +=
+          '<div style="margin-top:10px"><b>Factura:</b> <a href="' +
+          _pdfHref +
+          '" target="_blank" rel="noopener" style="font-weight:700">Abrir PDF</a></div>';
       if (_tSrc)
         h +=
           '<div style="margin-top:10px"><b>Ticket:</b><br><img src="' +
@@ -1609,15 +1711,17 @@ window.openRendicionDetail = async function (rendId, notifId) {
           '<div style="margin-top:10px"><b>Adjunto:</b> ' +
           escapeHtml(r.adjunto.name || '') +
           '<br>';
-        if (isImg)
+        const _adjImg = isImg ? safeImgSrc(r.adjunto.data) : '';
+        const _adjHref = isImg ? '' : safeDownloadHref(r.adjunto.data);
+        if (_adjImg)
           h +=
             '<img src="' +
-            r.adjunto.data +
+            _adjImg +
             '" id="rd-adj-img" style="max-width:300px;border-radius:6px;border:1px solid var(--border-subtle);cursor:pointer" onclick="openImgViewer(\'rd-adj-img\')"/>';
-        else
+        else if (_adjHref)
           h +=
             '<a href="' +
-            r.adjunto.data +
+            _adjHref +
             '" download="' +
             escapeAttr(r.adjunto.name || 'adjunto') +
             '" style="color:#0891b2;font-weight:700">&#11015; Descargar</a>';

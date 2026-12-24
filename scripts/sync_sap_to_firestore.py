@@ -29,6 +29,10 @@ Env vars requeridas:
                             Firestore. Se guarda como GitHub Secret.
 Env vars opcionales:
   DRY_RUN                   'true' -> no escribe a Firestore (para test)
+  SL_CA_BUNDLE              path a bundle PEM custom para cerrar la cadena
+                            TLS contra el server SAP SL (equivalente al
+                            NODE_EXTRA_CA_CERTS que usa la CF Node en
+                            produccion). Default: CA store del sistema.
   SL_INSECURE               'true' -> desactiva verify de cert SSL (solo si
                             el SL tiene cert self-signed y falla el verify)
   SL_MAX_ITEMS              cap de items para test (default: sin cap)
@@ -47,6 +51,15 @@ from datetime import datetime, timezone
 
 import requests
 from urllib3.exceptions import InsecureRequestWarning
+from registro_publico import priv  # noqa: E402
+
+# Helper TLS verify (SL_CA_BUNDLE / SL_INSECURE). Aislado para que los tests
+# unit NO dependan de firebase-admin (ver scripts/sl_ca_bundle.py).
+_SCRIPTS_DIR = os.path.dirname(os.path.abspath(__file__))
+if _SCRIPTS_DIR not in sys.path:
+    sys.path.insert(0, _SCRIPTS_DIR)
+from sl_ca_bundle import configure_session_verify, SlCaBundleError
+from sl_extraction_integrity import validate_extraction_complete
 
 # firebase_admin viene de firebase-admin package
 try:
@@ -260,8 +273,9 @@ def sl_fetch_items_and_stock(cfg: dict, session: requests.Session, max_items: in
     """
     Itera Items del grupo PESCA (filtrado server-side) con
     ?$select=ItemCode,ItemName,ItemWarehouseInfoCollection paginando.
-    Devuelve (items, stock_map, qty_map, whs_map, price_map, pre_lanzamiento_map,
-              scanned, with_stock, with_price, with_pre_lanzamiento) donde:
+    Devuelve (items, stock_map, qty_map, whs_map, whs_committed_map, price_map,
+              pre_lanzamiento_map, scanned, with_stock, with_price,
+              with_pre_lanzamiento, page_count) donde:
       items:               lista de {code, desc}
       stock_map:           dict {ItemCode: bool}
       qty_map:             dict {ItemCode: int} total stock
@@ -427,7 +441,9 @@ def sl_fetch_items_and_stock(cfg: dict, session: requests.Session, max_items: in
                 with_stock += 1
             if max_items and scanned >= max_items:
                 log(f'[SL] cap de {max_items} alcanzado (test)')
-                return items, stock_map, qty_map, whs_map, whs_committed_map, price_map, pre_lanzamiento_map, scanned, with_stock, with_price, with_pre_lanzamiento
+                # R8 §5: incluir page_count en el return para que main() pueda
+                # pasar pages_count a validate_extraction_complete.
+                return items, stock_map, qty_map, whs_map, whs_committed_map, price_map, pre_lanzamiento_map, scanned, with_stock, with_price, with_pre_lanzamiento, page_count
 
         page_count += 1
         # Progress log cada 5 segundos
@@ -446,13 +462,15 @@ def sl_fetch_items_and_stock(cfg: dict, session: requests.Session, max_items: in
         else:
             path = '/b1s/v1/' + next_link
 
-        # Safety cap absoluto
+        # Safety cap absoluto (ATAQUE 4 adversarial: exit fatal, no break silencioso)
         if scanned > 50000:
-            log('[SL] safety cap 50k alcanzado, cortando iteracion')
-            break
+            log('[FATAL] SL safety cap 50k alcanzado - aborto para evitar snapshot inconsistente')
+            sys.exit(8)
 
     log(f'[SL] termino: {scanned} items, {with_stock} con stock, {with_price} con precio, {with_pre_lanzamiento} en PRE LANZAMIENTO, {page_count} paginas')
-    return items, stock_map, qty_map, whs_map, whs_committed_map, price_map, pre_lanzamiento_map, scanned, with_stock, with_price, with_pre_lanzamiento
+    # R8 §5: incluir page_count en el return para que main() pueda
+    # pasar pages_count a validate_extraction_complete.
+    return items, stock_map, qty_map, whs_map, whs_committed_map, price_map, pre_lanzamiento_map, scanned, with_stock, with_price, with_pre_lanzamiento, page_count
 
 
 def load_local_categorization_from_html() -> dict:
@@ -777,6 +795,12 @@ def write_stock_snapshot(db: firestore.Client, stock_map: dict, qty_map: dict, w
         # Durante rollout paralelo (2 días hábiles) ambas rutas escriben
         # alternadamente al mismo doc; `source` deja ver quién llegó último.
         'source': os.environ.get('SYNC_SOURCE', 'gha-cron'),
+        # P0 reservations: extraction integrity is validated before this
+        # function is reached. These markers let the atomic ledger reject a
+        # stale/partial snapshot without confusing an explicit SAP zero with
+        # a missing value. Keep parity with syncSapCatalogStockCF.
+        'stockSnapshotComplete': True,
+        'warehouseBreakdownComplete': True,
         # Legacy field preservado por compat; algún listener puede leerlo.
         'legacySource': 'service_layer_auto',
         'updatedAt': firestore.SERVER_TIMESTAMP,
@@ -799,10 +823,35 @@ def write_stock_json_for_bot(stock_map: dict, with_stock: int) -> bool:
     misma que Firestore -> SAP Service Layer -> stock por SKU sumado en todos
     los warehouses vendibles (no solo W07 que era el motivo de que quedara
     'withStock: 2' historico).
+
+    R7 §2 defense-in-depth: guard pre-escritura. Si SL_MAX_ITEMS > 0, el
+    workflow deberia haber abortado antes de llegar aqui (R6.1.1), pero
+    NO confiamos solo en validaciones posteriores. Si llegamos aqui con
+    max_items > 0, rechazamos escribir stock.json con snapshot parcial.
     """
     if os.environ.get('DRY_RUN', '').lower() == 'true':
         log(f'[DRY_RUN] escribiria stock.json con {len(stock_map)} SKUs')
         return False
+
+    # R7 §2 PRE-WRITE guard anti-parcial
+    try:
+        max_items_env = int(os.environ.get('SL_MAX_ITEMS', '0') or 0)
+    except ValueError:
+        max_items_env = 0
+    if max_items_env > 0:
+        log(f'[FATAL R7.2] SL_MAX_ITEMS={max_items_env} > 0 pero se intento escribir stock.json. Snapshot parcial prohibido. Abortando sin escribir.')
+        sys.exit(10)
+
+    # R7 §2 anti-paginacion-interrumpida: piso absoluto SKUs aqui en el script
+    MIN_SKUS_ABS = 500
+    if len(stock_map) < MIN_SKUS_ABS:
+        log(f'[FATAL R7.2] stock_map tiene {len(stock_map)} SKUs < piso MIN_SKUS_ABS={MIN_SKUS_ABS}. Posible paginacion interrumpida. Abortando escritura stock.json.')
+        sys.exit(11)
+
+    if with_stock <= 0:
+        log(f'[FATAL R7.2] with_stock={with_stock} <= 0. Snapshot sospechoso. Abortando escritura stock.json.')
+        sys.exit(12)
+
     repo_root = os.path.abspath(os.path.join(os.path.dirname(__file__), '..'))
     stock_json_path = os.path.join(repo_root, 'stock.json')
 
@@ -1093,8 +1142,8 @@ def find_match(bp: dict, existing_apps: list, log_fuzzy: bool = True):
                     best_field = field
         if best is not None and best_score >= FUZZY_THRESHOLD:
             if log_fuzzy:
-                log(f'[bp/fuzzy] MATCH bp={bp_cardcode!r} bp_name={bp_name_norm!r} '
-                    f'-> lead={best.get("__id")!r} lead_{best_field}={_norm_name(best.get(best_field))!r} '
+                log(f'[bp/fuzzy] MATCH bp={priv(bp_cardcode)!r} bp_name={priv(bp_name_norm)!r} '
+                    f'-> lead={best.get("__id")!r} lead_{best_field}={priv(_norm_name(best.get(best_field)))!r} '
                     f'score={best_score:.3f} prov={bp_prov!r}')
             # Mark en el match para que upsert loguee auditoría enriquecida.
             best['__fuzzy_matched'] = True
@@ -1104,7 +1153,7 @@ def find_match(bp: dict, existing_apps: list, log_fuzzy: bool = True):
         elif best is not None and log_fuzzy:
             # Log de "casi match" (60-90%) para diagnostico. NO merge.
             if best_score >= 0.60:
-                log(f'[bp/fuzzy] casi-match (no auto-merge) bp={bp_cardcode!r} bp_name={bp_name_norm!r} '
+                log(f'[bp/fuzzy] casi-match (no auto-merge) bp={priv(bp_cardcode)!r} bp_name={priv(bp_name_norm)!r} '
                     f'-> lead={best.get("__id")!r} score={best_score:.3f} (umbral {FUZZY_THRESHOLD})')
     return None
 
@@ -1145,7 +1194,7 @@ def upsert_bp_pesca_to_firestore(db: firestore.Client,
     if bps:
         sample = bps[0]
         udf_keys_found = [k for k in sample.keys() if k.startswith('U_')]
-        log(f'[bp] sample BP CardCode={sample.get("CardCode")}, UDFs detectados: {udf_keys_found}')
+        log(f'[bp] sample BP CardCode={priv(sample.get("CardCode"))}, UDFs detectados: {udf_keys_found}')
         for i, bp_diag in enumerate(bps[:5]):
             div_val = None
             for k in UDF_DIVISION_KEYS:
@@ -1163,7 +1212,7 @@ def upsert_bp_pesca_to_firestore(db: firestore.Client,
                 if p2:
                     prov_addr = p2
                     break
-            log(f'[bp] diag #{i+1} CardCode={bp_diag.get("CardCode")} CardType={bp_diag.get("CardType")} '
+            log(f'[bp] diag #{i+1} CardCode={priv(bp_diag.get("CardCode"))} CardType={bp_diag.get("CardType")} '
                 f'DIVISION={div_val or "(none)"} U_SH_PCIA={prov_pcia!r} Province={prov_std!r} BPAddr.State={prov_addr!r}')
     for bp in bps:
         cardcode = (bp.get('CardCode') or '').strip()
@@ -1318,7 +1367,7 @@ def upsert_bp_pesca_to_firestore(db: firestore.Client,
             )
             if has_manual_fantasia:
                 base_payload.pop('fantasia', None)
-                log(f'[bp] preserva fantasia manual: {cardcode} keep={existing_fant!r} (sap dice {cardname!r})')
+                log(f'[bp] preserva fantasia manual: {priv(cardcode)} keep={priv(existing_fant)!r} (sap dice {priv(cardname)!r})')
 
             # v300+ (2026-07-14): tambien preservar provincia + localidad si
             # fueron corregidas manualmente (marca provinciaLocSource) o
@@ -1329,7 +1378,7 @@ def upsert_bp_pesca_to_firestore(db: firestore.Client,
             prov_locked_marker = (match.get('provinciaLocSource') or '').strip()
             if prov_locked_marker and prov_locked_marker != 'sap_sync':
                 if 'provincia' in base_payload:
-                    log(f'[bp] preserva provincia manual: {cardcode} keep={match.get("provincia")!r} source={prov_locked_marker!r} (sap dice {base_payload["provincia"]!r})')
+                    log(f'[bp] preserva provincia manual: {priv(cardcode)} keep={priv(match.get("provincia"))!r} source={prov_locked_marker!r} (sap dice {priv(base_payload["provincia"])!r})')
                     base_payload.pop('provincia', None)
                 if 'localidad' in base_payload:
                     base_payload.pop('localidad', None)
@@ -1343,11 +1392,11 @@ def upsert_bp_pesca_to_firestore(db: firestore.Client,
             base_payload['ownerEmail'] = ''
             base_payload['ownerName'] = ''
             if dry_run:
-                log(f'[DRY_RUN/bp] CREATE {cardcode} ({cardname}) sin vendedor asignado')
+                log(f'[DRY_RUN/bp] CREATE {priv(cardcode)} ({priv(cardname)}) sin vendedor asignado')
             else:
                 db.collection('client_applications').add(base_payload)
             stats['created'] += 1
-            log(f'[bp] CREATED {cardcode} ({cardname}) - admin debe asignar vendedor+zona en la app')
+            log(f'[bp] CREATED {priv(cardcode)} ({priv(cardname)}) - admin debe asignar vendedor+zona en la app')
             continue
 
         was_provisorio = bool(match.get('manualSapPending')) or (not match.get('cardCodeSap'))
@@ -1364,7 +1413,7 @@ def upsert_bp_pesca_to_firestore(db: firestore.Client,
                 base_payload['mergedFuzzyScore'] = float(match.get('__fuzzy_score') or 0)
                 base_payload['mergedFuzzyField'] = str(match.get('__fuzzy_field') or '')
             if dry_run:
-                log(f'[DRY_RUN/bp] PROV->CONF {match["__id"]} ({cardname}) -> cardCodeSap={cardcode}'
+                log(f'[DRY_RUN/bp] PROV->CONF {match["__id"]} ({priv(cardname)}) -> cardCodeSap={priv(cardcode)}'
                     + (f' [FUZZY score={match.get("__fuzzy_score"):.3f}]' if was_fuzzy else ''))
             else:
                 match['__ref'].set(base_payload, merge=True)
@@ -1389,17 +1438,17 @@ def upsert_bp_pesca_to_firestore(db: firestore.Client,
                     except Exception as e:
                         log(f'[WARN/bp] audit lead_merge_log fallo (no bloqueante): {e}')
             stats['updated_prov_to_conf'] += 1
-            log(f'[bp] PROV->CONF {match["__id"]} ({cardname}) cardCodeSap={cardcode}'
+            log(f'[bp] PROV->CONF {match["__id"]} ({priv(cardname)}) cardCodeSap={priv(cardcode)}'
                 + (f' [AUTO-FUZZY {match.get("__fuzzy_score"):.3f}]' if was_fuzzy else ''))
         else:
             # CASO 2: ya estaba habilitado - solo actualizar datos SAP.
             # No tocamos createdAt ni approvals ni assignedVendor.
             if dry_run:
-                log(f'[DRY_RUN/bp] UPDATE {match["__id"]} ({cardname})')
+                log(f'[DRY_RUN/bp] UPDATE {match["__id"]} ({priv(cardname)})')
             else:
                 match['__ref'].set(base_payload, merge=True)
             stats['updated_existing'] += 1
-            log(f'[bp] UPDATED {match["__id"]} ({cardname}) cardCodeSap={cardcode}')
+            log(f'[bp] UPDATED {match["__id"]} ({priv(cardname)}) cardCodeSap={priv(cardcode)}')
 
     return stats
 
@@ -1446,23 +1495,52 @@ def main() -> int:
     # ALWAYS ON. Antes: si SL respondia con SSLError, el sync silenciosamente
     # reintentaba con verify=False y REENVIABA las creds SAP al endpoint no
     # verificado. Textbook "make it work" antipattern. Ahora fail fast en
-    # SSL error - el operador tiene que resolver la causa real. SL_INSECURE=true
-    # sigue disponible solo para debug local con warning ruidoso.
-    verify_ssl = os.environ.get('SL_INSECURE', '').lower() != 'true'
-    session.verify = verify_ssl
-    if not verify_ssl:
-        requests.packages.urllib3.disable_warnings(InsecureRequestWarning)
-        log('[SL] WARNING verify SSL DESHABILITADO explicitamente (SL_INSECURE=true) - solo debug local')
+    # SSL error - el operador tiene que resolver la causa real.
+    #
+    # 2026-11-30 Fix P0 B2 (CA bundle): SL_CA_BUNDLE=<path> permite inyectar
+    # un bundle PEM custom analogo al NODE_EXTRA_CA_CERTS que usa la CF Node
+    # productiva. SL_INSECURE=true sigue disponible solo para debug local.
+    # Ver scripts/sl_ca_bundle.py para precedencia y fail-closed.
+    try:
+        configure_session_verify(session, log=log)
+    except SlCaBundleError as exc:
+        log(f'[FATAL] {exc}')
+        sys.exit(6)
 
     # Fail fast en SSL error - ver comment v928 arriba.
     sl_login(sl_cfg, session)
 
-    max_items = int(os.environ.get('SL_MAX_ITEMS', '0') or 0)
-    items, stock_map, qty_map, whs_map, whs_committed_map, price_map, pre_lanzamiento_map, scanned, with_stock, with_price, with_pre_lanzamiento = sl_fetch_items_and_stock(sl_cfg, session, max_items=max_items)
+    # ATAQUE 11 adversarial: defense-in-depth. Rechazar max_items negativo.
+    try:
+        max_items = int(os.environ.get('SL_MAX_ITEMS', '0') or 0)
+    except ValueError as exc:
+        log(f'[FATAL] SL_MAX_ITEMS invalido: {exc}. abortando.')
+        sys.exit(9)
+    if max_items < 0:
+        log(f'[FATAL] SL_MAX_ITEMS={max_items} negativo (invalido). abortando.')
+        sys.exit(9)
+    items, stock_map, qty_map, whs_map, whs_committed_map, price_map, pre_lanzamiento_map, scanned, with_stock, with_price, with_pre_lanzamiento, page_count = sl_fetch_items_and_stock(sl_cfg, session, max_items=max_items)
 
     if scanned == 0:
         log('[FATAL] SL devolvio 0 items. No escribo nada para no pisar datos buenos.')
         return 5
+
+    # R8 §5 (Mariano adversarial): validación INTEGRAL de completitud ANTES
+    # de la PRIMERA mutación a Firestore. Los guards previos (R7 §2) protegían
+    # SOLO stock.json que se escribía ÚLTIMO; los 3 writes anteriores
+    # (write_catalog, write_stock_snapshot, write_price_list) mutaban prod
+    # antes de que el guard de stock.json pudiera disparar. Esta llamada
+    # usa sys.exit(<codigo>) con códigos únicos 20-26 por motivo. Ver
+    # scripts/sl_extraction_integrity.py.
+    validate_extraction_complete(
+        scanned=scanned,
+        pages_count=page_count,
+        items_len=len(items),
+        stock_map_len=len(stock_map),
+        with_stock=with_stock,
+        max_items=max_items,
+        log=log,
+    )
 
     # Catalogo: fuente primaria de categorizacion = CSV inline en index.html.
     # Fallback = product_catalog en Firestore (por si alguien clasifico items

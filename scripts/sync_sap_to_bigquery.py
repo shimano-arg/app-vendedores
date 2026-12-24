@@ -49,11 +49,18 @@ import os
 import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, timezone, timedelta
+from datetime import date, datetime, timezone, timedelta
 from io import BytesIO
 
 import requests
 from urllib3.exceptions import InsecureRequestWarning
+
+# Helper reutilizable aislado para que tests unit no dependan de los
+# imports pesados de BQ/Firebase (ver docstring del helper).
+from sl_http_helpers import sl_get_with_retry as _sl_get_with_retry
+from registro_publico import priv  # noqa: E402
+import bq_incremental  # noqa: E402
+from bq_particion import copiar_particion, tabla_destino  # noqa: E402
 
 try:
     import firebase_admin
@@ -132,10 +139,20 @@ BQ_TABLE_INV_TRANSFERS   = f'{BQ_PROJECT}.{BQ_DATASET}.sap_inventory_transfers_r
 # con FK a la cabecera (incoming_payment_doc_entry). Idem Deposits/CheckLines.
 BQ_TABLE_INCOMING_PAYMENTS = f'{BQ_PROJECT}.{BQ_DATASET}.sap_incoming_payments_raw'
 BQ_TABLE_PAYMENT_CHECKS    = f'{BQ_PROJECT}.{BQ_DATASET}.sap_payment_checks_raw'
+# v1553 (2026-11-05): PaymentInvoices (RCT2) — lineas que aplican cada pago a facturas
+# especificas. Habilita DSO literal (fecha de cobro por OINV) en v_cobros_factura.
+# Patron per-doc igual que PaymentChecks porque $expand=PaymentInvoices tambien devuelve
+# HTTP 400 "invalid navigation property" en Shimano SL (confirmado vs COBRANZAS-B).
+BQ_TABLE_PAYMENT_INVOICES  = f'{BQ_PROJECT}.{BQ_DATASET}.sap_incoming_payment_invoices_raw'
 BQ_TABLE_DEPOSITS          = f'{BQ_PROJECT}.{BQ_DATASET}.sap_deposits_raw'
 BQ_TABLE_DEPOSIT_CHECKS    = f'{BQ_PROJECT}.{BQ_DATASET}.sap_deposit_checks_raw'
 BQ_TABLE_BANKS             = f'{BQ_PROJECT}.{BQ_DATASET}.sap_banks_raw'
 BQ_TABLE_TARGETS         = f'{BQ_PROJECT}.{BQ_DATASET}.targets_raw'
+# v1557 (2026-11-18): coleccion `vdi_target_altas` — altas marcadas por
+# VDI/VDE por mes (modal "Target Altas" en app). Un doc por (vendor+YYYYMM)
+# con array altaFsIds. Alimenta la vista v_altas_marcadas_por_mes_vendedor
+# que usa Power BI en la tabla "Target - Altas De Cuentas por VDI".
+BQ_TABLE_VDI_TARGET_ALTAS = f'{BQ_PROJECT}.{BQ_DATASET}.vdi_target_altas_raw'
 BQ_TABLE_CAMPAIGNS       = f'{BQ_PROJECT}.{BQ_DATASET}.campaigns_raw'
 # v997 (2026-09-18): waitlist_raw se alimenta desde la coleccion Firestore
 # `revision_waitlist` (Lista de Espera). Cada doc tiene items[] array; en BQ
@@ -377,9 +394,16 @@ def sl_login(cfg: dict, session: requests.Session) -> None:
 
 
 def resolve_pesca_group_code(cfg: dict, session: requests.Session) -> int:
-    """Lookup dinamico del ItemsGroupCode del grupo PESCA."""
+    """Lookup dinamico del ItemsGroupCode del grupo PESCA.
+
+    2026-11-19: usa sl_get_with_retry para sobrevivir a RemoteDisconnected
+    (post-400 u otros kicks de SAP SL).
+    """
     path = "/b1s/v1/ItemGroups?$filter=GroupName eq 'PESCA'&$select=Number,GroupName"
-    resp = session.get(f"{cfg['url']}{path}", timeout=30)
+    resp = sl_get_with_retry(session, f"{cfg['url']}{path}", 'resolve_pesca_group_code', timeout=30)
+    if resp is None:
+        log('[FATAL] no pude resolver grupo PESCA: todos los retries fallaron')
+        sys.exit(6)
     if not resp.ok:
         log(f"[FATAL] no pude resolver grupo PESCA: HTTP {resp.status_code}")
         sys.exit(6)
@@ -412,10 +436,13 @@ def probe_bike_udfs(cfg: dict, session: requests.Session, group_code: int) -> li
     rejected = []
     for udf in BIKE_UDF_MAP.keys():
         path = f"/b1s/v1/Items?$filter=ItemsGroupCode eq {group_code}&$select=ItemCode,{udf}&$top=1"
-        try:
-            resp = session.get(f"{cfg['url']}{path}", timeout=30)
-        except Exception as e:
-            log(f'[UDF-probe] {udf}: excepcion {type(e).__name__} - skip')
+        # 2026-11-19: sl_get_with_retry sobrevive al RemoteDisconnected
+        # entre probes (SAP cierra la conexión tras cada 400 del probe).
+        resp = sl_get_with_retry(
+            session, f"{cfg['url']}{path}", f'probe_bike_udfs/{udf}', timeout=30
+        )
+        if resp is None:
+            log(f'[UDF-probe] {udf}: retries agotados - skip')
             rejected.append(udf)
             continue
         if resp.status_code == 200:
@@ -434,6 +461,36 @@ def probe_bike_udfs(cfg: dict, session: requests.Session, group_code: int) -> li
     return working
 
 
+def sl_get_with_retry(
+    session: requests.Session,
+    url: str,
+    caller: str,
+    timeout: int = 30,
+    headers: dict | None = None,
+    max_retries: int = 2,
+    retry_delay_s: float = 2.0,
+):
+    """Wrapper del helper reutilizable aislado en `sl_http_helpers.py`.
+
+    2026-11-19 fix post incidente BQ: GET con retry ante RemoteDisconnected.
+    La implementación real vive en `scripts/sl_http_helpers.py` para que
+    tests unit no dependan de `google-cloud-bigquery` / `firebase-admin`
+    (que este script importa top-level con sys.exit si faltan).
+
+    Inyecta el `log()` del script productivo (timestamps ISO) al helper puro.
+    """
+    return _sl_get_with_retry(
+        session,
+        url,
+        caller,
+        timeout=timeout,
+        headers=headers,
+        max_retries=max_retries,
+        retry_delay_s=retry_delay_s,
+        log=log,
+    )
+
+
 def resolve_bike_group_code(cfg: dict, session: requests.Session) -> int:
     """v777: lookup dinamico del ItemsGroupCode del grupo BIKE.
 
@@ -443,9 +500,20 @@ def resolve_bike_group_code(cfg: dict, session: requests.Session) -> int:
     contra 3.729 SKUs facturados y es estable. Si un user renombra el
     grupo en SAP (nombre es texto libre), el sync sigue andando en vez
     de caerse en silencio. Loguea warning para que quede visible.
+
+    2026-11-19: usa sl_get_with_retry para sobrevivir al RemoteDisconnected
+    post-400 (ver sl_get_with_retry docstring). Antes, tras el 400 del items
+    UDF-probe, SAP cierra la conexión TCP; esta llamada fallaba cold con
+    `ConnectionError: RemoteDisconnected` y abortaba el workflow entero.
     """
     path = "/b1s/v1/ItemGroups?$filter=GroupName eq 'BIKE'&$select=Number,GroupName"
-    resp = session.get(f"{cfg['url']}{path}", timeout=30)
+    resp = sl_get_with_retry(session, f"{cfg['url']}{path}", 'resolve_bike_group_code', timeout=30)
+    if resp is None:
+        log(
+            f'[WARN] lookup BIKE: todos los retries fallaron — '
+            f'fallback a codigo {BIKE_ITEMS_GROUP_CODE_FALLBACK}'
+        )
+        return BIKE_ITEMS_GROUP_CODE_FALLBACK
     if not resp.ok:
         log(f"[WARN] lookup BIKE HTTP {resp.status_code} — fallback a codigo {BIKE_ITEMS_GROUP_CODE_FALLBACK}")
         return BIKE_ITEMS_GROUP_CODE_FALLBACK
@@ -709,7 +777,7 @@ def load_ar_provinces_map_bq(cfg: dict, session) -> dict:
     log(f'[BP/provincias] {len(result)} codigos AR (fallback + SAP /States)')
     if result:
         sample = list(result.items())[:5]
-        log(f'[BP/provincias] sample: {sample}')
+        log(f'[BP/provincias] sample: {priv(sample)}')
     return result
 
 
@@ -1272,6 +1340,46 @@ def flatten_payment_check(check: dict, payment_doc_entry: int, payment_doc_date,
     }
 
 
+def flatten_payment_invoice(inv_line: dict, payment_doc_entry: int, payment_doc_date,
+                            payment_card_code: str, payment_cancelled: str, sync_ts: str) -> dict:
+    """
+    v1553 (2026-11-05): linea de PaymentInvoices (RCT2) que aplica un IncomingPayment
+    a una factura (OINV) o nota de credito. Fan-out: 1 pago con N facturas aplicadas
+    -> N rows en sap_incoming_payment_invoices_raw. Habilita DSO literal via join
+    contra v_facturas_sap.
+
+    Campos clave:
+      - payment_doc_entry (FK ORCT): header del pago.
+      - payment_doc_date: fecha SAP del pago (ORCT.DocDate = fecha de cobro).
+      - invoice_doc_entry (FK OINV): factura aplicada.
+      - invoice_type: 'it_Invoice' / 'it_CreditNote' / 'it_DownPayment'.
+      - sum_applied: monto aplicado a esa factura en ARS (prorrateado del total del pago).
+      - applied_sys_amount: idem en moneda de la casa (si doc_currency != 'ARS', convertido).
+      - sum_applied_fc: idem en moneda extranjera si corresponde.
+      - payment_cancelled: 'tYES'/'tNO' heredado del header para filtrar en la vista
+        sin join al header.
+    """
+    return {
+        # FK a la cabecera del pago (para hacer join en vistas).
+        'payment_doc_entry': payment_doc_entry,
+        'payment_doc_date': payment_doc_date,
+        'payment_card_code': payment_card_code,
+        'payment_cancelled': payment_cancelled,
+        # Datos de la factura aplicada.
+        'line_num': inv_line.get('LineNum'),
+        'invoice_doc_entry': inv_line.get('DocEntry'),
+        # InvoiceType enum SAP: it_Invoice / it_CreditNote / it_DownPayment / it_PayOnAccount.
+        'invoice_type': inv_line.get('InvoiceType'),
+        'doc_rate': inv_line.get('DocRate'),
+        # Montos aplicados. SumApplied = monto en moneda local (ARS) aplicado a esta factura.
+        # AppliedSys = idem en moneda de la casa. SumAppliedFC = moneda extranjera.
+        'sum_applied': inv_line.get('SumApplied'),
+        'applied_sys_amount': inv_line.get('AppliedSys'),
+        'sum_applied_fc': inv_line.get('AppliedFC'),
+        '_sync_timestamp': sync_ts,
+    }
+
+
 def flatten_deposit(dep: dict, sync_ts: str) -> dict:
     """
     Cabecera del Deposit (ODPS). DepositType 'dtChecks' domina en Bike (los
@@ -1413,6 +1521,56 @@ def sync_targets_from_firestore(db: firestore.Client, sync_ts: str) -> list:
             '_sync_timestamp':  sync_ts,
         })
     log(f'[TARGETS] {len(rows)} rows validas (target > 0)')
+    return rows
+
+
+def sync_vdi_target_altas_from_firestore(db: firestore.Client, sync_ts: str) -> list:
+    """v1557 (2026-11-18): lee coleccion `vdi_target_altas` de Firestore.
+    Shape del doc (ver index.html:_taSave):
+      vendor       STRING    vendorKey uppercase con espacios ("SANTIAGO ESTEBAN")
+      month        STRING    'YYYY-MM'
+      altaFsIds    ARRAY     IDs Firestore de clientes marcados como alta
+      updatedAt    STRING    ISO
+      updatedBy    STRING    email
+
+    Doc ID: {VENDOR_SIN_ESPACIOS}_{YYYYMM} (ej. SANTIAGO_ESTEBAN_202611).
+
+    Pensado para la tabla "Target - Altas De Cuentas por VDI" del Power BI
+    (hoja "Desempeno Vendedores"). La vista BQ `v_altas_marcadas_por_mes_vendedor`
+    agrega por (vendor, month) y expone cantidad_altas = ARRAY_LENGTH(altaFsIds).
+    """
+    log('[VDI_TARGET_ALTAS] leyendo coleccion vdi_target_altas de Firestore...')
+    rows = []
+    for d in db.collection('vdi_target_altas').stream():
+        data = d.to_dict() or {}
+        vendor = str(data.get('vendor', '') or '').strip()
+        month = str(data.get('month', '') or '').strip()
+        if not vendor or not month:
+            continue
+        alta_ids = data.get('altaFsIds') or []
+        if not isinstance(alta_ids, list):
+            alta_ids = []
+        # Compute month_date (primer dia del mes) para que Power BI pueda filtrar
+        # por rango de fecha en lugar de string.
+        month_date = None
+        try:
+            y, m = month.split('-')
+            month_date = date(int(y), int(m), 1).isoformat()
+        except Exception:
+            pass
+        rows.append({
+            'doc_id':         d.id,
+            'vendor':         vendor,
+            'month':          month,
+            'month_date':     month_date,
+            'cantidad_altas': int(len(alta_ids)),
+            'alta_fs_ids':    [str(x) for x in alta_ids if x],
+            # v1487 §85: parse_firestore_date tolera Timestamp + string ISO.
+            'updated_at':     parse_firestore_date(data.get('updatedAt')),
+            'updated_by':     str(data.get('updatedBy', '') or ''),
+            '_sync_timestamp': sync_ts,
+        })
+    log(f'[VDI_TARGET_ALTAS] {len(rows)} rows (vendor+mes con altas marcadas)')
     return rows
 
 
@@ -1610,6 +1768,21 @@ def sync_campaigns_from_firestore(db: firestore.Client, sync_ts: str) -> list:
     return rows
 
 
+def _resumenes_sin_ventas(guardados: dict, escritos: set, anio: int, mes: int) -> list:
+    """Ids de sap_snapshot de meses cerrados del año que ya no tienen ventas.
+
+    Pasa cuando los clientes de un vendedor se reasignan: el resumen viejo
+    quedaba para siempre y el tablero contaba esas ventas dos veces. El mes en
+    curso lo cuida resumenVentasCF, que corre en paralelo.
+    """
+    return sorted(
+        doc_id for doc_id, d in guardados.items()
+        if doc_id not in escritos
+        and d.get('anio') == anio and (d.get('mes') or 0) < mes
+        and any(d.get(k) for k in ('importeLineasArsNeto', 'facturadoArsNeto', 'unidadesNeto'))
+    )
+
+
 def sync_dashboard_snapshot_to_firestore(bq_client: bigquery.Client,
                                           db: firestore.Client,
                                           dry_run: bool = False) -> int:
@@ -1640,7 +1813,8 @@ def sync_dashboard_snapshot_to_firestore(bq_client: bigquery.Client,
     """
     log('[SNAPSHOT] agregando v_facturas_sap + v_ventas_lineas por (vendor, año, mes)...')
     from datetime import date as _date
-    current_year = _date.today().year
+    hoy = _date.today()
+    current_year = hoy.year
     # v1093 (2026-09-29): agregado porFamilia breakdown al snapshot para el
     # bloque "Desglose por familia" del Dashboard app (matches el Power BI
     # Tablero SAR). Bucket TARGET_FAMILY:
@@ -1745,6 +1919,7 @@ def sync_dashboard_snapshot_to_firestore(bq_client: bigquery.Client,
     coll = db.collection('sap_snapshot')
     batch = db.batch()
     written = 0
+    escritos = set()
     for row in rows:
         d = dict(row.items())
         vendor_key = d['assigned_vendor']
@@ -1773,12 +1948,25 @@ def sync_dashboard_snapshot_to_firestore(bq_client: bigquery.Client,
             'updatedAt':               firestore.SERVER_TIMESTAMP,
         }
         batch.set(coll.document(doc_id), payload)
+        escritos.add(doc_id)
         written += 1
         if written % 400 == 0:
             batch.commit()
             batch = db.batch()
     if written % 400 != 0:
         batch.commit()
+    guardados = {s.id: (s.to_dict() or {}) for s in coll.where('anio', '==', current_year).stream()}
+    viejos = _resumenes_sin_ventas(guardados, escritos, current_year, hoy.month)
+    for doc_id in viejos:
+        coll.document(doc_id).set({
+            'facturadoArsNeto': 0, 'facturadoArsBruto': 0, 'ncsArs': 0,
+            'facturasCount': 0, 'ncsCount': 0,
+            'unidadesNeto': 0, 'importeLineasArsNeto': 0,
+            'porFamilia': {f: {'neto': 0, 'uds': 0} for f in ('REEL', 'CANAS', 'LINEAS')},
+            'updatedAt': firestore.SERVER_TIMESTAMP,
+        }, merge=True)
+    if viejos:
+        log(f'[SNAPSHOT] {len(viejos)} resumenes sin ventas puestos en cero')
     log(f'[SNAPSHOT] {written} docs escritos a sap_snapshot (año {current_year})')
     return written
 
@@ -2522,7 +2710,7 @@ def sync_pedido_estados_to_firestore(bq_client: bigquery.Client,
     if dry_run:
         # Ejemplo del primer estado computado para verificar la logica.
         sample = next(iter(estados_by_doc_num.values()))
-        log(f'[PEDIDO_ESTADO] DRY-RUN sample: {sample}')
+        log(f'[PEDIDO_ESTADO] DRY-RUN sample: {priv(sample)}')
         return 0
     # Ahora leemos pedidos Firestore con transferidoSAP.docNum y matcheamos.
     # No hay muchos pedidos (proyecto en transicion Baraldo->venta directa),
@@ -2530,6 +2718,7 @@ def sync_pedido_estados_to_firestore(bq_client: bigquery.Client,
     pedidos_ref = db.collection('pedidos')
     updated = 0
     unmatched = 0
+    sin_cambios = 0
     batch = db.batch()
     batch_count = 0
     for doc in pedidos_ref.stream():
@@ -2543,9 +2732,16 @@ def sync_pedido_estados_to_firestore(bq_client: bigquery.Client,
         if not estado_info:
             unmatched += 1
             continue  # la SQ existe en el pedido pero no en BQ (fuera de ventana o vieja)
+        estado = estado_info['estado']
+        detalles = {k: v for k, v in estado_info.items() if k != 'estado'}
+        # Reescribir un pedido igual lo vuelve a bajar en cada app abierta y
+        # dispara todas las funciones que escuchan `pedidos`.
+        if data.get('sapEstado') == estado and data.get('sapEstadoDetalles') == detalles:
+            sin_cambios += 1
+            continue
         payload = {
-            'sapEstado': estado_info['estado'],
-            'sapEstadoDetalles': {k: v for k, v in estado_info.items() if k != 'estado'},
+            'sapEstado': estado,
+            'sapEstadoDetalles': detalles,
             'sapEstadoUpdatedAt': firestore.SERVER_TIMESTAMP,
         }
         batch.update(doc.reference, payload)
@@ -2557,7 +2753,7 @@ def sync_pedido_estados_to_firestore(bq_client: bigquery.Client,
             batch_count = 0
     if batch_count > 0:
         batch.commit()
-    log(f'[PEDIDO_ESTADO] {updated} pedidos Firestore actualizados con sapEstado (unmatched: {unmatched})')
+    log(f'[PEDIDO_ESTADO] {updated} pedidos Firestore actualizados con sapEstado (sin cambios: {sin_cambios}, unmatched: {unmatched})')
     return updated
 
 
@@ -2574,6 +2770,9 @@ def load_to_bq(bq_client: bigquery.Client, table_id: str, rows: list, entity_nam
         source_format=bigquery.SourceFormat.NEWLINE_DELIMITED_JSON,
         autodetect=True,
     )
+    # Si la tabla ya está particionada (mejora de velocidad 2), la carga repite
+    # la misma partición; si no, queda como siempre.
+    copiar_particion(job_config, tabla_destino(bq_client, table_id))
     ndjson_bytes = '\n'.join(json.dumps(r, default=str) for r in rows).encode('utf-8')
     try:
         job = bq_client.load_table_from_file(
@@ -2588,6 +2787,51 @@ def load_to_bq(bq_client: bigquery.Client, table_id: str, rows: list, entity_nam
         sys.exit(5)
     dest = bq_client.get_table(table_id)
     log(f'[BQ/{entity_name}] OK: {dest.num_rows} rows en la tabla despues del truncate+load')
+
+
+def reemplazar_en_bq(bq_client: bigquery.Client, table_id: str, rows: list, claves: list,
+                     clave: str, entity_name: str, dry_run: bool = False):
+    """Modo novedades: reemplaza solo las filas de `claves`; el resto no se toca."""
+    if not claves:
+        log(f'[BQ/{entity_name}] sin novedades')
+        return
+    if dry_run:
+        log(f'[BQ/{entity_name}] DRY-RUN: {len(rows)} rows de {len(claves)} documentos NO escritos')
+        return
+    stage = f'{table_id}_novedades_stage'
+    try:
+        schema = bq_client.get_table(table_id).schema
+        columnas = [f.name for f in schema]
+        if rows:
+            ndjson = '\n'.join(
+                json.dumps({c: r.get(c) for c in columnas}, default=str) for r in rows
+            ).encode('utf-8')
+            bq_client.load_table_from_file(
+                BytesIO(ndjson), stage, location=BQ_LOCATION,
+                job_config=bigquery.LoadJobConfig(
+                    write_disposition=bigquery.WriteDisposition.WRITE_TRUNCATE,
+                    source_format=bigquery.SourceFormat.NEWLINE_DELIMITED_JSON,
+                    schema=schema,
+                ),
+            ).result()
+        sql = bq_incremental.sql_reemplazo(table_id, stage, columnas, clave, bool(rows))
+        params = [bigquery.ArrayQueryParameter('claves', 'INT64', claves)]
+        for intento in range(3):
+            try:
+                bq_client.query(
+                    sql, location=BQ_LOCATION,
+                    job_config=bigquery.QueryJobConfig(query_parameters=params),
+                ).result()
+                break
+            except Exception as e:
+                # syncInvoicesBqIncrementalCF escribe facturas cada 5 minutos.
+                if intento == 2 or 'concurrent' not in str(e):
+                    raise
+                time.sleep(10)
+    except Exception as e:
+        log(f'[FATAL/{entity_name}] no se pudieron escribir las novedades: {e}')
+        sys.exit(5)
+    log(f'[BQ/{entity_name}] OK: {len(rows)} rows de {len(claves)} documentos')
 
 
 def _load_to_bq_with_schema(bq_client: bigquery.Client, table_id: str, rows: list, entity_name: str, schema: list, dry_run: bool = False, truncate_on_empty: bool = False):
@@ -2716,14 +2960,14 @@ def sync_facturacion_snapshot_to_firestore(bq_client: bigquery.Client,
         })
 
     log(f'[FACTURACION] {len(per_vendor)} vendors procesados. '
-        f'Nacional: hoy=${hoy_total:,.0f} mes=${mes_total:,.0f} ano=${ano_total:,.0f}')
+        f'Nacional: hoy=${priv(hoy_total):,.0f} mes=${priv(mes_total):,.0f} ano=${priv(ano_total):,.0f}')
 
     if dry_run:
         for v in per_vendor:
-            log(f'  DRY-RUN {v["vendor"]}: hoy=${v["hoyArs"]:,.0f} '
-                f'mes=${v["mesArs"]:,.0f} ano=${v["anoArs"]:,.0f}')
-        log(f'  DRY-RUN TOTAL_NACIONAL: hoy=${hoy_total:,.0f} '
-            f'mes=${mes_total:,.0f} ano=${ano_total:,.0f}')
+            log(f'  DRY-RUN {v["vendor"]}: hoy=${priv(v["hoyArs"]):,.0f} '
+                f'mes=${priv(v["mesArs"]):,.0f} ano=${priv(v["anoArs"]):,.0f}')
+        log(f'  DRY-RUN TOTAL_NACIONAL: hoy=${priv(hoy_total):,.0f} '
+            f'mes=${priv(mes_total):,.0f} ano=${priv(ano_total):,.0f}')
         return 0
 
     coll = db.collection('facturacion_snapshot')
@@ -2851,7 +3095,7 @@ def sync_dashboard_visuales_to_firestore(bq_client: bigquery.Client,
     mes_label = _now.strftime('%Y-%m')
 
     log(f'[DASHBOARD_VIS] {len(top_skus)} SKUs top + {len(facturacion_diaria)} dias facturacion. '
-        f'Acumulado mes {mes_label}: ${running:,.0f}')
+        f'Acumulado mes {mes_label}: ${priv(running):,.0f}')
 
     if dry_run:
         log('[DASHBOARD_VIS] DRY-RUN: no escribo a Firestore')
@@ -2879,6 +3123,9 @@ def main():
         log('[MODE] DRY-RUN: no se escribe a BigQuery')
     sl_insecure = env_bool('SL_INSECURE')
     max_docs = env_int('SL_MAX_DOCS', 0)
+    novedades = os.environ.get('MODO', '').strip() == 'novedades'
+    ahora = datetime.now(timezone.utc)
+    log(f"[MODE] {'novedades' if novedades else 'recarga completa'}")
     history_months = env_int('HISTORY_MONTHS', DEFAULT_HISTORY_MONTHS)
 
     # Init clientes
@@ -2890,11 +3137,28 @@ def main():
     # Config SL
     cfg = get_sl_config(db)
     session = requests.Session()
-    session.verify = not sl_insecure
+    # 2026-11-19: Seidor renovo el cert Tomcat el 2026-11-17 y el server no
+    # envia la raiz "Go Daddy Root CA - G2" en la cadena (manda hoja → R1v1 →
+    # R1, falta G2). Python/urllib3 no puede cerrar la cadena → self-signed
+    # error. Fix Node oficial (PR #1374, functions/certs/godaddy_bundle.pem)
+    # agrega el bundle al trust store de Node via NODE_EXTRA_CA_CERTS. Para
+    # Python usamos el mismo PEM como `verify=<path>` cuando SL_CA_BUNDLE
+    # esta seteada, sino conservamos el comportamiento SL_INSECURE historico
+    # (bypass total) como fallback.
+    sl_ca_bundle = os.environ.get('SL_CA_BUNDLE', '').strip()
     if sl_insecure:
+        session.verify = False
         import urllib3
         urllib3.disable_warnings(InsecureRequestWarning)
         log('[SL] SSL verify OFF (SL_INSECURE=true)')
+    elif sl_ca_bundle:
+        if not os.path.exists(sl_ca_bundle):
+            log(f'[FATAL] SL_CA_BUNDLE apunta a un archivo inexistente: {sl_ca_bundle}')
+            sys.exit(2)
+        session.verify = sl_ca_bundle
+        log(f'[SL] SSL verify usando CA bundle custom: {sl_ca_bundle}')
+    else:
+        session.verify = True
     sl_login(cfg, session)
 
     # Ventana historica
@@ -3028,6 +3292,17 @@ def main():
     except (Exception, SystemExit) as e:
         log(f'[ITEMS] fallo con UDFs (probable nombre distinto en SAP): {e}')
         log('[ITEMS] reintentando sin UDFs (fallback a catalogo local solo)')
+        # 2026-11-19: SAP SL cierra la conexión TCP tras responder HTTP 400.
+        # El próximo session.get que reuse la conexión pooleada falla con
+        # RemoteDisconnected. Antes de reintentar + de continuar con los
+        # siguientes helpers (resolve_bike_group_code, etc.), descartamos
+        # el pool de conexiones y volvemos a loguear SL para asegurar
+        # cookies/B1SESSION fresh.
+        try:
+            session.close()
+        except Exception:
+            pass
+        sl_login(cfg, session)
         items = sl_fetch_all(
             cfg, session, '/b1s/v1/Items', 'ITEMS',
             select_fields=item_select_base,
@@ -3147,6 +3422,22 @@ def main():
         schema=bike_items_schema, dry_run=dry_run,
     )
 
+    def cargar_documentos(path, entidad, doc_type, tabla, campos, doc_desde):
+        def traer(filtro):
+            return sl_fetch_all(cfg, session, path, entidad, select_fields=campos,
+                                filter_expr=filtro, max_docs=max_docs)
+        if not novedades:
+            docs = traer(f"DocDate ge '{doc_desde}'")
+            load_to_bq(bq_client, tabla, [flatten_doc(d, doc_type, sync_ts) for d in docs],
+                       entidad, dry_run=dry_run)
+            return
+        abiertos = [r.doc_entry for r in bq_client.query(
+            f"SELECT doc_entry FROM `{tabla}` WHERE document_status = 'bost_Open'",
+            location=BQ_LOCATION).result()]
+        docs = bq_incremental.traer_documentos(traer, abiertos, ahora, doc_desde)
+        reemplazar_en_bq(bq_client, tabla, [flatten_doc(d, doc_type, sync_ts) for d in docs],
+                         [d['DocEntry'] for d in docs], 'doc_entry', entidad, dry_run=dry_run)
+
     # === 3. Invoices (ultimos 24 meses)
     doc_select_invoices = [
         'DocEntry', 'DocNum', 'DocDate', 'DocDueDate',
@@ -3165,14 +3456,8 @@ def main():
         'FolioNumberFrom', 'FolioNumberTo', 'FolioPrefixString',
         'DocumentLines',
     ]
-    invs = sl_fetch_all(
-        cfg, session, '/b1s/v1/Invoices', 'INVOICES',
-        select_fields=doc_select_invoices,
-        filter_expr=f"DocDate ge '{since_iso_date}'",
-        max_docs=max_docs,
-    )
-    inv_rows = [flatten_doc(d, 'INVOICE', sync_ts) for d in invs]
-    load_to_bq(bq_client, BQ_TABLE_INVOICES, inv_rows, 'INVOICES', dry_run=dry_run)
+    cargar_documentos('/b1s/v1/Invoices', 'INVOICES', 'INVOICE', BQ_TABLE_INVOICES,
+                      doc_select_invoices, since_iso_date)
 
     # === 3b. Credit Notes / Notas de Credito (v367+, 2026-07-30)
     # Endpoint SAP separado /b1s/v1/CreditNotes (schema identico a Invoices).
@@ -3184,14 +3469,8 @@ def main():
     # v_facturas_sap con signo negativo en cantidad/importe_linea_ars/doc_total.
     # Mismo doc_select que Invoices (incluye PaidToDate por consistencia,
     # aunque en CNs no aplica igual — sirve para el UNION uniforme).
-    cns = sl_fetch_all(
-        cfg, session, '/b1s/v1/CreditNotes', 'CREDIT_NOTES',
-        select_fields=doc_select_invoices,
-        filter_expr=f"DocDate ge '{since_iso_date}'",
-        max_docs=max_docs,
-    )
-    cn_rows = [flatten_doc(d, 'CREDIT_NOTE', sync_ts) for d in cns]
-    load_to_bq(bq_client, BQ_TABLE_CREDIT_NOTES, cn_rows, 'CREDIT_NOTES', dry_run=dry_run)
+    cargar_documentos('/b1s/v1/CreditNotes', 'CREDIT_NOTES', 'CREDIT_NOTE', BQ_TABLE_CREDIT_NOTES,
+                      doc_select_invoices, since_iso_date)
 
     # Cotizaciones + Ordenes + PO usan el select viejo (sin PaidToDate,
     # que en esos tipos no aplica).
@@ -3212,14 +3491,8 @@ def main():
     ]
 
     # === 4. Quotations (ultimos 24 meses)
-    qtns = sl_fetch_all(
-        cfg, session, '/b1s/v1/Quotations', 'QUOTATIONS',
-        select_fields=doc_select,
-        filter_expr=f"DocDate ge '{since_iso_date}'",
-        max_docs=max_docs,
-    )
-    qtn_rows = [flatten_doc(d, 'QUOTATION', sync_ts) for d in qtns]
-    load_to_bq(bq_client, BQ_TABLE_QUOTATIONS, qtn_rows, 'QUOTATIONS', dry_run=dry_run)
+    cargar_documentos('/b1s/v1/Quotations', 'QUOTATIONS', 'QUOTATION', BQ_TABLE_QUOTATIONS,
+                      doc_select, since_iso_date)
 
     # === 5. Orders (ultimos 24 meses). Sales Orders son ORDR/RDR1 en SAP.
     # Necesarias para calcular Backorder = Cantidad_Quotation - Cantidad_SO
@@ -3227,27 +3500,15 @@ def main():
     # (cuanto sigue abierto sin facturar) - eso alimenta el KPI backorder.
     # Mismo doc_select que Invoices/Quotations (misma estructura de documento
     # marketing de ventas).
-    orders = sl_fetch_all(
-        cfg, session, '/b1s/v1/Orders', 'ORDERS',
-        select_fields=doc_select,
-        filter_expr=f"DocDate ge '{since_iso_date}'",
-        max_docs=max_docs,
-    )
-    order_rows = [flatten_doc(d, 'ORDER', sync_ts) for d in orders]
-    load_to_bq(bq_client, BQ_TABLE_ORDERS, order_rows, 'ORDERS', dry_run=dry_run)
+    cargar_documentos('/b1s/v1/Orders', 'ORDERS', 'ORDER', BQ_TABLE_ORDERS,
+                      doc_select, since_iso_date)
 
     # === 6. Purchase Orders (ultimos 24 meses). Hoy vacio o casi vacio -
     # Shimano PESCA arranca a cargar POs con fecha estimada de llegada mas
     # adelante. Cuando lo hagan, el dashboard Power BI va a mostrar
     # "ASIGNADO a embarque" + Prox. embarque para los SKUs con PO abierta.
-    pos = sl_fetch_all(
-        cfg, session, '/b1s/v1/PurchaseOrders', 'PURCHASE_ORDERS',
-        select_fields=doc_select,
-        filter_expr=f"DocDate ge '{since_iso_date}'",
-        max_docs=max_docs,
-    )
-    po_rows = [flatten_doc(d, 'PURCHASE_ORDER', sync_ts) for d in pos]
-    load_to_bq(bq_client, BQ_TABLE_PURCHASE_ORDERS, po_rows, 'PURCHASE_ORDERS', dry_run=dry_run)
+    cargar_documentos('/b1s/v1/PurchaseOrders', 'PURCHASE_ORDERS', 'PURCHASE_ORDER', BQ_TABLE_PURCHASE_ORDERS,
+                      doc_select, since_iso_date)
 
     # === 7. DeliveryNotes (ultimos 24 meses). v386+ (2026-08-03).
     # Aunque las Invoices Shimano se generan directo desde SO (BaseType=17),
@@ -3265,14 +3526,8 @@ def main():
     deliveries_since_dt = datetime.now(timezone.utc) - timedelta(days=deliveries_history_months * 31)
     deliveries_since_iso = deliveries_since_dt.strftime('%Y-%m-%d')
     log(f'[SL/DELIVERIES] ventana propia: {deliveries_since_iso} ({deliveries_history_months} meses)')
-    deliveries = sl_fetch_all(
-        cfg, session, '/b1s/v1/DeliveryNotes', 'DELIVERIES',
-        select_fields=doc_select,
-        filter_expr=f"DocDate ge '{deliveries_since_iso}'",
-        max_docs=max_docs,
-    )
-    delivery_rows = [flatten_doc(d, 'DELIVERY', sync_ts) for d in deliveries]
-    load_to_bq(bq_client, BQ_TABLE_DELIVERIES, delivery_rows, 'DELIVERIES', dry_run=dry_run)
+    cargar_documentos('/b1s/v1/DeliveryNotes', 'DELIVERIES', 'DELIVERY', BQ_TABLE_DELIVERIES,
+                      doc_select, deliveries_since_iso)
 
     # === 8. Returns (contrapartida fisica de Delivery, v386.2+ 2026-08-04)
     # Endpoint SL: /b1s/v1/Returns (tabla ORIN/RIN1 en SAP B1). Cuando un
@@ -3281,14 +3536,8 @@ def main():
     # original). Sin restar Returns, v_remitos_lineas quedaba inflada por
     # las devoluciones. Volumen bajo (~216 docs totales, ~37/mes recientes)
     # asi que no impacta timeout. Misma ventana 12 meses que deliveries.
-    returns = sl_fetch_all(
-        cfg, session, '/b1s/v1/Returns', 'RETURNS',
-        select_fields=doc_select,
-        filter_expr=f"DocDate ge '{deliveries_since_iso}'",
-        max_docs=max_docs,
-    )
-    return_rows = [flatten_doc(r, 'RETURN', sync_ts) for r in returns]
-    load_to_bq(bq_client, BQ_TABLE_RETURNS, return_rows, 'RETURNS', dry_run=dry_run)
+    cargar_documentos('/b1s/v1/Returns', 'RETURNS', 'RETURN', BQ_TABLE_RETURNS,
+                      doc_select, deliveries_since_iso)
 
     # === 8b. PurchaseDeliveryNotes (v765+, 2026-09-01) — Mariano pedido.
     # Recepciones de mercaderia contra Purchase Order (OPDN/PDN1 en SAP B1).
@@ -3399,9 +3648,15 @@ def main():
     # header). Ese subset es ~33% del total (2.190 de 6.684 en Bike 12m).
     # Con ThreadPoolExecutor max_workers=8, procesa esos ~2.190 en ~1-2 min.
     ip_since_iso = since_iso_date
+    filtro_pagos = f"DocDate ge '{ip_since_iso}'"
+    if novedades:
+        ultimo = next(iter(bq_client.query(
+            f'SELECT IFNULL(MAX(doc_entry), 0) AS n FROM `{BQ_TABLE_INCOMING_PAYMENTS}`',
+            location=BQ_LOCATION).result())).n
+        filtro_pagos = bq_incremental.filtro_pagos(ahora, ultimo)
     ips = sl_fetch_all(
         cfg, session, '/b1s/v1/IncomingPayments', 'INCOMING_PAYMENTS',
-        filter_expr=f"DocDate ge '{ip_since_iso}'",
+        filter_expr=filtro_pagos,
         max_docs=max_docs,
     )
     # Fan-out headers.
@@ -3432,9 +3687,44 @@ def main():
         payment_cc = header.get('CardCode')
         for c in (checks or []):
             check_rows.append(flatten_payment_check(c, payment_de, payment_dd, payment_cc, sync_ts))
-    load_to_bq(bq_client, BQ_TABLE_INCOMING_PAYMENTS, ip_rows, 'INCOMING_PAYMENTS', dry_run=dry_run)
-    load_to_bq(bq_client, BQ_TABLE_PAYMENT_CHECKS, check_rows, 'PAYMENT_CHECKS', dry_run=dry_run)
+    pagos_traidos = [p['DocEntry'] for p in ips if p.get('DocEntry') is not None]
+
+    def cargar_pagos(tabla, filas, entidad, clave):
+        if novedades:
+            reemplazar_en_bq(bq_client, tabla, filas, pagos_traidos, clave, entidad, dry_run=dry_run)
+        else:
+            load_to_bq(bq_client, tabla, filas, entidad, dry_run=dry_run)
+
+    cargar_pagos(BQ_TABLE_INCOMING_PAYMENTS, ip_rows, 'INCOMING_PAYMENTS', 'doc_entry')
+    cargar_pagos(BQ_TABLE_PAYMENT_CHECKS, check_rows, 'PAYMENT_CHECKS', 'payment_doc_entry')
     log(f'[COBRANZAS-B] loaded: {len(ip_rows)} pagos / {len(check_rows)} cheques')
+
+    # v1553 (2026-11-05): PaymentInvoices (RCT2) — lineas que aplican el pago a facturas.
+    # Habilita DSO literal via join contra v_facturas_sap. $expand=PaymentInvoices rechazado
+    # por Shimano SL (mismo bug que PaymentChecks); fetch per-doc paralelo con max_workers=8.
+    # Aplica a TODOS los pagos (sin pre-filter) porque practicamente todo pago no-anticipo
+    # aplica a >= 1 factura. Los pagos a cuenta (on account) devuelven lista vacia — OK.
+    payment_entries_all = [p.get('DocEntry') for p in ips if p.get('DocEntry') is not None]
+    log(f'[COBRANZAS-B] PaymentInvoices fetch: {len(payment_entries_all)} pagos per-doc')
+    invoices_by_de = sl_fetch_nested_per_doc(
+        cfg, session, payment_entries_all,
+        '/b1s/v1/IncomingPayments({doc_entry})/PaymentInvoices',
+        'PaymentInvoices', 'PAYMENT_INVOICES',
+        max_workers=8,
+    )
+    # Fan-out: 1 pago con N facturas aplicadas -> N rows.
+    invoice_app_rows = []
+    for payment_de, inv_lines in invoices_by_de.items():
+        header = payment_headers_by_de.get(payment_de, {})
+        payment_dd = header.get('DocDate')
+        payment_cc = header.get('CardCode')
+        payment_cancelled = header.get('Cancelled')
+        for il in (inv_lines or []):
+            invoice_app_rows.append(flatten_payment_invoice(
+                il, payment_de, payment_dd, payment_cc, payment_cancelled, sync_ts))
+    cargar_pagos(BQ_TABLE_PAYMENT_INVOICES, invoice_app_rows, 'PAYMENT_INVOICES',
+                 'payment_doc_entry')
+    log(f'[COBRANZAS-B] loaded: {len(invoice_app_rows)} aplicaciones factura<-pago')
 
     # === COBRANZAS-C. Deposits + CheckLines (12 meses).
     # Mismo bug que COBRANZAS-B: $expand=CheckLines rechazado por SL.
@@ -3496,6 +3786,29 @@ def main():
         bigquery.SchemaField('_sync_timestamp', 'TIMESTAMP'),
     ]
     _load_to_bq_with_schema(bq_client, BQ_TABLE_TARGETS, target_rows, 'TARGETS', _target_schema, dry_run=dry_run)
+
+    # === 7b. VDI Target Altas (Firestore -> BigQuery) v1557+ (2026-11-18)
+    # Coleccion `vdi_target_altas`: un doc por (vendor, YYYYMM) con array
+    # altaFsIds de IDs de clientes marcados como alta en ese mes.
+    # Alimenta la vista v_altas_marcadas_por_mes_vendedor y la tabla
+    # "Target - Altas De Cuentas por VDI" del Power BI.
+    vdi_target_altas_rows = sync_vdi_target_altas_from_firestore(db, sync_ts)
+    _vdi_target_altas_schema = [
+        bigquery.SchemaField('doc_id', 'STRING'),
+        bigquery.SchemaField('vendor', 'STRING'),
+        bigquery.SchemaField('month', 'STRING'),
+        bigquery.SchemaField('month_date', 'DATE'),
+        bigquery.SchemaField('cantidad_altas', 'INT64'),
+        bigquery.SchemaField('alta_fs_ids', 'STRING', mode='REPEATED'),
+        bigquery.SchemaField('updated_at', 'TIMESTAMP'),
+        bigquery.SchemaField('updated_by', 'STRING'),
+        bigquery.SchemaField('_sync_timestamp', 'TIMESTAMP'),
+    ]
+    _load_to_bq_with_schema(
+        bq_client, BQ_TABLE_VDI_TARGET_ALTAS, vdi_target_altas_rows,
+        'VDI_TARGET_ALTAS', _vdi_target_altas_schema, dry_run=dry_run,
+        truncate_on_empty=True,
+    )
 
     # === 8. Campanias comerciales (Firestore -> BigQuery)  v367+
     # Coleccion `campaigns` en Firestore (una fila por campania). Doc ID = auto.

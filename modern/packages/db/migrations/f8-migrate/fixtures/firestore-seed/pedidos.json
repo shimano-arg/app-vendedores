@@ -1,0 +1,47 @@
+{
+  "collection": "pedidos",
+  "docs": [
+    {
+      "id": "PED-SYN-001",
+      "vendedorId": "VEND-SIM-01",
+      "cardCode": "CARD-9001",
+      "state": "pending",
+      "docNum": null,
+      "notas": "Pedido sintetico emulator fixture",
+      "updatedAt": "2026-11-01T10:00:00Z",
+      "_subcollections": {
+        "lines": [
+          {
+            "id": "LINE-A",
+            "sku": "SKU-SYN-100",
+            "cantidad": 2,
+            "precioUnitario": 1500.0
+          },
+          {
+            "id": "LINE-B",
+            "sku": "SKU-SYN-101",
+            "cantidad": 5,
+            "precioUnitario": 850.0
+          }
+        ]
+      }
+    },
+    {
+      "id": "PED-SYN-002",
+      "vendedorId": "VEND-SIM-01",
+      "cardCode": "CARD-9002",
+      "state": "confirmed",
+      "docNum": "F0001-00001234",
+      "notas": null,
+      "lines": [
+        {
+          "id": "LINE-C",
+          "sku": "SKU-SYN-100",
+          "cantidad": 1,
+          "precioUnitario": 1500.0
+        }
+      ],
+      "updatedAt": "2026-11-02T10:00:00Z"
+    }
+  ]
+}

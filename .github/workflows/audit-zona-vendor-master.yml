@@ -1,5 +1,10 @@
 name: Audit Zona vs Vendor Master (CLAUDE.md §102)
 
+# Owner: Mariano
+# SLA: ver schedule — tolerar 1 fallo
+# Criticality: medium
+# On failure: 3 fallos seguidos → email a Owner
+
 # v1506 §102 (2026-10-28): audit diario que verifica que los pedidos de cada
 # cliente tengan `assignedVendorUid` consistente con el vendedor que resuelve
 # del master (OCRD + vendor_overrides + client_applications).
@@ -21,8 +26,7 @@ name: Audit Zona vs Vendor Master (CLAUDE.md §102)
 # habilitarse hasta que Mariano lo apruebe explícitamente.
 
 on:
-  schedule:
-    - cron: '0 8 * * *'          # 05:00 ART (08:00 UTC) diario
+  # El horario lo lleva relojGithubCF (functions/core/reloj-github-core.js).
   workflow_dispatch:              # "Run workflow" manual para testear
 
 permissions:
@@ -60,16 +64,6 @@ jobs:
 
       - name: Run A_pachi_zona_z4_master_desalineado --all-zones
         run: node scripts/audit/A_pachi_zona_z4_master_desalineado.cjs --all-zones
-
-      - name: Upload informe
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: raw_todas_zonas_inconsistencias
-          path: |
-            ~/Desktop/RAW_TODAS_ZONAS_INCONSISTENCIAS.md
-            RAW_TODAS_ZONAS_INCONSISTENCIAS.md
-          if-no-files-found: ignore
 
       # Email alert si hay desalineados > 0 — se parsea del stdout; disabled por
       # default (requiere OK Mariano para activar). Para activar: setear el

@@ -1,0 +1,29 @@
+{
+  "name": "@shimano/db-f8-migrate",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "R14 F8 prototipo: migracion Firestore -> PostgreSQL 16. Dry-run por default.",
+  "main": "dist/f8-migrate.js",
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "f8-migrate": "tsx src/f8-migrate.ts"
+  },
+  "dependencies": {
+    "@shimano/db": "workspace:*",
+    "@shimano/shared": "workspace:*",
+    "kysely": "^0.28.17",
+    "pg": "^8.13.1",
+    "zod": "^4.6.6"
+  },
+  "devDependencies": {
+    "@types/node": "^20.11.0",
+    "@types/pg": "^8.11.0",
+    "embedded-postgres": "16.16.0-beta.19",
+    "tsx": "^4.19.2",
+    "typescript": "^5.6.3",
+    "vitest": "3.2.7"
+  }
+}

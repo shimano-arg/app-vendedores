@@ -15,6 +15,7 @@ Requiere FIREBASE_SERVICE_ACCOUNT env var (mismo JSON que usa el sync).
 import sys
 import json
 import os
+from registro_publico import priv  # noqa: E402
 
 sys.path.insert(0, 'scripts')
 
@@ -83,7 +84,7 @@ def disable_user(db, uid, email):
     # Firebase Auth
     try:
         fb_auth.update_user(uid, disabled=True)
-        log(f'[APPLY] Firebase Auth: user {uid} ({email}) disabled=True')
+        log(f'[APPLY] Firebase Auth: user {uid} ({priv(email)}) disabled=True')
     except Exception as e:
         log(f'[APPLY] ERROR Firebase Auth disable {uid}: {e}')
         return False
@@ -116,7 +117,7 @@ def main():
 
     log(f'\n[RESULT] {len(matches)} match(es):')
     for m in matches:
-        log(f'  {m}')
+        log(f'  {priv(m)}')
 
     # Dedupe por UID
     uids = {}
@@ -127,7 +128,7 @@ def main():
 
     log(f'\n[RESULT] {len(uids)} UID(s) unicos a deshabilitar:')
     for uid, m in uids.items():
-        log(f'  uid={uid} email={m.get("email")} displayName={m.get("displayName")}')
+        log(f'  uid={uid} email={priv(m.get("email"))} displayName={priv(m.get("displayName"))}')
 
     if not APPLY:
         log('\n[DRY-RUN] Corre con --apply para deshabilitar.')

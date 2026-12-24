@@ -1,0 +1,176 @@
+name: Deploy Functions + Rules
+
+# En push a main solo valida (nunca despliega). El despliegue real es siempre
+# manual: Run workflow sobre main con dry_run=false.
+#
+# 2026-12-14: el archivo era inválido desde su creación (usaba el contexto
+# `env` en el `if:` de los jobs, que GitHub no admite) y cada push quedaba en
+# rojo sin ejecutar nada. Los `if:` de job usan `github`/`inputs`.
+
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: 'Target environment'
+        required: true
+        default: 'production'
+        type: choice
+        options:
+          - production
+          - staging
+      only:
+        description: 'Qué desplegar (ej. functions:nombreCF). Coma para varios.'
+        required: true
+        default: 'functions,firestore:rules,storage'
+        type: string
+      dry_run:
+        description: 'Enable dry-run (no actual deployment)'
+        required: false
+        default: 'true'
+        type: choice
+        options:
+          - 'true'
+          - 'false'
+  push:
+    branches:
+      - main
+    paths:
+      - 'functions/**'
+      - 'firestore.rules'
+      - 'storage.rules'
+      - '.github/workflows/deploy-functions-rules.yml'
+
+env:
+  # Misma versión que functions/package.json engines y que test-and-lint.yml.
+  NODE_VERSION: '22'
+  FIREBASE_TOOLS_VERSION: '14.27.0'
+  TARGET_ENV: ${{ inputs.environment || 'production' }}
+
+# Permissions scoped at workflow level: solo read del repo.
+# Los jobs individuales no necesitan más (deploy usa FIREBASE_TOKEN secret,
+# no el GITHUB_TOKEN). CodeQL §workflow-permissions recomienda limitar.
+permissions:
+  contents: read
+
+# Nunca dos despliegues a la vez ni cancelar uno a mitad de camino.
+concurrency:
+  group: deploy-functions-rules-${{ inputs.environment || 'production' }}
+  cancel-in-progress: false
+
+defaults:
+  run:
+    # `shell: bash` explícito activa pipefail: sin eso `firebase deploy | tee`
+    # termina en verde aunque el deploy falle.
+    shell: bash
+
+jobs:
+  validate:
+    name: Validate functions and rules
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: 'npm'
+
+      - name: Install root deps
+        run: npm ci
+
+      - name: Install functions deps
+        run: npm ci --prefix functions
+
+      - name: Lint functions
+        run: npx biome check functions
+
+      - name: Load functions (imports y exports)
+        working-directory: functions
+        run: |
+          node --input-type=module -e "
+            const m = await import('./index.js');
+            const n = Object.keys(m).length;
+            console.log('exports cargados:', n);
+            process.exit(n > 0 ? 0 : 1);
+          "
+
+      - name: Validate config and rules
+        run: |
+          jq -e '.projects.default and .projects.staging' .firebaserc > /dev/null
+          grep -q "^service cloud.firestore" firestore.rules
+          grep -q "^service firebase.storage" storage.rules
+          grep -q "^NODE_EXTRA_CA_CERTS=" functions/.env.example
+          echo "Validación OK. No se desplegó nada en este job."
+
+  deploy:
+    name: Deploy to Firebase
+    needs: validate
+    if: github.event_name == 'workflow_dispatch' && inputs.dry_run == 'false' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    environment: ${{ inputs.environment }}
+    env:
+      FIREBASE_TOKEN: ${{ secrets.FIREBASE_TOKEN }}
+      DEPLOY_ONLY: ${{ inputs.only }}
+    steps:
+      - name: Check inputs and token
+        run: |
+          if [ -z "$FIREBASE_TOKEN" ]; then
+            echo "::error::Falta el secret FIREBASE_TOKEN."
+            exit 1
+          fi
+          item='(functions(:[A-Za-z0-9_]+)?|firestore:rules|firestore:indexes|storage)'
+          if ! [[ "$DEPLOY_ONLY" =~ ^${item}(,${item})*$ ]]; then
+            echo "::error::Valor de 'only' inválido."
+            exit 1
+          fi
+
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+
+      - name: Install functions deps
+        run: npm ci --prefix functions
+
+      # Alias de .firebaserc, para no repetir acá los ids de proyecto.
+      - name: Resolve project
+        run: |
+          if [ "$TARGET_ENV" = "staging" ]; then alias=staging; else alias=default; fi
+          project="$(jq -er --arg a "$alias" '.projects[$a]' .firebaserc)"
+          echo "FIREBASE_PROJECT=$project" >> "$GITHUB_ENV"
+
+      # El .env del proyecto no se commitea. Sin él las functions se publican
+      # sin NODE_EXTRA_CA_CERTS y se corta la conexión TLS con SAP.
+      - name: Prepare functions env
+        run: cp functions/.env.example "functions/.env.$FIREBASE_PROJECT"
+
+      - name: Deploy
+        run: |
+          npx --yes "firebase-tools@$FIREBASE_TOOLS_VERSION" deploy \
+            --project "$FIREBASE_PROJECT" \
+            --only "$DEPLOY_ONLY" \
+            --non-interactive 2>&1 | tee deploy.log
+
+      - name: List deployed functions
+        run: npx --yes "firebase-tools@$FIREBASE_TOOLS_VERSION" functions:list --project "$FIREBASE_PROJECT"
+
+      - name: Upload deployment log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: deploy-log-${{ github.run_id }}
+          path: deploy.log
+          if-no-files-found: ignore
+          retention-days: 30
+
+      - name: Rollback hint
+        if: failure()
+        run: |
+          echo "::error::El deploy falló. Para volver atrás: revertir el commit en main y volver a correr este workflow con dry_run=false."

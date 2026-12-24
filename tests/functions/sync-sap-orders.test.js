@@ -109,18 +109,21 @@ function makeSlFetch(scenarios) {
       // Extraer pedidoId del filter URL. Formato esperado:
       // ...?$filter=NumAtCard%20eq%20'p1'&$select=...
       const decoded = decodeURIComponent(url);
-      const match = decoded.match(/NumAtCard\s+eq\s+'([^']+)'/);
-      const pedidoId = match ? match[1] : null;
+      const pedidoIds = [...decoded.matchAll(/NumAtCard\s+eq\s+'([^']+)'/g)].map((m) => m[1]);
       // scenarios.mapping = { pedidoId -> { docEntry, docNum } | number }
       const mapping = scenarios.mapping || {};
       /** @type {Array<any>} */
       const orders = [];
-      if (pedidoId && Object.hasOwn(mapping, pedidoId)) {
-        const so = mapping[pedidoId];
-        const isObj = so && typeof so === 'object';
-        const docEntry = Number(isObj ? so.docEntry : so);
-        const docNum = isObj ? Number(so.docNum) : docEntry;
-        orders.push({ DocEntry: docEntry, DocNum: docNum });
+      for (const pedidoId of pedidoIds) {
+        if (!Object.hasOwn(mapping, pedidoId)) continue;
+        for (const so of [mapping[pedidoId]].flat()) {
+          const isObj = so && typeof so === 'object';
+          const docEntry = Number(isObj ? so.docEntry : so);
+          const docNum = isObj ? Number(so.docNum) : docEntry;
+          if (orders.length < 20) {
+            orders.push({ DocEntry: docEntry, DocNum: docNum, NumAtCard: pedidoId });
+          }
+        }
       }
       return {
         ok: true,
@@ -291,6 +294,30 @@ describe('syncSapOrders', () => {
     const r = await syncSapOrders(deps);
     expect(r.checked).toBe(3);
     expect(r.hits).toBe(3);
+  });
+
+  it('agrupa de a 15 pedidos por consulta y toma la orden más nueva', async () => {
+    const pedidos = Array.from({ length: 31 }, (_, i) => ({
+      id: `p${i}`,
+      data: { closedAt: null, transferidoSAP: { docEntry: 100 + i } },
+    }));
+    const deps = makeDeps({ pedidos, scenarios: { mapping: { p3: [900, 950, 920], p30: 1000 } } });
+    const r = await syncSapOrders(deps);
+    expect(r).toEqual({ checked: 31, hits: 2, misses: 29, errors: 0 });
+    expect(deps.fbDb._store.get('p3').transferidoSAP.orderDocEntry).toBe(950);
+    const consultas = deps.fetch.mock.calls.filter(([u]) => u.includes('/Orders?'));
+    expect(consultas).toHaveLength(3);
+  });
+
+  it('si la página vuelve llena consulta de a uno, sin perder órdenes', async () => {
+    const pedidos = ['p1', 'p2'].map((id, i) => ({
+      id,
+      data: { closedAt: null, transferidoSAP: { docEntry: 100 + i } },
+    }));
+    const muchas = Array.from({ length: 20 }, (_, i) => 500 + i);
+    const deps = makeDeps({ pedidos, scenarios: { mapping: { p1: muchas, p2: 800 } } });
+    await syncSapOrders(deps);
+    expect(deps.fbDb._store.get('p2').transferidoSAP.orderDocEntry).toBe(800);
   });
 
   it('llama sapLogin y sapLogout una sola vez (session reuse)', async () => {

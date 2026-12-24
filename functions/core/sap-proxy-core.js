@@ -117,6 +117,41 @@ export function extractResource(endpoint) {
 }
 
 /**
+ * SEC-01 (2026-10-29): valida la parte "ruta" del endpoint (antes del `?`)
+ * para que lo que revisa la allowlist por recurso sea exactamente lo que
+ * recibe el Service Layer después de la normalización de URL que hace `fetch`.
+ *
+ * Reglas (sobre la ruta, no sobre el query string):
+ * - Sin `\`, `#`, espacios ni caracteres de control.
+ * - Sin `%2e` (punto), `%2f` (barra), `%5c` (barra invertida) ni `%25`
+ *   (doble codificación), en mayúsculas o minúsculas. Ningún SKU/CardCode del
+ *   catálogo contiene `.`, `/`, `\` ni `%` (verificado 2026-10-29), así que
+ *   no hay endpoints legítimos que los necesiten.
+ * - La ruta debe quedar idéntica tras la normalización WHATWG (`new URL`):
+ *   si el parser la cambia (segmentos `.`/`..`), se rechaza. Así lo que valida
+ *   la allowlist es exactamente lo que recibe el Service Layer.
+ *
+ * @param {string} endpoint
+ * @returns {{ok: true} | {ok: false, reason: string}}
+ */
+export function validateEndpointPath(endpoint) {
+  const qIdx = endpoint.indexOf('?');
+  const path = qIdx === -1 ? endpoint : endpoint.slice(0, qIdx);
+  if (endpoint.includes('#')) return { ok: false, reason: 'fragment' };
+  // biome-ignore lint/suspicious/noControlCharactersInRegex: se buscan a propósito
+  if (/[\u0000- \u007f\\]/.test(path)) return { ok: false, reason: 'caracter invalido' };
+  if (/%(2e|2f|5c|25)/i.test(path)) return { ok: false, reason: 'codificacion de ruta' };
+  let normalized;
+  try {
+    normalized = new URL(path, 'https://sl.invalid').pathname;
+  } catch {
+    return { ok: false, reason: 'ruta no parseable' };
+  }
+  if (normalized !== path) return { ok: false, reason: 'ruta cambia al normalizar' };
+  return { ok: true };
+}
+
+/**
  * @typedef {Object} SapProxyRequest
  * @property {string} endpoint Ej: '/b1s/v1/Items?$select=ItemCode' o '/b1s/v1/Quotations'.
  * @property {'GET'|'POST'|'PATCH'|'DELETE'} [method] Default GET.
@@ -130,6 +165,10 @@ export function extractResource(endpoint) {
  * @property {(url: string, init?: RequestInit) => Promise<Response>} fetch Fetch impl (mockeable).
  * @property {{ url: string, companyDB: string, userName: string, password: string }} sapConfig
  * @property {(msg: string, extra?: Record<string, unknown>) => void} [log] Logger inyectable.
+ * @property {{tomar: (d: any) => Promise<{cookie: string, nueva: boolean}>, devolver: (s: any, ok: boolean, d: any) => Promise<void>}} [sesionLectura]
+ *   Mejora de velocidad 4: sesión reusada solo para GET. Los envíos (POST/PATCH)
+ *   siguen con login y logout propios. Sin esto, todo como antes.
+ * @property {() => number} [now]
  *
  * @typedef {Object} SapProxyResponse
  * @property {number} status HTTP status del SL relay.
@@ -192,6 +231,8 @@ export function extractSessionCookies(setCookieHeader) {
  */
 export async function handleSapProxy(data, auth, deps) {
   const log = deps.log || (() => {});
+  const reloj = deps.now || Date.now;
+  const inicio = reloj();
 
   if (!auth || !auth.uid) {
     throw makeHttpsError('unauthenticated', 'Debe iniciar sesión.');
@@ -214,6 +255,16 @@ export async function handleSapProxy(data, auth, deps) {
   // resolucion server-side. Fix: rechazar `..` y `//` en cualquier parte.
   if (data.endpoint.includes('..') || data.endpoint.includes('//')) {
     log('sapProxy denied by traversal', { uid: auth.uid, endpoint: data.endpoint });
+    throw makeHttpsError('invalid-argument', 'endpoint inválido (path traversal).');
+  }
+  // SEC-01 (P0): variantes codificadas / normalización (ver validateEndpointPath).
+  const pathCheck = validateEndpointPath(data.endpoint);
+  if (!pathCheck.ok) {
+    log('sapProxy denied by path validation', {
+      uid: auth.uid,
+      reason: pathCheck.reason,
+      endpoint: data.endpoint,
+    });
     throw makeHttpsError('invalid-argument', 'endpoint inválido (path traversal).');
   }
   const method = data.method || 'GET';
@@ -289,34 +340,91 @@ export async function handleSapProxy(data, auth, deps) {
     );
   }
 
-  const loginRes = await deps.fetch(`${url}/b1s/v1/Login`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ CompanyDB: companyDB, UserName: userName, Password: password }),
-  });
-  if (!loginRes.ok) {
-    log('sapProxy SL login failed', { uid: auth.uid, status: loginRes.status });
-    throw makeHttpsError('unavailable', `SL login falló status=${loginRes.status}`);
-  }
-  const cookie = extractSessionCookies(loginRes.headers.get('set-cookie'));
-  if (!cookie) {
-    throw makeHttpsError('unavailable', 'SL no devolvió cookies de sesión.');
-  }
-
-  /** @type {RequestInit} */
-  const proxyInit = {
-    method,
-    headers: {
-      'Content-Type': 'application/json',
-      Cookie: cookie,
-    },
+  /** Login propio, como siempre (envíos, o lecturas con el interruptor apagado). */
+  const loginPropio = async () => {
+    const loginRes = await deps.fetch(`${url}/b1s/v1/Login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ CompanyDB: companyDB, UserName: userName, Password: password }),
+    });
+    if (!loginRes.ok) {
+      log('sapProxy SL login failed', { uid: auth.uid, status: loginRes.status });
+      throw makeHttpsError('unavailable', `SL login falló status=${loginRes.status}`);
+    }
+    const cookie = extractSessionCookies(loginRes.headers.get('set-cookie'));
+    if (!cookie) {
+      throw makeHttpsError('unavailable', 'SL no devolvió cookies de sesión.');
+    }
+    return cookie;
   };
-  if (data.body !== undefined && method !== 'GET' && method !== 'DELETE') {
-    proxyInit.body = JSON.stringify(data.body);
+
+  const reusar = method === 'GET' && !!deps.sesionLectura;
+  const tomarReusada = async () => {
+    try {
+      return await /** @type {any} */ (deps.sesionLectura).tomar(deps);
+    } catch (e) {
+      log('sapProxy SL login failed', { uid: auth.uid, err: String(e).slice(0, 120) });
+      throw makeHttpsError('unavailable', 'SL login falló.');
+    }
+  };
+
+  /** @param {string} cookie */
+  const llamar = async (cookie) => {
+    /** @type {RequestInit} */
+    const proxyInit = {
+      method,
+      headers: {
+        'Content-Type': 'application/json',
+        Cookie: cookie,
+      },
+    };
+    if (data.body !== undefined && method !== 'GET' && method !== 'DELETE') {
+      proxyInit.body = JSON.stringify(data.body);
+    }
+    return deps.fetch(`${url}${data.endpoint}`, proxyInit);
+  };
+
+  /** @type {Response} */
+  let proxyRes;
+  let proxyText = '';
+  let huboLogin = true;
+  if (reusar) {
+    const sesiones = /** @type {any} */ (deps.sesionLectura);
+    let sesion = await tomarReusada();
+    huboLogin = sesion.nueva;
+    let sana = false;
+    try {
+      proxyRes = await llamar(sesion.cookie);
+      if (proxyRes.status === 401 && !sesion.nueva) {
+        // SAP dio por vencida la sesión guardada: se descarta y se reintenta una vez.
+        const vencida = sesion;
+        sesion = null;
+        await sesiones.devolver(vencida, false, deps);
+        sesion = await tomarReusada();
+        huboLogin = true;
+        proxyRes = await llamar(sesion.cookie);
+      }
+      proxyText = await proxyRes.text();
+      sana = proxyRes.status !== 401;
+    } finally {
+      // Si algo tiró error a mitad de camino, se descarta para no dejarla tomada.
+      if (sesion) await sesiones.devolver(sesion, sana, deps);
+    }
+  } else {
+    const cookie = await loginPropio();
+    proxyRes = await llamar(cookie);
+    proxyText = await proxyRes.text();
+    // Logout best-effort. Errores acá no rompen la response al cliente.
+    try {
+      await deps.fetch(`${url}/b1s/v1/Logout`, {
+        method: 'POST',
+        headers: { Cookie: cookie },
+      });
+    } catch (e) {
+      log('sapProxy SL logout swallowed', { err: String(e) });
+    }
   }
 
-  const proxyRes = await deps.fetch(`${url}${data.endpoint}`, proxyInit);
-  const proxyText = await proxyRes.text();
   /** @type {unknown} */
   let proxyBody = proxyText;
   try {
@@ -325,22 +433,14 @@ export async function handleSapProxy(data, auth, deps) {
     /* body no-json, dejamos texto */
   }
 
-  // Logout best-effort. Errores acá no rompen la response al cliente.
-  try {
-    await deps.fetch(`${url}/b1s/v1/Logout`, {
-      method: 'POST',
-      headers: { Cookie: cookie },
-    });
-  } catch (e) {
-    log('sapProxy SL logout swallowed', { err: String(e) });
-  }
-
   log('sapProxy OK', {
     uid: auth.uid,
     role,
     method,
     endpoint: data.endpoint,
     status: proxyRes.status,
+    durMs: reloj() - inicio,
+    login: huboLogin,
   });
   return { status: proxyRes.status, body: proxyBody };
 }

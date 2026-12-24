@@ -1,5 +1,10 @@
 name: Send Stock Snapshot Email
 
+# Owner: Mariano
+# SLA: ver schedule — tolerar 1 fallo
+# Criticality: low
+# On failure: 3 fallos seguidos → email a Owner
+
 # Envia el resumen diario de stock SAP (bodega 11 — Pesca Disponible Venta)
 # al cierre del dia habil, dirigido a Pablo Gonzalez (gerente ventas) con
 # copia a Mariano para visibilidad.
@@ -16,8 +21,7 @@ name: Send Stock Snapshot Email
 #   GMAIL_APP_PASSWORD        App password 16 chars de bot.shimano.pesca@gmail.com.
 
 on:
-  schedule:
-    - cron: '0 19 * * 1-5'     # Lun-Vie 19 UTC = 16:00 hora Argentina
+  # El horario lo lleva relojGithubCF (functions/core/reloj-github-core.js).
   workflow_dispatch:
     inputs:
       mail_to:
@@ -77,12 +81,10 @@ jobs:
           DRY_RUN: ${{ inputs.dry_run }}
         run: python scripts/send_stock_snapshot_email.py
 
-      - name: Upload dry-run artifacts
+      - name: Mandar los archivos por mail
         if: ${{ inputs.dry_run == true }}
-        uses: actions/upload-artifact@v4
-        with:
-          name: dryrun-stock-snapshot
-          path: |
-            _dryrun_stock_snapshot.html
-            _dryrun_stock_snapshot.xlsx
-          retention-days: 3
+        env:
+          GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
+          MAIL_FROM: bot.shimano.pesca@gmail.com
+          MAIL_TO: mariano.erbino@shimano.com.ar
+        run: python scripts/mandar_archivos.py "Prueba del informe de stock" "_dryrun_stock_snapshot.html" "_dryrun_stock_snapshot.xlsx"

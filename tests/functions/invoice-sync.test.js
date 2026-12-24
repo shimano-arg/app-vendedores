@@ -53,7 +53,18 @@ function makeFakeFbDb(initialState = {}) {
           if (path.startsWith('pedidos/')) {
             const id = path.split('/')[1];
             const p = store.pedidos.find((x) => x.id === id);
-            if (p) p.data = { ...p.data, ...data };
+            if (p) {
+              const next = { ...p.data };
+              for (const [key, value] of Object.entries(data)) {
+                if (!key.includes('.')) {
+                  next[key] = value;
+                  continue;
+                }
+                const [top, sub] = key.split('.', 2);
+                next[top] = { ...(next[top] || {}), [sub]: value };
+              }
+              p.data = next;
+            }
             writes.push({ type: 'update', path, data });
           }
         },
@@ -108,7 +119,18 @@ function makeFakeFbDb(initialState = {}) {
             if (p.startsWith('pedidos/')) {
               const id = p.split('/')[1];
               const pedido = store.pedidos.find((x) => x.id === id);
-              if (pedido) pedido.data = { ...pedido.data, ...patch };
+              if (pedido) {
+                const next = { ...pedido.data };
+                for (const [key, value] of Object.entries(patch)) {
+                  if (!key.includes('.')) {
+                    next[key] = value;
+                    continue;
+                  }
+                  const [top, sub] = key.split('.', 2);
+                  next[top] = { ...(next[top] || {}), [sub]: value };
+                }
+                pedido.data = next;
+              }
               writes.push({ type: 'update', path: p, data: patch });
             }
           },
@@ -282,6 +304,44 @@ describe('syncSapInvoices — shadow mode', () => {
       invoiceDocEntry: 102,
       reason: 'no_lineage_to_sq',
     });
+  });
+
+  it('factura anulada no concilia ni genera orphan de lineage', async () => {
+    const fbDb = makeFakeFbDb({
+      pedidos: [
+        {
+          id: 'P_CANCELLED_INV',
+          data: { transferidoSAP: { docEntry: 6001 }, lines: [{ code: 'X', qty: 2 }] },
+        },
+      ],
+    });
+    const deps = makeDeps({ fbDb });
+    wireFetch(deps, {
+      '/Invoices?': {
+        value: [
+          {
+            DocEntry: 105,
+            DocNum: 'INV105',
+            Cancelled: 'tYES',
+            DocumentLines: [
+              {
+                LineNum: 0,
+                ItemCode: 'X',
+                Quantity: 2,
+                BaseType: 17,
+                BaseEntry: 2005,
+                BaseLine: 0,
+              },
+            ],
+          },
+        ],
+      },
+    });
+    const r = await syncSapInvoices(deps);
+    expect(r.invoicesRead).toBe(1);
+    expect(r.matches).toEqual([]);
+    expect(r.orphans).toEqual([]);
+    expect(fbDb._store.pedidos[0].data.lines[0].qtyInvoiced).toBeUndefined();
   });
 
   it('invoice con SQ sin pedido-app -> orphan no_pedido_match', async () => {
@@ -939,7 +999,7 @@ describe('applyInvoiceMatch (E5 active mode)', () => {
   // closure por all_invoiced. SKIP_STATES en applyInvoiceMatch solo protege
   // cancelled/recycled lines, pero confirmed/invoiced quedan expuestos a
   // overflow de qtyInvoiced si no filtramos aca.
-  it('Bug #1: findPedidosBySqDocEntry excluye pedidos cerrados', async () => {
+  it('Bug #1: findPedidosBySqDocEntry incluye pedidos cerrados para reparar lineage', async () => {
     const fbDb = makeFakeFbDb({
       pedidos: [
         {
@@ -964,11 +1024,10 @@ describe('applyInvoiceMatch (E5 active mode)', () => {
     const deps = { fbDb, log: vi.fn() };
     const result = await findPedidosBySqDocEntry(deps, [7001]);
     const list = result.get(7001) || [];
-    expect(list).toEqual(['P_OPEN']);
-    expect(list).not.toContain('P_CLOSED');
+    expect(list).toEqual(['P_OPEN', 'P_CLOSED']);
   });
 
-  it('Bug #1: findPedidosBySqDocEntry retorna solo abiertos cuando TODOS cerrados -> no match', async () => {
+  it('Bug #1: findPedidosBySqDocEntry retorna pedidos aunque todos estén cerrados', async () => {
     const fbDb = makeFakeFbDb({
       pedidos: [
         {
@@ -982,7 +1041,49 @@ describe('applyInvoiceMatch (E5 active mode)', () => {
     });
     const deps = { fbDb, log: vi.fn() };
     const result = await findPedidosBySqDocEntry(deps, [7002]);
-    expect(result.get(7002)).toBeUndefined();
+    expect(result.get(7002)).toEqual(['P_CLOSED_1']);
+  });
+
+  it('repara cierre automático falso al aplicar factura vinculada y queda Facturado', async () => {
+    const fbDb = makeFakeFbDb({
+      pedidos: [
+        {
+          id: 'P840_FIXTURE',
+          data: {
+            transferidoSAP: {
+              docEntry: 2000690,
+              closedManuallyInSap: true,
+              sapDocumentStatus: 'bost_Close',
+            },
+            closedAt: '2026-12-03T00:00:00.000Z',
+            closedReason: 'sap_manual_close',
+            closedBy: 'cf-auto/syncSapQuotationClosures',
+            lines: [{ code: 'SKU-840', qty: 16, qtyOpen: 16, state: 'confirmed' }],
+          },
+        },
+      ],
+    });
+    const deps = { fbDb, log: vi.fn() };
+    await applyInvoiceMatch(deps, {
+      invoiceDocEntry: 20430,
+      invoiceDocNum: 43908,
+      invoiceDocDate: '2026-12-03',
+      cardCode: 'FIXTURE',
+      sqDocEntry: 2000690,
+      soDocEntry: 21296,
+      pedidoAppId: 'P840_FIXTURE',
+      lines: [{ itemCode: 'SKU-840', qty: 16, lineNum: 0 }],
+    });
+    const p = fbDb._store.pedidos[0].data;
+    expect(p.lines[0].qtyInvoiced).toBe(16);
+    expect(p.lines[0].state).toBe('invoiced');
+    expect(p.closedReason).toBe('all_invoiced');
+    expect(p.transferidoSAP.closedManuallyInSap).toBeNull();
+    expect(p.transferidoSAP.sapClosureHistory[0].evidence).toMatchObject({
+      sqDocEntry: 2000690,
+      soDocEntry: 21296,
+      invoiceDocEntry: 20430,
+    });
   });
 
   // Planner Kanban (Bug #1 — "cuánto tiempo lleva en Facturar"):

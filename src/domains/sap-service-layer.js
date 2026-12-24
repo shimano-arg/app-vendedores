@@ -244,8 +244,17 @@ const sapSL = {
   //  - IMPORTANTE: el caller DEBE tratar "no está en map" como "no verificable"
   //    (fail-safe → no marcar como degraded), NO como "available=0".
   async preCheckStockWhs11(itemCodes) {
+    // SAP distingue mayúsculas: se consulta con el código como está en SAP. El
+    // mapa que se devuelve sigue con claves en mayúsculas.
+    const comoEnSap = (c) =>
+      typeof sapGetProductCode === 'function' ? sapGetProductCode(c) || c : c;
     const codes = Array.from(
-      new Set((itemCodes || []).map((c) => String(c || '').trim()).filter(Boolean))
+      new Set(
+        (itemCodes || [])
+          .map((c) => String(c || '').trim())
+          .filter(Boolean)
+          .map(comoEnSap)
+      )
     );
     if (codes.length === 0) {
       return { ok: true, availabilityMap: new Map(), errors: [] };
@@ -260,7 +269,12 @@ const sapSL = {
     // OData y SAP SL los rechaza silenciosamente si vienen %28/%29. Espacios
     // se encodean a %20 (requerido para URLs validas).
     const chunks = [];
-    const CHUNK_SIZE = 50; // 50 SKUs por request. ~100 chars/item => 5KB URL (safe)
+    // v1549 (2026-11-03): 50 → 20. SAP Service Layer devuelve como máximo 20
+    // registros por página: con tandas de 50 volvían solo 20 y los otros 30
+    // quedaban sin dato (y con >10 faltantes no se hacía el fallback
+    // individual). Mismo bug que el re-chequeo del envío automático (pedido
+    // ARIZAGA SQ 2000476). Tandas de 20 = una sola página por request.
+    const CHUNK_SIZE = 20;
     for (let i = 0; i < codes.length; i += CHUNK_SIZE) {
       chunks.push(codes.slice(i, i + CHUNK_SIZE));
     }

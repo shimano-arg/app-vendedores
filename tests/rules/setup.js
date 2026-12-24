@@ -21,6 +21,7 @@ import {
   setDoc as _setDoc,
   updateDoc as _updateDoc,
   where as _where,
+  writeBatch as _writeBatch,
 } from 'firebase/firestore';
 
 // v1400 §40.8: wrappers que bypassean cuando el emulator no está disponible.
@@ -53,6 +54,10 @@ export const setDoc = (ref, data) => (emulatorUnavailable ? _noopPromise() : _se
 export const updateDoc = (ref, data) =>
   emulatorUnavailable ? _noopPromise() : _updateDoc(ref, data);
 export const deleteDoc = (ref) => (emulatorUnavailable ? _noopPromise() : _deleteDoc(ref));
+export const writeBatch = (db) =>
+  emulatorUnavailable
+    ? { set: () => {}, delete: () => {}, commit: () => _noopPromise() }
+    : _writeBatch(db);
 
 export const assertSucceeds = (p) => (emulatorUnavailable ? Promise.resolve() : _assertSucceeds(p));
 export const assertFails = (p) => (emulatorUnavailable ? Promise.resolve() : _assertFails(p));
@@ -85,6 +90,16 @@ export async function initTestEnv() {
     const code = (e && (e.code || (e.cause && e.cause.code))) || '';
     const msg = (e && (e.message || String(e))) || '';
     if (code === 'ECONNREFUSED' || /ECONNREFUSED/i.test(msg) || /fetch failed/i.test(msg)) {
+      // INFRA (2026-10-29): en CI (o con REQUIRE_EMULATOR=1) un emulador
+      // ausente es un ERROR, no un skip: si no, las suites de seguridad de
+      // reglas pasan en verde sin probar nada. El modo "skip" queda solo para
+      // corridas locales sin emulador.
+      if (process.env.CI === 'true' || process.env.REQUIRE_EMULATOR === '1') {
+        throw new Error(
+          '[rules-tests] Firestore emulator no responde (127.0.0.1:8080) y CI/REQUIRE_EMULATOR exige emulador. ' +
+            'Correr con `firebase emulators:exec --only firestore`.'
+        );
+      }
       emulatorUnavailable = true;
       // eslint-disable-next-line no-console
       console.warn(

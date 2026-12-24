@@ -1,9 +1,14 @@
 name: Audit Waitlist Integrity
 
-# v953 (2026-09-16): audit periodico que valida invariantes:
-#   1. NO 2+ pedidos con mismo orderNumber
-#   2. NO waitlist docs con orderNumber que ya este en pedidos
-#   3. NO waitlist docs stage=consumed vivos hace mas de 1h
+# Owner: Mariano
+# SLA: ver schedule — tolerar 1 fallo
+# Criticality: high
+# On failure: 3 fallos seguidos → email a Owner
+
+# Control periodico. Avisa si hay:
+#   1. 2+ pedidos vigentes con el mismo orderNumber
+#   2. Ordenes en espera abiertas cuyo orderNumber ya tiene un pedido vigente
+# Las ordenes en espera ya consumidas se conservan a proposito: no avisan.
 #
 # Corre cada 6 horas. Si detecta alertas, exit code 2 → GH Actions muestra
 # el workflow como failed → Mariano ve el fallo en la lista de runs.

@@ -1,5 +1,10 @@
 name: Sync Firestore Quota
 
+# Owner: Mariano
+# SLA: ver schedule — tolerar 1 fallo
+# Criticality: high
+# On failure: 3 fallos seguidos → email a Owner
+
 # v625 (2026-08-25): panel de control PR B. Syncea uso Firestore (reads/writes/
 # deletes 24h + storage bytes) desde Cloud Monitoring API a Firestore
 # (app_config/firestore_quota) para que el Panel de Control (Mariano-only)
@@ -15,8 +20,7 @@ name: Sync Firestore Quota
 # muestra card en rojo con el error, no crashea.
 
 on:
-  schedule:
-    - cron: '7,37 * * * *'  # cada 30 min desfasado del resto (sentry :3,18,33,48 · gh-actions :00,05,10...)
+  # El horario lo lleva relojGithubCF (functions/core/reloj-github-core.js).
   workflow_dispatch:
 
 permissions:

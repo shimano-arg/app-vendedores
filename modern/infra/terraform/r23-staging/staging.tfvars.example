@@ -1,0 +1,45 @@
+# R23 Frente E — staging.tfvars.example
+#
+# Copiar a staging.tfvars (añadido a .gitignore).
+# NO commitear staging.tfvars.
+#
+# Uso:
+#   cp staging.tfvars.example staging.tfvars
+#   # editar billing_account_id y finops_alert_email
+#   terraform plan -var-file=staging.tfvars -out=staging.tfplan
+
+project_id         = "app-vendedores-staging"
+region             = "us-central1"
+env                = "staging"
+
+# Completar con los datos reales antes del apply.
+# billing_account_id obtener: gcloud billing projects describe app-vendedores-staging
+billing_account_id = "01D52D-BC3AA7-8D2ADB"
+
+# Email FinOps alerts (budget 50/80/100/150 %)
+finops_alert_email = "erbinomariano@gmail.com"
+
+# Budget target - R23 §12.1 impone 100 USD. No subir sin autorización.
+budget_amount_usd  = 100
+
+# Cloud SQL
+sql_tier         = "db-f1-micro"
+sql_disk_size_gb = 10
+
+# Cloud Run
+cloud_run_min_instances = 0
+cloud_run_max_instances = 3
+cloud_run_api_cpu       = "1"
+cloud_run_api_memory    = "512Mi"
+cloud_run_web_cpu       = "1"
+cloud_run_web_memory    = "1Gi"
+
+# Imágenes Docker — placeholder hasta primer build.
+# Reemplazar con:
+# us-central1-docker.pkg.dev/app-vendedores-staging/shimano-staging-docker/api:<sha>
+# us-central1-docker.pkg.dev/app-vendedores-staging/shimano-staging-docker/web:<sha>
+cloud_run_api_image = "us-docker.pkg.dev/cloudrun/container/hello"
+cloud_run_web_image = "us-docker.pkg.dev/cloudrun/container/hello"
+
+# Logging retention
+logging_retention_days = 7

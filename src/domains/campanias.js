@@ -265,12 +265,12 @@ async function refreshCampaignsList() {
           const skuSafe = escapeHtml(sku);
           const skuAttr = escapeAttr(sku);
           html +=
-            '<span style="background:var(--bg-muted);padding:2px 6px;border-radius:4px;font-size:10px;font-family:monospace;display:inline-flex;align-items:center;gap:4px">' +
+            '<span style="background:var(--bg-muted);padding:2px 6px;border-radius:4px;font-size:10px;font-family:var(--font-app);display:inline-flex;align-items:center;gap:4px">' +
             skuSafe;
           if (tab === 'active') {
             html +=
               '<button onclick="removeSkuFromCampaign(\'' +
-              c._id +
+              escapeAttr(c._id) +
               "','" +
               skuAttr +
               '\')" title="Quitar este SKU de la campaña" style="background:var(--color-danger);color:#fff;border:none;border-radius:3px;padding:0 5px;font-size:11px;line-height:1.4;cursor:pointer;font-weight:700">×</button>';
@@ -284,12 +284,12 @@ async function refreshCampaignsList() {
       if (tab === 'active') {
         html +=
           '<button class="cli-del" onclick="finalizarCampaign(\'' +
-          c._id +
+          escapeAttr(c._id) +
           '\')" title="Finalizar campa&ntilde;a manualmente (queda en Hist&oacute;ricas)" style="background:var(--color-warning)"></button>';
       } else {
         html +=
           '<button class="cli-del" onclick="deleteCampaign(\'' +
-          c._id +
+          escapeAttr(c._id) +
           '\')" title="Eliminar definitivamente (no se puede recuperar)">&times;</button>';
       }
       html += '</div>';
@@ -612,6 +612,8 @@ const _VENDOR_ALIASES = {
   GIL: 'MAURICIO GIL',
   IOANNIS: 'IOANNIS PALKOUDAKIS',
   PALKOUDAKIS: 'IOANNIS PALKOUDAKIS',
+  JONATHAN: 'JONATHAN',
+  JONATAN: 'JONATHAN',
   SANTIAGO: 'SANTIAGO ESTEBAN',
   ESTEBAN: 'SANTIAGO ESTEBAN',
   DIEGO: 'DIEGO VALSI',

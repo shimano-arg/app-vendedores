@@ -17,7 +17,7 @@
 // Cuando se cambie la version, bumpear CACHE_VERSION para invalidar cache viejo.
 // El activate event borra caches con nombres distintos al vigente.
 
-const CACHE_VERSION = 'v1530';
+const CACHE_VERSION = 'v1734';
 const STATIC_CACHE = 'shimano-static-' + CACHE_VERSION;
 const HTML_CACHE = 'shimano-html-' + CACHE_VERSION;
 
@@ -39,7 +39,13 @@ const STATIC_ASSETS = [
   // v678+ (2026-08-26): apple-design CSS extraido de index.html a archivo
   // aparte. Cargado como <link rel="stylesheet"> blocking despues del <style>
   // legacy. Cachearlo garantiza offline con estilos apple-design intactos.
+  './styles/tipografia.css',
+  './fonts/inter-latin.woff2',
+  './fonts/inter-latin-italic.woff2',
   './styles/apple-design.css',
+  './styles/apple-global.css',
+  './styles/mobile.css',
+  './styles/validar-backorder.css',
   // v333+ (E3 code splitting): chunks lazy cargados on-demand por
   // window.loadChunk(name). Cachearlos aquí garantiza offline funcional
   // para exports + admin panel después de la primera apertura online.
@@ -57,6 +63,10 @@ const STATIC_ASSETS = [
   './chunks/panel-control.js',
   // v1529 (2026-10-29): Dashboard de Ventas (admin/gerente/vendedor).
   './chunks/dashboard-ventas.js',
+  './chunks/pedidos-del-mes.js',
+  './chunks/pedidos-recomendados.js',
+  './chunks/plan-demanda.js',
+  './chunks/plan-demanda-boton.js',
   // v1283 (2026-10-20): reemplazo seguimiento → cartera-vendor.
   // Dashboard de analisis de cartera por vendedor (6 KPIs + tabla filtrable).
   // Lee cartera_vendor/{vendorKey} Firestore (snapshot nightly 04:00 ART).

@@ -1,5 +1,5 @@
 // @ts-check
-import { getStockBreakdown } from './stock-breakdown.js';
+import { getStockBreakdown, invalidateStockBreakdownCache } from './stock-breakdown.js';
 
 /**
  * v701 (2026-08-28): Stock realmente disponible para vender.
@@ -49,7 +49,19 @@ import { getStockBreakdown } from './stock-breakdown.js';
  *   reservan stock — las items del CPST ya estaban reservadas como ASIG para el
  *   cliente, y pasar al waitlist no debe liberarlas (sino otro VDE las robaria).
  *   Entries normales (VDE carga pedido manual) NO reservan — son pre-carga.
+ * @property {boolean} [snapshotAgregados] Usar los totales del servidor (ver stock-agregados-deps.js).
+ * @property {(sku: string) => number} [getAsignadaBySku]
+ * @property {(sku: string) => number} [getConfirmadaBySku]
  */
+
+/**
+ * @param {((sku: string) => number) | undefined} fn
+ * @param {string} sku
+ * @returns {number}
+ */
+function _agregado(fn, sku) {
+  return typeof fn === 'function' ? Number(fn(sku)) || 0 : 0;
+}
 
 /**
  * Estados que reservan stock. `confirmed` fue enviado a SAP pero aun no
@@ -59,12 +71,13 @@ const _STATES_QUE_RESERVAN = new Set(['confirmed', 'BO', 'ASIG']);
 
 // v957/v959: constantes para expiracion de reserva.
 // v1198 (2026-10-08): bajado 15 -> 7 dias por pedido Mariano. Aplica ASIG + confirmed.
-// v1388 (2026-10-21): BO NO vence a los 7 dias (regla CLAUDE.md §37). Hard cap
-// de 90 dias como red de seguridad. confirmed sigue con 7 dias pero con hard
-// cap de 60 dias sobre confirmedAt (regla §38). ASIG no cambia.
+// v1388 (2026-10-21): confirmed sigue con 7 dias pero con hard cap de 60 dias
+// sobre confirmedAt (regla §38). ASIG no cambia. El BO no vence.
 const RESERVA_TTL_DAYS = 7;
-const _BO_TTL_DAYS = 90; // §37: BO no vence a 7d, red seguridad a 90d.
 const CONFIRMED_HARD_CAP_DAYS = 60; // §38: aunque confirmedAt reciente, 60d es el tope duro.
+// v8 §E1 (2026-11-17 Reparto dep 12): hard cap para líneas enTransito.
+// ASIG+enTransito: 30d. confirmed+enTransito: usa CONFIRMED_HARD_CAP_DAYS (60d).
+const ASIG_TRANSITO_HARD_CAP_DAYS = 30;
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 /**
@@ -146,61 +159,106 @@ function toMillisSafe(value) {
  *   (que viven en el pedido, no en la linea). Opcional para backwards-compat
  *   con callers que solo pasan la linea. Sin pedido, ni confirmed ni BO
  *   expiran nunca (comportamiento pre-v963/v969).
+ * @param {{log?: (type:string, payload:Record<string, unknown>) => void, pedidoId?: string, lineIndex?: number}} [opts]
+ *   v8 §E2 FIX-A2 (2026-11-17): callback opcional para diagnóstico. Si viene
+ *   `log`, se invoca cuando la rama `enTransito=true` hace fail-open por
+ *   falta de fecha de referencia (`transito_source_missing`). Compat 100%
+ *   con callers existentes (sin opts → skip silencioso).
  * @returns {boolean}
  */
-export function lineReservesStock(line, nowMs, pedido) {
+export function lineReservesStock(line, nowMs, pedido, opts) {
   if (!line) return false;
   const state = line.state;
   if (state === 'BO') {
     // v1392 (2026-10-21, CLAUDE.md §40 reemplaza §34): BO NO reserva stock.
     // El back order es cola de clientes esperando reparto + base de forecast.
     // Reservan solo ASIG + confirmed + waitlistCpst.
-    // El TTL §37 90d sobre createdAt se mantiene en el bucket backorderApp
-    // (para filtrar cola y forecast) pero NO afecta reservas.
     return false;
   }
   if (state === 'confirmed') {
-    // v1269 (2026-10-14): asigReserva=false libera reserva tambien para
-    // confirmed. El toggle del modal Stock Asignado permite al admin liberar
-    // una row ya enviada a SAP sin esperar facturacion ni cancelar el pedido.
-    // Explicito con 0/false (SAP serializa booleanos como 0/1; `0===false` es
-    // false en JS). undefined/null mantienen "default true" historicamente.
+    // v1269 (2026-10-14): asigReserva=false libera reserva tambien para confirmed.
     if (line.asigReserva === false || line.asigReserva === 0) return false;
-    // v1400 §40.8 D3: si la SQ ya se convirtió en SO en SAP (orderDocEntry
-    // presente, escrito por sync-sap-orders-core.js v1102), SAP ya la descuenta
-    // de Available → la app NO debe reservarla también (doble conteo).
-    // Precedente: hallazgo pre-fix 2026-10-21 = 47 líneas / 119 u / 46 SKUs.
+    // v1400 §40.8 D3: SQ ya convertida a SO en SAP → no reservar (doble conteo).
     if (pedido && pedido.transferidoSAP && pedido.transferidoSAP.orderDocEntry != null) {
       return false;
     }
-    // v963: expiracion 15d (bajada a 7d en v1198) desde confirmedAt del pedido.
-    // v1384 (2026-10-21): guard defensivo — si no hay NINGUNA fecha de
-    // referencia (confirmedAt faltante y pedido indefinido), tratar la linea
-    // como data corrupta y NO reservar. En prod hoy (2026-10-21) este caso
-    // no existe (verificado con grep sobre 542 SKUs = 0 hits), pero el guard
-    // previene bugs futuros si entra data corrupta. CLAUDE.md §36.
+    // v8 §E1 (2026-11-17): línea en tránsito dep 12 — ignora soft TTL 7d.
+    // Hard cap CONFIRMED_HARD_CAP_DAYS (60d) desde confirmedAtTransito ||
+    // confirmedAt || createdAt. Fail-open: si no hay fecha de referencia,
+    // reserva (defensa — una línea tránsito indatable es edge case raro).
+    if (line.enTransito === true) {
+      const now = typeof nowMs === 'number' ? nowMs : Date.now();
+      const refIso =
+        line.confirmedAtTransito || (pedido && pedido.confirmedAt) || (pedido && pedido.createdAt);
+      if (refIso) {
+        const refMs = toMillisSafe(refIso);
+        if (refMs !== null) {
+          const ageDays = (now - refMs) / DAY_MS;
+          if (ageDays > CONFIRMED_HARD_CAP_DAYS) return false;
+        }
+      } else if (opts && typeof opts.log === 'function') {
+        // v8 §E2 FIX-A2: fail-open sin fecha → log diagnóstico.
+        try {
+          opts.log('transito_source_missing', {
+            sku: String(line.code || ''),
+            pedidoId: opts.pedidoId || (pedido && (pedido._fsId || pedido._id)) || null,
+            lineIndex: typeof opts.lineIndex === 'number' ? opts.lineIndex : null,
+            state: 'confirmed',
+            hasAsigAt: Boolean(line.asigAt),
+            hasAsigAtTransito: Boolean(line.asigAtTransito),
+            hasConfirmedAtTransito: Boolean(line.confirmedAtTransito),
+            hasPedidoConfirmedAt: Boolean(pedido && pedido.confirmedAt),
+            hasCreatedAt: Boolean(pedido && pedido.createdAt),
+          });
+        } catch (_e) {
+          /* log fail-open: no romper la fn */
+        }
+      }
+      return true;
+    }
+    // Camino histórico (sin enTransito): soft 7d + hard cap 60d desde confirmedAt.
     if (!pedido || !pedido.confirmedAt) return false;
     const confirmedAtMs = toMillisSafe(pedido.confirmedAt);
     if (confirmedAtMs === null) return false;
     const now = typeof nowMs === 'number' ? nowMs : Date.now();
     const ageDays = (now - confirmedAtMs) / DAY_MS;
     if (ageDays > RESERVA_TTL_DAYS) return false;
-    // v1388 (2026-10-21, CLAUDE.md §38): hard cap 60d como red de seguridad
-    // sobre confirmedAt (incluso si asigReserva=true). Si una SQ sigue sin
-    // facturar a los 60d, no reserva aunque el TTL soft (7d) este configurable.
-    // En practica RESERVA_TTL_DAYS <= CONFIRMED_HARD_CAP_DAYS => el check de
-    // arriba ya corta; este cap vive por si en el futuro se sube el TTL soft.
     if (ageDays > CONFIRMED_HARD_CAP_DAYS) return false;
     return true;
   }
   if (state === 'ASIG') {
-    // v1402 §40.10 (2026-10-21): regla §40 estricta — ASIG siempre reserva,
-    // sin excepción. El guard histórico `asigReserva === false` queda
-    // eliminado: si Pablo decidió no reservar, la línea revierte a BO con
-    // closedReason='asig_destildada_por_admin' (ver _toggleAsigReserva).
-    // Pre-fix había 0 líneas con asigReserva=false en prod (verificado por
-    // script N 2026-10-21), así que el cambio es puramente defensivo.
-    // v959: expiracion 15 dias desde asigAt.
+    // v1402 §40.10: ASIG siempre reserva (dentro de TTL), sin excepción.
+    // v8 §E1 (2026-11-17): si la línea está en tránsito dep 12, ignora TTL soft
+    // 7d de asigAt. Hard cap ASIG_TRANSITO_HARD_CAP_DAYS (30d) desde
+    // asigAtTransito || asigAt || pedido.createdAt. Fail-open si no hay fecha.
+    if (line.enTransito === true) {
+      const now = typeof nowMs === 'number' ? nowMs : Date.now();
+      const refIso = line.asigAtTransito || line.asigAt || (pedido && pedido.createdAt);
+      if (refIso) {
+        const refMs = toMillisSafe(refIso);
+        if (refMs !== null) {
+          const ageDays = (now - refMs) / DAY_MS;
+          if (ageDays > ASIG_TRANSITO_HARD_CAP_DAYS) return false;
+        }
+      } else if (opts && typeof opts.log === 'function') {
+        // v8 §E2 FIX-A2: fail-open sin fecha → log diagnóstico.
+        try {
+          opts.log('transito_source_missing', {
+            sku: String(line.code || ''),
+            pedidoId: opts.pedidoId || (pedido && (pedido._fsId || pedido._id)) || null,
+            lineIndex: typeof opts.lineIndex === 'number' ? opts.lineIndex : null,
+            state: 'ASIG',
+            hasAsigAt: Boolean(line.asigAt),
+            hasAsigAtTransito: Boolean(line.asigAtTransito),
+            hasCreatedAt: Boolean(pedido && pedido.createdAt),
+          });
+        } catch (_e) {
+          /* log fail-open: no romper la fn */
+        }
+      }
+      return true;
+    }
+    // Camino histórico (sin enTransito): soft 7d desde asigAt.
     if (line.asigAt) {
       const asigAtMs = toMillisSafe(line.asigAt);
       if (asigAtMs !== null) {
@@ -287,6 +345,15 @@ export function getStockPorCliente(sku, cardCode, deps, opts) {
       }
     }
   }
+  // Reservas de pedidos que este usuario no puede cargar (otros vendedores):
+  // lo que suma el total del servidor por encima de lo que se ve acá.
+  if (deps && deps.snapshotAgregados === true) {
+    reservadasPorOtros +=
+      Math.max(
+        0,
+        _agregado(deps.getConfirmadaBySku, skuUp) - b.confirmadasSinFacturar.totalFisico
+      ) + Math.max(0, _agregado(deps.getAsignadaBySku, skuUp) - b.asignadas.totalFisico);
+  }
   return {
     fisico,
     reservadasPorCliente,
@@ -340,7 +407,11 @@ export function getStockPorClienteMemo(sku, cardCode, deps, opts) {
     skuUp && deps && typeof deps.getStockFisico === 'function'
       ? Number(deps.getStockFisico(skuUp)) || 0
       : 0;
-  const key = skuUp + '|' + ccUp + '|' + fisico;
+  const agregados =
+    deps.snapshotAgregados === true
+      ? _agregado(deps.getConfirmadaBySku, skuUp) + '/' + _agregado(deps.getAsignadaBySku, skuUp)
+      : '';
+  const key = skuUp + '|' + ccUp + '|' + fisico + '|' + agregados;
 
   let bucket = _stockPorClienteMemo.get(pedidos);
   const now = Date.now();
@@ -353,6 +424,11 @@ export function getStockPorClienteMemo(sku, cardCode, deps, opts) {
     bucket = new Map();
     _stockPorClienteMemo.set(pedidos, bucket);
   }
+  // v1582 §PERF2: miss en este memo (cache key cambió por fisico/sku/cardCode
+  // o entry expiró TTL) → invalidar el memo global de getStockBreakdown para
+  // evitar leer el breakdown stale. Garantiza consistencia aunque el consumer
+  // no haya llamado `invalidateStockBreakdownCache()` desde su listener.
+  invalidateStockBreakdownCache();
   const result = getStockPorCliente(sku, cardCode, deps, opts);
   bucket.set(key, { result, ts: now });
   return result;

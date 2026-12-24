@@ -1,5 +1,10 @@
 name: Send Rendiciones Aprobadas
 
+# Owner: Mariano
+# SLA: ver schedule — tolerar 1 fallo
+# Criticality: medium
+# On failure: 3 fallos seguidos → email a Owner
+
 # v1059 (2026-09-24): cron ajustado de 12 UTC -> 8 UTC. GitHub Actions
 # dispara los cron con delay consistente de 3-5h en horario pico USA (GH
 # deprioriza cron cuando la infra esta cargada). Con 8 UTC + delay ~3-5h,
@@ -20,8 +25,7 @@ name: Send Rendiciones Aprobadas
 #   GMAIL_APP_PASSWORD        App Password de 16 caracteres de bot.shimano.pesca@gmail.com.
 
 on:
-  schedule:
-    - cron: '0 8 * * 1,3'      # Lun y Mie 8 UTC — con delay GH ~3-5h cae 11-13 UTC (8-10 AR)
+  # El horario lo lleva relojGithubCF (functions/core/reloj-github-core.js).
   workflow_dispatch:           # boton "Run workflow" para forzar manualmente
     inputs:
       force:

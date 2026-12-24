@@ -1,0 +1,50 @@
+name: Validate Goal Contracts
+
+on:
+  pull_request:
+    paths:
+      - ".claude/contracts/**"
+      - ".claude/schemas/goal-contract.schema.json"
+      - "scripts/governance/validate-goal-contract.mjs"
+      - ".github/workflows/validate-goal-contracts.yml"
+      - "package.json"
+      - "package-lock.json"
+  push:
+    branches:
+      - main
+    paths:
+      - ".claude/contracts/**"
+      - ".claude/schemas/goal-contract.schema.json"
+      - "scripts/governance/validate-goal-contract.mjs"
+      - ".github/workflows/validate-goal-contracts.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    name: Validate Goal Contracts
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - name: Install dependencies
+        run: npm ci
+      - name: Validate active contracts
+        run: node scripts/governance/validate-goal-contract.mjs
+      - name: Validate good fixture (expect exit 0)
+        run: node scripts/governance/validate-goal-contract.mjs .claude/contracts/examples/good-example.yml
+      - name: Validate bad fixture (expect exit 1)
+        run: |
+          set +e
+          node scripts/governance/validate-goal-contract.mjs .claude/contracts/examples/bad-example.yml
+          code=$?
+          if [ "$code" -eq 1 ]; then
+            echo "bad-example.yml fallo como se esperaba (exit 1)."
+            exit 0
+          fi
+          echo "bad-example.yml deberia haber fallado con exit 1 pero devolvio $code"
+          exit 1

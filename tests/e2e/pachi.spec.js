@@ -262,15 +262,10 @@ test.describe('PACHI perfil operativo', () => {
     // Asegurarse que el renderer ya corrió (se llama al init post-login).
     await page.waitForTimeout(1500);
 
-    // Contrato dura: NO existen los 6 proxies de botones ocultos.
-    const hiddenIds = [
-      'seguimiento-btn',
-      'backorders-btn',
-      'asignacion-backorder-btn',
-      'forecast-btn',
-      'revision-btn',
-      'waitlist-btn',
-    ];
+    // Contrato dura: NO existen los proxies de botones ocultos.
+    // v1545: 'backorders-btn' removido (Backorder solo lectura).
+    // v1556: 'seguimiento-btn' removido (Cartera con scope propio).
+    const hiddenIds = ['asignacion-backorder-btn', 'forecast-btn', 'revision-btn', 'waitlist-btn'];
     for (const id of hiddenIds) {
       const proxyCount = await page
         .locator(`#sidebar-left-buttons [data-proxy-for="${id}"]`)
@@ -300,20 +295,19 @@ test.describe('PACHI perfil operativo', () => {
       1
     );
 
-    // Totales: 3 proxies visibles (Campañas, Dashboard, Exportar).
+    // Totales: 4 proxies visibles (Campañas, Dashboard, Exportar y, desde
+    // v1545, Backorder en solo lectura).
     const totalBtns = await page.locator('#sidebar-left-buttons button').count();
-    expect(totalBtns, 'v1481 §81: sidebar-left debe tener exactamente 3 botones para PACHI').toBe(
-      3
-    );
+    expect(totalBtns, 'v1545: sidebar-left debe tener exactamente 4 botones para PACHI').toBe(4);
 
     await screen(page, 'v1481_sidebar_left_3_botones');
 
     // Defense in depth: las open*Modal fns están envueltas con pachiGuard.
-    // Verificar que invocar window.openBackordersModal() no abre el modal.
+    // Verificar que invocar window.openAsignacionBackorderModal() no abre el
+    // modal. (v1545: openBackordersModal ya no está bloqueado para PACHI.)
     page.on('dialog', (d) => d.accept().catch(() => null));
     const guardResult = await page.evaluate(() => {
       const fnNames = [
-        'openBackordersModal',
         'openAsignacionBackorderModal',
         'openForecastModal',
         'openRepartoModal',
@@ -349,12 +343,12 @@ test.describe('PACHI perfil operativo', () => {
 
     // Confirmar que ningún modal protegido quedó open después del attack.
     const openModalIds = await page.evaluate(() => {
+      // v1556: 'cartera-modal' removido (PACHI accede con scope propio).
       const ids = [
         'backorders-modal',
         'forecast-modal',
         'reparto-modal',
         'deposito-modal',
-        'cartera-modal',
         'seguimiento-modal',
       ];
       return ids.filter((id) => {

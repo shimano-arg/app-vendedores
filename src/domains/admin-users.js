@@ -189,7 +189,7 @@ function renderGmapsConfigSection(data) {
     html +=
       '<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:10px;justify-content:center">';
     html +=
-      '<span style="font-family:Consolas,monospace;font-size:11px;background:var(--bg-elevated);border:1px solid #6ee7b7;border-radius:4px;padding:4px 8px;color:#065f46">' +
+      '<span style="font-family:var(--font-app);font-size:11px;background:var(--bg-elevated);border:1px solid #6ee7b7;border-radius:4px;padding:4px 8px;color:#065f46">' +
       escapeHtml(masked) +
       '</span>';
     html +=
@@ -680,10 +680,10 @@ window.openAdminPanel = async function () {
         // width:100% + white-space:nowrap para que entre en columna chica.
         const pwdBtnHtml =
           '<button class="app-btn-pill app-btn-violet" style="padding:5px 6px;font-size:10px;width:100%;white-space:nowrap;box-sizing:border-box" title="Cambiar contraseña" onclick="changeUserPassword(\'' +
-          docId +
-          "', " +
-          JSON.stringify(d.email || '').replace(/"/g, '&quot;') +
-          ')">Pass</button>';
+          escapeAttr(docId) +
+          "', '" +
+          escapeAttr(d.email || '') +
+          '\')">Pass</button>';
         // Botón Configurar 2FA — v1304: mismo tratamiento compacto.
         const totpStatusTag = d.totpEnabled
           ? ' <span style="color:#10b981;font-weight:800">&#10003;</span>'
@@ -692,14 +692,14 @@ window.openAdminPanel = async function () {
           '<button class="app-btn-pill app-btn-violet" style="padding:5px 6px;font-size:10px;width:100%;white-space:nowrap;box-sizing:border-box;background:' +
           (d.totpEnabled ? '#10b981' : '#5b21b6') +
           '" title="Configurar 2FA" onclick="openTotpSetup(\'' +
-          docId +
-          "', " +
-          JSON.stringify(d.email || '').replace(/"/g, '&quot;') +
-          ')">2FA' +
+          escapeAttr(docId) +
+          "', '" +
+          escapeAttr(d.email || '') +
+          '\')">2FA' +
           totpStatusTag +
           '</button>';
         // Desktop row
-        tableHtml += '<tr data-uid="' + docId + '">';
+        tableHtml += '<tr data-uid="' + escapeHtml(docId) + '">';
         tableHtml += '<td>' + escapeHtml(d.email || '') + youTag + protectedTag + '</td>';
         tableHtml += '<td>' + escapeHtml(d.displayName || '') + '</td>';
         tableHtml += '<td><select class="role-sel">' + roleOptions + '</select></td>';
@@ -712,18 +712,18 @@ window.openAdminPanel = async function () {
         const showDelete = !isSelf && !isProtected;
         const delBtn = showDelete
           ? '<button class="rm-user-btn" onclick="deleteUserRole(\'' +
-            docId +
+            escapeAttr(docId) +
             '\')">Eliminar</button>'
           : '';
         tableHtml +=
           '<td>' +
           delBtn +
           '<button class="save-btn" onclick="saveUserRole(\'' +
-          docId +
+          escapeAttr(docId) +
           '\', this)">Guardar</button></td>';
         tableHtml += '</tr>';
         // Mobile card
-        cardsHtml += '<div class="users-card" data-uid="' + docId + '">';
+        cardsHtml += '<div class="users-card" data-uid="' + escapeHtml(docId) + '">';
         cardsHtml +=
           '<div><div class="uc-email">' +
           escapeHtml(d.email || '') +
@@ -767,14 +767,14 @@ window.openAdminPanel = async function () {
           '</div>';
         const delBtnC = showDelete
           ? '<button class="rm-user-btn" onclick="deleteUserRole(\'' +
-            docId +
+            escapeAttr(docId) +
             '\')">Eliminar</button>'
           : '';
         cardsHtml +=
           '<div class="uc-actions">' +
           delBtnC +
           '<button class="save-btn" onclick="saveUserRole(\'' +
-          docId +
+          escapeAttr(docId) +
           '\', this)">Guardar</button></div>';
         cardsHtml += '</div>';
       });
@@ -865,20 +865,21 @@ window.openTotpSetup = async function (uid, email) {
   }
   const subtEl = document.getElementById('totp-setup-subt');
   if (subtEl) subtEl.textContent = 'Para: ' + (email || uid);
-  // Leer estado actual
+  // Leer estado actual via CF (S04 B2-b: nunca leer /roles/{uid}.totpSecret en cliente).
   let curEnabled = false;
-  let curSecret = null;
+  // _curSecret siempre null post-migración: el secreto crudo nunca sale del servidor.
+  const _curSecret = null;
+  let _totpHasSecret = false;
   try {
-    const snap = await fbDb.collection('roles').doc(uid).get();
-    if (snap.exists) {
-      const d = snap.data() || {};
-      curEnabled = !!d.totpEnabled;
-      curSecret = d.totpSecret || null;
-    } else {
-      console.warn('[2FA] doc roles/' + uid + ' no existe');
-    }
+    const getTotpStatusCF = firebase
+      .app()
+      .functions('southamerica-east1')
+      .httpsCallable('getTotpStatusCF');
+    const result = await getTotpStatusCF({ targetUid: uid });
+    curEnabled = !!(result.data && result.data.enabled);
+    _totpHasSecret = !!(result.data && result.data.hasSecret);
   } catch (e) {
-    console.error('[2FA] error leyendo roles/' + uid, e);
+    console.error('[2FA] error consultando estado TOTP via CF', e);
     alert('Error leyendo el estado de 2FA del usuario: ' + (e.message || e));
     return;
   }
@@ -887,7 +888,7 @@ window.openTotpSetup = async function (uid, email) {
     alert('Error: contenedor del modal de 2FA no encontrado. Recarga la pagina.');
     return;
   }
-  if (curEnabled && curSecret) {
+  if (curEnabled && _totpHasSecret) {
     c.innerHTML =
       '<div style="background:var(--color-success-bg);border:1px solid #86efac;border-radius:6px;padding:12px;font-size:12px;color:var(--color-success);text-align:center">' +
       '<b>&#10003; 2FA ya está activo</b> para este usuario.' +
@@ -943,7 +944,7 @@ window.generateNewTotp = async function (uid, email) {
   c.innerHTML +=
     '<div style="background:var(--bg-secondary);border:1px solid var(--border-subtle);border-radius:6px;padding:10px;text-align:center;margin-bottom:14px">' +
     '<div style="font-size:10px;font-weight:700;color:var(--text-secondary);text-transform:uppercase;letter-spacing:.4px;margin-bottom:4px">Secret (carga manual si el QR falla)</div>' +
-    '<div style="font-family:Consolas,monospace;font-size:13px;font-weight:800;color:var(--color-accent-violet);word-break:break-all;letter-spacing:.1em">' +
+    '<div style="font-family:var(--font-app);font-size:13px;font-weight:800;color:var(--color-accent-violet);word-break:break-all;letter-spacing:.1em">' +
     escapeHtml(secret) +
     '</div>' +
     '</div>';
@@ -992,23 +993,28 @@ window.confirmTotpSetup = async function () {
     return;
   }
   try {
-    await fbDb
-      .collection('roles')
-      .doc(totpSetupState.uid)
-      .update({
-        totpSecret: totpSetupState.secret,
-        totpEnabled: true,
-        totpEnabledAt: firebase.firestore.FieldValue.serverTimestamp(),
-        totpEnabledBy: currentUser.email || '',
-      });
+    // D8 (Tarea 63): la activación usa la CF setTotpGate (admin-op, dual-write
+    // auth_secrets + roles vía Admin SDK). El write client-side de
+    // totpSecret/totpEnabled a /roles quedó bloqueado por el freeze S04b PR-B.
+    // El dual-write mantiene /roles al día, así que el gate TOTP actual sigue
+    // funcionando. La CF devuelve solo { ok }.
+    const callable = firebase.app().functions('southamerica-east1').httpsCallable('setTotpGate');
+    const res = await callable({
+      targetUid: totpSetupState.uid,
+      secretBase32: totpSetupState.secret,
+    });
+    if (!(res && res.data && res.data.ok)) {
+      alert('No se pudo activar el 2FA. Reintentá; si sigue, avisá a Mariano.');
+      return;
+    }
     showSyncTag('2FA activado para ' + (totpSetupState.email || 'usuario'));
     closeTotpSetupModal();
     try {
       openAdminPanel();
     } catch (_e) {}
   } catch (e) {
-    console.error('save totp', e);
-    alert('Error guardando: ' + (e.message || e));
+    console.error('save totp (setTotpGate CF)', e && e.code);
+    alert('No se pudo activar el 2FA. Reintentá en un momento; si sigue, avisá a Mariano.');
   }
 };
 
@@ -1016,22 +1022,25 @@ window.disableTotp = async function (uid) {
   if (userRole !== 'admin') return;
   if (!confirm('Deshabilitar 2FA para este usuario? Va a entrar solo con password.')) return;
   try {
-    await fbDb
-      .collection('roles')
-      .doc(uid)
-      .update({
-        totpEnabled: false,
-        totpSecret: firebase.firestore.FieldValue.delete(),
-        totpDisabledBy: currentUser.email || '',
-        totpDisabledAt: firebase.firestore.FieldValue.serverTimestamp(),
-      });
+    // D8 (Tarea 63): la desactivación usa la CF disableTotpGate (admin-op,
+    // dual-write auth_secrets + roles vía Admin SDK). Ver confirmTotpSetup.
+    const callable = firebase
+      .app()
+      .functions('southamerica-east1')
+      .httpsCallable('disableTotpGate');
+    const res = await callable({ targetUid: uid });
+    if (!(res && res.data && res.data.ok)) {
+      alert('No se pudo deshabilitar el 2FA. Reintentá; si sigue, avisá a Mariano.');
+      return;
+    }
     showSyncTag('2FA deshabilitado');
     closeTotpSetupModal();
     try {
       openAdminPanel();
     } catch (_e) {}
   } catch (e) {
-    alert('Error: ' + (e.message || e));
+    console.error('disable totp (disableTotpGate CF)', e && e.code);
+    alert('No se pudo deshabilitar el 2FA. Reintentá en un momento; si sigue, avisá a Mariano.');
   }
 };
 
@@ -1098,21 +1107,26 @@ window.changeUserPassword = async function (uid, email) {
       return;
     }
     try {
-      const creds = await buildPasswordCredentials(pwd);
-      await fbDb
-        .collection('roles')
-        .doc(uid)
-        .update({
-          passwordHash: creds.passwordHash,
-          passwordSalt: creds.passwordSalt,
-          passwordChangedBy: currentUser.email || '',
-          passwordChangedAt: firebase.firestore.FieldValue.serverTimestamp(),
-          passwordResetMethod: 'gate_only',
-        });
-      showSyncTag('Password-gate actualizada para ' + email);
+      // D8 (2026-11-06): el reset usa la CF setPasswordGate (admin-op, scrypt-v2
+      // dual-write auth_secrets+roles via Admin SDK). El write client-side de
+      // passwordHash/passwordSalt a /roles quedo bloqueado por el freeze S04b
+      // PR-B; setPasswordGate es el mecanismo vigente. No se expone el hash ni
+      // el salt al cliente: el CF devuelve solo { ok }.
+      const callable = firebase
+        .app()
+        .functions('southamerica-east1')
+        .httpsCallable('setPasswordGate');
+      const res = await callable({ targetUid: uid, password: pwd });
+      if (res && res.data && res.data.ok) {
+        showSyncTag('Password-gate actualizada para ' + email);
+      } else {
+        alert('No se pudo actualizar la contraseña. Reintentá; si sigue, avisá a Mariano.');
+      }
     } catch (e) {
-      console.error('changeUserPassword gate', e);
-      alert('Error guardando: ' + (e.message || e));
+      console.error('changeUserPassword gate (setPasswordGate CF)', e);
+      alert(
+        'No se pudo actualizar la contraseña. Reintentá en un momento; si sigue, avisá a Mariano.'
+      );
     }
     return;
   }

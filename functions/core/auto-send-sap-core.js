@@ -26,8 +26,14 @@
  * (loading configs, wiring deps, invocando handleAutoSendSap).
  */
 
+import { sapDocNetoSinIva } from './sap-doc-neto.js';
 import { sapGet, sapLogin, sapLogout, sapPost } from './sap-sl-client.js';
 import { buildSkipSetForCpstLines, filterLinesByLiveStock } from './sap-stock-recheck-core.js';
+import {
+  buildSapTransferError,
+  hasDiscountRejection,
+  isSapDiscountRejection,
+} from './sap-transfer-error.js';
 
 /**
  * @typedef {Object} SlDeps
@@ -60,12 +66,15 @@ import { buildSkipSetForCpstLines, filterLinesByLiveStock } from './sap-stock-re
  * @property {() => string} [genSessionId]     Session id unico (default: crypto.randomUUID).
  * @property {Map<string, string>} [sapClients]  clientName_normalized -> CardCode
  * @property {Map<string, string>} [sapProducts] appCode -> sapItemCode (mapeo manual)
+ * @property {Map<string, string>} [sapItemCodes] MAYÚSCULAS -> código con minúsculas como está en SAP
+ * @property {() => Promise<Map<string, string>>} [loadSapItemCodes] carga `sapItemCodes` recién al armar el envío
  * @property {Map<string, number>} [sapVendors]  vendorKey -> slpCode
  * @property {(uid: string) => Promise<string|null>} [getUserVendor] v991: lookup fresh de `roles/{uid}.vendor` para evitar ownerVendor spoof en el pedido. Si no se pasa, el core cae al `pedido.ownerVendor` (retrocompat con tests core).
  * @property {number|null} [appSeriesId] v1004: DocSeries "APP" configurada en app_config/sap_integration.appSeriesId (103 PROD / 104 TEST). Si viene, se setea como payload.Series para clasificar el SQ en la BU correcta. Sin esto, SAP aplica DocSeries default del user SL -> cross-BU (bug 2026-09-22).
  * @property {number} [lockTtlMs]              default 300000 (5 min)
  * @property {number} [dueDateDays]            default 30
  * @property {(args: {to: string, subject: string, text: string}) => Promise<void>} [sendAlertEmail] PR2 v1475 §72: email alerta cuando se degrada línea por sap_item_not_found (CAPA c). Fire-and-forget. Si no se pasa, no se envía email (solo log).
+ * @property {boolean} [dep12Enabled] E3 reparto-dep12 §1: si true, `buildQuotationPayload` skippea líneas con `enTransito=true`. Default false (comportamiento histórico).
  */
 
 /**
@@ -77,9 +86,11 @@ export const AUTO_SEND_RESULT = /** @type {const} */ ({
   SKIP_ALL_BO: 'skip_all_bo', // 100% backorder (via='app_only' via v607)
   SKIP_NO_CARDCODE: 'skip_no_cardcode', // cliente sin sapCardCode -> queda bloqueado
   SKIP_LOCKED: 'skip_locked', // otra sesion tiene lock activo
+  SKIP_DISCOUNT_REJECTED: 'skip_discount_rejected', // patch 4xx: rechazo previo por descuento (cualquier camino) => no reenviar solo
   SKIP_NO_LINES: 'skip_no_lines', // pedido sin lineas confirmed
   SKIP_STOCK_RECHECK_ALL_DEGRADED: 'skip_stock_recheck_all_degraded', // v1051: re-check live stock SAP degradó TODAS las líneas confirmed → skip envío (queda app_only)
   SKIP_STOCK_RECHECK_PARTIAL_DEGRADED: 'skip_stock_recheck_partial_degraded', // v1179 (incident Ricardo Blanco Goitia 2026-10-07): recheck degradó al menos 1 línea → NO enviar silent-degradado, requiere intervencion manual
+  SKIP_SAP_ITEM_NOT_FOUND_ALL_LINES: 'skip_sap_item_not_found_all_lines', // (incidente Federico 2026-11-20) CAPA (c) edge case: TODAS las confirmed caen en sap_item_not_found y keptLines=0 → marca pedido app_only sin sapPost + email a Mariano
   SENT_OK: 'sent_ok', // envio exitoso a SAP
   SENT_OK_PARTIAL_STOCK: 'sent_ok_partial_stock', // v1051 (DEPRECATED v1179): ya no se dispara — el gate ahora bloquea antes del POST
   SENT_OK_IDEMPOTENT: 'sent_ok_idempotent', // v1006: SAP ya tenia SQ con este NumAtCard, no re-POST
@@ -122,7 +133,8 @@ export function resolveCardCode(pedido, deps) {
  * Resuelve ItemCode SAP para una linea del pedido. Prioridad:
  * 1. sapProducts mapping manual (window.sapProductsMap client-side).
  * 2. Auto: si es codigo numerico con ceros a la izquierda, parseInt.
- * 3. Fallback: mismo codigo del app.
+ * 3. Código con minúsculas tal como está en SAP (SAP distingue mayúsculas).
+ * 4. Fallback: mismo codigo del app.
  *
  * @param {string} appCode
  * @param {CoreDeps} deps
@@ -141,7 +153,7 @@ export function resolveItemCode(appCode, deps) {
     const parsed = parseInt(code, 10);
     if (Number.isFinite(parsed) && parsed > 0) return String(parsed);
   }
-  return code;
+  return deps.sapItemCodes?.get(code.toUpperCase()) || code;
 }
 
 /**
@@ -166,7 +178,7 @@ export function resolveSlpCode(vendorKey, deps) {
  * @param {string} pedidoId Firestore doc id (para NumAtCard + U_AppOrderId).
  * @param {CoreDeps} deps
  * @param {string|null} [trueVendor] v991 (SecAudit run-1 HIGH #5): vendor key resuelto server-side desde roles/{ownerUid}. Si se pasa, se usa para resolver SLP code (y se ignora pedido.ownerVendor). Si es null/undefined, cae al pedido.ownerVendor (retrocompat).
- * @returns {{ok: false, reason: string} | {ok: true, payload: any, linesCount: number}}
+ * @returns {{ok: false, reason: string, transitoSkipped?: number} | {ok: true, payload: any, linesCount: number, transitoSkipped: number}}
  */
 export function buildQuotationPayload(pedido, pedidoId, deps, trueVendor) {
   const cardCode = resolveCardCode(pedido, deps);
@@ -185,11 +197,36 @@ export function buildQuotationPayload(pedido, pedidoId, deps, trueVendor) {
     return { ok: false, reason: 'no_lines' };
   }
 
+  // E3 reparto-dep12 (§1): skip líneas `enTransito=true` detrás del feature
+  // flag. Con flag OFF comportamiento histórico 100% (el filter devuelve todas
+  // las confirmed; hoy ninguna línea tiene `enTransito=true` porque §2 del
+  // E2 solo lo setea tras activación consciente del flag).
+  // Si TODAS las confirmed son enTransito → `reason='all_transito'` pedido
+  // queda sin enviar (reintento se dispara cuando la CF migra al físico via
+  // scanDep12ToDep11Transitions).
+  // Si hay mix físico+tránsito → enviamos solo las físicas; el pedido sigue
+  // con las enTransito abiertas a la espera de que crucen.
+  /** @type {Array<any>} */
+  let linesForPayload = confirmedLines;
+  let transitoSkippedCount = 0;
+  if (deps && deps.dep12Enabled === true) {
+    const fisicoConfirmedLines = confirmedLines.filter((l) => !l.enTransito);
+    transitoSkippedCount = confirmedLines.length - fisicoConfirmedLines.length;
+    if (!fisicoConfirmedLines.length) {
+      return {
+        ok: false,
+        reason: 'all_transito',
+        transitoSkipped: transitoSkippedCount,
+      };
+    }
+    linesForPayload = fisicoConfirmedLines;
+  }
+
   // Dedup por ItemCode sumando qtys (SAP error 23105 si vienen 2 lines mismo item).
   /** @type {Map<string, {ItemCode: string, Quantity: number, WarehouseCode: string, UoMEntry: number, LineNum: number}>} */
   const dedupMap = new Map();
   let lineNum = 0;
-  for (const l of confirmedLines) {
+  for (const l of linesForPayload) {
     const itemCode = resolveItemCode(String(l.code || ''), deps);
     if (!itemCode) continue;
     const qty = Number(l.qty) || 0;
@@ -284,7 +321,12 @@ export function buildQuotationPayload(pedido, pedidoId, deps, trueVendor) {
     DocumentLines: documentLines,
     ...seriesPatch,
   };
-  return { ok: true, payload, linesCount: documentLines.length };
+  return {
+    ok: true,
+    payload,
+    linesCount: documentLines.length,
+    transitoSkipped: transitoSkippedCount,
+  };
 }
 
 /**
@@ -320,6 +362,10 @@ function _buildEntregaSuffix(formaEntrega) {
   return '';
 }
 
+// isSapDiscountRejection vive en ./sap-transfer-error.js (espejo de
+// src/pure/sap-transfer-error.js, §57); se re-exporta por compatibilidad.
+export { isSapDiscountRejection };
+
 /**
  * Chequea si un pedido cumple los criterios para auto-envio.
  * Guard change-detection: solo si transicionó a stage='confirmed'.
@@ -342,6 +388,20 @@ export function isEligibleForAutoSend(beforeData, afterData) {
   if (lines.length === 0) return { eligible: false, reason: 'no_lines' };
   const allBo = lines.every((/** @type {any} */ l) => l && l.state === 'BO');
   if (allBo) return { eligible: false, reason: 'all_bo' };
+  // RECONCILE PATH (incidente Federico 2026-11-20): si venimos de un reconcile
+  // (CF `reconcilePedidosAppOnlyCF` borró transferidoSAP para re-dispatch
+  // post-alta SAP), el before tenia transferidoSAP.requiresManualResend=true
+  // y el after lo tiene undefined. En ese caso el trigger DEBE re-disparar
+  // aunque beforeStage sea 'confirmed'. Sin este branch, el reconcile deja
+  // pedidos huerfanos (transferidoSAP borrado pero trigger skipea por
+  // no_transition).
+  const wasReconciled =
+    beforeData &&
+    beforeData.transferidoSAP &&
+    beforeData.transferidoSAP.requiresManualResend === true &&
+    !afterData.transferidoSAP;
+  if (wasReconciled) return { eligible: true, reason: 'reconcile_retry' };
+
   // Cambio real de stage: si before ya era 'confirmed', esto es un update
   // secundario (ej: qty edit). Solo procesamos la TRANSICION a confirmed.
   // Excepcion: si before es null (doc created directo como confirmed), procesar.
@@ -365,10 +425,72 @@ export function isEligibleForAutoSend(beforeData, afterData) {
  * @param {any} beforeData snapshot antes del write
  * @param {any} afterData snapshot despues del write
  * @param {CoreDeps} deps
- * @returns {Promise<{result: string, docNum?: number, docEntry?: number, error?: string, reason?: string, degradedCount?: number}>}
+ * @returns {Promise<{result: string, docNum?: number, docEntry?: number, error?: string, reason?: string, degradedCount?: number, missingSkus?: Array<string>}>}
  */
 export async function handleAutoSendSap(pedidoId, beforeData, afterData, deps) {
   const log = deps.sl.log || (() => {});
+
+  // BATCH B.1 SEC-H2 (2026-11-19) — OBSERVE-ONLY: loguear a operations_log
+  // cuando un pedido llega a stage='confirmed' sin `_commitVersion` válido
+  // (marker que escriben los caminos de servidor). Se observa primero para
+  // medir la línea de base; el bloqueo real queda para una etapa posterior,
+  // cuando todos los caminos legítimos escriban su marker.
+  const COMMIT_VERSION_VALID_SET = new Set([
+    'commitPedidoCore_v1',
+    // Markers de los otros caminos de servidor que confirman pedidos:
+    // - auto-confirm-pending-core (marker de #1398; reemplaza al
+    //   'autoConfirmPending_v1' de #1383, que se cierra por superado).
+    // - confirmDefinitivo_v1: reservado para la función de confirmación
+    //   definitiva (#1384, pendiente).
+    'autoConfirmPendingCore_v1',
+    'confirmDefinitivo_v1',
+    // Sigue siendo observe-only: se bloquea recién cuando prod opere un
+    // período con el set completo y sin falsos positivos.
+  ]);
+  // Ajuste post-revisión H6 (2026-11-24): se registra solo en la transición
+  // a confirmed (antes: en cada escritura a un pedido que ya estaba
+  // confirmado, lo que repetía el registro).
+  const _becameConfirmed = !beforeData || beforeData.stage !== 'confirmed';
+  if (
+    afterData &&
+    afterData.stage === 'confirmed' &&
+    _becameConfirmed &&
+    !afterData.transferidoSAP
+  ) {
+    const _cv = afterData._commitVersion;
+    const _isValidCv = typeof _cv === 'string' && COMMIT_VERSION_VALID_SET.has(_cv);
+    if (!_isValidCv) {
+      // NO bloquea el envío: solo observa. El registro se espera (await)
+      // para no perderlo en Gen 2; si falla, se ignora.
+      try {
+        if (deps.fbDb && typeof deps.fbDb.collection === 'function') {
+          const now = deps.now ? deps.now() : Date.now();
+          await deps.fbDb.collection('operations_log').add({
+            type: 'sec_h2_commit_version_missing',
+            severity: 'observe',
+            pedidoId,
+            clientName: afterData.clientName || null,
+            clientCardCode: afterData.clientCardCode || null,
+            stage: afterData.stage,
+            _commitVersion: _cv == null ? null : String(_cv),
+            commitVersionValid: false,
+            ownerUid: afterData.ownerUid || null,
+            ownerEmail: afterData.ownerEmail || null,
+            stageTransition: beforeData ? beforeData.stage || null : null,
+            via: 'trigger_onPedidoConfirmedSendToSap',
+            timestamp: new Date(now).toISOString(),
+          });
+          log('[auto-send] SEC-H2 observe: _commitVersion missing/invalid', {
+            pedidoId,
+            _commitVersion: _cv,
+            clientName: afterData.clientName,
+          });
+        }
+      } catch (_logErr) {
+        // No propagar — el logging es best-effort.
+      }
+    }
+  }
 
   const elig = isEligibleForAutoSend(beforeData, afterData);
   if (!elig.eligible) {
@@ -434,6 +556,11 @@ export async function handleAutoSendSap(pedidoId, beforeData, afterData, deps) {
       if (!snap.exists) throw new Error('DOC_GONE');
       const data = snap.data() || {};
       if (data.transferidoSAP) throw new Error('ALREADY_SENT');
+      // Patch 4xx (2026-11-03, hallazgo del escenario con emulador): si otro
+      // camino (listener del navegador) ya registro un rechazo por descuento,
+      // la CF NO reenvia. Evita que un trigger tardio cree la cotizacion sin el
+      // descuento si el modo cambio entre medio. Reenvio: manual, confirmado.
+      if (hasDiscountRejection(data.transferError)) throw new Error('DISCOUNT_REJECTED');
       const existingLock = data.sendingSapLock;
       if (existingLock && existingLock.at && now - existingLock.at < lockTtlMs) {
         throw new Error('OTHER_SESSION_LOCK');
@@ -446,6 +573,11 @@ export async function handleAutoSendSap(pedidoId, beforeData, afterData, deps) {
     const msg = String((e && e.message) || e);
     if (msg === 'ALREADY_SENT') return { result: AUTO_SEND_RESULT.SKIP_ALREADY_SENT };
     if (msg === 'OTHER_SESSION_LOCK') return { result: AUTO_SEND_RESULT.SKIP_LOCKED };
+    if (msg === 'DISCOUNT_REJECTED')
+      return {
+        result: AUTO_SEND_RESULT.SKIP_DISCOUNT_REJECTED,
+        reason: 'discount_rejected_previo',
+      };
     if (msg === 'DOC_GONE') return { result: AUTO_SEND_RESULT.ERROR_SL, error: 'doc_gone' };
     log('[auto-send] lock exception', { pedidoId, err: msg });
     return { result: AUTO_SEND_RESULT.ERROR_SL, error: 'lock_exception:' + msg };
@@ -485,7 +617,19 @@ export async function handleAutoSendSap(pedidoId, beforeData, afterData, deps) {
   }
 
   // === BUILD PAYLOAD ===
-  const built = buildQuotationPayload(afterData, pedidoId, deps, trueVendor);
+  /** @type {Map<string, string> | undefined} */
+  let sapItemCodes = deps.sapItemCodes;
+  if (!sapItemCodes && deps.loadSapItemCodes) {
+    try {
+      sapItemCodes = await deps.loadSapItemCodes();
+    } catch (e) {
+      log('[auto-send] no pude leer los códigos de SAP (non-blocking)', {
+        pedidoId,
+        err: (e && e.message) || String(e),
+      });
+    }
+  }
+  const built = buildQuotationPayload(afterData, pedidoId, { ...deps, sapItemCodes }, trueVendor);
   if (!built.ok) {
     log('[auto-send] build failed', { pedidoId, reason: built.reason });
     // Liberar lock para reintento manual.
@@ -496,7 +640,25 @@ export async function handleAutoSendSap(pedidoId, beforeData, afterData, deps) {
     }
     if (built.reason === 'no_cardcode') return { result: AUTO_SEND_RESULT.SKIP_NO_CARDCODE };
     if (built.reason === 'no_lines') return { result: AUTO_SEND_RESULT.SKIP_NO_LINES };
+    // E3 §1: todas las confirmed son enTransito → no enviar. El trigger se
+    // dispara de nuevo cuando scanDep12ToDep11Transitions migra las líneas a
+    // dep 11 (`enTransito=false`) via el próximo cambio de stock_snapshot.
+    if (built.reason === 'all_transito') {
+      log('sap_autosend_skipped_all_transito', {
+        pedidoId,
+        transitoSkipped: built.transitoSkipped || 0,
+      });
+      return { result: AUTO_SEND_RESULT.SKIP_NO_LINES, reason: 'all_transito' };
+    }
     return { result: AUTO_SEND_RESULT.ERROR_SL, error: 'build:' + built.reason };
+  }
+  // E3 §1: si hubo recorte parcial de líneas enTransito, logueá.
+  if (built.transitoSkipped > 0) {
+    log('sap_autosend_partial_transito', {
+      pedidoId,
+      transitoSkipped: built.transitoSkipped,
+      linesSent: built.linesCount,
+    });
   }
 
   // === SL LOGIN + POST + LOGOUT ===
@@ -813,7 +975,9 @@ export async function handleAutoSendSap(pedidoId, beforeData, afterData, deps) {
       // Marcar las líneas degradadas en el pedido como `_degradedReason` para
       // auditoría. El resto del flow continúa con sapPost normal.
       try {
-        const degradedSkusSet = new Set(sapNotFoundDegraded.map((d) => d.itemCode));
+        const degradedSkusSet = new Set(
+          sapNotFoundDegraded.map((d) => String(d.itemCode).toUpperCase())
+        );
         const updatedLines = (afterData.lines || []).map((/** @type {any} */ l) => {
           const code = String((l && l.code) || '').toUpperCase();
           if (degradedSkusSet.has(code)) {
@@ -832,6 +996,135 @@ export async function handleAutoSendSap(pedidoId, beforeData, afterData, deps) {
           err: _markErr && _markErr.message,
         });
       }
+    } else if (onlySapNotFound && stockCheck.keptLines.length === 0) {
+      // (incidente Federico 2026-11-20) CAPA (c) edge case: TODAS las líneas
+      // confirmed cayeron en `sap_item_not_found` → no hay nada que mandar al
+      // SL. El bloqueo pre-v1480 §72 (SKU_NOT_IN_SAP_CATALOG) prevenía este
+      // escenario rechazando el pedido en commitPedidoCF; al removerlo, hay
+      // que manejarlo acá: marcar el pedido como `app_only` sin sapPost,
+      // avisar a Mariano, y liberar el lock (NO reintentable automático —
+      // espera al alta SAP de los SKUs).
+      //
+      // Semántica app_only: el pedido existe en la app (BO + confirmed sin
+      // backing SAP), pero no tiene SQ generado. Cuando Mariano agregue los
+      // SKUs al catalog, un reenvío manual o el próximo trigger pueden
+      // crear la SQ (el listener `isEligibleForAutoSend` chequea
+      // `!transferidoSAP`, y acá sí lo escribimos — pero con via='app_only'
+      // y `requiresManualResend` para que el admin vea el badge).
+      log('[auto-send] ALL confirmed lines sap_item_not_found → app_only sin sapPost', {
+        pedidoId,
+        degradedCount: sapNotFoundDegraded.length,
+        missingSkus: sapNotFoundDegraded.map((d) => d.itemCode),
+      });
+      // operations_log: mismo type que el branch anterior para poder auditar
+      // ambos casos con un solo filter.
+      try {
+        if (deps.fbDb && typeof deps.fbDb.collection === 'function') {
+          await deps.fbDb.collection('operations_log').add({
+            type: 'sap_item_not_found_degraded',
+            subtype: 'all_lines_app_only',
+            pedidoId,
+            cardCode: (afterData && afterData.clientCardCode) || null,
+            clientName: (afterData && afterData.clientName) || null,
+            missingSkus: sapNotFoundDegraded.map((d) => d.itemCode),
+            degradedCount: sapNotFoundDegraded.length,
+            keptCount: 0,
+            timestamp: new Date(now),
+          });
+        }
+      } catch (_logErr) {
+        log('[auto-send] operations_log sap_item_not_found_all write failed', {
+          pedidoId,
+          err: _logErr && _logErr.message,
+        });
+      }
+      // Email alerta a Mariano (fire-and-forget).
+      if (typeof deps.sendAlertEmail === 'function') {
+        try {
+          deps
+            .sendAlertEmail({
+              to: 'erbinomariano@gmail.com',
+              subject: `[app-vendedores] Pedido app_only: TODOS los SKUs faltantes en SAP catalog (${sapNotFoundDegraded.length})`,
+              text:
+                `Pedido ${pedidoId} (cliente ${(afterData && afterData.clientName) || '?'}): ` +
+                `${sapNotFoundDegraded.length} SKU(s) NO existen en sap_products y ninguna otra línea quedó para mandar.\n\n` +
+                sapNotFoundDegraded
+                  .map((d) => `  - ${d.itemCode} (req ${d.requested})`)
+                  .join('\n') +
+                `\n\nEl pedido quedó marcado como app_only sin SQ. ` +
+                `Cuando BI agregue estos SKUs al catalog, reenviar manual desde el Panel SAP.`,
+            })
+            .catch((/** @type {any} */ _e) => {
+              log('[auto-send] sendAlertEmail failed (all_lines_app_only)', {
+                pedidoId,
+                err: _e && _e.message,
+              });
+            });
+        } catch (_e) {
+          /* no bloquear */
+        }
+      }
+      // Marcar pedido app_only + líneas con _degradedReason.
+      // FIX HIGH Adversarial (incidente Federico 2026-11-20): preservar
+      // reconcileAttempts + reconcileMaxRetriesAt del transferidoSAP previo.
+      // Sin esto, CAPA (c) reinicia attempts a 0 cada vez que re-degrada →
+      // reconcile loop infinito (96 ticks/día).
+      try {
+        const prevT =
+          afterData && afterData.transferidoSAP && typeof afterData.transferidoSAP === 'object'
+            ? afterData.transferidoSAP
+            : null;
+        const prevAttempts =
+          prevT && typeof prevT.reconcileAttempts === 'number' ? prevT.reconcileAttempts : null;
+        const prevMaxRetriesAt =
+          prevT && prevT.reconcileMaxRetriesAt ? prevT.reconcileMaxRetriesAt : null;
+        const degradedSkusSet = new Set(
+          sapNotFoundDegraded.map((d) => String(d.itemCode).toUpperCase())
+        );
+        const updatedLines = (afterData.lines || []).map((/** @type {any} */ l) => {
+          const code = String((l && l.code) || '').toUpperCase();
+          if (degradedSkusSet.has(code)) {
+            return {
+              ...l,
+              _degradedReason: 'sap_item_not_found_app_only',
+              _degradedAt: new Date(now).toISOString(),
+            };
+          }
+          return l;
+        });
+        /** @type {any} */
+        const newTransferidoSAP = {
+          via: 'app_only',
+          reason: 'sap_item_not_found_all_lines',
+          transferredAt: new Date(now).toISOString(),
+          transferredBy: 'cf-auto/' + sessionId,
+          missingSkus: sapNotFoundDegraded.map((d) => d.itemCode),
+          requiresManualResend: true,
+        };
+        if (prevAttempts !== null) newTransferidoSAP.reconcileAttempts = prevAttempts;
+        if (prevMaxRetriesAt) newTransferidoSAP.reconcileMaxRetriesAt = prevMaxRetriesAt;
+        await docRef.update({
+          lines: updatedLines,
+          transferidoSAP: newTransferidoSAP,
+          sendingSapLock: deps.FieldValue.delete(),
+        });
+      } catch (_markErr) {
+        log('[auto-send] mark app_only all_lines failed', {
+          pedidoId,
+          err: _markErr && _markErr.message,
+        });
+      }
+      try {
+        await sapLogout(session, deps.sl);
+      } catch {
+        /* swallow */
+      }
+      return {
+        result: AUTO_SEND_RESULT.SKIP_SAP_ITEM_NOT_FOUND_ALL_LINES,
+        reason: 'all_lines_sap_item_not_found',
+        degradedCount: sapNotFoundDegraded.length,
+        missingSkus: sapNotFoundDegraded.map((d) => d.itemCode),
+      };
     }
     /** @type {{status: number, body: any, headers: any} | null} */
     let resp = null;
@@ -882,15 +1175,40 @@ export async function handleAutoSendSap(pedidoId, beforeData, afterData, deps) {
           resp.body.error.message &&
           resp.body.error.message.value) ||
         `SL http ${resp && resp.status}`;
+      const sapErrCode =
+        resp && resp.body && resp.body.error && resp.body.error.code != null
+          ? resp.body.error.code
+          : null;
+      const discountRejected = isSapDiscountRejection(sapErrCode, errMsg);
       log('[auto-send] SL error (4xx, lock released)', {
         pedidoId,
         status: resp && resp.status,
+        sapCode: sapErrCode,
+        discountRejected,
         errMsg,
       });
       // 4xx = SAP rechazo deterministicamente. Es safe liberar lock para
       // permitir reintento tras fix (ej: payload invalido corregido).
+      // Fix silent-failure (2026-11-03): ademas se PERSISTE transferError para
+      // que el rechazo quede visible (antes solo se liberaba el lock y, sin un
+      // admin conectado, el pedido quedaba sin SAP y sin error a la vista).
+      // No re-dispara la CF: isEligibleForAutoSend solo procesa la transicion
+      // a 'confirmed'. El listener de auto-envio del navegador NO lo reintenta
+      // (isDeterministicCfRejection, src/pure/sap-transfer-error.js): sin eso,
+      // esta escritura era un 'modified' que disparaba un reenvio con
+      // DiscountPercent 0. El envio manual sigue disponible y limpia el error.
       try {
-        await docRef.update({ sendingSapLock: deps.FieldValue.delete() });
+        await docRef.update({
+          sendingSapLock: deps.FieldValue.delete(),
+          transferError: buildSapTransferError({
+            status: resp ? resp.status : null,
+            body: resp ? resp.body : null,
+            message: errMsg,
+            via: 'cf_auto',
+            at: new Date(now).toISOString(),
+            discountPercentSent: built.payload && built.payload.DiscountPercent,
+          }),
+        });
       } catch {
         /* swallow */
       }
@@ -935,10 +1253,22 @@ export async function handleAutoSendSap(pedidoId, beforeData, afterData, deps) {
         sapDocRange: String(docNum),
         batchId: 'CF-AUTO-' + now,
       };
-      tx.update(docRef, {
+      /** @type {Record<string, any>} */
+      const _upd = {
         transferidoSAP: transferidoSAPPayload,
         sendingSapLock: deps.FieldValue.delete(),
-      });
+      };
+      // v1550: "VA A SAP" = lo que efectivamente entró a SAP. La respuesta del
+      // POST trae DocTotal y VatSum de la Oferta creada; guardamos el neto
+      // sin IVA en el acto (antes había que esperar al sync de 30 min y ese
+      // guardaba el total CON IVA). computeVaASap lo usa como prioridad 1.
+      const _neto = sapDocNetoSinIva(resp.body);
+      if (_neto != null) {
+        _upd.sapDocTotal = _neto;
+        _upd.sapDocTotalSource = 'SQ';
+        _upd.sapDocTotalSyncedAt = new Date(now).toISOString();
+      }
+      tx.update(docRef, _upd);
       winner = { docNum, docEntry, byUs: true };
     });
 

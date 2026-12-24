@@ -141,7 +141,7 @@ describe('reconcileRepartosFaltantes (E2 v1384)', () => {
     expect(fbDb._writes).toHaveLength(0);
   });
 
-  it('v1388: SKU con BO >90d (fuera red seguridad) → NO crea reparto', async () => {
+  it('el BO no vence: con más de 90 días crea reparto y va primero en la fila', async () => {
     const fbDb = makeFakeFbDb({
       pedidos: [
         pedidoDoc('pA', {
@@ -150,14 +150,19 @@ describe('reconcileRepartosFaltantes (E2 v1384)', () => {
           createdAt: '2026-07-01T00:00:00Z', // >90d atrás (NOW=2026-10-21)
           lines: [{ code: 'STRADIC', state: 'BO', qtyOpen: 5 }],
         }),
+        pedidoDoc('pB', {
+          clientCardCode: 'CB',
+          clientName: 'NUEVO',
+          createdAt: nowIso,
+          lines: [{ code: 'STRADIC', state: 'BO', qtyOpen: 1 }],
+        }),
       ],
     });
     const r = await reconcileRepartosFaltantes(deps(fbDb), _snap({ STRADIC: { 11: 7 } }));
-    expect(r.created).toHaveLength(0);
-    expect(r.skipped.find((s) => s.sku === 'STRADIC')).toEqual({
-      sku: 'STRADIC',
-      reason: 'sin_bo_vigente',
-    });
+    expect(r.created).toHaveLength(1);
+    const creado = fbDb._writes.map((w) => w.data || w).find((d) => d.sku === 'STRADIC');
+    expect(creado.qtyIngresada).toBe(6);
+    expect(creado.clientesBO.map((c) => c.clientCardCode)).toEqual(['CA', 'CB']);
   });
 
   it('SKU con fisico 0 → NO crea aunque haya BO', async () => {

@@ -1,0 +1,47 @@
+{
+  "name": "shimano-vendedores-monorepo",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Scaffold local Next.js + Hono + PostgreSQL para modernizacion App Vendedores Shimano. NO ejecutar deploy.",
+  "packageManager": "pnpm@9.12.0",
+  "engines": {
+    "node": ">=20.11.0",
+    "pnpm": ">=9.0.0"
+  },
+  "scripts": {
+    "dev": "pnpm -r --parallel --filter=./apps/* run dev",
+    "build": "pnpm -r run build",
+    "test": "pnpm -r run test",
+    "lint": "pnpm -r run lint",
+    "typecheck": "pnpm -r run typecheck",
+    "db:migrate": "pnpm --filter @shimano/db run migrate",
+    "pg:start": "pnpm --filter @shimano/db run pg:start",
+    "pg:stop": "pnpm --filter @shimano/db run pg:stop",
+    "docker:up": "docker compose -f infra/docker/docker-compose.local.yml up -d",
+    "docker:down": "docker compose -f infra/docker/docker-compose.local.yml down",
+    "staging:local": "node scripts/staging-local-launcher.mjs start",
+    "staging:local:stop": "node scripts/staging-local-launcher.mjs stop",
+    "staging:local:reset": "node scripts/staging-local-launcher.mjs reset",
+    "staging:local:create-user": "pnpm --filter @shimano/db exec tsx ../../scripts/staging-local-create-user.ts",
+    "staging:local:seed": "pnpm --filter @shimano/db exec tsx ../../scripts/staging-seed-synthetic.ts",
+    "test:e2e:20-modulos": "pnpm --filter @shimano/web run test:e2e:20-modulos"
+  },
+  "devDependencies": {
+    "@types/node": "^20.11.0",
+    "typescript": "^5.6.3",
+    "vitest": "3.2.7"
+  },
+  "pnpm": {
+    "overrides": {
+      "vite": "^6.4.4",
+      "tinypool": "^2.1.2",
+      "esbuild": "^0.25.0",
+      "@grpc/grpc-js": "^1.13.6",
+      "uuid@<12.0.1": "^12.0.1",
+      "unzipper@<0.12.5": "^0.12.5",
+      "websocket-driver": "^0.8.3",
+      "vitest": "3.2.7",
+      "@vitest/mocker": "3.2.7"
+    }
+  }
+}

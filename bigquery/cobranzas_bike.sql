@@ -64,12 +64,22 @@ SELECT card_code, card_name FROM UNNEST([
   STRUCT('CSPL0001',     'SHIMANO SINGAPORE'),
   STRUCT('CSPH0001',     'SHIMANO PHILIPINE'),
   STRUCT('CLAZER000001', 'LAZER SPORT NV'),
-  STRUCT('C55000003548', 'ELITE S.R.L. ITALY')
+  STRUCT('C55000003548', 'ELITE S.R.L. ITALY'),
+  -- Etapa 0, error 9: empresas del grupo que existian en SAP y faltaban.
+  STRUCT('CSBE0001',     'SHIMANO BENELUX B V'),
+  STRUCT('CSCH0001',     'SHIMANO CHILE SPA'),
+  STRUCT('CSLA0001',     'SHIMANO LATIN AMERICA REPRESENTACAO COMERCI'),
+  STRUCT('CSMX0001',     'SHIMANO MEXICO SA DE CV'),
+  STRUCT('CSNAB001',     'SHIMANO NORTH AMERICA BICYCLE INC.'),
+  -- CSPL0002: segundo codigo de Singapur, inactivo y congelado en SAP.
+  STRUCT('CSPL0002',     'SHIMANO SINGAPORE')
 ]);
 
 
 -- ============================================================
 -- FIX: v_deuda_facturas_detalle (2026-09-07)
+-- (Historia. La definicion vigente es la de la etapa 0, error 8: ver la nota
+-- antes del CREATE. Ya no tiene es_bike, es_intercompany ni bucket_aging.)
 -- ============================================================
 -- Bug reportado por COWORK 2026-09-07: la vista tiene un filtro hardcodeado
 -- IN ('GONZALO DE LA ROSA', 'MAURICIO GIL', 'IOANNIS PALKOUDAKIS',
@@ -94,23 +104,11 @@ SELECT card_code, card_name FROM UNNEST([
 --       CUALQUIERA de sus lines tiene item bike.
 --   (c) drop bucket_aging: el modelo usa labels EN, se choca con las ES.
 --       Ahora solo dias_vencido INT; bucket se arma en DAX.
+-- Etapa 0, error 8 (22/12): esta sentencia es igual a bigquery/etapa0/nueva/v_deuda_facturas_detalle.sql
+-- (lo exige tests/unit/etapa0-copias-alineadas.test.js). Las columnas es_bike y es_intercompany
+-- de la version de septiembre ya no estan en produccion: las empresas del grupo se excluyen adentro.
 CREATE OR REPLACE VIEW `app-vendedores-shimano.shimano_app.v_deuda_facturas_detalle` AS
-WITH bike_items AS (
-  SELECT DISTINCT item_code
-  FROM `app-vendedores-shimano.shimano_app.sap_items_bike_raw`
-),
--- 2026-09-09 v4 (BI feedback): es_bike es del CLIENTE, no de la factura.
--- Cliente bike = tuvo AL MENOS UNA linea con item bike en TODO su historico.
--- Congruente con la medida "Es Bike" del modelo Power BI.
-clientes_bike AS (
-  SELECT DISTINCT inv.card_code
-  FROM `app-vendedores-shimano.shimano_app.sap_invoices_raw` inv,
-       UNNEST(JSON_EXTRACT_ARRAY(inv.lines_json, '$')) AS line_json
-  INNER JOIN bike_items bi
-    ON JSON_VALUE(line_json, '$.ItemCode') = bi.item_code
-  WHERE inv.card_code IS NOT NULL
-),
-facturas_abiertas AS (
+WITH tc_last AS (SELECT tasa_usd_ars FROM `app-vendedores-shimano.shimano_app.v_dim_tipo_cambio_ffill` WHERE fecha = CURRENT_DATE()) SELECT src.*,   COALESCE(vo.vendedor_key_destino, va.vendedor_key, 'SIN_ASIGNAR') AS vendedor_key,   src.card_code AS cliente_key,   tc.tasa_usd_ars AS tc_usd,   SAFE_DIVIDE(src.doc_total_ars,     tc.tasa_usd_ars) AS doc_total_usd,   SAFE_DIVIDE(src.paid_to_date_ars,  tc.tasa_usd_ars) AS paid_to_date_usd,   SAFE_DIVIDE(src.saldo_ars,         tc.tasa_usd_ars) AS saldo_usd FROM (WITH facturas_abiertas AS (
   SELECT
     inv.card_code,
     inv.card_name AS card_name_sap,
@@ -122,24 +120,38 @@ facturas_abiertas AS (
     COALESCE(SAFE_CAST(inv.paid_to_date AS FLOAT64), 0) AS paid_to_date_ars,
     SAFE_CAST(inv.doc_total AS FLOAT64) - COALESCE(SAFE_CAST(inv.paid_to_date AS FLOAT64), 0) AS saldo_ars,
     inv.sales_person_code AS sap_sales_person_code,
-    inv.payment_group_code,
     inv._sync_timestamp,
-    -- Flags para separar universo en Power BI.
-    -- Intercompany: SHIMANO INC (CSIC*) y SHIMANO PHILIPINE (CSPH*) refacturacion
-    -- del grupo. Concentran 890M de deuda "vencida" que no es cobranza real.
-    -- 2026-09-10 v6 (BI feedback): es_intercompany se lee de dim_intercompany
-    -- (fuente de verdad server-side). Antes LIKE 'CS%' se me colaban LAZER
-    -- SPORT NV (CLAZER000001) y ELITE ITALY (C55000003548). Ahora si finanzas
-    -- alta filial nueva, se agrega a dim_intercompany y todas las views la
-    -- toman.
-    (inv.card_code IN (SELECT card_code FROM `app-vendedores-shimano.shimano_app.dim_intercompany`)) AS es_intercompany,
-    -- 2026-09-09 v4: es_bike a nivel CLIENTE (card_code marcado, no factura).
-    (cb.card_code IS NOT NULL) AS es_bike
+    FALSE AS es_nota_credito
   FROM `app-vendedores-shimano.shimano_app.sap_invoices_raw` inv
-  LEFT JOIN clientes_bike cb ON cb.card_code = inv.card_code
   WHERE inv.document_status = 'bost_Open'
     AND inv.cancelled = 'tNO'
     AND SAFE_CAST(inv.doc_total AS FLOAT64) - COALESCE(SAFE_CAST(inv.paid_to_date AS FLOAT64), 0) > 0.01
+),
+-- Etapa 0, error 8: las notas de credito abiertas restan deuda. Van como filas
+-- con montos negativos y estado 'NOTA DE CREDITO' (no cuentan como vencidas).
+notas_credito_abiertas AS (
+  SELECT
+    nc.card_code,
+    nc.card_name AS card_name_sap,
+    nc.doc_entry,
+    nc.doc_num,
+    nc.doc_date,
+    nc.doc_due_date,
+    -SAFE_CAST(nc.doc_total AS FLOAT64) AS doc_total_ars,
+    -COALESCE(SAFE_CAST(nc.paid_to_date AS FLOAT64), 0) AS paid_to_date_ars,
+    -(SAFE_CAST(nc.doc_total AS FLOAT64) - COALESCE(SAFE_CAST(nc.paid_to_date AS FLOAT64), 0)) AS saldo_ars,
+    nc.sales_person_code AS sap_sales_person_code,
+    nc._sync_timestamp,
+    TRUE AS es_nota_credito
+  FROM `app-vendedores-shimano.shimano_app.sap_credit_notes_raw` nc
+  WHERE nc.document_status = 'bost_Open'
+    AND nc.cancelled = 'tNO'
+    AND SAFE_CAST(nc.doc_total AS FLOAT64) - COALESCE(SAFE_CAST(nc.paid_to_date AS FLOAT64), 0) > 0.01
+),
+documentos AS (
+  SELECT * FROM facturas_abiertas
+  UNION ALL
+  SELECT * FROM notas_credito_abiertas
 ),
 clientes_app AS (
   SELECT
@@ -159,42 +171,35 @@ clientes_app AS (
   GROUP BY card_code
 )
 SELECT
-  ca.info.assigned_vendor AS assigned_vendor,  -- puede ser NULL si el cliente no esta asignado
-  fa.card_code,
-  COALESCE(NULLIF(ca.info.fantasia, ''), ca.info.comercio, fa.card_name_sap) AS cliente_display,
+  ca.info.assigned_vendor AS assigned_vendor,
+  d.card_code,
+  COALESCE(NULLIF(ca.info.fantasia, ''), ca.info.comercio, d.card_name_sap) AS cliente_display,
   ca.info.comercio AS cliente_titular,
   ca.info.fantasia AS cliente_fantasia,
-  fa.doc_num,
-  fa.doc_entry,
-  fa.doc_date,
-  fa.doc_due_date,
+  d.doc_num,
+  d.doc_entry,
+  d.doc_date,
+  d.doc_due_date,
   -- 2026-09-09 v2 (BI feedback): timezone AR.
-  DATE_DIFF(CURRENT_DATE('America/Argentina/Buenos_Aires'), fa.doc_due_date, DAY) AS dias_vencido,
-  fa.doc_total_ars,
-  fa.paid_to_date_ars,
-  ROUND(fa.saldo_ars, 2) AS saldo_ars,
+  DATE_DIFF(CURRENT_DATE('America/Argentina/Buenos_Aires'), d.doc_due_date, DAY) AS dias_vencido,
+  d.doc_total_ars,
+  d.paid_to_date_ars,
+  ROUND(d.saldo_ars, 2) AS saldo_ars,
   CASE
-    WHEN fa.doc_due_date < CURRENT_DATE('America/Argentina/Buenos_Aires') THEN 'VENCIDA'
+    WHEN d.es_nota_credito THEN 'NOTA DE CREDITO'
+    WHEN d.doc_due_date < CURRENT_DATE('America/Argentina/Buenos_Aires') THEN 'VENCIDA'
     ELSE 'AL DIA'
   END AS estado,
-  -- 2026-09-09 v4 (BI feedback): bucket_aging RE-agregado a v_deuda_facturas_
-  -- detalle porque el modelo actual lo consume. En v2/v3 lo drope pero el
-  -- modelo se rompio. Se removera cuando el colega BI migre las 5 medidas
-  -- de tramo a usar dias_vencido puro. Labels ES para no romper filtros DAX.
-  CASE
-    WHEN fa.doc_due_date >= CURRENT_DATE('America/Argentina/Buenos_Aires') THEN '1. Corriente'
-    WHEN DATE_DIFF(CURRENT_DATE('America/Argentina/Buenos_Aires'), fa.doc_due_date, DAY) <= 30 THEN '2. Vencida 1-30d'
-    WHEN DATE_DIFF(CURRENT_DATE('America/Argentina/Buenos_Aires'), fa.doc_due_date, DAY) <= 60 THEN '3. Vencida 31-60d'
-    WHEN DATE_DIFF(CURRENT_DATE('America/Argentina/Buenos_Aires'), fa.doc_due_date, DAY) <= 90 THEN '4. Vencida 61-90d'
-    ELSE '5. Vencida +90d'
-  END AS bucket_aging,
-  fa.sap_sales_person_code,
-  fa.payment_group_code,
-  fa.es_intercompany,
-  fa.es_bike,
-  fa._sync_timestamp
-FROM facturas_abiertas fa
-LEFT JOIN clientes_app ca USING (card_code);  -- LEFT: no perder facturas sin match en app
+  d.sap_sales_person_code,
+  d._sync_timestamp
+FROM documentos d
+-- Etapa 0, error 8: antes INNER JOIN y una lista fija de vendedores (sin PACHI
+-- ni DIEGO); ahora toda la deuda abierta, menos las empresas del grupo.
+LEFT JOIN clientes_app ca USING (card_code)
+WHERE NOT EXISTS (
+  SELECT 1 FROM `app-vendedores-shimano.shimano_app.dim_intercompany` ic
+  WHERE ic.card_code = d.card_code
+)) src LEFT JOIN `app-vendedores-shimano.shimano_app.vendedor_aliases` va ON va.alias = UPPER(TRIM(src.assigned_vendor)) LEFT JOIN `app-vendedores-shimano.shimano_app.vendedor_overrides` vo ON vo.alias_origen = UPPER(TRIM(src.assigned_vendor)) AND src.doc_date BETWEEN vo.fecha_desde AND vo.fecha_hasta CROSS JOIN tc_last tc;
 
 
 -- ============================================================
@@ -289,32 +294,51 @@ WHERE p.cancelled = 'tNO';
 
 
 -- ============================================================
--- NUEVA 3: v_cheques_recibidos (2026-09-07)
+-- v_cheques_recibidos v3 (2026-11-16): estado via u_estado del pago, NO por JOIN a Deposits
 -- ============================================================
 -- 1 fila por cheque. FK a v_pagos_recibidos por payment_doc_entry.
--- Discovery Bike 12m: 1.777 cheques, 99.83% son echeq (e_check='tYES').
--- Solo 3 cheques fisicos residuales.
--- El link a Deposit va por check_abs_entry === Deposit.CheckLines.check_key.
--- ============================================================
+--
+-- Historia:
+--   v1 (2026-09-07): JOIN a sap_deposit_checks_raw por check_abs_entry = check_key.
+--                    0 matches -- rangos disjuntos. Eran dos IDs internos distintos.
+--   v2 (2026-09-07): fallback a check_number + bank + branch. 29/2259 (1.3%) y 0/3 fisicos.
+--                    Reportado 2026-11-16 por Mariano: TIBETAN 4667 marcado
+--                    VENCIDO_SIN_DEPOSITAR cuando en SAP figura Depositado=Yes.
+--   v3 (2026-11-16): fix via Service Layer diagnostic (PR #1355 run 44123376069 + PR #1356
+--                    run 44124625517). Artifact sl-schema-dump + informe en
+--                    Desktop\RESPUESTAS\CHEQUES_VENCIDO_SIN_DEPOSITAR_2026-11-16.
+--
+-- Hallazgos del diagnostico SL:
+--   - /Deposits/CheckLines expone 12 fields; ninguno linkea al PaymentCheck (RCT1).
+--     CheckKey == Deposit.AbsEntry (ID del header del deposit, no FK al cheque recibido).
+--   - sap_deposit_checks_raw tiene 293 cheques historicos pre-sync (check_date
+--     2024-06-18 .. 2025-02-10). Son huerfanos: no linkean con PaymentChecks actuales.
+--   - Los 3 cheques fisicos actuales (TIBETAN C30693701755, IRIBARREN C20102551436,
+--     PODWIAZNY C20256418674) NO existen en sap_deposit_checks_raw por ningun criterio
+--     (customer, check_number, check_amount).
+--   - En este tenant SAP B1 liquida cheques fisicos directo via IncomingPayment +
+--     U_Estado='COBRADO' (UDF), SIN pasar por modulo Deposits. El "Depositado=Yes"
+--     de la pantalla "Saldo de cheque" se resuelve desde ese flag.
+--   - sap_incoming_payments_raw.u_estado cubre 100% de los cheques sincronizados:
+--     2258 COBRADO + 1 RECHAZADO + 0 NULL. Ya lo captura el sync Python (sin cambios).
+--
+-- Nueva logica estado_cheque (v3):
+--   ECHEQ:
+--     RECHAZADO                 u_estado='RECHAZADO' (bucket nuevo, mas honesto que ACREDITADO).
+--     ACREDITADO                due_date <= hoy (95%+ del volumen).
+--     PENDIENTE_ACREDITACION    due_date >  hoy.
+--   FISICO:
+--     DEPOSITADO                u_estado='COBRADO' (incluye los 3 fisicos actuales).
+--     RECHAZADO                 u_estado='RECHAZADO'.
+--     VENCIDO_SIN_DEPOSITAR     due_date < hoy sin COBRADO (red de seguridad: hoy 0
+--                               cheques caen aca, pero queda por si en el futuro aparece
+--                               un fisico con u_estado null/pendiente).
+--     EN_CARTERA                due_date >= hoy sin COBRADO.
+--
+-- Columnas deposit_abs_entry / deposit_date: se preservan por compat con medidas DAX del
+-- TABLERO SAR (si las usa). Resuelven a NULL para los cheques actuales porque el JOIN a
+-- sap_deposit_checks_raw quedo removido (universo disjunto; no se puede matchear).
 CREATE OR REPLACE VIEW `app-vendedores-shimano.shimano_app.v_cheques_recibidos` AS
--- v2 fix (2026-09-07 post-validation Cowork):
--- El link check_abs_entry <-> check_key NO existe (rangos disjuntos: check_key
--- 1591-2149 vs check_abs_entry 2998-4864). Son dos IDs internos distintos de
--- SAP (RCT1.CheckAbsEntry vs DPS1.CheckKey).
---
--- Hallazgo real: los echeqs NO usan Deposits estructuralmente. Se acreditan
--- directo en cuenta bancaria via BBVA/MAV/MEP al vencer. Los 267 deposits son
--- para cheques FISICOS (los 3 en produccion + histórico pre-modelo).
---
--- Fix: cambiar la logica de estados. Un echeq vencido NO es "vencido sin
--- depositar" -- es "ACREDITADO" (paso automatico al vencer). Los 5 estados
--- nuevos son:
---   ACREDITADO                echeq con due_date <= hoy (99.8% del volumen)
---   PENDIENTE_ACREDITACION    echeq con due_date > hoy (aun no vencio)
---   DEPOSITADO                fisico con match en deposit_checks (por
---                             check_number + bank, no por CheckAbsEntry)
---   VENCIDO_SIN_DEPOSITAR     fisico vencido sin match en deposits (alerta real)
---   EN_CARTERA                fisico no vencido sin depositar
 SELECT
   ch.payment_doc_entry,
   ch.payment_doc_date,
@@ -337,18 +361,20 @@ SELECT
   ch.originally_issued_by,
   ch.fiscal_id,
   ch._sync_timestamp,
-  -- Link opcional a deposit para cheques fisicos: JOIN por check_number + bank
-  -- (86 matches por check_number solo, 27 con bank tambien). El check_number no
-  -- es unico globalmente porque se resetea por talonario del banco emisor, pero
-  -- el par check_number + bank + branch reduce colisiones.
-  dc.deposit_abs_entry,
-  dc.deposit_date,
-  -- Estado del cheque - logica v2 basada en tipo (echeq vs fisico).
+  -- u_estado del pago entrante (fuente de verdad del "Depositado=Yes" en este tenant).
+  p.u_estado,
+  -- Columnas historicas preservadas por compat con Power BI (siempre NULL en v3 para
+  -- cheques del sync actual; queda por si alguna medida DAX las referencia).
+  CAST(NULL AS INT64) AS deposit_abs_entry,
+  CAST(NULL AS DATE)  AS deposit_date,
+  -- Estado del cheque v3: basado en e_check + u_estado + due_date.
   CASE
+    WHEN ch.e_check = 'tYES' AND p.u_estado = 'RECHAZADO' THEN 'RECHAZADO'
     WHEN ch.e_check = 'tYES' AND ch.due_date <= CURRENT_DATE('America/Argentina/Buenos_Aires') THEN 'ACREDITADO'
-    WHEN ch.e_check = 'tYES' AND ch.due_date > CURRENT_DATE('America/Argentina/Buenos_Aires') THEN 'PENDIENTE_ACREDITACION'
-    WHEN ch.e_check = 'tNO' AND dc.deposit_abs_entry IS NOT NULL THEN 'DEPOSITADO'
-    WHEN ch.e_check = 'tNO' AND ch.due_date < CURRENT_DATE('America/Argentina/Buenos_Aires') THEN 'VENCIDO_SIN_DEPOSITAR'
+    WHEN ch.e_check = 'tYES' AND ch.due_date >  CURRENT_DATE('America/Argentina/Buenos_Aires') THEN 'PENDIENTE_ACREDITACION'
+    WHEN ch.e_check = 'tNO'  AND p.u_estado = 'COBRADO'   THEN 'DEPOSITADO'
+    WHEN ch.e_check = 'tNO'  AND p.u_estado = 'RECHAZADO' THEN 'RECHAZADO'
+    WHEN ch.e_check = 'tNO'  AND ch.due_date <  CURRENT_DATE('America/Argentina/Buenos_Aires') THEN 'VENCIDO_SIN_DEPOSITAR'
     ELSE 'EN_CARTERA'
   END AS estado_cheque,
   -- Dias hasta el vencimiento (negativo = ya vencio / acreditado).
@@ -367,10 +393,8 @@ SELECT
     ELSE '5. Vence +90d'
   END AS bucket_vencimiento
 FROM `app-vendedores-shimano.shimano_app.sap_payment_checks_raw` ch
-LEFT JOIN `app-vendedores-shimano.shimano_app.sap_deposit_checks_raw` dc
-  ON CAST(ch.check_number AS INT64) = CAST(dc.check_number AS INT64)
- AND CAST(ch.bank_code AS STRING) = CAST(dc.bank AS STRING)
- AND CAST(ch.branch AS STRING) = CAST(dc.branch AS STRING);
+LEFT JOIN `app-vendedores-shimano.shimano_app.sap_incoming_payments_raw` p
+  ON p.doc_entry = ch.payment_doc_entry;
 
 
 -- ============================================================

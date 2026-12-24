@@ -10,6 +10,7 @@
     "test:rules": "firebase emulators:exec --only firestore \"vitest run tests/rules/\"",
     "test:functions": "firebase emulators:exec --only functions,firestore,auth \"vitest run tests/functions/\"",
     "test:smoke": "vitest run tests/smoke/",
+    "test:e2e": "firebase emulators:exec --only functions,firestore,auth \"vitest run tests/e2e/01-login-create-commit.emulator.test.js tests/e2e/02-interno-pareja-scope.emulator.test.js tests/e2e/03-vde-pedido-y-roles.emulator.test.js tests/e2e/04-anon-y-sin-rol.emulator.test.js tests/e2e/05-waitlist-flujo.emulator.test.js tests/e2e/06-stock-changed.emulator.test.js --fileParallelism=false\"",
     "typecheck": "tsc --noEmit --project tsconfig.json",
     "lint": "biome check",
     "lint:fix": "biome check --write",
@@ -19,9 +20,12 @@
   "devDependencies": {
     "@biomejs/biome": "^2.5.6",
     "@firebase/rules-unit-testing": "^5.0.1",
+    "ajv": "^8.20.0",
+    "ajv-formats": "^3.0.1",
     "esbuild": "^0.28.1",
     "fast-check": "^4.10.2",
     "fast-glob": "^3.3.2",
+    "js-yaml": "^5.5.0",
     "lighthouse": "^13.4.1",
     "mapshaper": "^0.7.61",
     "papaparse": "^5.5.4",
@@ -31,5 +35,8 @@
   },
   "dependencies": {
     "motion": "^13.1.1"
+  },
+  "overrides": {
+    "@grpc/grpc-js": "^1.13.6"
   }
 }

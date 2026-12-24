@@ -1,0 +1,35 @@
+-- Respaldo etapa 1: DDL de producción al 23/12/2026 (INFORMATION_SCHEMA.TABLES.ddl).
+-- Solo documenta la estructura: la tabla se renombra, no se borra, y vuelve con baja.py volver.
+CREATE TABLE `app-vendedores-shimano.wa_agent.master_clientes_sap`
+(
+  card_code STRING NOT NULL,
+  nombre_tienda STRING,
+  tipo_cliente STRING,
+  provincia STRING,
+  localidad STRING,
+  direccion STRING,
+  tipo_de_cliente_detalle STRING,
+  tamano STRING,
+  especializacion STRING,
+  tipo_de_local STRING,
+  preferencias_contacto STRING,
+  credito_cheque STRING,
+  facturacion_12m FLOAT64,
+  frecuencia_compra_dias FLOAT64,
+  ultima_compra STRING,
+  vendedor_asignado STRING,
+  ultima_visita_fecha STRING,
+  sap_razon_social STRING,
+  sap_nombre_comercial STRING,
+  sap_activo STRING,
+  telefono_raw STRING,
+  telefono_normalizado STRING,
+  email STRING,
+  saldo_cuenta FLOAT64,
+  limite_credito FLOAT64,
+  sap_fecha STRING,
+  sap_calle STRING,
+  sap_cp STRING,
+  entrega_calle STRING,
+  entrega_cp STRING
+);

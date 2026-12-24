@@ -6,6 +6,7 @@ import { describe, expect, it } from 'vitest';
 import {
   filterProducts,
   formatSnapshotAge,
+  getMapStaleInfo,
   getSeverityColor,
   sortMapAlerts,
   sortRanking,
@@ -139,5 +140,25 @@ describe('sortRanking', () => {
   it('devuelve [] si input es [] o null', () => {
     expect(sortRanking([])).toEqual([]);
     expect(sortRanking(null)).toEqual([]);
+  });
+});
+
+describe('getMapStaleInfo', () => {
+  const nowRef = new Date(2026, 11, 21, 10, 0);
+
+  it('no avisa si la foto tiene 2 días o menos', () => {
+    expect(getMapStaleInfo('2026-12-21', nowRef)).toBeNull();
+    expect(getMapStaleInfo('2026-12-19', nowRef)).toBeNull();
+  });
+
+  it('avisa con fecha dd/mm y días si la foto tiene más de 2 días', () => {
+    expect(getMapStaleInfo('2026-12-18', nowRef)).toEqual({ fecha: '18/12', dias: 3 });
+    expect(getMapStaleInfo('2026-11-19', nowRef)).toEqual({ fecha: '19/11', dias: 32 });
+  });
+
+  it('no avisa si la fecha falta o no tiene formato YYYY-MM-DD', () => {
+    expect(getMapStaleInfo(null, nowRef)).toBeNull();
+    expect(getMapStaleInfo(undefined, nowRef)).toBeNull();
+    expect(getMapStaleInfo('19/11/2026', nowRef)).toBeNull();
   });
 });

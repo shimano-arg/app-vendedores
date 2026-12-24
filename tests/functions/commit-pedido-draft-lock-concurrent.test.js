@@ -220,7 +220,7 @@ describe('§64.3 draft lock atómico — prevención de doble-click concurrente'
   it('T4 — findExistingByDraftId pre-tx (fast path) sigue andando', async () => {
     const state = baseState();
     // Pre-poblar pedido con _draftId (simulando flow legacy pedidos.add previo).
-    state.pedidos['legacyPedido'] = {
+    state.pedidos.legacyPedido = {
       _draftId: BASE_PAYLOAD.draftId,
       clientCardCode: 'C001',
       lines: [{ code: 'SKU-A', qty: 2, state: 'confirmed' }],
@@ -248,22 +248,102 @@ describe('§64.3 draft lock atómico — prevención de doble-click concurrente'
     expect(lockWrite.data.pedidoId).toBe(pedidoWrite.path.split('/')[1]);
   });
 
+  it('T12 (§105) — doble-click CPST concurrente NO cancela ASIG dos veces', async () => {
+    // Fixture CPST: pedido origen con 1 ASIG qtyOpen=3; 2 commits CONCURRENTES
+    // con mismo draftId y mismo waitlistOrigenId intentan crear el pedido derivado.
+    // Invariante: draft lock (§64.3) garantiza 1 pedido creado; §105 garantiza
+    // que la ASIG se cancela EXACTAMENTE una vez (qtyCancelled=3, no 6).
+    const state = baseState();
+    state.app_config.stock_snapshot.warehouseBreakdown = JSON.stringify({
+      'SKU-ASIG': { 11: 10 },
+    });
+    state.pedidos.origen_pid = {
+      clientCardCode: 'C001',
+      clientName: 'TEST',
+      closedAt: null,
+      createdAt: '2026-10-15T00:00:00.000Z',
+      stage: 'confirmed',
+      lines: [
+        {
+          code: 'SKU-ASIG',
+          state: 'ASIG',
+          qty: 3,
+          qtyOpen: 3,
+          qtyCancelled: 0,
+          asigAt: '2026-10-20T00:00:00.000Z',
+          asigReserva: true,
+        },
+      ],
+      _backfill: {},
+    };
+    state.revision_waitlist.wl = {
+      clientCardCode: 'C001',
+      stage: 'pending',
+      closedAt: null,
+      source: 'stock-asignado-batch',
+    };
+    const mock = makeMockDb(state);
+    const payload = {
+      draftId: 'C|AR|CABA|TEST|540',
+      cardCode: 'C001',
+      clientName: 'TEST',
+      origen: 'cpst',
+      lines: [
+        {
+          sku: 'CPST_LINE',
+          cantidad: 1,
+          precio: 100,
+          origenLinea: 'stock-asignado',
+          asigRefs: [{ pedidoId: 'origen_pid', lineIndex: 0, sku: 'SKU-ASIG', qtyAsignada: 3 }],
+        },
+      ],
+      clientVersion: 'v1600',
+      ownerUid: 'U1',
+      ownerEmail: 'u1@test.com',
+      waitlistOrigenId: 'wl',
+      source: 'stock-asignado-batch',
+      autoAcceptStockChange: true,
+    };
+
+    const [r1, r2] = await Promise.all([
+      commitPedidoCore({ fbDb: mock.fbDb, now: () => nowRef }, payload),
+      commitPedidoCore({ fbDb: mock.fbDb, now: () => nowRef }, payload),
+    ]);
+    expect(r1.ok).toBe(true);
+    expect(r2.ok).toBe(true);
+    // Exactamente 1 pedido derivado creado (draft lock §64.3).
+    const derivados = Object.keys(mock._state.pedidos).filter((k) => k !== 'origen_pid');
+    expect(derivados.length).toBe(1);
+    expect(r1.pedidoId).toBe(r2.pedidoId);
+    // La ASIG se canceló EXACTAMENTE una vez. qtyCancelled=3 (no 6 = doble).
+    const origenLine = mock._state.pedidos.origen_pid.lines[0];
+    expect(origenLine.state).toBe('cancelled');
+    expect(origenLine.qtyOpen).toBe(0);
+    expect(origenLine.qtyCancelled).toBe(3);
+  });
+
   it('T6 — lock existe pero pedido NO (edge: rollback parcial) → crea nuevo pedido', async () => {
     const state = baseState();
     // Lock huérfano: pedidoId apunta a un pedido inexistente (edge borde raro).
-    // Nuestra lógica actual: si lockSnap.exists Y lock.pedidoId → return idempotent
-    // con lo que haya en pedidoRef (que puede ser {}). Edge aceptable: el cliente
-    // recibe idempotent hit con lines=[]. Es inconsistencia que debería no ocurrir;
-    // documenta el comportamiento. Mejoría futura: validar pedidoSnap.exists.
+    // Comportamiento vigente desde v1469 (5f4c3d88, 2026-10-26, "T6 lock
+    // huérfano: pedidoSnap.exists check + fall-through"): implementa la
+    // "mejoría futura" que documentaba CLAUDE.md §64.3. Si el pedido del lock
+    // NO existe, el lock se trata como huérfano, se sigue el flow normal y el
+    // tx.set final sobre-escribe el lock con el pedidoId nuevo. Antes de v1469
+    // devolvía idempotentHit=true con lines=[] (y los retries morían contra un
+    // lock dejado por una tx que crasheó mid-write).
     state.pedido_draft_locks[BASE_PAYLOAD.draftId] = {
       pedidoId: 'ghostPedido',
       draftId: BASE_PAYLOAD.draftId,
     };
-    const { fbDb } = makeMockDb(state);
-    const r = await commitPedidoCore({ fbDb, now: () => nowRef }, BASE_PAYLOAD);
-    // Idempotent via lock (documenta comportamiento actual).
+    const mock = makeMockDb(state);
+    const r = await commitPedidoCore({ fbDb: mock.fbDb, now: () => nowRef }, BASE_PAYLOAD);
     expect(r.ok).toBe(true);
-    expect(r.idempotentHit).toBe(true);
-    expect(r.pedidoId).toBe('ghostPedido');
+    expect(r.idempotentHit).toBeFalsy();
+    expect(r.pedidoId).toBeTruthy();
+    expect(r.pedidoId).not.toBe('ghostPedido');
+    // Se creó un pedido nuevo y el lock ahora apunta a él.
+    expect(mock._state.pedidos[r.pedidoId]).toBeTruthy();
+    expect(mock._state.pedido_draft_locks[BASE_PAYLOAD.draftId].pedidoId).toBe(r.pedidoId);
   });
 });

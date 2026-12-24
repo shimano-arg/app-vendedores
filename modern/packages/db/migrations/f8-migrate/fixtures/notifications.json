@@ -1,0 +1,54 @@
+[
+  {
+    "id": "NTF-SIM-0001",
+    "idempotencyKey": "sim-key-waitlist-01",
+    "type": "waitlist_new",
+    "channel": "email",
+    "targetUid": "uid-sim-01",
+    "targetEmail": "sim-target@example.test",
+    "fromUid": "uid-sim-admin",
+    "fromEmail": "sim-admin@example.test",
+    "title": "Nueva lista de espera sim",
+    "body": "Detalle sintetico",
+    "state": "queued",
+    "attempts": 0,
+    "updatedAt": "2026-11-28T10:00:00Z"
+  },
+  {
+    "id": "NTF-SIM-0002",
+    "idempotencyKey": "sim-key-pedido-01",
+    "type": "pedido_confirmed",
+    "channel": "email",
+    "targetUid": "uid-sim-02",
+    "fromUid": "uid-sim-admin",
+    "title": "Pedido confirmado sim",
+    "state": "sent",
+    "sentAt": "2026-11-28T10:05:00Z",
+    "attempts": 1,
+    "updatedAt": "2026-11-28T10:05:00Z"
+  },
+  {
+    "id": "NTF-SIM-0003-DUP-LOSER",
+    "idempotencyKey": "sim-key-waitlist-01",
+    "type": "waitlist_new",
+    "channel": "email",
+    "targetUid": "uid-sim-01",
+    "fromUid": "uid-sim-admin",
+    "title": "Duplicado anterior",
+    "state": "queued",
+    "attempts": 0,
+    "updatedAt": "2026-11-27T05:00:00Z"
+  },
+  {
+    "id": "NTF-SIM-0004-BAD-STATE",
+    "idempotencyKey": "sim-key-bad-01",
+    "type": "generic",
+    "channel": "email",
+    "targetUid": "uid-sim-01",
+    "fromUid": "uid-sim-admin",
+    "title": "Estado inconsistente",
+    "state": "sent",
+    "attempts": 0,
+    "updatedAt": "2026-11-27T05:00:00Z"
+  }
+]

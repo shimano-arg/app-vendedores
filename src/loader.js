@@ -59,18 +59,35 @@ export function installChunkStubs(chunkName, exportNames) {
   for (const name of exportNames) {
     // No sobreescribir si el chunk ya está cargado (defensivo).
     if (_loaded[chunkName]) continue;
+    // R14 §4 H3 (2026-11-30): sanity check sin falsos positivos.
+    //
+    // El check previo `fn === window[name] && fn.name === '' && fn.length === 0`
+    // tenia dos problemas:
+    //   1. `fn === window[name]` comparaba la misma ref — siempre `true`.
+    //   2. `fn.name === '' && fn.length === 0` dispara tambien para las fns
+    //      reales del chunk declaradas como `window.foo = async function() {…}`
+    //      o `function(...rest) {…}` — todas rest-spread valen `length === 0`
+    //      y las asignadas directo a `window.foo` tienen `name === ''`. Era un
+    //      false positive sistematico contra chunks que SI se cargaron bien.
+    //
+    // Fix: marcar el stub con un sentinel `__chunkStub = true`. El sanity
+    // check post-load solo warnea si la fn actual en `window[name]` es el
+    // mismo stub (ie. el chunk realmente no redefinio). Esta señal positiva
+    // es inambigua (no depende de heuristicas de nombre/length).
     // @ts-expect-error — window augmentation runtime-only
-    window[name] = function (...args) {
+    const stub = function (...args) {
       return loadChunk(chunkName).then(() => {
         const fn = window[name];
-        // Sanity check: post-load, window[name] debe ser la implementación real,
-        // NO el mismo stub. Si el chunk no lo redefinió, hay un bug en el chunk.
-        if (fn === window[name] && fn.name === '' && fn.length === 0) {
+        if (fn && fn.__chunkStub === true) {
           console.warn('[loader] chunk', chunkName, 'no redefinió window.' + name);
         }
         return fn.apply(this, args);
       });
     };
+    // @ts-expect-error — custom marker for stub identity.
+    stub.__chunkStub = true;
+    // @ts-expect-error — window augmentation runtime-only
+    window[name] = stub;
   }
 }
 

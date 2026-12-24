@@ -1,0 +1,39 @@
+{
+ "description": null,
+ "friendlyName": null,
+ "labels": null,
+ "schema": [
+  {
+   "name": "assigned_vendor",
+   "type": "STRING"
+  },
+  {
+   "name": "facturas_pendientes",
+   "type": "INTEGER"
+  },
+  {
+   "name": "clientes_con_deuda",
+   "type": "INTEGER"
+  },
+  {
+   "name": "deuda_total_ars",
+   "type": "FLOAT"
+  },
+  {
+   "name": "deuda_vencida_ars",
+   "type": "FLOAT"
+  },
+  {
+   "name": "deuda_al_dia_ars",
+   "type": "FLOAT"
+  },
+  {
+   "name": "proxima_vencimiento",
+   "type": "DATE"
+  },
+  {
+   "name": "_sync_timestamp",
+   "type": "TIMESTAMP"
+  }
+ ]
+}

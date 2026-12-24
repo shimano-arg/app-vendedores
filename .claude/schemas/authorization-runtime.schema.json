@@ -1,0 +1,93 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://shimano-arg/app-vendedores/.claude/schemas/authorization-runtime.schema.json",
+  "title": "AuthorizationRuntime",
+  "description": "Esquema del registro runtime de autorizaciones consultado por el hook PreToolUse R11 hardening. Cada entrada representa un authorized:id emitido para una operacion concreta, con alcance, actor, vigencia y criticidad.",
+  "type": "object",
+  "required": ["schema_version", "updated_at", "entries"],
+  "additionalProperties": false,
+  "properties": {
+    "$schema": {
+      "type": "string",
+      "description": "Opcional: puntero al schema. Permitido para que editores JSON den autocompletado."
+    },
+    "schema_version": {
+      "type": "string",
+      "const": "1.0.0"
+    },
+    "updated_at": {
+      "type": "string",
+      "format": "date-time",
+      "description": "Timestamp ISO 8601 de la ultima edicion del registro (UTC)."
+    },
+    "entries": {
+      "type": "object",
+      "description": "Mapa de id -> entrada. El id es el valor literal que aparece en '# authorized:<id>' en el comando o en el PR body.",
+      "patternProperties": {
+        "^[A-Za-z0-9][A-Za-z0-9._\\-]{2,63}$": {
+          "$ref": "#/definitions/entry"
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  "definitions": {
+    "entry": {
+      "type": "object",
+      "required": ["criticality", "scope", "actor", "valid_until", "reason"],
+      "additionalProperties": false,
+      "properties": {
+        "criticality": {
+          "type": "string",
+          "enum": ["critical", "non_critical"],
+          "description": "critical: operaciones destructivas / deploy / secrets / main push / delete; se aplica fail-closed estricto. non_critical: lint / read / log; permite warning con allow."
+        },
+        "scope": {
+          "type": "array",
+          "description": "Lista de patrones (literales o con wildcard *) que delimitan que operaciones puede autorizar este id. Al menos uno debe matchear un 'operation_kind' derivado del tool_input (ej. 'bash:git-push', 'write:src/**', 'deploy:functions', 'bash:git-reset').",
+          "minItems": 1,
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          }
+        },
+        "actor": {
+          "type": "string",
+          "description": "Identificador del actor autorizado. Se compara contra env CLAUDE_AGENT_ID o, si no esta definido, contra session_id del tool call. Un '*' permite cualquier actor (solo para non_critical).",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "valid_until": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Timestamp ISO 8601 en UTC despues del cual la autorizacion expira. El hook compara contra (Get-Date).ToUniversalTime()."
+        },
+        "reason": {
+          "type": "string",
+          "description": "Motivo libre (auditoria).",
+          "minLength": 3,
+          "maxLength": 512
+        },
+        "linked_pr": {
+          "type": ["string", "null"],
+          "description": "Numero/URL de PR GitHub relacionado, si aplica.",
+          "maxLength": 256
+        },
+        "linked_contract": {
+          "type": ["string", "null"],
+          "description": "task_id del Goal Contract en .claude/contracts/active/ al que corresponde, si aplica.",
+          "maxLength": 128
+        },
+        "is_selftest": {
+          "type": "boolean",
+          "description": "Opcional. Si true, la entrada SOLO puede ser usada durante los self-tests PowerShell (requiere env var CLAUDE_R11_ALLOW_SELFTEST=1). En runtime productivo el hook las rechaza con FailedCheck='selftest_entry_in_production'. Las entradas reales no deben llevar este campo o deben ponerlo en false."
+        },
+        "require_session_id_match": {
+          "type": "boolean",
+          "description": "Opcional, defense-in-depth. Si true, el hook exige que entry.actor tambien matchee el session_id del tool call (no solo CLAUDE_AGENT_ID). Util cuando la entrada autoriza una operacion especifica a un unico session_id conocido, bloqueando spoofing via env var CLAUDE_AGENT_ID. Default: false (compat: entry.actor matchea solo CLAUDE_AGENT_ID o session_id como fallback)."
+        }
+      }
+    }
+  }
+}

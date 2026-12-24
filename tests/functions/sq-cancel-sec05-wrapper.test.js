@@ -11,6 +11,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
   cancelSqInSap,
+  runSqCancelExpired,
   runSqCancelManualBulk,
   slBody,
   verifySqCanBeCancelled,
@@ -44,7 +45,9 @@ describe('SEC-05 — verify / cancel con respuestas {status, body}', () => {
           ],
         })
       )
-      .mockResolvedValueOnce(ok({ DocumentLines: [{ TargetType: -1 }] }));
+      .mockResolvedValueOnce(
+        ok({ DocumentLines: [{ LineStatus: 'bost_Open', Quantity: 2, RemainingOpenQuantity: 2 }] })
+      );
     const r = await verifySqCanBeCancelled({ slFetch }, '2000100');
     expect(r).toEqual({ canCancel: true, reason: '' });
   });
@@ -135,7 +138,9 @@ describe('SEC-05 — bulk manual: un Cancel fallido NO marca líneas canceladas'
       .mockResolvedValueOnce(
         ok({ value: [{ DocEntry: 100, DocumentStatus: 'bost_Open', Cancelled: 'tNO' }] })
       )
-      .mockResolvedValueOnce(ok({ DocumentLines: [] }))
+      .mockResolvedValueOnce(
+        ok({ DocumentLines: [{ LineStatus: 'bost_Open', Quantity: 2, RemainingOpenQuantity: 2 }] })
+      )
       .mockResolvedValueOnce(ok({ value: [{ DocEntry: 100 }] }))
       .mockResolvedValueOnce({ status: 400, body: {} });
     const r = await runSqCancelManualBulk({ fbDb, slFetch }, ['p1'], 'admin@test.invalid');
@@ -151,11 +156,97 @@ describe('SEC-05 — bulk manual: un Cancel fallido NO marca líneas canceladas'
       .mockResolvedValueOnce(
         ok({ value: [{ DocEntry: 100, DocumentStatus: 'bost_Open', Cancelled: 'tNO' }] })
       )
-      .mockResolvedValueOnce(ok({ DocumentLines: [] }))
+      .mockResolvedValueOnce(
+        ok({ DocumentLines: [{ LineStatus: 'bost_Open', Quantity: 2, RemainingOpenQuantity: 2 }] })
+      )
       .mockResolvedValueOnce(ok({ value: [{ DocEntry: 100 }] }))
       .mockResolvedValueOnce({ status: 204, body: null });
     const r = await runSqCancelManualBulk({ fbDb, slFetch }, ['p1'], 'admin@test.invalid');
     expect(r.cancelledCount).toBe(1);
     expect(fbDb._store.pedido.lines[0].state).toBe('cancelled');
+  });
+});
+
+// 2026-12-24: el Service Layer de esta company NO devuelve TargetType en las
+// líneas (0 de 97.566 en la copia de BigQuery). El control de "ya tiene otro
+// documento" no frenaba nada. Ahora se mira lo que SAP sí informa.
+describe('SEC-05 — solo se cancela una SQ intacta', () => {
+  const header = () =>
+    ok({ value: [{ DocEntry: 100, DocumentStatus: 'bost_Open', Cancelled: 'tNO' }] });
+  const linea = (Quantity, RemainingOpenQuantity = Quantity, LineStatus = 'bost_Open') => ({
+    LineStatus,
+    Quantity,
+    RemainingOpenQuantity,
+  });
+  const verificar = (DocumentLines, unidades) =>
+    verifySqCanBeCancelled(
+      {
+        slFetch: vi
+          .fn()
+          .mockResolvedValueOnce(header())
+          .mockResolvedValueOnce(ok({ DocumentLines })),
+      },
+      '2000100',
+      unidades
+    );
+
+  it('I1: una línea ya cerrada (parte pasó a orden o factura) → no se cancela', async () => {
+    const r = await verificar([linea(3), linea(2, 0, 'bost_Close')]);
+    expect(r.canCancel).toBe(false);
+    expect(r.reason).toMatch(/usada en parte/);
+  });
+  it('I2: línea abierta pero consumida en parte → no se cancela', async () => {
+    const r = await verificar([linea(2, 1)]);
+    expect(r.canCancel).toBe(false);
+    expect(r.reason).toMatch(/usada en parte/);
+  });
+  it('I3: sin líneas, o sin los datos para decidir → no se cancela', async () => {
+    expect((await verificar([])).canCancel).toBe(false);
+    expect((await verificar([{ LineStatus: 'bost_Open' }])).canCancel).toBe(false);
+    expect((await verificar([{ Quantity: 2, RemainingOpenQuantity: 2 }])).canCancel).toBe(false);
+  });
+  it('I4: SAP tiene otras unidades que las vencidas en la app → no se cancela', async () => {
+    const r = await verificar([linea(5), linea(10)], 5);
+    expect(r.canCancel).toBe(false);
+    expect(r.reason).toMatch(/15 unidades en SAP y 5 vencidas/);
+  });
+  it('I5: intacta y con las mismas unidades → se puede cancelar', async () => {
+    expect(await verificar([linea(5), linea(10)], 15)).toEqual({ canCancel: true, reason: '' });
+  });
+  it('I6: la corrida automática compara unidades y no manda el Cancel', async () => {
+    const pedido = {
+      stage: 'confirmed',
+      closedAt: null,
+      confirmedAt: '2026-10-01T00:00:00.000Z',
+      transferidoSAP: { docNum: '2000100' },
+      lines: [
+        { code: 'A', state: 'confirmed', qtyOpen: 5 },
+        { code: 'B', state: 'BO', qtyOpen: 6 },
+      ],
+    };
+    const fbDb = {
+      collection: (name) => ({
+        where: () => ({ get: async () => [{ id: 'p1', data: () => pedido }] }),
+        doc: () => ({
+          get: async () => ({
+            exists: name === 'app_config',
+            data: () => ({ sqCancelMode: 'active' }),
+          }),
+          set: async () => {},
+        }),
+      }),
+    };
+    const slFetch = vi
+      .fn()
+      .mockResolvedValueOnce(header())
+      .mockResolvedValueOnce(ok({ DocumentLines: [linea(5), linea(6)] }));
+    const r = await runSqCancelExpired({
+      fbDb,
+      slFetch,
+      now: () => new Date('2026-12-24T00:00:00Z'),
+    });
+    expect(r.cancelledCount).toBe(0);
+    expect(r.skipped[0].reason).toMatch(/11 unidades en SAP y 5 vencidas/);
+    expect(slFetch).toHaveBeenCalledTimes(2);
   });
 });

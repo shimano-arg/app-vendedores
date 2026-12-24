@@ -3,6 +3,17 @@
 // como side-effect y también exporta las fns nombradas; usamos side-effect
 // porque forecast.js corre en el chunk lazy y window ya está disponible.
 import '../pure/sales-plan-parser.js';
+import {
+  backorderSinCubrir,
+  COLUMNAS,
+  esDescontinuado,
+  mesAPedir,
+  mesesEntre,
+  nombreMes,
+  promedioVenta,
+  recomendarMes,
+} from '../pure/forecast-recomendado.js';
+import { escapeAttr, jsArgAttr } from '../pure/html-safe.js';
 
 // Globals leidos del entorno (declarados en index.html inline o bundle previo):
 // fbDb, currentUser, XLSX (cdn), escapeHtml. Mismo patron que otros dominios.
@@ -40,7 +51,7 @@ let _forecastStatHistoryCache = null; // { [sub]: [{ds, y}] } cache lazy on-dema
 
 // v1109+ (Fase 3A): Tabla Recomendación de Compra — combina sales plans +
 // stock_snapshot + sku_ventas_snapshot para computar recomendado por SKU.
-let _recoStockSnapshot = null; // {warehouseBreakdown: {sku:{'11':n,'12':n,...}}, backorderBySku: {sku:n}}
+let _recoStockSnapshot = null; // {warehouseBreakdown: {sku:{'11':n,'12':n,...}}, backorder: {sku:n}}
 let _recoVentasSnapshot = null; // { [SKU upper]: {meses: {'YYYY-MM': {qty,ars}}} }
 let _recoFilterMinRec = true; // "solo mostrar SKUs con recomendado > 0"
 let _recoFilterFamilia = 'all'; // 'all' | 'rods' | 'reels'
@@ -51,19 +62,11 @@ let _recoSearchText = '';
 let _discontinuedSkus = null; // Set<string upper> o null si no cargado
 let _discontinuedMeta = null; // {updatedAt, updatedBy}
 
-// v1114+ (F3B multiplicador dinámico): multiplicador auto por SKU = venta_2m
-// dividido por venta_6m, con cap. Override manual persistido en Firestore
-// `forecast_config/multipliers` con {skuOverrides: {SKU: {value, updatedBy, updatedAt}}}.
-let _multiplierOverrides = null; // { [SKU upper]: {value, updatedBy, updatedAt} }
-const RECO_MULT_RECENT_MONTHS = 2;
-const RECO_MULT_BASELINE_MONTHS = 6;
-const RECO_MULT_MIN = 0.5;
-const RECO_MULT_MAX = 2.5;
-const RECO_MULT_MIN_BASELINE = 0.1; // evita división por cero
+let _recoOrden = 'recomendado'; // 'recomendado' | 'monto' | 'sinCubrir', se cambia desde las tarjetas
 
-const RECO_HORIZON_MONTHS = 7;
-const RECO_VENTA_PROMEDIO_WINDOW = 3; // meses hacia atrás para promedio venta
-// RECO_DEFAULT_MULTIPLIER removed 2026-10-06 (unused, flagged by biome).
+// Unidades por SKU y mes que piden todos los vendedores. undefined = sin leer;
+// null = no se pudo leer.
+let _recoPlanDemanda;
 
 // Whitelist de emails con acceso al modal FORECAST. Replica el patron de
 // "Analisis" (index.html:12625). Solo Mariano; si otro admin lo necesita
@@ -107,7 +110,7 @@ function _ensureForecastAppleCss() {
   const style = document.createElement('style');
   style.id = 'forecast-apple-css';
   const css =
-    '#forecast-modal .fc-apple *{font-family:-apple-system,BlinkMacSystemFont,"SF Pro Display","SF Pro Text","Helvetica Neue",sans-serif}' +
+    '#forecast-modal .fc-apple *{font-family:var(--font-app)}' +
     '#forecast-modal .fc-apple-close{border:none;background:rgba(120,120,128,.14);width:30px;height:30px;border-radius:50%;cursor:pointer;color:#86868b;font-size:16px;display:flex;align-items:center;justify-content:center;transition:transform .12s ease-out,background .15s ease,color .15s ease}' +
     '#forecast-modal .fc-apple-close:hover{background:rgba(120,120,128,.22);color:#1d1d1f}' +
     '#forecast-modal .fc-apple-close:active{transform:scale(.9);background:rgba(120,120,128,.3)}' +
@@ -272,7 +275,7 @@ function _buildSalesPlanSlotHtml(f) {
     : '<div style="padding:4px 8px;background:#dc2626;color:#fff;border-radius:12px;font-size:10px;font-weight:700;letter-spacing:.4px">FALTA</div>';
   const metaBlock = hasCache
     ? '<div style="display:grid;grid-template-columns:auto 1fr;gap:6px 12px;font-size:11px;padding:10px 12px;background:var(--bg-secondary);border-radius:6px">' +
-      '<div style="color:var(--text-muted);font-weight:600">Archivo</div><div style="color:var(--text-primary);font-family:monospace;word-break:break-all">' +
+      '<div style="color:var(--text-muted);font-weight:600">Archivo</div><div style="color:var(--text-primary);font-family:var(--font-app);word-break:break-all">' +
       escapeHtmlSafe(sourceFilename) +
       '</div>' +
       '<div style="color:var(--text-muted);font-weight:600">Subido</div><div style="color:var(--text-primary)">' +
@@ -281,7 +284,7 @@ function _buildSalesPlanSlotHtml(f) {
       '<div style="color:var(--text-muted);font-weight:600">Por</div><div style="color:var(--text-primary)">' +
       escapeHtmlSafe(uploadedBy) +
       '</div>' +
-      '<div style="color:var(--text-muted);font-weight:600">Snapshot</div><div style="color:var(--text-primary);font-family:monospace">' +
+      '<div style="color:var(--text-muted);font-weight:600">Snapshot</div><div style="color:var(--text-primary);font-family:var(--font-app)">' +
       escapeHtmlSafe(yearMonth) +
       '</div>' +
       '<div style="color:var(--text-muted);font-weight:600">SKUs</div><div style="color:var(--text-primary);font-weight:700">' +
@@ -609,7 +612,7 @@ function _renderForecastStatTabImpl(cont) {
       const total7 = (d.forecast || []).reduce((s, f) => s + (Number(f.y_hat) || 0), 0);
       return (
         '<tr onclick="openForecastStatDetail(\'' +
-        escapeHtmlSafe(d.id) +
+        escapeAttr(d.id) +
         '\')" style="cursor:pointer;border-bottom:1px solid var(--border-subtle)" onmouseover="this.style.background=\'var(--bg-secondary)\'" onmouseout="this.style.background=\'transparent\'">' +
         '<td style="padding:8px 10px;font-weight:700;color:var(--text-primary)">' +
         escapeHtmlSafe(d.subfamilia || d.id) +
@@ -905,6 +908,7 @@ window.openForecastModal = async function () {
   }
   const el = _renderModalShell();
   el.style.display = 'block';
+  _recoPlanDemanda = undefined; // los vendedores lo cambian durante el día
   // Fase 1: cargar Sales Plans caches + renderizar tab default.
   _renderSalesPlansTab();
   _loadSalesPlanCaches()
@@ -921,99 +925,19 @@ window.closeForecastModal = function () {
 // F3A — Tabla Recomendación de Compra (tab Sales Plans)
 // ---------------------------------------------------------------------------
 
-async function _loadMultiplierOverrides() {
-  if (!window.fbDb) return;
+// El navegador no lee el Plan de demanda: el total lo entrega el servidor.
+async function _loadPlanDemanda() {
   try {
-    const doc = await window.fbDb.collection('forecast_config').doc('multipliers').get();
-    if (doc.exists) {
-      const d = doc.data() || {};
-      _multiplierOverrides = d.skuOverrides || {};
-    } else {
-      _multiplierOverrides = {};
-    }
+    const r = await window.firebase
+      .app()
+      .functions('southamerica-east1')
+      .httpsCallable('planDemandaCF')({ accion: 'totales', meses: 24 });
+    if (!r.data.porMes) throw new Error('respuesta sin detalle por mes');
+    _recoPlanDemanda = r.data.porMes;
   } catch (e) {
-    console.warn('[FORECAST reco] load multipliers fail:', e && e.message);
-    _multiplierOverrides = {};
+    console.warn('[FORECAST reco] plan de demanda:', e && (e.code || e.message));
+    _recoPlanDemanda = null;
   }
-}
-
-async function _saveMultiplierOverride(skuUpper, value) {
-  if (!window.fbDb) return;
-  if (!_multiplierOverrides) _multiplierOverrides = {};
-  const uid = (window.currentUser && window.currentUser.email) || 'unknown';
-  _multiplierOverrides[skuUpper] = {
-    value: Number(value),
-    updatedAt: new Date().toISOString(),
-    updatedBy: uid,
-  };
-  await window.fbDb.collection('forecast_config').doc('multipliers').set({
-    skuOverrides: _multiplierOverrides,
-    updatedAt: new Date().toISOString(),
-    updatedBy: uid,
-  });
-}
-
-async function _removeMultiplierOverride(skuUpper) {
-  if (!window.fbDb || !_multiplierOverrides) return;
-  delete _multiplierOverrides[skuUpper];
-  const uid = (window.currentUser && window.currentUser.email) || 'unknown';
-  await window.fbDb.collection('forecast_config').doc('multipliers').set({
-    skuOverrides: _multiplierOverrides,
-    updatedAt: new Date().toISOString(),
-    updatedBy: uid,
-  });
-}
-
-// Auto multiplier: recent/baseline con cap. Retorna {value, source: 'auto'|'fallback'|'default', recent, baseline}.
-function _computeMultiplierAuto(skuUpper) {
-  const rec = _recoVentasSnapshot && _recoVentasSnapshot[skuUpper];
-  if (!rec || !rec.meses) return { value: 1.0, source: 'default', recent: 0, baseline: 0 };
-  const hoy = new Date();
-  const monthsBackKey = (n) => {
-    const d = new Date(hoy.getFullYear(), hoy.getMonth() - n, 1);
-    return String(d.getFullYear()) + '-' + String(d.getMonth() + 1).padStart(2, '0');
-  };
-  const collectAvg = (n) => {
-    let sum = 0;
-    let count = 0;
-    for (let i = 1; i <= n; i++) {
-      const k = monthsBackKey(i);
-      const m = rec.meses[k];
-      if (m && Number.isFinite(Number(m.qty))) {
-        sum += Number(m.qty);
-        count++;
-      }
-    }
-    return count > 0 ? { avg: sum / count, n: count } : { avg: 0, n: 0 };
-  };
-  const rec2 = collectAvg(RECO_MULT_RECENT_MONTHS);
-  const bas6 = collectAvg(RECO_MULT_BASELINE_MONTHS);
-  // Necesitamos al menos 1 mes reciente + 3 meses baseline para calcular auto.
-  if (rec2.n === 0 || bas6.n < 3 || bas6.avg < RECO_MULT_MIN_BASELINE) {
-    return { value: 1.0, source: 'default', recent: rec2.avg, baseline: bas6.avg };
-  }
-  let ratio = rec2.avg / bas6.avg;
-  if (ratio < RECO_MULT_MIN) ratio = RECO_MULT_MIN;
-  if (ratio > RECO_MULT_MAX) ratio = RECO_MULT_MAX;
-  return {
-    value: Math.round(ratio * 100) / 100,
-    source: 'auto',
-    recent: Math.round(rec2.avg * 10) / 10,
-    baseline: Math.round(bas6.avg * 10) / 10,
-  };
-}
-
-function _getEffectiveMultiplier(skuUpper) {
-  // Override manual gana
-  if (_multiplierOverrides && _multiplierOverrides[skuUpper]) {
-    return {
-      value: Number(_multiplierOverrides[skuUpper].value) || 1.0,
-      source: 'manual',
-      auto: _computeMultiplierAuto(skuUpper),
-    };
-  }
-  const auto = _computeMultiplierAuto(skuUpper);
-  return { value: auto.value, source: auto.source, auto };
 }
 
 async function _loadDiscontinuedSkus() {
@@ -1051,29 +975,22 @@ async function _loadRecoData() {
   if (!window.fbDb) throw new Error('Firestore no inicializado');
   const promises = [];
   if (!_discontinuedSkus) promises.push(_loadDiscontinuedSkus());
-  if (!_multiplierOverrides) promises.push(_loadMultiplierOverrides());
+  if (_recoPlanDemanda === undefined) promises.push(_loadPlanDemanda());
   if (!_recoStockSnapshot) {
     promises.push(
-      window.fbDb
-        .collection('app_config')
-        .doc('stock_snapshot')
-        .get()
-        .then((d) => {
-          const data = d.exists ? d.data() : {};
-          let wh = {};
-          let bo = {};
-          try {
-            wh = data.warehouseBreakdown ? JSON.parse(data.warehouseBreakdown) : {};
-          } catch {
-            wh = {};
-          }
-          try {
-            bo = data.backorderBySku ? JSON.parse(data.backorderBySku) : {};
-          } catch {
-            bo = {};
-          }
-          _recoStockSnapshot = { warehouseBreakdown: wh, backorderBySku: bo };
-        })
+      Promise.all(
+        ['stock_snapshot', 'stock_snapshot_app'].map((id) =>
+          window.fbDb.collection('app_config').doc(id).get()
+        )
+      ).then(([stock, app]) => {
+        // Sin esto el recomendado daría cualquier número.
+        const wh = stock.exists && stock.data().warehouseBreakdown;
+        if (!wh) throw new Error('no se pudo leer el stock');
+        // El backorder válido es el que genera la app, no el de SAP.
+        const backorder = app.exists && app.data().backorderBySkuApp;
+        if (!backorder) throw new Error('no se pudo leer el backorder');
+        _recoStockSnapshot = { warehouseBreakdown: JSON.parse(wh), backorder };
+      })
     );
   }
   if (!_recoVentasSnapshot) {
@@ -1095,35 +1012,11 @@ async function _loadRecoData() {
   await Promise.all(promises);
 }
 
-function _computeVentaMensualPromedio(skuUpper) {
-  // Promedio de los últimos RECO_VENTA_PROMEDIO_WINDOW meses cerrados
-  // (excluye el mes actual parcial).
-  const rec = _recoVentasSnapshot && _recoVentasSnapshot[skuUpper];
-  if (!rec || !rec.meses) return 0;
-  const hoy = new Date();
-  const monthsBack = [];
-  for (let i = 1; i <= RECO_VENTA_PROMEDIO_WINDOW; i++) {
-    const d = new Date(hoy.getFullYear(), hoy.getMonth() - i, 1);
-    monthsBack.push(String(d.getFullYear()) + '-' + String(d.getMonth() + 1).padStart(2, '0'));
-  }
-  let sum = 0;
-  let n = 0;
-  monthsBack.forEach((k) => {
-    const m = rec.meses[k];
-    if (m && Number.isFinite(Number(m.qty))) {
-      sum += Number(m.qty);
-      n++;
-    }
-  });
-  return n > 0 ? sum / n : 0;
-}
-
 function _computeSalesPlanFuturo(row) {
   // Suma los meses de row.months desde el mes actual (inclusive) hasta el
   // último mes del sales plan. Los meses son 'YYYY-MM'.
   if (!row || !row.months) return 0;
-  const hoy = new Date();
-  const currentKey = String(hoy.getFullYear()) + '-' + String(hoy.getMonth() + 1).padStart(2, '0');
+  const currentKey = _yearMonthNow();
   let sum = 0;
   Object.keys(row.months).forEach((k) => {
     if (k >= currentKey) sum += Number(row.months[k] || 0);
@@ -1131,19 +1024,26 @@ function _computeSalesPlanFuturo(row) {
   return sum;
 }
 
+function _mesRecomendado() {
+  return mesAPedir([_salesPlanCaches.rods, _salesPlanCaches.reels], _yearMonthNow());
+}
+
 function _computeRecommendations() {
   // Combina Rods + Reels sales plans + stock + backorder + ventas promedio.
   // Retorna array de rows con todos los campos + recomendado.
   const rows = [];
   const familias = ['rods', 'reels'];
+  const actual = _yearMonthNow();
+  const objetivo = _mesRecomendado();
+  const meses = mesesEntre(actual, objetivo);
   for (const fam of familias) {
     const cache = _salesPlanCaches[fam];
     if (!cache || !cache.rows) continue;
     for (const spRow of cache.rows) {
       const sku = String(spRow.sku || '').trim();
       const skuUpper = sku.toUpperCase();
-      // v1112: skipeamos SKUs descontinuados (Mariano los marca desde la UI).
-      if (_discontinuedSkus && _discontinuedSkus.has(skuUpper)) continue;
+      const discManual = !!(_discontinuedSkus && _discontinuedSkus.has(skuUpper));
+      const discExcel = esDescontinuado(spRow.estado);
       const stockWh =
         (_recoStockSnapshot &&
           _recoStockSnapshot.warehouseBreakdown &&
@@ -1152,24 +1052,31 @@ function _computeRecommendations() {
       const stockLibre = Number(stockWh['11'] || 0);
       const enTransito = Number(stockWh['12'] || 0);
       const backorder = Number(
-        (_recoStockSnapshot &&
-          _recoStockSnapshot.backorderBySku &&
-          _recoStockSnapshot.backorderBySku[sku]) ||
+        (_recoStockSnapshot && _recoStockSnapshot.backorder && _recoStockSnapshot.backorder[sku]) ||
           0
       );
-      const ventaMensual = _computeVentaMensualPromedio(skuUpper);
+      const ventas = _recoVentasSnapshot[skuUpper]?.meses;
+      const venta3 = promedioVenta(ventas, actual, 3);
+      const venta6 = promedioVenta(ventas, actual, 6);
       const salesPlanFut = _computeSalesPlanFuturo(spRow);
       const moq = Number(spRow.moq || 0);
-      // v1114 F3B: multiplicador auto (recent/baseline) o override manual.
-      const multInfo = _getEffectiveMultiplier(skuUpper);
-      const multiplier = multInfo.value;
-      const demandaEsperada = ventaMensual * multiplier * RECO_HORIZON_MONTHS;
-      const balance = stockLibre + enTransito + salesPlanFut - backorder - demandaEsperada;
-      let recomendado = 0;
-      if (balance < 0) {
-        const deficit = -balance;
-        recomendado = moq > 0 ? Math.max(moq, Math.ceil(deficit / moq) * moq) : Math.ceil(deficit);
-      }
+      const plan = _recoPlanDemanda ? _recoPlanDemanda[skuUpper] || {} : null;
+      const planDemanda = plan ? meses.reduce((s, m) => s + (plan[m] || 0), 0) : null;
+      const recomendado =
+        discManual || discExcel
+          ? 0
+          : recomendarMes({
+              stock: stockLibre,
+              transito: enTransito,
+              backorder,
+              ventaMensual: venta3,
+              forecast: spRow.months || {},
+              plan,
+              moq,
+              actual,
+              objetivo,
+            });
+      const fob = Number(spRow.fob || 0);
       rows.push({
         familia: fam,
         sku,
@@ -1178,137 +1085,35 @@ function _computeRecommendations() {
         stockLibre,
         enTransito,
         backorder,
-        ventaMensual: Math.round(ventaMensual * 10) / 10,
+        venta3: Math.round(venta3 * 10) / 10,
+        venta6: Math.round(venta6 * 10) / 10,
+        sinCubrir: backorderSinCubrir({
+          stock: stockLibre,
+          transito: enTransito,
+          backorder,
+          forecast: spRow.months || {},
+          actual,
+          objetivo,
+        }),
         salesPlanFut,
-        multiplier,
-        multSource: multInfo.source, // 'auto' | 'manual' | 'default' | 'fallback'
-        multAuto: multInfo.auto ? multInfo.auto.value : null, // el valor auto si hay override manual
-        demandaEsperada: Math.round(demandaEsperada * 10) / 10,
-        balance: Math.round(balance * 10) / 10,
+        planDemanda,
         recomendado,
+        disc: discManual || discExcel ? 'DISC' : '-',
+        discManual,
+        estado: spRow.estado || '',
+        fob,
+        monto: Math.round(recomendado * fob * 100) / 100,
       });
     }
   }
-  // Ordenar por recomendado descendente
-  rows.sort((a, b) => b.recomendado - a.recomendado);
+  rows.sort((a, b) => b[_recoOrden] - a[_recoOrden]);
   return rows;
-}
-
-function _fmtNumSigned(n) {
-  if (n == null || !Number.isFinite(Number(n))) return '—';
-  const v = Number(n);
-  const abs = Math.abs(v).toLocaleString('es-AR', { maximumFractionDigits: 0 });
-  return (v < 0 ? '−' : '') + abs;
 }
 
 function _fmtInt(n) {
   if (n == null || !Number.isFinite(Number(n))) return '—';
   return Math.round(Number(n)).toLocaleString('es-AR');
 }
-
-// v1114 F3B: celda multiplicador con chip auto/manual + input editable.
-function _buildMultCellHtml(r) {
-  const skuUpper = String(r.sku).trim().toUpperCase();
-  const isManual = r.multSource === 'manual';
-  const isDefault = r.multSource === 'default';
-  const val = Number(r.multiplier || 1.0).toFixed(2);
-  // Color por dirección: >1.05 verde (creciendo), <0.95 rojo (cayendo), medio gris.
-  let dirColor = 'var(--text-muted)';
-  if (r.multiplier > 1.05) dirColor = '#16a34a';
-  else if (r.multiplier < 0.95) dirColor = '#dc2626';
-
-  const chip = isManual
-    ? '<span style="display:inline-block;padding:1px 5px;background:#f59e0b;color:#fff;border-radius:8px;font-size:9px;font-weight:700;margin-left:4px" title="Override manual: pisa el auto">M</span>'
-    : isDefault
-      ? '<span style="display:inline-block;padding:1px 5px;background:#94a3b8;color:#fff;border-radius:8px;font-size:9px;font-weight:700;margin-left:4px" title="Sin datos suficientes: usa 1.0">·</span>'
-      : '<span style="display:inline-block;padding:1px 5px;background:#0d9488;color:#fff;border-radius:8px;font-size:9px;font-weight:700;margin-left:4px" title="Auto = venta 2m / venta 6m">A</span>';
-
-  const resetBtn = isManual
-    ? '<button onclick="resetMultiplier(\'' +
-      escapeHtmlSafe(skuUpper) +
-      '\')" title="Volver al auto" style="margin-left:4px;background:transparent;border:none;cursor:pointer;font-size:12px;color:var(--text-muted);padding:0">↻</button>'
-    : '';
-
-  const autoHint =
-    isManual && r.multAuto != null
-      ? ' <span style="font-size:10px;color:var(--text-muted)" title="Valor auto calculado">(auto ' +
-        Number(r.multAuto).toFixed(2) +
-        ')</span>'
-      : '';
-
-  return (
-    '<span style="display:inline-flex;align-items:center;gap:2px">' +
-    '<span onclick="editMultiplier(this, \'' +
-    escapeHtmlSafe(skuUpper) +
-    '\')" style="cursor:pointer;padding:2px 6px;border-radius:4px;background:var(--bg-secondary);font-variant-numeric:tabular-nums;font-weight:700;color:' +
-    dirColor +
-    '" title="Click para editar">' +
-    val +
-    '</span>' +
-    chip +
-    resetBtn +
-    autoHint +
-    '</span>'
-  );
-}
-
-window.editMultiplier = function (el, skuUpper) {
-  const currentVal = parseFloat(el.textContent) || 1.0;
-  const input = document.createElement('input');
-  input.type = 'number';
-  input.step = '0.05';
-  input.min = '0.1';
-  input.max = '5';
-  input.value = String(currentVal);
-  input.style.cssText =
-    'width:60px;padding:2px 4px;font-size:12px;font-weight:700;text-align:center;border:2px solid #0d9488;border-radius:4px;background:var(--bg-elevated);color:var(--text-primary);font-variant-numeric:tabular-nums';
-  const parent = el.parentNode;
-  parent.replaceChild(input, el);
-  input.focus();
-  input.select();
-
-  const commit = async () => {
-    const v = parseFloat(input.value);
-    if (Number.isNaN(v) || v < 0.1 || v > 5) {
-      _renderRecoSection();
-      return;
-    }
-    if (Math.abs(v - currentVal) < 0.001) {
-      _renderRecoSection();
-      return;
-    }
-    try {
-      await _saveMultiplierOverride(skuUpper, v);
-      _renderRecoSection();
-    } catch (e) {
-      alert('Error guardando: ' + (e.message || e));
-      _renderRecoSection();
-    }
-  };
-
-  const cancel = () => _renderRecoSection();
-
-  input.addEventListener('blur', commit);
-  input.addEventListener('keydown', (ev) => {
-    if (ev.key === 'Enter') {
-      ev.preventDefault();
-      input.blur();
-    } else if (ev.key === 'Escape') {
-      ev.preventDefault();
-      cancel();
-    }
-  });
-};
-
-window.resetMultiplier = async function (skuUpper) {
-  if (!confirm('Volver el multiplicador de ' + skuUpper + ' al cálculo automático?')) return;
-  try {
-    await _removeMultiplierOverride(skuUpper);
-    _renderRecoSection();
-  } catch (e) {
-    alert('Error: ' + (e.message || e));
-  }
-};
 
 function _renderRecoSection() {
   const cont = document.getElementById('reco-section-container');
@@ -1332,7 +1137,7 @@ function _renderRecoSectionImpl(cont) {
     cont.innerHTML = '';
     return;
   }
-  if (!_recoStockSnapshot || !_recoVentasSnapshot) {
+  if (!_recoStockSnapshot || !_recoVentasSnapshot || _recoPlanDemanda === undefined) {
     cont.innerHTML =
       '<div style="padding:40px 18px;text-align:center;color:var(--text-muted)">' +
       '<div style="display:inline-block;width:24px;height:24px;border:3px solid #0d9488;border-top-color:transparent;border-radius:50%;animation:spin 0.8s linear infinite;margin-bottom:10px"></div>' +
@@ -1351,48 +1156,28 @@ function _renderRecoSectionImpl(cont) {
   }
   const allRows = _computeRecommendations();
   const searchLc = _recoSearchText.trim().toLowerCase();
-  const rows = allRows.filter((r) => {
-    if (_recoFilterFamilia !== 'all' && r.familia !== _recoFilterFamilia) return false;
-    if (_recoFilterMinRec && r.recomendado <= 0) return false;
-    if (searchLc) {
-      const hay =
-        r.sku.toLowerCase().includes(searchLc) || r.description.toLowerCase().includes(searchLc);
-      if (!hay) return false;
-    }
-    return true;
-  });
-  const totalReco = allRows.reduce((s, r) => s + r.recomendado, 0);
-  const totalConReco = allRows.filter((r) => r.recomendado > 0).length;
-
-  const nDisc = _discontinuedSkus ? _discontinuedSkus.size : 0;
-  const discChip =
-    nDisc > 0
-      ? '<button onclick="openDiscontinuedModal()" style="padding:6px 12px;background:#9333ea;color:#fff;border:none;border-radius:6px;font-size:12px;font-weight:700;cursor:pointer" title="Gestionar SKUs descontinuados">🚫 ' +
-        _fmtInt(nDisc) +
-        ' descontinuados</button>'
-      : '';
-  // v1355 (2026-10-19): boton "Proximas descontinuaciones" para marcar en bulk
-  // los SKUs que se van a descontinuar en proximos meses. Mismo efecto en
-  // forecast que descontinuar (skipea en _computeRecommendations) pero UX
-  // bulk-marking con checkboxes vs fila-por-fila con 🗑. Pedido Mariano.
-  const upcomingBtn =
-    '<button onclick="openUpcomingDiscontinuedModal()" style="padding:6px 12px;background:#2563eb;color:#fff;border:none;border-radius:6px;font-size:12px;font-weight:700;cursor:pointer" title="Marcar en bulk SKUs que se van a descontinuar">📋 Próximas descontinuaciones</button>';
+  const buscadas = allRows.filter(
+    (r) =>
+      !searchLc ||
+      r.sku.toLowerCase().includes(searchLc) ||
+      r.description.toLowerCase().includes(searchLc)
+  );
+  const deFamilia = buscadas.filter(
+    (r) => _recoFilterFamilia === 'all' || r.familia === _recoFilterFamilia
+  );
+  // Esa tarjeta muestra todos los que esperan mercadería, también los DISC.
+  const rows = deFamilia.filter((r) =>
+    _recoOrden === 'sinCubrir' ? r.sinCubrir > 0 : !_recoFilterMinRec || r.recomendado > 0
+  );
+  const mes = nombreMes(_mesRecomendado());
 
   const header =
-    '<div style="display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-bottom:12px">' +
-    '<div style="flex:1;min-width:280px"><div style="font-size:18px;font-weight:800;color:var(--text-primary)">Recomendación de Compra</div>' +
-    '<div style="font-size:11px;color:var(--text-muted);margin-top:2px">Balance = Stock + Tránsito + Plan − Backorder − (Venta mens. × ' +
-    RECO_HORIZON_MONTHS +
-    'm)</div></div>' +
-    upcomingBtn +
-    '<div style="padding:6px 12px;background:#0d9488;color:#fff;border-radius:6px;font-size:12px;font-weight:700">' +
-    _fmtInt(totalConReco) +
-    ' SKUs con reco</div>' +
-    '<div style="padding:6px 12px;background:#134e4a;color:#fff;border-radius:6px;font-size:12px;font-weight:700">Σ ' +
-    _fmtInt(totalReco) +
-    ' unidades</div>' +
-    discChip +
-    '</div>';
+    '<div style="margin-bottom:12px"><div style="font-size:18px;font-weight:800;color:var(--text-primary)">Recomendación de Compra para ' +
+    mes +
+    '</div>' +
+    '<div style="font-size:11px;color:var(--text-muted);margin-top:2px">Solo lo que falta para ' +
+    mes +
+    ', contando el stock, lo ya pedido y lo que se va a vender antes, más el backorder sin cubrir</div></div>';
 
   const filters =
     '<div style="display:flex;flex-wrap:wrap;gap:8px;margin-bottom:10px;padding:10px;background:var(--bg-secondary);border-radius:6px">' +
@@ -1415,12 +1200,11 @@ function _renderRecoSectionImpl(cont) {
     (_recoFilterMinRec ? ' checked' : '') +
     ' onchange="onRecoFilterMinChange(event)"/>' +
     'Solo con recomendado &gt; 0</label>' +
-    '<button onclick="exportRecoExcel()" style="padding:6px 12px;background:#16a34a;color:#fff;border:none;border-radius:4px;font-size:12px;font-weight:700;cursor:pointer">⬇ Excel</button>' +
+    '<button onclick="exportRecoExcel()" style="padding:6px 12px;background:#16a34a;color:#fff;border:none;border-radius:4px;font-size:12px;font-weight:700;cursor:pointer">⬇ Bajar todo a Excel</button>' +
     '</div>';
 
   const rowsHtml = rows
     .map((r) => {
-      const balColor = r.balance < 0 ? '#dc2626' : r.balance < 50 ? '#f59e0b' : '#16a34a';
       const recColor = r.recomendado > 0 ? '#dc2626' : '#94a3b8';
       return (
         '<tr style="border-bottom:1px solid var(--border-subtle)">' +
@@ -1429,13 +1213,23 @@ function _renderRecoSectionImpl(cont) {
         ';color:#fff;font-size:10px;font-weight:700">' +
         (r.familia === 'rods' ? 'ROD' : 'REEL') +
         '</span></td>' +
-        '<td style="padding:6px 8px;text-align:center;font-family:monospace;font-size:11px;color:var(--text-primary);font-weight:700">' +
+        '<td style="padding:6px 8px;text-align:center;font-family:var(--font-app);font-size:11px;color:var(--text-primary);font-weight:700">' +
         escapeHtmlSafe(r.sku) +
         '</td>' +
         '<td style="padding:6px 8px;font-size:11px;color:var(--text-secondary);max-width:240px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="' +
         escapeHtmlSafe(r.description) +
         '">' +
         escapeHtmlSafe(r.description) +
+        '</td>' +
+        '<td style="padding:6px 8px;text-align:center;font-size:11px;font-weight:700;color:' +
+        (r.disc === 'DISC' ? '#dc2626' : 'var(--text-muted)') +
+        '" title="' +
+        escapeAttr(r.estado || (r.discManual ? 'Marcado a mano' : '')) +
+        '">' +
+        r.disc +
+        '</td>' +
+        '<td style="padding:6px 8px;text-align:center;font-variant-numeric:tabular-nums;color:var(--text-muted);font-size:11px">' +
+        _fmtInt(r.moq) +
         '</td>' +
         '<td style="padding:6px 8px;text-align:center;font-variant-numeric:tabular-nums;color:var(--text-primary)">' +
         _fmtInt(r.stockLibre) +
@@ -1447,24 +1241,16 @@ function _renderRecoSectionImpl(cont) {
         _fmtInt(r.backorder) +
         '</td>' +
         '<td style="padding:6px 8px;text-align:center;font-variant-numeric:tabular-nums;color:var(--text-secondary)">' +
-        _fmtInt(r.ventaMensual) +
-        '</td>' +
-        '<td style="padding:6px 8px;text-align:center">' +
-        _buildMultCellHtml(r) +
+        _fmtInt(r.venta3) +
         '</td>' +
         '<td style="padding:6px 8px;text-align:center;font-variant-numeric:tabular-nums;color:var(--text-secondary)">' +
-        _fmtInt(r.demandaEsperada) +
+        _fmtInt(r.venta6) +
         '</td>' +
         '<td style="padding:6px 8px;text-align:center;font-variant-numeric:tabular-nums;color:var(--text-primary);font-weight:600">' +
         _fmtInt(r.salesPlanFut) +
         '</td>' +
-        '<td style="padding:6px 8px;text-align:center;font-variant-numeric:tabular-nums;font-weight:700;color:' +
-        balColor +
-        '">' +
-        _fmtNumSigned(r.balance) +
-        '</td>' +
-        '<td style="padding:6px 8px;text-align:center;font-variant-numeric:tabular-nums;color:var(--text-muted);font-size:11px">' +
-        _fmtInt(r.moq) +
+        '<td style="padding:6px 8px;text-align:center;font-variant-numeric:tabular-nums;color:var(--text-primary);font-weight:600">' +
+        _fmtInt(r.planDemanda) +
         '</td>' +
         '<td style="padding:6px 8px;text-align:center"><span style="display:inline-block;padding:4px 10px;border-radius:12px;background:' +
         recColor +
@@ -1472,11 +1258,7 @@ function _renderRecoSectionImpl(cont) {
         _fmtInt(r.recomendado) +
         '</span></td>' +
         '<td style="padding:6px 8px;text-align:center">' +
-        '<button onclick="discontinueSku(\'' +
-        escapeHtmlSafe(r.sku) +
-        "', '" +
-        escapeHtmlSafe(r.description.replace(/'/g, '')) +
-        '\')" title="Descontinuar este SKU" style="background:transparent;border:1px solid var(--border-subtle);border-radius:4px;padding:4px 8px;cursor:pointer;font-size:14px;color:var(--text-muted)">🗑</button>' +
+        _botonDescontinuar(r) +
         '</td>' +
         '</tr>'
       );
@@ -1488,22 +1270,17 @@ function _renderRecoSectionImpl(cont) {
   // queda fuera del viewport sin scroll visible.
   const table =
     '<div style="overflow:auto;max-height:60vh;border:1px solid var(--border-subtle);border-radius:8px">' +
-    '<table style="width:100%;min-width:1400px;border-collapse:collapse;font-size:12px">' +
+    '<table style="width:100%;min-width:1340px;border-collapse:collapse;font-size:12px">' +
     '<thead style="background:#0f172a;color:#fff;position:sticky;top:0;z-index:1"><tr>' +
-    '<th style="padding:8px;text-align:center;font-size:10px;text-transform:uppercase">Fam</th>' +
-    '<th style="padding:8px;text-align:center;font-size:10px;text-transform:uppercase">SKU</th>' +
-    '<th style="padding:8px;text-align:center;font-size:10px;text-transform:uppercase">Descripción</th>' +
-    '<th style="padding:8px;text-align:center;font-size:10px;text-transform:uppercase" title="Whs 11 disponible venta">Stock</th>' +
-    '<th style="padding:8px;text-align:center;font-size:10px;text-transform:uppercase" title="Whs 12">Tránsito</th>' +
-    '<th style="padding:8px;text-align:center;font-size:10px;text-transform:uppercase">Backorder</th>' +
-    '<th style="padding:8px;text-align:center;font-size:10px;text-transform:uppercase" title="Promedio últimos 3 meses">Vta/mes</th>' +
-    '<th style="padding:8px;text-align:center;font-size:10px;text-transform:uppercase" title="Multiplicador de tendencia = venta 2m / venta 6m. Editable (click para override).">Multip.</th>' +
-    '<th style="padding:8px;text-align:center;font-size:10px;text-transform:uppercase" title="Vta/mes × 7 meses">Demanda esp.</th>' +
-    '<th style="padding:8px;text-align:center;font-size:10px;text-transform:uppercase" title="Suma columnas Sales Plan desde mes actual">Plan futuro</th>' +
-    '<th style="padding:8px;text-align:center;font-size:10px;text-transform:uppercase">Balance</th>' +
-    '<th style="padding:8px;text-align:center;font-size:10px;text-transform:uppercase">MOQ</th>' +
-    '<th style="padding:8px;text-align:center;font-size:10px;text-transform:uppercase;background:#134e4a">Recomendado</th>' +
-    '<th style="padding:8px;text-align:center;font-size:10px;text-transform:uppercase" title="Descontinuar SKU">Acción</th>' +
+    COLUMNAS.map(
+      (c) =>
+        '<th style="padding:8px;text-align:center;font-size:10px;text-transform:uppercase" title="' +
+        (c.ayuda || '') +
+        '">' +
+        c.titulo +
+        '</th>'
+    ).join('') +
+    '<th style="padding:8px;text-align:center;font-size:10px;text-transform:uppercase" title="Marcar un SKU como descontinuado o quitarle la marca">Acción</th>' +
     '</tr></thead><tbody>' +
     (rows.length
       ? rowsHtml
@@ -1517,12 +1294,136 @@ function _renderRecoSectionImpl(cont) {
     ' de ' +
     _fmtInt(allRows.length) +
     ' SKUs · ' +
-    'Balance = Stock + Tránsito + Plan − Backorder − Demanda. Rojo = quiebre esperado. Recomendado se redondea al múltiplo de MOQ superior.' +
+    'Plan de demanda suma lo que cargaron todos los vendedores hasta ' +
+    mes +
+    '. Recomendado se redondea al múltiplo de MOQ superior. Los DISC no se recomiendan.' +
+    (_recoPlanDemanda
+      ? ''
+      : ' <b style="color:#dc2626">No se pudo leer el Plan de demanda: se calculó solo con la venta. Cerrá y volvé a abrir Forecast.</b>') +
     '</div>';
 
   cont.innerHTML =
-    '<div style="padding:18px 18px 30px">' + header + filters + table + footer + '</div>';
+    '<div style="padding:18px 18px 30px">' +
+    _tarjetas(buscadas, deFamilia) +
+    header +
+    filters +
+    table +
+    footer +
+    '</div>';
 }
+
+function _botonDescontinuar(r) {
+  // Los que marca el Excel se cambian en el Excel.
+  if (r.disc === 'DISC' && !r.discManual) return '';
+  const [accion, titulo, icono] = r.discManual
+    ? ['reactivateSku', 'Quitar la marca de descontinuado', '↩']
+    : ['discontinueSku', 'Descontinuar este SKU', '🗑'];
+  return (
+    '<button onclick="' +
+    accion +
+    '(' +
+    jsArgAttr(r.sku) +
+    ')" title="' +
+    titulo +
+    '" style="background:transparent;border:1px solid var(--border-subtle);border-radius:4px;padding:4px 8px;cursor:pointer;font-size:14px;color:var(--text-muted)">' +
+    icono +
+    '</button>'
+  );
+}
+
+/**
+ * Tarjetas sobre la tabla: Unidades y Monto la ordenan; las demás la filtran.
+ * @param {any[]} buscadas filas según la búsqueda
+ * @param {any[]} deFamilia las mismas, de la familia elegida
+ */
+function _tarjetas(buscadas, deFamilia) {
+  const suma = (filas, campo) => filas.reduce((s, r) => s + r[campo], 0);
+
+  // Leídos antes de guardar el estado y el precio.
+  const viejos = Object.values(_salesPlanCaches).some(
+    (c) => c && c.rows && c.rows.some((r) => r.estado === undefined)
+  );
+  const usd = (n) => (viejos ? '—' : 'US$ ' + _fmtInt(n));
+  const conPedido = deFamilia.filter((r) => r.recomendado > 0);
+  const esperan = deFamilia.filter((r) => r.sinCubrir > 0);
+  const sinPrecio = conPedido.filter((r) => !r.fob).length;
+  const tarjeta = (clave, titulo, valor, detalle, activa, color) =>
+    '<button data-tarjeta="' +
+    clave +
+    '" aria-pressed="' +
+    activa +
+    '" onclick="onRecoTarjeta(\'' +
+    clave +
+    '\')" style="flex:1;min-width:190px;text-align:left;padding:14px 16px;cursor:pointer;border-radius:10px;background:var(--bg-elevated);color:var(--text-primary);border:2px solid ' +
+    (activa ? color : 'var(--border-subtle)') +
+    '"><span style="display:block;font-size:12px;font-weight:700;color:var(--text-muted)">' +
+    titulo +
+    '</span><span style="display:block;font-size:24px;font-weight:800;margin:4px 0;font-variant-numeric:tabular-nums">' +
+    valor +
+    '</span><span style="display:block;font-size:11px;font-weight:400;color:var(--text-muted)">' +
+    detalle +
+    '</span></button>';
+  const familia = (clave, titulo, color) => {
+    const filas = buscadas.filter((r) => r.familia === clave);
+    const activa = _recoFilterFamilia === clave;
+    return tarjeta(
+      clave,
+      titulo,
+      _fmtInt(suma(filas, 'recomendado')) + ' u.',
+      usd(suma(filas, 'monto')) +
+        (activa ? ' · tocá para ver todo' : ' · tocá para ver solo estos'),
+      activa,
+      color
+    );
+  };
+  return (
+    '<div style="display:flex;flex-wrap:wrap;gap:12px;margin-bottom:20px">' +
+    tarjeta(
+      'recomendado',
+      'Unidades',
+      _fmtInt(suma(deFamilia, 'recomendado')),
+      'En ' + _fmtInt(conPedido.length) + ' SKUs · tocá para ordenar',
+      _recoOrden === 'recomendado',
+      '#0d9488'
+    ) +
+    tarjeta(
+      'monto',
+      'Monto',
+      usd(suma(deFamilia, 'monto')),
+      'Precio SUR FOB' +
+        (sinPrecio && !viejos ? ' · ' + _fmtInt(sinPrecio) + ' SKUs sin precio' : '') +
+        ' · tocá para ordenar',
+      _recoOrden === 'monto',
+      '#0d9488'
+    ) +
+    tarjeta(
+      'sinCubrir',
+      'Backorder sin cubrir',
+      _fmtInt(suma(deFamilia, 'sinCubrir')) + ' u.',
+      'En ' +
+        _fmtInt(esperan.length) +
+        ' SKUs, ' +
+        _fmtInt(esperan.filter((r) => r.disc === 'DISC').length) +
+        ' DISC · tocá para ' +
+        (_recoOrden === 'sinCubrir' ? 'ver todo' : 'verlos'),
+      _recoOrden === 'sinCubrir',
+      '#dc2626'
+    ) +
+    familia('rods', 'Cañas', '#0ea5e9') +
+    familia('reels', 'Reels', '#8b5cf6') +
+    '</div>' +
+    (viejos
+      ? '<div role="status" style="margin-bottom:16px;padding:10px 14px;border-radius:8px;border:1px solid #d97706;font-size:12px;color:var(--text-primary)">Para ver los descontinuados y el monto, volvé a cargar los Excel de Rods y Reels con “Reemplazar Excel”. Hasta entonces la recomendación puede incluir descontinuados.</div>'
+      : '')
+  );
+}
+
+window.onRecoTarjeta = function (clave) {
+  if (clave === 'rods' || clave === 'reels')
+    _recoFilterFamilia = _recoFilterFamilia === clave ? 'all' : clave;
+  else _recoOrden = clave === 'sinCubrir' && _recoOrden === clave ? 'recomendado' : clave;
+  _renderRecoSection();
+};
 
 window.onRecoSearchChange = function (ev) {
   _recoSearchText = ev.target.value || '';
@@ -1553,61 +1454,20 @@ window.exportRecoExcel = function () {
     return;
   }
   const rows = _computeRecommendations();
+  const familias = { rods: 'Rods (Cañas)', reels: 'Reels' };
   const aoa = [
-    [
-      'Familia',
-      'SKU',
-      'Descripción',
-      'Stock',
-      'Tránsito',
-      'Backorder',
-      'Vta prom/mes',
-      'Multiplicador',
-      'Origen mult',
-      'Demanda esp. 7m',
-      'Sales Plan futuro',
-      'Balance',
-      'MOQ',
-      'Recomendado',
-    ],
+    [...COLUMNAS.map((c) => c.titulo), 'Backorder sin cubrir', 'Precio FOB US$', 'Monto US$'],
+    ...rows.map((r) => [
+      ...COLUMNAS.map((c) => (c.campo === 'familia' ? familias[r.familia] : r[c.campo])),
+      r.sinCubrir,
+      r.fob || null,
+      r.fob ? r.monto : null,
+    ]),
   ];
-  for (const r of rows) {
-    aoa.push([
-      r.familia === 'rods' ? 'Rods (Cañas)' : 'Reels',
-      r.sku,
-      r.description,
-      r.stockLibre,
-      r.enTransito,
-      r.backorder,
-      r.ventaMensual,
-      r.multiplier,
-      r.multSource || 'auto',
-      r.demandaEsperada,
-      r.salesPlanFut,
-      r.balance,
-      r.moq,
-      r.recomendado,
-    ]);
-  }
   const ws = XLSX.utils.aoa_to_sheet(aoa);
-  ws['!cols'] = [
-    { wch: 14 }, // Familia
-    { wch: 18 }, // SKU
-    { wch: 40 }, // Descripción
-    { wch: 8 }, // Stock
-    { wch: 10 }, // Tránsito
-    { wch: 11 }, // Backorder
-    { wch: 12 }, // Vta prom/mes
-    { wch: 12 }, // Multiplicador
-    { wch: 11 }, // Origen mult
-    { wch: 15 }, // Demanda esp 7m
-    { wch: 16 }, // Sales Plan futuro
-    { wch: 10 }, // Balance
-    { wch: 8 }, // MOQ
-    { wch: 12 }, // Recomendado
-  ];
+  ws['!cols'] = [...COLUMNAS.map((c) => ({ wch: c.ancho })), { wch: 20 }, { wch: 15 }, { wch: 12 }];
   const wb = XLSX.utils.book_new();
-  XLSX.utils.book_append_sheet(wb, ws, 'Recomendación');
+  XLSX.utils.book_append_sheet(wb, ws, 'Pedido ' + nombreMes(_mesRecomendado()));
   const hoy = new Date();
   const stamp =
     hoy.getFullYear() +
@@ -1619,15 +1479,14 @@ window.exportRecoExcel = function () {
 };
 
 // v1112 F3B: descontinuar / reactivar SKUs.
-window.discontinueSku = async function (sku, description) {
+window.discontinueSku = async function (sku) {
   if (!_discontinuedSkus) _discontinuedSkus = new Set();
   const upper = String(sku).trim().toUpperCase();
-  const label = description ? sku + ' — ' + description.slice(0, 60) : sku;
   if (
     !confirm(
       'Descontinuar ' +
-        label +
-        '?\n\nQuedará excluido del cálculo de recomendación de compra hasta que lo reactives desde el chip "Descontinuados".'
+        sku +
+        '?\n\nQueda marcado como DISC y sin recomendación. Para volver atrás, buscalo en la tabla sin el filtro de recomendado y tocá ↩.'
     )
   ) {
     return;
@@ -1648,351 +1507,9 @@ window.reactivateSku = async function (sku) {
   _discontinuedSkus.delete(upper);
   try {
     await _saveDiscontinuedSkus();
-    _renderDiscontinuedModal();
     _renderRecoSection();
   } catch (e) {
     _discontinuedSkus.add(upper);
-    alert('Error guardando: ' + (e.message || e));
-  }
-};
-
-window.openDiscontinuedModal = function () {
-  const existing = document.getElementById('discontinued-skus-modal');
-  if (existing) existing.remove();
-  const el = document.createElement('div');
-  el.id = 'discontinued-skus-modal';
-  el.style.cssText =
-    'position:fixed;inset:0;background:rgba(15,23,42,.65);z-index:2100;display:flex;align-items:center;justify-content:center;padding:3vh';
-  el.onclick = (ev) => {
-    if (ev.target === el) el.remove();
-  };
-  el.innerHTML =
-    '<div id="discontinued-modal-content" style="background:var(--bg-elevated);border-radius:12px;padding:24px;max-width:640px;width:100%;max-height:90vh;overflow:auto;box-shadow:0 20px 60px rgba(0,0,0,.4)"></div>';
-  document.body.appendChild(el);
-  _renderDiscontinuedModal();
-};
-
-// v1355: ver bloque "Proximas descontinuaciones" al final del archivo.
-
-function _renderDiscontinuedModal() {
-  const cont = document.getElementById('discontinued-modal-content');
-  if (!cont) return;
-  const list = _discontinuedSkus ? Array.from(_discontinuedSkus).sort() : [];
-  // Buscar descripción en los sales plans caches por si esta cargado
-  const skuToDesc = {};
-  for (const fam of ['rods', 'reels']) {
-    const cache = _salesPlanCaches[fam];
-    if (cache && cache.rows) {
-      for (const r of cache.rows) {
-        skuToDesc[String(r.sku).trim().toUpperCase()] = r.description || '';
-      }
-    }
-  }
-  const head =
-    '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px">' +
-    '<div><div style="font-size:18px;font-weight:800;color:var(--text-primary)">SKUs descontinuados</div>' +
-    '<div style="font-size:11px;color:var(--text-muted);margin-top:2px">' +
-    list.length +
-    ' SKUs excluidos del cálculo de Recomendación de Compra' +
-    '</div></div>' +
-    '<button onclick="document.getElementById(\'discontinued-skus-modal\').remove()" style="background:transparent;border:1px solid var(--border-subtle);border-radius:6px;padding:6px 12px;cursor:pointer;font-weight:700">Cerrar</button>' +
-    '</div>';
-  const body =
-    list.length === 0
-      ? '<div style="padding:40px;text-align:center;color:var(--text-muted)">No hay SKUs descontinuados.<br><br>Podés descontinuar SKUs desde el botón 🗑 en cada fila de la tabla Recomendación de Compra.</div>'
-      : '<div style="display:flex;flex-direction:column;gap:6px">' +
-        list
-          .map((sku) => {
-            const desc = skuToDesc[sku] || '';
-            return (
-              '<div style="display:flex;align-items:center;gap:10px;padding:10px 12px;background:var(--bg-secondary);border-radius:6px">' +
-              '<div style="flex:1"><div style="font-family:monospace;font-weight:700;color:var(--text-primary)">' +
-              escapeHtmlSafe(sku) +
-              '</div>' +
-              (desc
-                ? '<div style="font-size:11px;color:var(--text-muted);margin-top:2px">' +
-                  escapeHtmlSafe(desc) +
-                  '</div>'
-                : '') +
-              '</div>' +
-              '<button onclick="reactivateSku(\'' +
-              escapeHtmlSafe(sku) +
-              '\')" style="padding:6px 12px;background:#16a34a;color:#fff;border:none;border-radius:4px;font-size:11px;font-weight:700;cursor:pointer">↻ Reactivar</button>' +
-              '</div>'
-            );
-          })
-          .join('') +
-        '</div>';
-  cont.innerHTML = head + body;
-}
-
-// v1355 (2026-10-19): modal bulk-marking "Proximas descontinuaciones".
-// Mariano pidio poder marcar varios SKUs a la vez (vs fila-por-fila con 🗑).
-// Lista completa de SKUs del sales plan actual (rods + reels, dedupe) con
-// checkbox pre-tildado si ya estan en _discontinuedSkus. Al guardar sincroniza
-// el Set con lo tildado (agrega los nuevos, saca los destildados de los que
-// vemos en el DOM).
-// NOTA XSS: usamos createElement + textContent para todo contenido variable
-// (SKU, descripcion, texto de busqueda). Innerhtml solo con strings literales
-// controlados por nosotros, nunca con datos del sales plan.
-let _upcomingSearchText = '';
-
-function _collectAllSkusFromSalesPlan() {
-  const map = new Map();
-  for (const fam of ['rods', 'reels']) {
-    const cache = _salesPlanCaches[fam];
-    if (!cache || !Array.isArray(cache.rows)) continue;
-    for (const r of cache.rows) {
-      const sku = String(r.sku || '').trim();
-      if (!sku) continue;
-      const upper = sku.toUpperCase();
-      map.set(upper, {
-        sku,
-        skuUpper: upper,
-        description: r.description || '',
-        familia: fam,
-      });
-    }
-  }
-  return Array.from(map.values()).sort((a, b) => a.skuUpper.localeCompare(b.skuUpper));
-}
-
-function _makeEl(tag, styleStr, textContent) {
-  const el = document.createElement(tag);
-  if (styleStr) el.style.cssText = styleStr;
-  if (textContent != null) el.textContent = textContent;
-  return el;
-}
-
-function _buildUpcomingRow(row, isDisc) {
-  const label = _makeEl(
-    'label',
-    'display:flex;align-items:center;gap:10px;padding:8px 10px;background:' +
-      (isDisc ? 'rgba(147,51,234,.08)' : 'var(--bg-secondary)') +
-      ';border-radius:5px;cursor:pointer;transition:background .1s'
-  );
-  const cb = document.createElement('input');
-  cb.type = 'checkbox';
-  cb.setAttribute('data-upcoming-sku', row.skuUpper);
-  cb.checked = !!isDisc;
-  cb.style.cssText = 'margin:0;flex-shrink:0;cursor:pointer;width:16px;height:16px';
-  label.appendChild(cb);
-  const badge = _makeEl(
-    'span',
-    'display:inline-block;padding:1px 6px;border-radius:8px;background:' +
-      (row.familia === 'rods' ? '#0ea5e9' : '#8b5cf6') +
-      ';color:#fff;font-size:9px;font-weight:700;margin-right:6px',
-    row.familia === 'rods' ? 'ROD' : 'REEL'
-  );
-  label.appendChild(badge);
-  const content = _makeEl('div', 'flex:1;min-width:0');
-  content.appendChild(
-    _makeEl(
-      'div',
-      'font-family:monospace;font-weight:700;color:var(--text-primary);font-size:12px',
-      row.sku
-    )
-  );
-  if (row.description) {
-    content.appendChild(
-      _makeEl(
-        'div',
-        'font-size:11px;color:var(--text-muted);margin-top:1px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap',
-        row.description
-      )
-    );
-  }
-  label.appendChild(content);
-  return label;
-}
-
-function _renderUpcomingDiscontinuedListOnly() {
-  const listEl = document.getElementById('upcoming-disc-list');
-  if (!listEl) return;
-  const all = _collectAllSkusFromSalesPlan();
-  const q = _upcomingSearchText.toLowerCase();
-  const filtered = q
-    ? all.filter(
-        (r) =>
-          r.skuUpper.toLowerCase().includes(q) || (r.description || '').toLowerCase().includes(q)
-      )
-    : all;
-  while (listEl.firstChild) listEl.removeChild(listEl.firstChild);
-  if (filtered.length === 0) {
-    const empty = _makeEl(
-      'div',
-      'padding:30px;text-align:center;color:var(--text-muted)',
-      q
-        ? 'Sin resultados para "' + _upcomingSearchText + '".'
-        : 'No hay SKUs cargados en el sales plan.'
-    );
-    listEl.appendChild(empty);
-    return;
-  }
-  const wrap = _makeEl('div', 'display:flex;flex-direction:column;gap:3px');
-  const currentSet = _discontinuedSkus || new Set();
-  for (const r of filtered) {
-    wrap.appendChild(_buildUpcomingRow(r, currentSet.has(r.skuUpper)));
-  }
-  listEl.appendChild(wrap);
-}
-
-window.onUpcomingSearchChange = function (ev) {
-  _upcomingSearchText = String((ev && ev.target && ev.target.value) || '').trim();
-  _renderUpcomingDiscontinuedListOnly();
-};
-
-function _renderUpcomingDiscontinuedModal() {
-  const cont = document.getElementById('upcoming-disc-content');
-  if (!cont) return;
-  while (cont.firstChild) cont.removeChild(cont.firstChild);
-  const all = _collectAllSkusFromSalesPlan();
-  const nDiscCurrent = _discontinuedSkus ? _discontinuedSkus.size : 0;
-  // Header.
-  const head = _makeEl(
-    'div',
-    'display:flex;justify-content:space-between;align-items:flex-start;gap:12px;margin-bottom:14px;flex-shrink:0'
-  );
-  const headLeft = _makeEl('div');
-  headLeft.appendChild(
-    _makeEl(
-      'div',
-      'font-size:18px;font-weight:800;color:var(--text-primary)',
-      'Próximas descontinuaciones'
-    )
-  );
-  headLeft.appendChild(
-    _makeEl(
-      'div',
-      'font-size:11px;color:var(--text-muted);margin-top:2px',
-      all.length +
-        ' SKUs en el sales plan actual · ' +
-        nDiscCurrent +
-        ' ya descontinuados. Marcá los que se vayan a descontinuar en los próximos meses — el forecast los va a desestimar en el cálculo de Recomendación de Compra.'
-    )
-  );
-  head.appendChild(headLeft);
-  const closeBtn = _makeEl(
-    'button',
-    'background:transparent;border:1px solid var(--border-subtle);border-radius:6px;padding:6px 12px;cursor:pointer;font-weight:700;flex-shrink:0',
-    '✕'
-  );
-  closeBtn.onclick = () => {
-    const m = document.getElementById('upcoming-disc-modal');
-    if (m) m.remove();
-  };
-  head.appendChild(closeBtn);
-  cont.appendChild(head);
-  // Search.
-  const searchInp = document.createElement('input');
-  searchInp.type = 'text';
-  searchInp.placeholder = 'Buscar SKU o descripción...';
-  searchInp.value = _upcomingSearchText;
-  searchInp.oninput = window.onUpcomingSearchChange;
-  searchInp.style.cssText =
-    'width:100%;padding:8px 12px;border:1px solid var(--border-subtle);border-radius:6px;font-size:13px;background:var(--bg-elevated);color:var(--text-primary);margin-bottom:10px;flex-shrink:0;box-sizing:border-box';
-  cont.appendChild(searchInp);
-  // List container (poblado por _renderUpcomingDiscontinuedListOnly).
-  const list = _makeEl('div', 'flex:1 1 0;overflow-y:auto;min-height:0');
-  list.id = 'upcoming-disc-list';
-  cont.appendChild(list);
-  // Footer con botones.
-  const foot = _makeEl(
-    'div',
-    'display:flex;justify-content:space-between;align-items:center;gap:10px;padding-top:14px;border-top:1px solid var(--border-subtle);margin-top:12px;flex-shrink:0'
-  );
-  foot.appendChild(
-    _makeEl(
-      'div',
-      'font-size:11px;color:var(--text-muted)',
-      'Se guarda en forecast_config/discontinued_skus. Reversible desde el chip 🚫 descontinuados.'
-    )
-  );
-  const btnWrap = _makeEl('div', 'display:flex;gap:8px');
-  const cancelBtn = _makeEl(
-    'button',
-    'padding:8px 14px;background:transparent;border:1px solid var(--border-subtle);border-radius:6px;cursor:pointer;font-weight:700;color:var(--text-primary)',
-    'Cancelar'
-  );
-  cancelBtn.onclick = () => {
-    const m = document.getElementById('upcoming-disc-modal');
-    if (m) m.remove();
-  };
-  btnWrap.appendChild(cancelBtn);
-  const saveBtn = _makeEl(
-    'button',
-    'padding:8px 16px;background:#2563eb;color:#fff;border:none;border-radius:6px;cursor:pointer;font-weight:700',
-    'Guardar cambios'
-  );
-  saveBtn.id = 'upcoming-save-btn';
-  saveBtn.onclick = window.saveUpcomingDiscontinuedChanges;
-  btnWrap.appendChild(saveBtn);
-  foot.appendChild(btnWrap);
-  cont.appendChild(foot);
-  _renderUpcomingDiscontinuedListOnly();
-}
-
-window.openUpcomingDiscontinuedModal = function () {
-  _upcomingSearchText = '';
-  const existing = document.getElementById('upcoming-disc-modal');
-  if (existing) existing.remove();
-  const el = document.createElement('div');
-  el.id = 'upcoming-disc-modal';
-  el.style.cssText =
-    'position:fixed;inset:0;background:rgba(15,23,42,.65);z-index:2100;display:flex;align-items:center;justify-content:center;padding:3vh';
-  el.onclick = (ev) => {
-    if (ev.target === el) el.remove();
-  };
-  const content = document.createElement('div');
-  content.id = 'upcoming-disc-content';
-  content.style.cssText =
-    'background:var(--bg-elevated);border-radius:12px;padding:24px;max-width:760px;width:100%;max-height:90vh;overflow:hidden;display:flex;flex-direction:column;box-shadow:0 20px 60px rgba(0,0,0,.4)';
-  el.appendChild(content);
-  document.body.appendChild(el);
-  _renderUpcomingDiscontinuedModal();
-};
-
-window.saveUpcomingDiscontinuedChanges = async function () {
-  const btn = document.getElementById('upcoming-save-btn');
-  if (btn) {
-    btn.disabled = true;
-    btn.textContent = 'Guardando…';
-    btn.style.opacity = '.6';
-  }
-  // Iteramos TODOS los checkboxes del DOM (no solo los visibles con el filtro
-  // de busqueda), para no perder cambios hechos antes de filtrar.
-  // Reconstruimos el Set desde el estado actual del DOM: lo que esta tildado queda,
-  // lo destildado se quita (pero solo para SKUs que vemos en el DOM — SKUs
-  // descontinuados que no estan en el sales plan actual se preservan como estaban).
-  const allInDom = document.querySelectorAll('[data-upcoming-sku]');
-  const seenInDom = new Set();
-  const checkedInDom = new Set();
-  allInDom.forEach((cb) => {
-    const sku = String(cb.getAttribute('data-upcoming-sku') || '')
-      .trim()
-      .toUpperCase();
-    if (!sku) return;
-    seenInDom.add(sku);
-    if (cb.checked) checkedInDom.add(sku);
-  });
-  if (!_discontinuedSkus) _discontinuedSkus = new Set();
-  const prev = new Set(_discontinuedSkus);
-  checkedInDom.forEach((sku) => _discontinuedSkus.add(sku));
-  seenInDom.forEach((sku) => {
-    if (!checkedInDom.has(sku)) _discontinuedSkus.delete(sku);
-  });
-  try {
-    await _saveDiscontinuedSkus();
-    const modal = document.getElementById('upcoming-disc-modal');
-    if (modal) modal.remove();
-    _renderRecoSection();
-  } catch (e) {
-    _discontinuedSkus = prev;
-    if (btn) {
-      btn.disabled = false;
-      btn.textContent = 'Guardar cambios';
-      btn.style.opacity = '1';
-    }
     alert('Error guardando: ' + (e.message || e));
   }
 };

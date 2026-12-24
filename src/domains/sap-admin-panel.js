@@ -13,6 +13,15 @@
 // - window.unsubSapClients / window.unsubSapProducts / window.unsubSapConfig:
 // cleanups en detachFirebaseListeners inline.
 
+import { jsArgAttr } from '../pure/html-safe.js';
+import {
+  archiveTransferError,
+  buildSapTransferError,
+  discountRetryConfirmText,
+  discountRetrySuccessFields,
+  hasDiscountRejection,
+  requestedDiscountPctForDisplay,
+} from '../pure/sap-transfer-error.js';
 import { SAP_LOCK_TTL_MS } from './sap-lock-constants.js';
 
 // =====================================================================
@@ -222,7 +231,7 @@ function renderSapConfig() {
     escapeAttr(seriesId) +
     '" ' +
     (isAdmin ? '' : 'disabled') +
-    ' style="flex:1;padding:9px 12px;border:1.5px solid var(--border-default);border-radius:6px;font-family:Consolas,monospace;font-size:14px;font-weight:700;color:#0c4a6e"/>' +
+    ' style="flex:1;padding:9px 12px;border:1.5px solid var(--border-default);border-radius:6px;font-family:var(--font-app);font-size:14px;font-weight:700;color:#0c4a6e"/>' +
     (isAdmin
       ? '<button class="app-btn-pill app-btn-cyan sap-series-save-btn" onclick="saveSapAppSeries()">Guardar</button>'
       : '') +
@@ -265,9 +274,9 @@ function renderSapConfig() {
     '<div style="background:var(--bg-elevated);border:1px solid var(--border-subtle);border-radius:8px;padding:14px 16px;margin-bottom:14px">' +
     '<div style="font-size:11px;font-weight:800;text-transform:uppercase;letter-spacing:.4px;color:var(--text-secondary);margin-bottom:8px">UDFs que se completan automaticamente</div>' +
     '<table style="width:100%;font-size:11px;border-collapse:collapse">' +
-    '<tr style="background:var(--bg-secondary)"><td style="padding:7px 10px;font-family:Consolas,monospace;font-weight:700;color:var(--color-accent-violet);border-bottom:1px solid var(--border-subtle)">U_AppOrigen</td><td style="padding:7px 10px;border-bottom:1px solid var(--border-subtle)">Constante: <code>SHIMANO_APP_VENDEDORES</code></td></tr>' +
-    '<tr><td style="padding:7px 10px;font-family:Consolas,monospace;font-weight:700;color:var(--color-accent-violet);border-bottom:1px solid var(--border-subtle)">U_AppOrderId</td><td style="padding:7px 10px;border-bottom:1px solid var(--border-subtle)">ID Firestore del pedido (~28 chars). Tambien se copia a <code>NumAtCard</code> como backup legible.</td></tr>' +
-    '<tr style="background:var(--bg-secondary)"><td style="padding:7px 10px;font-family:Consolas,monospace;font-weight:700;color:var(--color-accent-violet)">U_AppBatchId</td><td style="padding:7px 10px">ID unico del lote de export: <code>BATCH-YYYYMMDD-HHMMSS-XXXX</code>. Todos los pedidos de un mismo ZIP comparten este ID.</td></tr>' +
+    '<tr style="background:var(--bg-secondary)"><td style="padding:7px 10px;font-family:var(--font-app);font-weight:700;color:var(--color-accent-violet);border-bottom:1px solid var(--border-subtle)">U_AppOrigen</td><td style="padding:7px 10px;border-bottom:1px solid var(--border-subtle)">Constante: <code>SHIMANO_APP_VENDEDORES</code></td></tr>' +
+    '<tr><td style="padding:7px 10px;font-family:var(--font-app);font-weight:700;color:var(--color-accent-violet);border-bottom:1px solid var(--border-subtle)">U_AppOrderId</td><td style="padding:7px 10px;border-bottom:1px solid var(--border-subtle)">ID Firestore del pedido (~28 chars). Tambien se copia a <code>NumAtCard</code> como backup legible.</td></tr>' +
+    '<tr style="background:var(--bg-secondary)"><td style="padding:7px 10px;font-family:var(--font-app);font-weight:700;color:var(--color-accent-violet)">U_AppBatchId</td><td style="padding:7px 10px">ID unico del lote de export: <code>BATCH-YYYYMMDD-HHMMSS-XXXX</code>. Todos los pedidos de un mismo ZIP comparten este ID.</td></tr>' +
     '</table>' +
     '</div>' +
     // --- Sincronizar catalogo de productos desde SAP ---
@@ -665,19 +674,19 @@ function renderSapServiceLayer() {
   h +=
     '<input id="sl-url" type="text" placeholder="https://shimano-sap.seidor.com.ar:50000" value="' +
     escapeAttr(cfg.url || 'https://shimano-sap.seidor.com.ar:50000') +
-    '" style="width:100%;padding:8px 10px;border:1.5px solid var(--border-default);border-radius:5px;font-size:12px;font-family:Consolas,monospace"/></div>';
+    '" style="width:100%;padding:8px 10px;border:1.5px solid var(--border-default);border-radius:5px;font-size:12px;font-family:var(--font-app)"/></div>';
   h +=
     '<div><label style="font-size:11px;font-weight:700;color:var(--text-secondary);display:block;margin-bottom:4px">Company DB</label>';
   h +=
     '<input id="sl-company" type="text" placeholder="SHIMANO_SAU" value="' +
     escapeAttr(cfg.companyDB || 'SHIMANO_SAU') +
-    '" style="width:100%;padding:8px 10px;border:1.5px solid var(--border-default);border-radius:5px;font-size:12px;font-family:Consolas,monospace"/></div>';
+    '" style="width:100%;padding:8px 10px;border:1.5px solid var(--border-default);border-radius:5px;font-size:12px;font-family:var(--font-app)"/></div>';
   h +=
     '<div><label style="font-size:11px;font-weight:700;color:var(--text-secondary);display:block;margin-bottom:4px">Usuario (UserName)</label>';
   h +=
     '<input id="sl-user" type="text" placeholder="APP_VENDEDORES" value="' +
     escapeAttr(cfg.username || 'APP_VENDEDORES') +
-    '" style="width:100%;padding:8px 10px;border:1.5px solid var(--border-default);border-radius:5px;font-size:12px;font-family:Consolas,monospace"/></div>';
+    '" style="width:100%;padding:8px 10px;border:1.5px solid var(--border-default);border-radius:5px;font-size:12px;font-family:var(--font-app)"/></div>';
   h +=
     '<div><label style="font-size:11px;font-weight:700;color:var(--text-secondary);display:block;margin-bottom:4px">Password</label>';
   h +=
@@ -874,6 +883,28 @@ window.enviarSeleccionadosViaSL = async function () {
       '\n\nSi el pedido esta lockeado, esperá 60 segundos y reintenta. ' +
       'Si dice "ya enviado" pero no aparece en Ya Transferidos, refresca (F5).';
   }
+  // Patch 4xx (2026-11-03): reenvios confirmados tras rechazo por descuento
+  // que entraron a SAP SIN el descuento economico. Nunca se informan como OK
+  // a secas: el admin tiene que saber que el descuento NO quedo aplicado.
+  if (r.sinDescuento && r.sinDescuento.length) {
+    detail +=
+      '\n\nATENCION: enviados SIN el descuento economico (NO quedo aplicado; ' +
+      'hay que cargarlo en SAP):\n' +
+      r.sinDescuento
+        .slice(0, 5)
+        .map(
+          (e) =>
+            '- ' +
+            (e.cliente || e.pedido) +
+            ': solicitado ' +
+            e.pctSolicitado +
+            ' %, enviado ' +
+            e.pctEnviado +
+            ' %'
+        )
+        .join('\n');
+    if (r.sinDescuento.length > 5) detail += '\n... ' + (r.sinDescuento.length - 5) + ' mas.';
+  }
   if (r.failed > 0 && r.errors && r.errors.length) {
     detail +=
       '\n\nErrores:\n' +
@@ -906,6 +937,9 @@ window.enviarPedidosASAPViaServiceLayer = async function (pedidos) {
     );
     return { sent: 0, failed: 0, errors: ['Service Layer deshabilitado'] };
   }
+  // Patch 4xx (2026-11-03): pedidos reenviados a mano tras un rechazo por
+  // descuento que entraron a SAP sin el descuento economico (para el resumen).
+  const sinDescuento = [];
   const errors = [];
   let sent = 0;
   const skipped = [];
@@ -922,6 +956,48 @@ window.enviarPedidosASAPViaServiceLayer = async function (pedidos) {
     crypto.randomUUID().slice(0, 8);
   for (const p of pedidos) {
     const docRef = fbDb.collection('pedidos').doc(p._fsId);
+    // Patch 4xx (2026-11-03): rechazo previo por descuento => confirmacion
+    // explicita antes de reenviar (SAP puede recibirlo SIN el descuento). Sin
+    // confirmacion no se envia; con confirmacion se envia y el rechazo queda en
+    // transferErrorHistory. Pedidos sin rechazo por descuento: sin cambios.
+    const prevTe = p.transferError || null;
+    const discountRetryConfirmed = hasDiscountRejection(prevTe)
+      ? confirm(discountRetryConfirmText(p, prevTe))
+      : false;
+    if (hasDiscountRejection(prevTe) && !discountRetryConfirmed) {
+      skipped.push({
+        pedido: p._fsId,
+        cliente: p.clientName,
+        motivo: 'no reenviado: SAP habia rechazado el descuento (cancelado por el admin)',
+      });
+      continue;
+    }
+    /** @type {any} */
+    let teAtLock = prevTe;
+    // Patch 4xx: campos de reenvio confirmado tras rechazo por descuento.
+    const _retryAt = () => new Date().toISOString();
+    const _retryBy = (currentUser && currentUser.email) || '';
+    // Se evalua al usarse: teAtLock se fija dentro de la transaccion del lock.
+    const _isDiscountRetry = () => discountRetryConfirmed && hasDiscountRejection(teAtLock);
+    const retrySuccessFields = (pctEnviado) => {
+      if (!_isDiscountRetry()) return {};
+      const pctSolicitado = requestedDiscountPctForDisplay(p, teAtLock);
+      const f = discountRetrySuccessFields(teAtLock, {
+        pctSolicitado,
+        pctEnviado,
+        by: _retryBy,
+        at: _retryAt(),
+        arrayUnion: (x) => firebase.firestore.FieldValue.arrayUnion(x),
+      });
+      if (!f.descuentoRechazadoPrevio.aplicadoEnSap)
+        sinDescuento.push({
+          pedido: p._fsId,
+          cliente: p.clientName,
+          pctSolicitado,
+          pctEnviado: f.descuentoRechazadoPrevio.pctEnviado,
+        });
+      return f;
+    };
     // v344+ (2026-07-28): FIX DUPLICADOS. Igual que el auto-send listener,
     // aca tambien reservamos con transaction para prevenir carrera contra el
     // auto-send corriendo en OTRA sesion (o el mismo tab despues del F5).
@@ -936,6 +1012,11 @@ window.enviarPedidosASAPViaServiceLayer = async function (pedidos) {
         if (!snap.exists) throw new Error('DOC_GONE');
         const data = snap.data() || {};
         if (data.transferidoSAP) throw new Error('ALREADY_SENT');
+        // Patch 4xx: el pedido en memoria podia estar viejo. Si el doc ya tiene
+        // un rechazo por descuento que el admin no confirmo, no se envia.
+        if (hasDiscountRejection(data.transferError) && !discountRetryConfirmed)
+          throw new Error('DISCOUNT_REJECTED_NOT_CONFIRMED');
+        teAtLock = data.transferError || null;
         if (data.sendingSapLock && data.sendingSapLock.at) {
           const lockAgeMs = Date.now() - data.sendingSapLock.at;
           if (lockAgeMs < SAP_LOCK_TTL_MS)
@@ -948,6 +1029,14 @@ window.enviarPedidosASAPViaServiceLayer = async function (pedidos) {
       const msg = (e && e.message) || String(e);
       if (msg === 'ALREADY_SENT') {
         skipped.push({ pedido: p._fsId, cliente: p.clientName, motivo: 'ya enviado' });
+        continue;
+      }
+      if (msg === 'DISCOUNT_REJECTED_NOT_CONFIRMED') {
+        skipped.push({
+          pedido: p._fsId,
+          cliente: p.clientName,
+          motivo: 'no reenviado: SAP rechazo el descuento; volve a intentar para confirmar',
+        });
         continue;
       }
       if (msg.startsWith('OTHER_SESSION_LOCK')) {
@@ -978,7 +1067,8 @@ window.enviarPedidosASAPViaServiceLayer = async function (pedidos) {
           /** @type {Array<{code: string, requested: number, available: number, lineIdx: number}>} */
           const degraded = [];
           docLines.forEach((d, idx) => {
-            const avail = map.has(d.ItemCode) ? map.get(d.ItemCode).available : 0;
+            const enMapa = map.get(String(d.ItemCode).toUpperCase());
+            const avail = enMapa ? enMapa.available : 0;
             if ((Number(d.Quantity) || 0) > avail) {
               degraded.push({
                 code: d.ItemCode,
@@ -1095,6 +1185,8 @@ window.enviarPedidosASAPViaServiceLayer = async function (pedidos) {
               },
               sendingSapLock: firebase.firestore.FieldValue.delete(),
               transferError: firebase.firestore.FieldValue.delete(),
+              // SQ ya existente: no sabemos con que descuento => se informa 0.
+              ...retrySuccessFields(0),
             });
           } catch (_updErr) {}
           sent++;
@@ -1126,6 +1218,9 @@ window.enviarPedidosASAPViaServiceLayer = async function (pedidos) {
           // v914 (2026-09-14): limpiar transferError de un intento fallido
           // previo — el envio actual fue exitoso.
           transferError: firebase.firestore.FieldValue.delete(),
+          // Patch 4xx: si era un reenvio confirmado tras rechazo por descuento,
+          // el rechazo queda en transferErrorHistory + descuentoRechazadoPrevio.
+          ...retrySuccessFields(payload && payload.DiscountPercent),
         });
       } catch (e) {
         console.warn('No pude marcar pedido como transferido', p._fsId, e);
@@ -1144,17 +1239,35 @@ window.enviarPedidosASAPViaServiceLayer = async function (pedidos) {
       // perdia al cerrar. Los vendedores no tenian visibilidad del problema.
       try {
         await docRef.update({
-          transferError: {
-            message: String(r.error || 'Error desconocido').slice(0, 500),
-            at: new Date().toISOString(),
+          // Patch 4xx: misma forma que la CF (status, sapCode, discountRejected).
+          transferError: buildSapTransferError({
+            status: r.status,
+            body: r.body,
+            error: r.error,
             via: 'service_layer',
+            at: new Date().toISOString(),
             attemptedBy: (currentUser && currentUser.email) || '',
-          },
+            discountPercentSent: payload && payload.DiscountPercent,
+          }),
+          // Reenvio confirmado que vuelve a fallar: el rechazo original no se
+          // pierde al reemplazar transferError.
+          ...(_isDiscountRetry()
+            ? {
+                transferErrorHistory: firebase.firestore.FieldValue.arrayUnion(
+                  archiveTransferError(teAtLock, {
+                    by: _retryBy,
+                    at: _retryAt(),
+                    resolution: 'reenvio_manual_fallido',
+                    pctEnviado: payload && payload.DiscountPercent,
+                  })
+                ),
+              }
+            : {}),
         });
       } catch (_) {}
     }
   }
-  return { sent, failed: errors.length, errors, skipped };
+  return { sent, failed: errors.length, errors, skipped, sinDescuento };
 };
 
 // ----- TAB: Pendientes / Transferidos -----
@@ -1431,7 +1544,7 @@ function renderPedidoCard(p, status) {
     const checked = sapPendSelection.has(p._fsId) ? ' checked' : '';
     html +=
       '<label style="display:flex;align-items:center;gap:6px;cursor:pointer"><input type="checkbox" class="sap-pend-check" onchange="togglePedidoSelection(\'' +
-      p._fsId +
+      escapeAttr(p._fsId) +
       '\')"' +
       checked +
       '/><span class="sap-card-title">' +
@@ -1560,7 +1673,7 @@ function renderPedidoCard(p, status) {
   if (status === 'transferido' && userRole === 'admin') {
     html +=
       '<div style="text-align:right;margin-top:8px"><button class="sap-btn secondary" style="padding:6px 12px;font-size:10px" onclick="revertirTransferenciaSap(\'' +
-      p._fsId +
+      escapeAttr(p._fsId) +
       '\')">Revertir</button></div>';
   }
   html += '</div>';
@@ -1581,7 +1694,7 @@ function renderBloqueadoGroup(g) {
       ),
     0
   );
-  const tiendaJson = JSON.stringify(g.tienda).replace(/"/g, '&quot;');
+  const tiendaJson = jsArgAttr(g.tienda);
   const inputId = 'sap-assign-' + sapNorm(g.tienda).replace(/[^A-Z0-9]/g, '_');
 
   let html = '<div class="sap-bloqueado-group">';
@@ -1654,7 +1767,7 @@ function renderBloqueadoGroup(g) {
       const checkedAttr = sapPendSelection.has(p._fsId) ? ' checked' : '';
       html +=
         '<label style="display:flex;align-items:center;gap:8px;cursor:pointer;flex:1;min-width:160px;margin:0"><input type="checkbox" class="sap-pend-check" onchange="togglePedidoSelection(\'' +
-        p._fsId +
+        escapeAttr(p._fsId) +
         '\')"' +
         checkedAttr +
         ' style="width:18px;height:18px;cursor:pointer;flex-shrink:0;accent-color:#dc2626" /><span style="flex:1">' +
@@ -1666,7 +1779,7 @@ function renderBloqueadoGroup(g) {
     if (userRole === 'admin') {
       html +=
         '<button class="sap-btn secondary" style="padding:5px 10px;font-size:10px" onclick="marcarManualSap(\'' +
-        p._fsId +
+        escapeAttr(p._fsId) +
         '\')">Cargado manual</button>';
     }
     html += '</div>';

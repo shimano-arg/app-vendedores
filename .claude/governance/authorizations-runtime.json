@@ -1,0 +1,67 @@
+{
+  "$schema": "../schemas/authorization-runtime.schema.json",
+  "schema_version": "1.0.0",
+  "updated_at": "2026-11-30T18:00:00Z",
+  "entries": {
+    "A-R11-SELFTEST-OK": {
+      "criticality": "critical",
+      "scope": ["bash:git-reset", "bash:git-clean", "bash:rm-rf"],
+      "actor": "mi-agente",
+      "valid_until": "2099-12-31T23:59:59Z",
+      "reason": "Autorizacion de ejemplo usada por los self-tests del hook R11 hardening (TTL largo).",
+      "linked_pr": null,
+      "linked_contract": null,
+      "is_selftest": true
+    },
+    "A-R11-SELFTEST-EXPIRED": {
+      "criticality": "critical",
+      "scope": ["bash:git-reset"],
+      "actor": "mi-agente",
+      "valid_until": "2020-01-01T00:00:00Z",
+      "reason": "Autorizacion expirada usada por los self-tests negativos.",
+      "linked_pr": null,
+      "linked_contract": null,
+      "is_selftest": true
+    },
+    "A-R11-SELFTEST-WRONG-ACTOR": {
+      "criticality": "critical",
+      "scope": ["bash:git-reset"],
+      "actor": "otro-agente",
+      "valid_until": "2099-12-31T23:59:59Z",
+      "reason": "Autorizacion para otro actor usada por los self-tests negativos.",
+      "linked_pr": null,
+      "linked_contract": null,
+      "is_selftest": true
+    },
+    "A-R11-SELFTEST-OUT-OF-SCOPE": {
+      "criticality": "critical",
+      "scope": ["bash:npm-publish"],
+      "actor": "mi-agente",
+      "valid_until": "2099-12-31T23:59:59Z",
+      "reason": "Autorizacion para scope distinto usada por los self-tests negativos.",
+      "linked_pr": null,
+      "linked_contract": null,
+      "is_selftest": true
+    },
+    "A-R11-SELFTEST-NONCRITICAL": {
+      "criticality": "non_critical",
+      "scope": ["write:docs/**"],
+      "actor": "*",
+      "valid_until": "2099-12-31T23:59:59Z",
+      "reason": "Autorizacion no critica con actor wildcard usada por tests de warning-only.",
+      "linked_pr": null,
+      "linked_contract": null,
+      "is_selftest": true
+    },
+    "A-R11-SELFTEST-DOWNGRADE": {
+      "criticality": "non_critical",
+      "scope": ["bash:git-reset"],
+      "actor": "mi-agente",
+      "valid_until": "2099-12-31T23:59:59Z",
+      "reason": "Autorizacion non_critical con scope critical (bash:git-reset) para probar check 5 anti-downgrade.",
+      "linked_pr": null,
+      "linked_contract": null,
+      "is_selftest": true
+    }
+  }
+}

@@ -1,0 +1,18 @@
+# Ejemplo variables entorno dev.
+# Copiar a dev.tfvars (en .gitignore) y completar.
+# NO commitear credenciales.
+
+project_id = "shimano-crm-dev"
+region     = "southamerica-east1"
+env        = "dev"
+
+sql_tier         = "db-f1-micro"
+sql_disk_size_gb = 10
+
+cloud_run_min_instances = 0
+cloud_run_max_instances = 3
+cloud_run_cpu           = "1"
+cloud_run_memory        = "512Mi"
+
+cloud_run_api_image = "southamerica-east1-docker.pkg.dev/shimano-crm-dev/shimano-vdd-dev-docker/api:latest"
+cloud_run_web_image = "southamerica-east1-docker.pkg.dev/shimano-crm-dev/shimano-vdd-dev-docker/web:latest"

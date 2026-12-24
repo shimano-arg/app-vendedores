@@ -1,0 +1,7 @@
+{
+  "collection": "clientes",
+  "docs": [
+    { "id": "CARD-9001", "cardCode": "CARD-9001", "razonSocial": "Cliente Sintetico 9001", "cuit": "20-99990001-9", "provincia": "Buenos Aires", "localidad": "CABA", "vendedorId": "VEND-SIM-01" },
+    { "id": "CARD-9002", "cardCode": "CARD-9002", "razonSocial": "Cliente Sintetico 9002", "cuit": "20-99990002-7", "provincia": "Buenos Aires", "localidad": "La Plata", "vendedorId": "VEND-SIM-01" }
+  ]
+}

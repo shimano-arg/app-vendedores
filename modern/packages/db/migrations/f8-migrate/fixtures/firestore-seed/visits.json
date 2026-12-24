@@ -1,0 +1,42 @@
+{
+  "collection": "visits",
+  "docs": [
+    {
+      "id": "VIS-SYN-001",
+      "cardCode": "CARD-9001",
+      "vendedorId": "VEND-SIM-01",
+      "interactionType": "store_visit",
+      "formaContacto": "in_person",
+      "ownerUid": "uid-sim-01",
+      "createdByUid": "uid-sim-01",
+      "fecha": "2026-11-05T14:00:00Z",
+      "tienda": "Tienda Sintetica Alpha",
+      "provincia": "Buenos Aires",
+      "localidad": "CABA",
+      "comentario": "Visita sintetica fixture",
+      "photos": [
+        { "id": "P1", "storagePath": "synthetic/P1.jpg", "bucket": "b-sim", "mimeType": "image/jpeg", "sizeBytes": 10240, "capturedAt": "2026-11-05T14:05:00Z", "sha256": "0000000000000000000000000000000000000000000000000000000000000001" }
+      ],
+      "updatedAt": "2026-11-05T14:30:00Z"
+    },
+    {
+      "id": "VIS-SYN-002",
+      "cardCode": "CARD-9002",
+      "vendedorId": "VEND-SIM-01",
+      "interactionType": "store_visit",
+      "formaContacto": "in_person",
+      "ownerUid": "uid-sim-01",
+      "createdByUid": "uid-sim-01",
+      "fecha": "2026-11-06T10:00:00Z",
+      "tienda": "Tienda Sintetica Beta",
+      "provincia": "Buenos Aires",
+      "localidad": "La Plata",
+      "updatedAt": "2026-11-06T10:30:00Z",
+      "_subcollections": {
+        "photos": [
+          { "id": "P2", "storagePath": "synthetic/P2.jpg", "bucket": "b-sim", "mimeType": "image/jpeg", "sizeBytes": 20480, "capturedAt": "2026-11-06T10:05:00Z", "sha256": "0000000000000000000000000000000000000000000000000000000000000002" }
+        ]
+      }
+    }
+  ]
+}

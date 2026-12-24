@@ -43,6 +43,15 @@ describe('v1496 §95 — canDeleteOwnWaitlist pure fn', () => {
     );
   });
 
+  it('T3b PACHI real: puede borrar el de su cliente que cargó otro', async () => {
+    const mod = await import('../../../src/pure/pachi-restrictions.js');
+    const uid = 'LaBFi1xkSLObzLEdRoP8fonZ06r2';
+    const w = { ownerUid: 'OTRO', assignedVendorUid: uid };
+    expect(mod.canDeleteOwnWaitlist(w, uid, 'pachinaba@gmail.com')).toBe(true);
+    const ajena = { ownerUid: 'OTRO', assignedVendorUid: 'OTRO' };
+    expect(mod.canDeleteOwnWaitlist(ajena, uid, 'pachinaba@gmail.com')).toBe(false);
+  });
+
   it('T4 VDE regular shimano: puede borrar cualquier pedido (comportamiento v540)', async () => {
     const mod = await import('../../../src/pure/pachi-restrictions.js');
     const w = { ownerUid: 'ALGUIEN' };
@@ -149,21 +158,25 @@ describe('v1496 §95 — timestamp 24h ART', () => {
 });
 
 describe('v1496 §95 — fetchStockLiveCF acepta PACHI_UIDS', () => {
+  // SEC F1A-H9 (2026-11-24): el gate de fetchStockLiveCF pasó de
+  // "dominio Shimano OR PACHI_UIDS" a "rol aprobado (roles/{uid}) OR
+  // PACHI_UIDS". La excepción PACHI se mantiene; los UIDs viven ahora en
+  // functions/core/caller-role-gate.js (PACHI_UIDS exportado).
   it('T40 functions/index.js include PACHI_UIDS en el gate', () => {
     const idx = FUNCTIONS_INDEX.indexOf('const fetchStockLiveCF = onCall');
     expect(idx).toBeGreaterThan(0);
     const slice = FUNCTIONS_INDEX.slice(idx, idx + 2500);
-    expect(slice).toMatch(/PACHI_UIDS/);
-    expect(slice).toMatch(/LaBFi1xkSLObzLEdRoP8fonZ06r2/);
-    expect(slice).toMatch(/tUJHiLDyLHWvbkpWgCQXWJcucfV2/);
+    expect(slice).toMatch(/extraAllowedUids: PACHI_UIDS/);
+    const gate = readFileSync('functions/core/caller-role-gate.js', 'utf8');
+    expect(gate).toMatch(/LaBFi1xkSLObzLEdRoP8fonZ06r2/);
+    expect(gate).toMatch(/tUJHiLDyLHWvbkpWgCQXWJcucfV2/);
   });
 
-  it('T41 el gate acepta Shimano domain OR PACHI_UIDS', () => {
+  it('T41 el gate acepta rol aprobado OR PACHI_UIDS (ya no dominio)', () => {
     const idx = FUNCTIONS_INDEX.indexOf('const fetchStockLiveCF = onCall');
     const slice = FUNCTIONS_INDEX.slice(idx, idx + 2500);
-    expect(slice).toMatch(/_isShimanoDomain/);
-    expect(slice).toMatch(/_isPachi/);
-    expect(slice).toMatch(/!_isShimanoDomain && !_isPachi/);
+    expect(slice).toMatch(/_requireApprovedRole\(getFirestore\(\), auth, 'fetch_stock_live'/);
+    expect(slice).not.toMatch(/_isShimanoDomain/);
   });
 });
 

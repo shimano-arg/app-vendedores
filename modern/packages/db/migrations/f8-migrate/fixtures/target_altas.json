@@ -1,0 +1,19 @@
+[
+  {
+    "legacyDocId": "vendsim01_202610",
+    "vendorKey": "VEND-SIM-01",
+    "year": 2026,
+    "month": 10,
+    "altaIds": ["SIM-ALTA-01", "SIM-ALTA-02"],
+    "updatedBy": "sim-user",
+    "updatedAt": "2026-10-28T06:00:00Z"
+  },
+  {
+    "legacyDocId": "vendsim02_202611",
+    "vendorKey": "VEND-SIM-02",
+    "year": 2026,
+    "month": 11,
+    "altaIds": ["SIM-ALTA-03"],
+    "updatedAt": "2026-11-20T06:00:00Z"
+  }
+]

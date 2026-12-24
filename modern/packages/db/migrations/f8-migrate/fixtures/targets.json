@@ -1,0 +1,38 @@
+[
+  {
+    "legacyDocId": "vendsim01_2026_10",
+    "vendorKey": "VEND-SIM-01",
+    "year": 2026,
+    "month": 10,
+    "targetArs": 1500000,
+    "targetReel": 300000,
+    "targetCanas": 500000,
+    "targetVisitas": 20,
+    "updatedBy": "sim-user",
+    "updatedAt": "2026-10-01T06:00:00Z"
+  },
+  {
+    "legacyDocId": "vendsim02_2026_10",
+    "vendorKey": "VEND-SIM-02",
+    "year": 2026,
+    "month": 10,
+    "targetArs": 1200000,
+    "updatedAt": "2026-10-02T06:00:00Z"
+  },
+  {
+    "legacyDocId": "vendsim01_2026_11",
+    "vendorKey": "VEND-SIM-01",
+    "year": 2026,
+    "month": 11,
+    "targetArs": 1600000,
+    "updatedAt": "2026-11-01T06:00:00Z"
+  },
+  {
+    "legacyDocId": "vendsimORPHAN_2026_10",
+    "vendorKey": "VEND-SIM-99",
+    "year": 2026,
+    "month": 10,
+    "targetArs": 999999,
+    "updatedAt": "2026-10-01T06:00:00Z"
+  }
+]

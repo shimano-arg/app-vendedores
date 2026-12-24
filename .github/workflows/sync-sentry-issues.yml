@@ -1,5 +1,10 @@
 name: Sync Sentry Issues
 
+# Owner: Mariano
+# SLA: ver schedule — tolerar 1 fallo
+# Criticality: medium
+# On failure: 3 fallos seguidos → email a Owner
+
 # v613 (2026-08-24): panel de control iter 3. Syncea unresolved issues de
 # Sentry a Firestore (app_config/sentry_issues) para que el Panel de Control
 # (Mariano-only) muestre estado de errores runtime capturados en la app.
@@ -10,8 +15,7 @@ name: Sync Sentry Issues
 # instrucciones. Cron sigue corriendo sin fallar.
 
 on:
-  schedule:
-    - cron: '3,18,33,48 * * * *'  # cada 15 min desfasado del sync GH Actions (:00 :05 :10...)
+  # El horario lo lleva relojGithubCF (functions/core/reloj-github-core.js).
   workflow_dispatch:
 
 permissions:

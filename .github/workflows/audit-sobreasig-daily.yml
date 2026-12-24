@@ -1,0 +1,58 @@
+name: Audit sobre-asignación diaria (CLAUDE.md §56/§40.8)
+
+# Owner: Mariano
+# SLA: ver schedule — tolerar 1 fallo
+# Criticality: high
+# On failure: 3 fallos seguidos → email a Owner
+
+# Qué mira y con qué reglas: ver scripts/audit/BE_detect_sobreasig_daily.cjs.
+#
+# EL REPOSITORIO ES PÚBLICO. Acá quedan solo totales; el detalle con clientes va
+# por mail. No subir el informe como artifact ni imprimirlo en el registro.
+#
+# Rojo = la auditoría falló (salida 2). Si encuentra algo, corre bien, manda el
+# mail y deja los totales en el Panel de Control (amarillo "N para mirar").
+#
+# Secrets: FIREBASE_SERVICE_ACCOUNT (Firestore y BigQuery), GMAIL_APP_PASSWORD.
+
+on:
+  # El horario lo lleva relojGithubCF (functions/core/reloj-github-core.js).
+  workflow_dispatch:                # Run manual para testear
+
+permissions:
+  contents: read
+
+concurrency:
+  group: audit-sobreasig-daily
+  cancel-in-progress: false
+
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repo
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Install functions deps (firebase-admin)
+        working-directory: functions
+        run: npm ci --omit=dev --no-audit --no-fund
+
+      - name: Setup ADC from service account secret
+        env:
+          FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+        run: |
+          mkdir -p "$HOME/.config/gcloud"
+          echo "$FIREBASE_SERVICE_ACCOUNT" > "$HOME/.config/gcloud/application_default_credentials.json"
+          echo "GOOGLE_APPLICATION_CREDENTIALS=$HOME/.config/gcloud/application_default_credentials.json" >> "$GITHUB_ENV"
+
+      - name: Revisar y mandar el detalle por mail
+        env:
+          GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
+          MAIL_FROM: bot.shimano.pesca@gmail.com
+          MAIL_TO: erbinomariano@gmail.com
+        run: node scripts/audit/BE_detect_sobreasig_daily.cjs --mail --panel

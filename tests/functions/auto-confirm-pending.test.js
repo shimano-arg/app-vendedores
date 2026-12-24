@@ -406,6 +406,27 @@ describe('autoConfirmPendingPedidos', () => {
     expect(r.autoSplitProcessed[0]).toMatchObject({ id: 'short_stock', lostArs: 500 });
   });
 
+  it('STOCK: mismo producto en dos renglones se compara sumado', async () => {
+    const linea = { code: 'SKU-Y', qty: 3, qtyOpen: 3, state: 'confirmed', precio: 100 };
+    const fbDb = makeFbDbStub({
+      pedidos: [
+        pedidoDoc({
+          id: 'dos_renglones',
+          data: {
+            clientCardCode: 'C001',
+            confirmedAt: isoMinutesAgo(20),
+            lines: [{ ...linea }, { ...linea }],
+          },
+        }),
+      ],
+      stockSnapshot: { warehouseBreakdown: JSON.stringify({ 'SKU-Y': { 11: 3 } }) },
+    });
+    await autoConfirmPendingPedidos({ fbDb, FieldValue, now: nowFn });
+    const { lines } = fbDb._store.pedidos.find((p) => p.id === 'dos_renglones').data;
+    const suma = (st) => lines.filter((l) => l.state === st).reduce((a, l) => a + l.qty, 0);
+    expect({ confirmed: suma('confirmed'), bo: suma('BO') }).toEqual({ confirmed: 3, bo: 3 });
+  });
+
   it('STOCK: stock whs 11 consumido por reservas de OTRO pedido confirmed -> AUTO-SPLIT (v1170)', async () => {
     // 10 fisicos, otro pedido reserva 7 (confirmed abierto). Nuevo quiere 5 ->
     // disponible neto = 10 - 7 = 3 < 5. v1170: auto-split 3 confirmed + 2 BO.
@@ -485,5 +506,32 @@ describe('autoConfirmPendingPedidos', () => {
       (u) => u.id === 'conc_1' && u.patch.stage === 'confirmed'
     );
     expect(confirmUpdates).toHaveLength(1);
+  });
+});
+
+// ============================================================
+// HARDENING 6 F9 D11-HIGH-01 (2026-11-20): _commitVersion en updatePayload
+// ============================================================
+describe('H6 F9 D11-HIGH-01 _commitVersion', () => {
+  it('D11-HIGH-01: updatePayload incluye _commitVersion al pasar a confirmed', async () => {
+    const fbDb = makeFbDbStub({
+      pedidos: [pedidoDoc({ id: 'ver_1', data: { confirmedAt: isoMinutesAgo(15) } })],
+    });
+    await autoConfirmPendingPedidos({ fbDb, FieldValue, now: nowFn });
+    const upd = fbDb._store.updatesLog.find(
+      (u) => u.id === 'ver_1' && u.patch.stage === 'confirmed'
+    );
+    expect(upd).toBeTruthy();
+    expect(upd.patch._commitVersion).toBeDefined();
+  });
+  it('D11-HIGH-01: _commitVersion === "autoConfirmPendingCore_v1" (string exacto)', async () => {
+    const fbDb = makeFbDbStub({
+      pedidos: [pedidoDoc({ id: 'ver_2', data: { confirmedAt: isoMinutesAgo(15) } })],
+    });
+    await autoConfirmPendingPedidos({ fbDb, FieldValue, now: nowFn });
+    const upd = fbDb._store.updatesLog.find(
+      (u) => u.id === 'ver_2' && u.patch.stage === 'confirmed'
+    );
+    expect(upd.patch._commitVersion).toBe('autoConfirmPendingCore_v1');
   });
 });

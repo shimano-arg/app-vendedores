@@ -42,6 +42,76 @@ function normCardCode(cc) {
 }
 
 /**
+ * Normaliza un vendorKey guardado como label ("Z5 - Mauricio Gil") a su key.
+ * @param {any} v
+ * @returns {string}
+ */
+function stripZoneLabel(v) {
+  const key = String(v || '').trim();
+  const m = key.match(/^Z\d+\s*[-–—]\s*(.+)$/i);
+  return m ? m[1].trim().toUpperCase() : key;
+}
+
+/**
+ * Fila del Master Clientes para un CardCode con alta SAP, con la misma regla
+ * que arma esa pantalla (getAllTiendas): vale el vendedor del alta, salvo que
+ * el Master muestre en su lugar un punto del padrón con el mismo nombre y
+ * provincia. Un nombre DISTINTO del padrón viejo mapeado al mismo CardCode no
+ * le gana al alta.
+ *
+ * @param {any} args
+ * @returns {{alta: any, point: any, name: string} | null} null si no hay alta
+ *   con ese CardCode y vendedor.
+ */
+function findMasterRow(args) {
+  const cardCode = normCardCode(args.cardCode);
+  if (!cardCode || !Array.isArray(args.approvedAltas)) return null;
+  const alta = args.approvedAltas.find(
+    (/** @type {any} */ a) =>
+      a && normCardCode(a.cardCodeSap) === cardCode && String(a.assignedVendor || '').trim()
+  );
+  if (!alta) return null;
+  const name = String(alta.comercio || alta.fantasia || '').trim();
+  const prov = normCardCode(alta.provincia);
+  const target = name.toLowerCase();
+  for (const p of Array.isArray(args.points) ? args.points : []) {
+    // Alta sin provincia cargada: alcanza con el nombre.
+    if (!p || !target || (prov && normCardCode(p.province) !== prov)) continue;
+    const match = (Array.isArray(p.clients) ? p.clients : []).find(
+      (/** @type {any} */ n) => String(n).trim().toLowerCase() === target
+    );
+    if (!match) continue;
+    if (
+      typeof args.isSapConfirmed === 'function' &&
+      !args.isSapConfirmed(p.province, p.name, match)
+    ) {
+      continue;
+    }
+    return { alta: null, point: p, name: match };
+  }
+  return { alta, point: null, name };
+}
+
+/**
+ * Vendedor que muestra HOY el Master Clientes para un cliente con alta SAP.
+ * Pensado para pantallas: no recorre el padrón buscando CardCodes.
+ *
+ * @param {any} args - cardCode, points, approvedAltas, getEffectiveVendorForClient, isSapConfirmed.
+ * @returns {string} vendorKey, o '' si el Master no lo resuelve por esta vía.
+ */
+export function masterRowVendor(args) {
+  const row = args ? findMasterRow(args) : null;
+  if (!row) return '';
+  let key = '';
+  if (row.alta) key = row.alta.assignedVendor;
+  else if (typeof args.getEffectiveVendorForClient === 'function') {
+    key = args.getEffectiveVendorForClient(row.point, row.name);
+  }
+  key = stripZoneLabel(key || (row.point && row.point.vendor));
+  return key === '__DISTRIBUTOR__' ? '' : key;
+}
+
+/**
  * Resuelve el vendedor de un cliente usando la cadena cliente → zona → vendedor.
  *
  * Steps:
@@ -89,6 +159,7 @@ function normCardCode(cc) {
  * @param {Array<{uid:string, email?:string, vendorKey:string}>} [args.vdiPartnerUsers] - DEPRECATED (compat v1406).
  * @param {(p:any, name:string) => string} [args.getEffectiveVendorForClient]
  * @param {(name:string) => string} [args.sapGetClienteCode]
+ * @param {(province:string, locality:string, name:string) => boolean} [args.isSapConfirmed]
  * @returns {ClientVendorResolution}
  */
 export function resolveClientVendorFromMaster(args) {
@@ -120,8 +191,15 @@ export function resolveClientVendorFromMaster(args) {
   let point = null;
   let matchName = clientName;
 
+  // 0. Alta SAP con ese CardCode: vale la misma fila que muestra el Master.
+  const masterRow = findMasterRow({ ...args, cardCode, points, approvedAltas });
+  if (masterRow && masterRow.point) {
+    point = masterRow.point;
+    matchName = masterRow.name;
+  }
+
   // 1. Buscar POINT por cardCode normalizado.
-  if (cardCode && getCardCode && points.length > 0) {
+  if (!masterRow && cardCode && getCardCode && points.length > 0) {
     for (const p of points) {
       const clients = Array.isArray(p.clients) ? p.clients : [];
       for (const n of clients) {
@@ -140,7 +218,7 @@ export function resolveClientVendorFromMaster(args) {
   }
 
   // 2. Fallback POINT por clientName.
-  if (!point && clientName && points.length > 0) {
+  if (!masterRow && !point && clientName && points.length > 0) {
     const target = clientName.toLowerCase();
     for (const p of points) {
       const clients = Array.isArray(p.clients) ? p.clients : [];
@@ -206,10 +284,7 @@ export function resolveClientVendorFromMaster(args) {
 
   // Normalizar vendorKey: si vino como label "Z<N> - Nombre" (histórico mal
   // formateado), extraer el nombre y uppercase. Idempotente para keys canónicas.
-  const labelMatch = vendorKey.match(/^Z\d+\s*[-–—]\s*(.+)$/i);
-  if (labelMatch) {
-    vendorKey = labelMatch[1].trim().toUpperCase();
-  }
+  vendorKey = stripZoneLabel(vendorKey);
   // "__DISTRIBUTOR__" NO es un vendedor real (venta indirecta via distribuidor).
   if (vendorKey === '__DISTRIBUTOR__') vendorKey = '';
   if (!vendorKey) {
@@ -406,6 +481,170 @@ export async function resolveClientVendorServerSide(args) {
     altaSnap.forEach((/** @type {any} */ d) => approvedAltas.push(d.data() || {}));
   } catch (_e) {
     /* non-fatal */
+  }
+
+  // 2.5 §<nuevo> HOTFIX (2026-11-25) — client_master + vendor_overrides.
+  //
+  // CLAUDE.md §102 define la cadena autoritativa:
+  //   OCRD base → vendor_overrides (SHOP > LOC > PROV) → client_applications.
+  //
+  // El server NO tiene POINTS inline (vive en index.html). Entonces:
+  //   - `client_master/<doc>` provee provincia + localidad + clientName del
+  //     cliente + un `vendor` cacheado (espejo del POINT original escrito por
+  //     `_mcSapApply` en master-clientes.js:879).
+  //   - `vendor_overrides` provee las reasignaciones hechas via "Reasignar
+  //     Zonas" (modal Zonas, index.html:4813). Scopes: shop > loc > prov.
+  //
+  // Precedente: VDI reportó `INTERNO_CLIENTE_FUERA_DE_PAREJA` sobre pedidos
+  // propios donde el cliente SÍ estaba asignado a su VDE pareja en el Master
+  // de Clientes de la UI. El server leía solo `approvedAltas` + `roles` → si
+  // la asignación venía de `vendor_overrides` o del POINT cacheado en
+  // `client_master`, el server no la veía → vendorUid != internalPartnerUid →
+  // falso rechazo.
+  //
+  // Precedencia dentro del PASO 2.5:
+  //   1. override scope=shop con clientName match.
+  //   2. override scope=loc con province + locName match.
+  //   3. override scope=prov con province match.
+  //   4. alta SAP (`client_applications`) con ese CardCode. Al reasignar un
+  //      cliente la app cambia el alta y no toca `client_master`, que queda con
+  //      el vendedor de antes.
+  //   5. `client_master.vendor` (cache del POINT; lo más cercano a OCRD base
+  //      que el server puede leer sin POINTS inline).
+  //
+  // Si ninguna de las 5 fuentes resuelve → fallthrough al PASO 3 (pure con
+  // approvedAltas) que preserva el comportamiento histórico para altas SAP.
+
+  /** @type {any} */
+  let clientMasterData = null;
+  try {
+    if (cardCode) {
+      const qs = await fbDb
+        .collection('client_master')
+        .where('sapCardCode', '==', cardCode)
+        .limit(1)
+        .get();
+      if (!qs.empty) {
+        clientMasterData = qs.docs[0].data() || {};
+      }
+    }
+    if (!clientMasterData && clientName) {
+      const qs2 = await fbDb
+        .collection('client_master')
+        .where('clientName', '==', clientName)
+        .limit(1)
+        .get();
+      if (!qs2.empty) {
+        clientMasterData = qs2.docs[0].data() || {};
+      }
+    }
+  } catch (_eCm) {
+    /* non-fatal */
+  }
+
+  /** @type {Array<any>} */
+  const overrides = [];
+  try {
+    const osSnap = await fbDb.collection('vendor_overrides').get();
+    osSnap.forEach((/** @type {any} */ d) => overrides.push(d.data() || {}));
+  } catch (_eOvr) {
+    /* non-fatal */
+  }
+
+  let finalVendorKey = '';
+  let finalSource = '';
+  if (clientMasterData && overrides.length > 0) {
+    const prov = String(clientMasterData.provincia || '').trim();
+    const loc = String(clientMasterData.localidad || clientMasterData.localidadFinal || '').trim();
+    const name = String(clientMasterData.clientName || clientName || '').trim();
+
+    // 2.5a — shop scope.
+    if (name) {
+      const sh = overrides.find(
+        (/** @type {any} */ o) =>
+          o &&
+          (o.scope === 'shop' || o.scope === 'tienda') &&
+          String(o.clientName || '').trim() === name &&
+          String(o.newVendor || '').trim()
+      );
+      if (sh) {
+        finalVendorKey = String(sh.newVendor).trim();
+        finalSource = 'override_shop';
+      }
+    }
+    // 2.5b — loc scope.
+    if (!finalVendorKey && prov && loc) {
+      const lo = overrides.find(
+        (/** @type {any} */ o) =>
+          o &&
+          o.scope === 'loc' &&
+          String(o.province || '').trim() === prov &&
+          String(o.locName || o.localityName || '').trim() === loc &&
+          String(o.newVendor || '').trim()
+      );
+      if (lo) {
+        finalVendorKey = String(lo.newVendor).trim();
+        finalSource = 'override_loc';
+      }
+    }
+    // 2.5c — prov scope.
+    if (!finalVendorKey && prov) {
+      const pr = overrides.find(
+        (/** @type {any} */ o) =>
+          o &&
+          o.scope === 'prov' &&
+          String(o.province || '').trim() === prov &&
+          String(o.newVendor || '').trim()
+      );
+      if (pr) {
+        finalVendorKey = String(pr.newVendor).trim();
+        finalSource = 'override_prov';
+      }
+    }
+  }
+  // 2.5d — alta SAP con ese CardCode.
+  const alta = finalVendorKey ? null : findMasterRow({ cardCode, approvedAltas })?.alta;
+  if (alta) {
+    finalVendorKey = String(alta.assignedVendor).trim();
+    finalSource = 'approved_alta';
+  }
+  // 2.5e — client_master.vendor como aproximación del POINT cacheado.
+  if (!finalVendorKey && clientMasterData) {
+    const cmVendor = String(clientMasterData.vendor || '').trim();
+    if (cmVendor) {
+      finalVendorKey = cmVendor;
+      finalSource = 'client_master';
+    }
+  }
+
+  if (finalVendorKey && users.length > 0) {
+    // Normalizar label "Z<N> - Nombre" → "NOMBRE" (idempotente para canónicas).
+    const labelMatch = finalVendorKey.match(/^Z\d+\s*[-–—]\s*(.+)$/i);
+    const vkNorm = labelMatch ? labelMatch[1].trim().toUpperCase() : finalVendorKey.toUpperCase();
+    // Distribuidor: venta indirecta, no hay VDE → zona_sin_vendedor.
+    if (vkNorm === '__DISTRIBUTOR__') {
+      return { ...EMPTY, reason: 'zona_sin_vendedor' };
+    }
+    let match = users.find((u) => u.vendorKey.toUpperCase() === vkNorm);
+    if (!match) {
+      const vkFirst = vkNorm.split(/\s+/)[0];
+      if (vkFirst && vkFirst.length >= 3) {
+        match = users.find((u) => {
+          const key = u.vendorKey.toUpperCase();
+          return key === vkFirst || key.startsWith(vkFirst + ' ');
+        });
+      }
+    }
+    if (match) {
+      return /** @type {any} */ ({
+        vendorKey: match.vendorKey,
+        vendorUid: match.uid,
+        vendorEmail: match.email,
+        resolved: true,
+        reason: 'ok',
+        source: finalSource,
+      });
+    }
   }
 
   // 3. Pure: resolver via cadena cliente → zona → vendedor.

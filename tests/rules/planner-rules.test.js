@@ -28,7 +28,7 @@ const MARIANO_EMAIL = 'erbinomariano@gmail.com';
 
 /** DB autenticado como Mariano (email en token). */
 function marianoDb() {
-  return authedDb('uid-mariano', { email: MARIANO_EMAIL });
+  return authedDb('uid-mariano', { email: MARIANO_EMAIL, email_verified: true });
 }
 
 /** DB autenticado como admin NO-Mariano. */
@@ -106,6 +106,24 @@ describe('/pedidos hasOnly whitelist — campos planner + paid (vendor update)',
         plannerStage: 'in_progress',
       })
     );
+  });
+
+  it('el vendedor asignado marca y desmarca "listo para facturar"; otro vendedor no', async () => {
+    await seedDoc('pedidos/p-asignado', {
+      ownerUid: 'uid-otro',
+      assignedVendorUid: UID.vendor,
+      onBehalfOf: false,
+    });
+    const marcar = (id, plannerStage) =>
+      updateDoc(doc(authedDb(UID.vendor), 'pedidos', id), {
+        plannerStage,
+        plannerHistory: [{ stage: plannerStage || 'no_facturar', movedBy: UID.vendor }],
+        updatedAt: new Date(),
+      });
+    await assertSucceeds(marcar('p-asignado', 'listo_facturar'));
+    await assertSucceeds(marcar('p-asignado', null));
+    await seedDoc('pedidos/p-ajeno', { ownerUid: 'uid-otro', assignedVendorUid: 'uid-otro' });
+    await assertFails(marcar('p-ajeno', 'listo_facturar'));
   });
 });
 

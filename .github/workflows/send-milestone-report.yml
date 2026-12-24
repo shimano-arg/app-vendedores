@@ -1,0 +1,289 @@
+name: Send Milestone Report (A07)
+
+# Owner: Mariano
+# SLA: on-demand (workflow_dispatch)
+# Criticality: medium — canal interno de gobierno MODERNIZACION_MASTER
+# On failure: revisar logs del step "Validate inputs" o "Send"
+#
+# Canal A07 (autorizado Mariano 2026-11-30 §3). Envía informes de hito
+# sanitizados por email. El contenido se pega directo en los inputs del
+# workflow — este workflow NUNCA lee archivos locales ni secretos arbitrarios.
+# Los destinatarios están HARDCODED y limitados a la whitelist del script.
+#
+# Diseño anti-exposición:
+#   - `resumen` se valida contra lista defensiva de patrones sospechosos.
+#   - El body del mail no se imprime en logs (sólo metadata + hash).
+#   - `GMAIL_APP_PASSWORD` nunca se expone.
+#   - El workflow NO publica artifacts con contenido del mail.
+#   - Permisos: contents: read solamente.
+#
+# Idempotencia persistente entre runs (R8 §12 - fix 2026-11-30):
+#   El runner GHA es efimero: entre invocaciones del workflow no persiste
+#   nada automatico. Usamos GitHub Actions cache (actions/cache) como store
+#   persistente ligero, indexado por hash de idempotencia (hito+rev+resumen)
+#   + bucket de fecha UTC (dia). Si existe un "marker" valido en el cache y
+#   tiene menos de 24h, skipeamos el envio. Post-envio OK escribimos el marker
+#   y lo guardamos al cache para la proxima ejecucion.
+#
+#   Por que NO Firestore: el secret FIREBASE_SERVICE_ACCOUNT es de produccion
+#   (R8 "NO conectar a datos reales"). GH cache es nativo, gratis y suficiente.
+#
+# Secrets requeridos:
+#   GMAIL_APP_PASSWORD           App password de bot.shimano.pesca@gmail.com.
+#   A08_EXTERNO_AUTORIZADO       (opcional) Flag binario — si no existe,
+#                                destinatario=externo|ambos cae a solo interno.
+#
+# Runbook: docs/runbooks/A07_milestone_reports.md
+
+on:
+  workflow_dispatch:
+    inputs:
+      hito_id:
+        description: 'ID del hito (ej "H1-F0", "H2-SO-validado"). Chars [A-Za-z0-9._-].'
+        type: string
+        required: true
+      estado:
+        description: 'Estado del hito.'
+        type: choice
+        required: true
+        options:
+          - PREPARADO
+          - BLOQUEADO
+          - CERRADO
+          - PARCIAL
+          - FAILED
+      nombre:
+        description: 'Descripción corta del hito (<= 200 chars).'
+        type: string
+        required: true
+      resumen:
+        description: 'Resumen ejecutivo sanitizado (<= 8000 chars). NO pegar documentación sensible.'
+        type: string
+        required: true
+      destinatario_tipo:
+        description: 'Destinatarios: interno (Mariano@shimano), externo (A08 gmail) o ambos.'
+        type: choice
+        required: true
+        options:
+          - interno
+          - externo
+          - ambos
+      revision:
+        description: 'Revisión para idempotencia (ej "r1", "r2").'
+        type: string
+        required: true
+      manifest_sha:
+        description: '(Opcional) SHA-256 (hex 64 chars) del paquete de evidencia. No pegar el paquete.'
+        type: string
+        required: false
+        default: ''
+
+permissions:
+  contents: read
+
+# Un envío a la vez por tripleta hito_id+revision+destinatario_tipo para
+# bloquear dobles-click accidentales. `cancel-in-progress: false` evita
+# cancelar un envío legítimo en curso.
+concurrency:
+  group: send-milestone-report-${{ inputs.hito_id }}-${{ inputs.revision }}-${{ inputs.destinatario_tipo }}
+  cancel-in-progress: false
+
+jobs:
+  send:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout repo (shallow)
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      # Resolver destinatarios: HARDCODED dentro del workflow (no input
+      # arbitrario). Si destinatario_tipo involucra "externo", el gate del
+      # secret A08_EXTERNO_AUTORIZADO decide si cae a interno-only o falla.
+      #
+      # Comportamiento:
+      #   - interno                 → mariano.erbino@shimano.com.ar
+      #   - externo (secret ok)     → erbinomariano@gmail.com
+      #   - externo (secret miss)   → (vacío) → step falla antes de enviar
+      #   - ambos (secret ok)       → ambos destinos
+      #   - ambos (secret miss)     → solo interno + warning
+      #
+      # El secret se chequea via `secrets.A08_EXTERNO_AUTORIZADO != ''`.
+      - name: Resolve recipients (hardcoded whitelist)
+        id: resolve
+        env:
+          DESTINATARIO_TIPO: ${{ inputs.destinatario_tipo }}
+          EXTERNO_AUTORIZADO: ${{ secrets.A08_EXTERNO_AUTORIZADO != '' && '1' || '0' }}
+        run: |
+          set -euo pipefail
+          INTERNO="mariano.erbino@shimano.com.ar"
+          EXTERNO="erbinomariano@gmail.com"
+          MAIL_TO=""
+          case "$DESTINATARIO_TIPO" in
+            interno)
+              MAIL_TO="$INTERNO"
+              ;;
+            externo)
+              if [ "$EXTERNO_AUTORIZADO" = "1" ]; then
+                MAIL_TO="$EXTERNO"
+              else
+                echo "[resolve] ERROR: destinatario_tipo=externo pero A08_EXTERNO_AUTORIZADO no está cargado."
+                exit 2
+              fi
+              ;;
+            ambos)
+              if [ "$EXTERNO_AUTORIZADO" = "1" ]; then
+                MAIL_TO="$INTERNO,$EXTERNO"
+              else
+                echo "[resolve] WARNING: destinatario_tipo=ambos pero A08_EXTERNO_AUTORIZADO no está cargado."
+                echo "[resolve] Fallback a solo interno."
+                MAIL_TO="$INTERNO"
+              fi
+              ;;
+            *)
+              echo "[resolve] ERROR: destinatario_tipo inválido: $DESTINATARIO_TIPO"
+              exit 2
+              ;;
+          esac
+          # Exportamos a $GITHUB_OUTPUT. GitHub ya trata los outputs como
+          # strings no-secret; los destinatarios son info pública aceptable
+          # (están harcodeados en este archivo).
+          echo "mail_to=$MAIL_TO" >> "$GITHUB_OUTPUT"
+          echo "[resolve] destinatario_tipo=$DESTINATARIO_TIPO count=$(echo "$MAIL_TO" | tr ',' '\n' | wc -l)"
+
+      # Lint de inputs ANTES del envío. Falla rápido con mensaje claro si
+      # algún input está mal formado o contiene patrones sospechosos.
+      # No envía mail. No requiere el secret.
+      - name: Validate inputs (lint)
+        env:
+          HITO_ID: ${{ inputs.hito_id }}
+          ESTADO: ${{ inputs.estado }}
+          NOMBRE: ${{ inputs.nombre }}
+          RESUMEN: ${{ inputs.resumen }}
+          REVISION: ${{ inputs.revision }}
+          MANIFEST_SHA: ${{ inputs.manifest_sha }}
+          MAIL_TO: ${{ steps.resolve.outputs.mail_to }}
+        run: python scripts/governance/validate_milestone_inputs.py
+
+      # ----------------------------------------------------------------------
+      # Idempotencia persistente (R8 §12 - 2026-11-30)
+      # ----------------------------------------------------------------------
+      # Paso 1/4: Compute cache key -> hash(hito+revision+resumen) + YYYYMMDD.
+      - name: Compute idempotency cache key
+        id: idkey
+        env:
+          HITO_ID: ${{ inputs.hito_id }}
+          REVISION: ${{ inputs.revision }}
+          RESUMEN: ${{ inputs.resumen }}
+        run: |
+          set -euo pipefail
+          KEY=$(python scripts/governance/milestone_idempotency.py compute-key \
+            --hito-id "$HITO_ID" --revision "$REVISION" --resumen-env RESUMEN)
+          echo "key=$KEY" >> "$GITHUB_OUTPUT"
+          echo "[idkey] cache_key=$KEY"
+          # Marker path vive en $RUNNER_TEMP: sobrevive al job pero no al
+          # runner (ephemeral). El cache es el unico medio de persistencia
+          # entre workflow runs.
+          MARKER_PATH="${RUNNER_TEMP}/milestone-marker.json"
+          echo "marker_path=$MARKER_PATH" >> "$GITHUB_OUTPUT"
+
+      # Paso 2/4: Restore cache (si existe marker para esta key, se materializa
+      # en $RUNNER_TEMP/milestone-marker.json).
+      - name: Restore idempotency marker from cache
+        id: cache-restore
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ steps.idkey.outputs.marker_path }}
+          key: ${{ steps.idkey.outputs.key }}
+
+      # Paso 3/4: Check marker. Si existe y tiene <24h, skip envio.
+      # Exit codes: 0=proceed, 42=skip.
+      - name: Check idempotency marker
+        id: idcheck
+        run: |
+          set +e
+          python scripts/governance/milestone_idempotency.py check \
+            --marker-path "${{ steps.idkey.outputs.marker_path }}" \
+            --ttl-hours 24
+          rc=$?
+          set -e
+          if [ "$rc" = "42" ]; then
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            echo "[idcheck] marker_hit -> skip send."
+          elif [ "$rc" = "0" ]; then
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+            echo "[idcheck] no_marker_or_expired -> proceed with send."
+          else
+            echo "[idcheck][error] unexpected rc=$rc"
+            exit "$rc"
+          fi
+
+      # Envío real. Solo si no hit en el cache de idempotencia.
+      # Reutiliza los mismos validadores — sólo agrega build + SMTP.
+      # Los secretos se pasan por env y nunca se imprimen.
+      - name: Send milestone email
+        id: send
+        if: steps.idcheck.outputs.skip != 'true'
+        env:
+          GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
+          MAIL_FROM: bot.shimano.pesca@gmail.com
+          MAIL_TO: ${{ steps.resolve.outputs.mail_to }}
+          HITO_ID: ${{ inputs.hito_id }}
+          ESTADO: ${{ inputs.estado }}
+          NOMBRE: ${{ inputs.nombre }}
+          RESUMEN: ${{ inputs.resumen }}
+          REVISION: ${{ inputs.revision }}
+          MANIFEST_SHA: ${{ inputs.manifest_sha }}
+          DRY_RUN: 'false'
+        run: python scripts/governance/send_milestone_report.py
+
+      # Paso 4/4: Write marker POST-envio OK. Si send fallo o fue skippeado,
+      # este step NO corre (always() excluido a proposito: en failure NO
+      # queremos escribir marker porque el envio no sucedio).
+      - name: Write idempotency marker (post-send OK)
+        if: steps.send.outcome == 'success'
+        env:
+          HITO_ID: ${{ inputs.hito_id }}
+          REVISION: ${{ inputs.revision }}
+          RESUMEN: ${{ inputs.resumen }}
+          RECIPIENTS_COUNT: ${{ steps.resolve.outputs.mail_to && '1' || '0' }}
+        run: |
+          set -euo pipefail
+          # recipients_count real: contar comas + 1.
+          COUNT=$(echo "${{ steps.resolve.outputs.mail_to }}" | tr ',' '\n' | wc -l | tr -d ' ')
+          python scripts/governance/milestone_idempotency.py write \
+            --marker-path "${{ steps.idkey.outputs.marker_path }}" \
+            --hito-id "$HITO_ID" \
+            --revision "$REVISION" \
+            --resumen-env RESUMEN \
+            --recipients-count "$COUNT"
+          echo "[idwrite] marker written for cache key ${{ steps.idkey.outputs.key }}"
+
+      # Save marker al cache. Solo si el marker file existe (es decir, hubo
+      # envio OK en este run). Si fue skipped por idempotencia, el marker ya
+      # estaba en cache y no hace falta re-save (ademas el cache-save falla
+      # si la key ya existe).
+      - name: Save idempotency marker to cache
+        if: steps.send.outcome == 'success'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ steps.idkey.outputs.marker_path }}
+          key: ${{ steps.idkey.outputs.key }}
+
+      # Log final: resumen del outcome (skipped vs sent) para auditoria.
+      - name: Summary
+        if: always()
+        run: |
+          if [ "${{ steps.idcheck.outputs.skip }}" = "true" ]; then
+            echo "[summary] SKIPPED por idempotencia (cache hit <24h). Key=${{ steps.idkey.outputs.key }}"
+          elif [ "${{ steps.send.outcome }}" = "success" ]; then
+            echo "[summary] SENT OK. Marker persistido al cache. Key=${{ steps.idkey.outputs.key }}"
+          else
+            echo "[summary] ERRORED or SKIPPED pre-send. Send outcome=${{ steps.send.outcome }}"
+          fi

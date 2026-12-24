@@ -1,8 +1,9 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
-  fetchClosedQuotations,
+  fetchClosedQuotationStatuses,
   fetchQuotationsWithDerivedOrder,
   listCandidatePedidos,
+  selectCandidatesForClosedSet,
   syncSapQuotationClosures,
 } from '../../functions/core/sync-sap-quotation-closures-core.js';
 
@@ -61,7 +62,14 @@ function makeFbDb(pedidos) {
 
 // ---- Fake SAP SL fetch ----------------------------------------------------
 
-function makeFetch({ closedQuotations = [], ordersWithBase = [], numAtCardMapping = {} } = {}) {
+function makeFetch({
+  closedQuotations = [],
+  ordersWithBase = [],
+  numAtCardMapping = {},
+  quotationDetails = {},
+  orderDetails = {},
+  numAtCardThrows = false,
+} = {}) {
   return async (url, init) => {
     const method = init?.method || 'GET';
     if (url.endsWith('/Login')) {
@@ -74,16 +82,37 @@ function makeFetch({ closedQuotations = [], ordersWithBase = [], numAtCardMappin
       return new Response('', { status: 204 });
     }
     if (url.includes('/Quotations?')) {
-      const skipMatch = url.match(/\$skip=(\d+)/);
-      const skip = skipMatch ? parseInt(skipMatch[1], 10) : 0;
-      const page = closedQuotations.slice(skip, skip + 20);
+      const ids = [...decodeURIComponent(url).matchAll(/DocEntry eq (\d+)/g)].map((m) =>
+        Number(m[1])
+      );
+      const page = closedQuotations.filter((q) => ids.includes(q.DocEntry)).slice(0, 20);
       return new Response(JSON.stringify({ value: page }), { status: 200 });
+    }
+    const quotationMatch = url.match(/\/Quotations\((\d+)\)/);
+    if (quotationMatch) {
+      const detail = {
+        DocEntry: Number(quotationMatch[1]),
+        DocumentStatus: 'bost_Close',
+        Cancelled: 'tNO',
+        DocumentLines: [{ LineNum: 0, TargetType: -1 }],
+        ...(quotationDetails[quotationMatch[1]] || {}),
+      };
+      return new Response(JSON.stringify(detail), { status: 200 });
+    }
+    const orderMatch = url.match(/\/Orders\((\d+)\)/);
+    if (orderMatch) {
+      const detail = orderDetails[orderMatch[1]] || {
+        DocEntry: Number(orderMatch[1]),
+        DocumentLines: [],
+      };
+      return new Response(JSON.stringify(detail), { status: 200 });
     }
     if (url.includes('/Orders?')) {
       // v1102: filter NumAtCard eq 'pedidoId' — anti-race guard.
       const decoded = decodeURIComponent(url);
       const nacMatch = decoded.match(/NumAtCard\s+eq\s+'([^']+)'/);
       if (nacMatch) {
+        if (numAtCardThrows) throw new Error('NumAtCard unavailable');
         const pedidoId = nacMatch[1];
         const so = numAtCardMapping[pedidoId];
         const value = so ? [so] : [];
@@ -106,7 +135,6 @@ function makeDeps(pedidos, sapMock = {}, extra = {}) {
     sapConfig: { url: 'https://sap.test:50000', companyDB: 'test', userName: 'u', password: 'p' },
     fbDb: makeFbDb(pedidos),
     log: vi.fn(),
-    closedLookahead: 100,
     batchSize: 100,
     now: () => new Date('2026-09-29T15:00:00Z'),
     ...extra,
@@ -165,37 +193,46 @@ describe('listCandidatePedidos', () => {
   });
 });
 
-describe('fetchClosedQuotations', () => {
-  it('devuelve Set con DocEntry de SQs bost_Close', async () => {
-    const deps = makeDeps(
-      {},
-      {
-        closedQuotations: [
-          { DocEntry: 100, DocumentStatus: 'bost_Close', Cancelled: 'tNO' },
-          { DocEntry: 200, DocumentStatus: 'bost_Close', Cancelled: 'tNO' },
-        ],
-      }
-    );
-    const res = await fetchClosedQuotations({ cookie: 'x' }, deps, 100);
-    expect(res.ok).toBe(true);
-    expect(res.closedSet.has(100)).toBe(true);
-    expect(res.closedSet.has(200)).toBe(true);
-    expect(res.scanned).toBe(2);
+describe('selección contra el lote cerrado de SAP', () => {
+  it('prioriza una SQ cerrada que estaba detrás de 100 candidatas abiertas', () => {
+    const candidates = Array.from({ length: 101 }, (_, i) => ({
+      id: `p${i}`,
+      sqDocEntry: 1000 + i,
+    }));
+    const selected = selectCandidatesForClosedSet(candidates, new Set([1100]), 100);
+    expect(selected[0]).toMatchObject({ id: 'p100', sqDocEntry: 1100 });
+    expect(selected).toHaveLength(100);
+  });
+});
+
+describe('fetchClosedQuotationStatuses', () => {
+  const q = (DocEntry, x = {}) => ({
+    DocEntry,
+    DocumentStatus: 'bost_Close',
+    Cancelled: 'tNO',
+    ...x,
   });
 
-  it('filtra client-side por status Cancelled=tYES', async () => {
-    const deps = makeDeps(
-      {},
-      {
-        closedQuotations: [
-          { DocEntry: 100, DocumentStatus: 'bost_Close', Cancelled: 'tNO' },
-          { DocEntry: 200, DocumentStatus: 'bost_Close', Cancelled: 'tYES' },
-        ],
-      }
-    );
-    const res = await fetchClosedQuotations({ cookie: 'x' }, deps, 100);
-    expect(res.closedSet.has(100)).toBe(true);
-    expect(res.closedSet.has(200)).toBe(false);
+  it('devuelve solo las pedidas que están cerradas y no anuladas', async () => {
+    const closedQuotations = [
+      q(100),
+      q(200, { Cancelled: 'tYES' }),
+      q(300, { DocumentStatus: 'bost_Open' }),
+      q(400),
+    ];
+    const deps = makeDeps({}, { closedQuotations });
+    const res = await fetchClosedQuotationStatuses({ cookie: 'x' }, deps, [100, 200, 300]);
+    expect([...res.closedSet]).toEqual([100]);
+    expect(res.scanned).toBe(3);
+  });
+
+  it('reparte las consultas de a 20', async () => {
+    const ids = Array.from({ length: 45 }, (_, i) => i + 1);
+    const deps = makeDeps({}, { closedQuotations: ids.map((n) => q(n)) });
+    deps.fetch = vi.fn(deps.fetch);
+    const res = await fetchClosedQuotationStatuses({ cookie: 'x' }, deps, ids);
+    expect(res.closedSet.size).toBe(45);
+    expect(deps.fetch).toHaveBeenCalledTimes(3);
   });
 });
 
@@ -238,6 +275,152 @@ describe('fetchQuotationsWithDerivedOrder (v1095 anti-race)', () => {
 });
 
 describe('syncSapQuotationClosures — SOLEDAD race regression', () => {
+  it('Calcatelli fixture: repara cierre guardado cuando NumAtCard no devuelve la SO', async () => {
+    const deps = makeDeps(
+      {
+        p840: {
+          closedAt: '2026-12-03T00:00:00.000Z',
+          closedReason: 'sap_manual_close',
+          closedBy: 'cf-auto/syncSapQuotationClosures',
+          transferidoSAP: { docEntry: 2000690, closedManuallyInSap: true },
+          lines: [{ code: 'SKU-840', qty: 16, qtyInvoiced: 0 }],
+        },
+      },
+      {
+        closedQuotations: [{ DocEntry: 2000690, DocumentStatus: 'bost_Close', Cancelled: 'tNO' }],
+        // La búsqueda por NumAtCard no es prueba de ausencia.
+        numAtCardMapping: {},
+        quotationDetails: {
+          2000690: {
+            DocEntry: 2000690,
+            DocumentLines: [
+              { LineNum: 0, ItemCode: 'SKU-840', TargetType: 17, TargetEntry: 21296 },
+            ],
+          },
+        },
+        orderDetails: {
+          21296: {
+            DocEntry: 21296,
+            DocNum: 21296,
+            DocumentLines: [
+              { LineNum: 0, ItemCode: 'SKU-840', BaseType: 23, BaseEntry: 2000690, BaseLine: 0 },
+            ],
+          },
+        },
+      }
+    );
+    const result = await syncSapQuotationClosures(deps);
+    const p = deps.fbDb._store.get('p840');
+    expect(result.closedInApp).toBe(0);
+    expect(p.closedAt).toBeNull();
+    expect(p.closedReason).toBeNull();
+    expect(p.transferidoSAP.orderDocEntry).toBe(21296);
+    expect(p.transferidoSAP.sapClosureHistory[0].evidence).toMatchObject({
+      sqDocEntry: 2000690,
+      soDocEntry: 21296,
+    });
+  });
+
+  it('consulta NumAtCard fallida queda pendiente y nunca marca cierre manual', async () => {
+    const deps = makeDeps(
+      { p: { closedAt: null, transferidoSAP: { docEntry: 2000690 } } },
+      {
+        closedQuotations: [{ DocEntry: 2000690, DocumentStatus: 'bost_Close', Cancelled: 'tNO' }],
+        numAtCardThrows: true,
+      }
+    );
+    const result = await syncSapQuotationClosures(deps);
+    expect(result.closedInApp).toBe(0);
+    expect(result.errors).toBe(1);
+    expect(deps.fbDb._store.get('p').closedReason).toBeUndefined();
+  });
+
+  it('con TargetType ausente, verifica la orden por BaseType/BaseEntry/BaseLine', async () => {
+    const deps = makeDeps(
+      { p840: { closedAt: null, transferidoSAP: { docEntry: 2000690 } } },
+      {
+        closedQuotations: [{ DocEntry: 2000690, DocumentStatus: 'bost_Close', Cancelled: 'tNO' }],
+        numAtCardMapping: {
+          p840: {
+            DocEntry: 21296,
+            DocumentLines: [{ LineNum: 0, BaseType: 23, BaseEntry: 2000690, BaseLine: 0 }],
+          },
+        },
+        quotationDetails: {
+          2000690: {
+            DocEntry: 2000690,
+            // Forma observada en respuestas SL: la línea no trae TargetType.
+            DocumentLines: [{ LineNum: 0, ItemCode: 'SKU-840' }],
+          },
+        },
+      }
+    );
+    const result = await syncSapQuotationClosures(deps);
+    expect(result.errors).toBe(0);
+    expect(deps.fbDb._store.get('p840').transferidoSAP.orderDocEntry).toBe(21296);
+  });
+
+  it('no convierte TargetType ausente sin orden verificable en cierre manual', async () => {
+    const deps = makeDeps(
+      { p840: { closedAt: null, transferidoSAP: { docEntry: 2000690 } } },
+      {
+        closedQuotations: [{ DocEntry: 2000690, DocumentStatus: 'bost_Close', Cancelled: 'tNO' }],
+        quotationDetails: {
+          2000690: {
+            DocEntry: 2000690,
+            DocumentLines: [{ LineNum: 0, ItemCode: 'SKU-840' }],
+          },
+        },
+      }
+    );
+    const result = await syncSapQuotationClosures(deps);
+    expect(result.closedInApp).toBe(0);
+    expect(result.errors).toBe(1);
+    expect(deps.fbDb._store.get('p840').closedReason).toBeUndefined();
+  });
+
+  it('destino de línea no soportado o incompleto queda pendiente, nunca manual', async () => {
+    for (const documentLine of [
+      { LineNum: 0, TargetType: 13, TargetEntry: 99001 },
+      { LineNum: 0, TargetType: 17 },
+    ]) {
+      const deps = makeDeps(
+        { p: { closedAt: null, transferidoSAP: { docEntry: 2000690 } } },
+        {
+          closedQuotations: [{ DocEntry: 2000690, DocumentStatus: 'bost_Close', Cancelled: 'tNO' }],
+          quotationDetails: { 2000690: { DocEntry: 2000690, DocumentLines: [documentLine] } },
+        }
+      );
+      const result = await syncSapQuotationClosures(deps);
+      expect(result.closedInApp).toBe(0);
+      expect(result.errors).toBe(1);
+      expect(deps.fbDb._store.get('p').closedReason).toBeUndefined();
+    }
+  });
+
+  it('cierre manual registrado por script se conserva cuando SAP confirma que no hay destino', async () => {
+    const deps = makeDeps(
+      {
+        p: {
+          closedAt: '2026-12-03T00:00:00.000Z',
+          closedReason: 'sap_manual_close',
+          closedBy: 'script/close-manual-sap-sqs-2026-09-23',
+          transferidoSAP: { docEntry: 2000690, closedManuallyInSap: true },
+        },
+      },
+      {
+        closedQuotations: [{ DocEntry: 2000690, DocumentStatus: 'bost_Close', Cancelled: 'tNO' }],
+        quotationDetails: {
+          2000690: { DocEntry: 2000690, DocumentLines: [{ LineNum: 0, TargetType: -1 }] },
+        },
+      }
+    );
+    await syncSapQuotationClosures(deps);
+    const p = deps.fbDb._store.get('p');
+    expect(p.closedAt).toBe('2026-12-03T00:00:00.000Z');
+    expect(p.closedBy).toBe('script/close-manual-sap-sqs-2026-09-23');
+  });
+
   it('NO cierra SQs que están bost_Close por conversion a SO (anti-race v1095)', async () => {
     const deps = makeDeps(
       {
@@ -262,7 +445,15 @@ describe('syncSapQuotationClosures — SOLEDAD race regression', () => {
         ],
         // v1102: anti-race por NumAtCard — SOLEDAD tiene SO derivada, CANCELADO no.
         numAtCardMapping: {
-          soledad: { DocEntry: 500, DocNum: 20056 },
+          soledad: {
+            DocEntry: 500,
+            DocNum: 20056,
+            DocumentLines: [{ LineNum: 0, BaseType: 23, BaseEntry: 100, BaseLine: 0 }],
+          },
+        },
+        quotationDetails: {
+          100: { DocEntry: 100, DocumentLines: [{ LineNum: 0, TargetType: 17, TargetEntry: 500 }] },
+          200: { DocEntry: 200, DocumentLines: [{ LineNum: 0, TargetType: -1 }] },
         },
       }
     );
@@ -289,6 +480,9 @@ describe('syncSapQuotationClosures — SOLEDAD race regression', () => {
       {
         closedQuotations: [{ DocEntry: 100, DocumentStatus: 'bost_Close', Cancelled: 'tNO' }],
         ordersWithBase: [], // NO hay orders — cierre manual genuino
+        quotationDetails: {
+          100: { DocEntry: 100, DocumentLines: [{ LineNum: 0, TargetType: -1 }] },
+        },
       }
     );
     const result = await syncSapQuotationClosures(deps);

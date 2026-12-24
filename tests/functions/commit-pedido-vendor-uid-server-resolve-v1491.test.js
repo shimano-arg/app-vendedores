@@ -187,35 +187,61 @@ describe('v1491 §89 — resolveClientVendorServerSide', () => {
   });
 });
 
+/**
+ * Lee el fuente del core normalizando finales de línea (CRLF → LF). En Windows,
+ * con core.autocrlf=true, el checkout tiene CRLF y los asserts que buscan
+ * '\n' literal fallan aunque el código sea idéntico (informe 62).
+ */
+async function readCoreSrc() {
+  const { readFileSync } = await import('node:fs');
+  return readFileSync('functions/core/commit-pedido-core.js', 'utf8').replace(/\r\n/g, '\n');
+}
+
 describe('v1491 §89 — commit-pedido-core gate llama resolver server-side', () => {
   it('T20 el import de resolveClientVendorServerSide está presente', async () => {
-    const { readFileSync } = await import('node:fs');
-    const src = readFileSync('functions/core/commit-pedido-core.js', 'utf8');
+    const src = await readCoreSrc();
     expect(src).toMatch(
       /import \{\s*resolveClientVendorServerSide\s*\} from ['"]\.\/resolve-client-vendor-core\.js['"]/
     );
   });
 
   it('T21 el gate VENDOR_UID_MISSING ahora intenta resolver server-side antes de rechazar', async () => {
-    const { readFileSync } = await import('node:fs');
-    const src = readFileSync('functions/core/commit-pedido-core.js', 'utf8');
+    const src = await readCoreSrc();
     // La llamada makeError('VENDOR_UID_MISSING', ...) debe venir precedida
-    // del bloque v1491 §89 que invoca resolveClientVendorServerSide.
-    const idx = src.indexOf("makeError(\n      'VENDOR_UID_MISSING'");
-    expect(idx).toBeGreaterThan(0);
-    const slicePre = src.slice(Math.max(0, idx - 3500), idx);
-    expect(slicePre).toContain('v1491 §89');
-    expect(slicePre).toMatch(/resolveClientVendorServerSide\s*\(/);
-    expect(slicePre).toMatch(/vendorKeyHint:\s*payload\.vendorAssigned/);
+    // del bloque que invoca resolveClientVendorServerSide. v1491 §89 original
+    // disparaba solo si !_hasVendorUid; v1577 §Decisión-1 lo amplió a correr
+    // SIEMPRE (recompute as autoritativo).
+    // S-3 T4 adversarial (stack/s2-instrumentation): el reject fue envuelto
+    // en `rejectWithTimer(...)` para que emita commit_phase_timers también
+    // en paths de rechazo. Aceptamos ambos patrones para compat.
+    let idxReject = src.indexOf("makeError(\n      'VENDOR_UID_MISSING'");
+    if (idxReject < 0) {
+      idxReject = src.indexOf("rejectWithTimer(\n      'VENDOR_UID_MISSING'");
+    }
+    expect(idxReject).toBeGreaterThan(0);
+    // Debe existir la invocación resolveClientVendorServerSide ANTES del
+    // reject (en cualquier lugar del archivo si tiene el tag v1577).
+    const idxResolve = src.indexOf('resolveClientVendorServerSide(');
+    expect(idxResolve).toBeGreaterThan(0);
+    expect(idxResolve).toBeLessThan(idxReject);
+    // Tags válidos: v1491 §89 (original) o v1577 §Dec (recompute siempre).
+    expect(src).toMatch(/v1491 §89|v1577 §Dec/);
+    // VDE/admin may use the client hint as a lookup aid; VDI must not use a
+    // browser-supplied vendor name as authorization evidence.
+    expect(src).toMatch(
+      /vendorKeyHint:\s*deps\.callerRole === 'interno' \? undefined : payload\.vendorAssigned/
+    );
     // Debe pisar _hasVendorUid tras resolver.
-    expect(slicePre).toMatch(/_hasVendorUid = true/);
+    expect(src).toMatch(/_hasVendorUid = true/);
   });
 
   it('T22 el gate preserva el fallo si tampoco se resuelve server-side', async () => {
-    const { readFileSync } = await import('node:fs');
-    const src = readFileSync('functions/core/commit-pedido-core.js', 'utf8');
-    // Debe haber un segundo if (_hasVendorName && !_hasVendorUid) para el reject final.
-    expect(src.match(/if \(_hasVendorName && !_hasVendorUid\)/g)?.length).toBeGreaterThanOrEqual(2);
+    const src = await readCoreSrc();
+    // El reject final por VENDOR_UID_MISSING debe seguir existiendo.
+    // v1577 §Decisión-1 cambió el primer guard (`if (_hasVendorName && ...)`)
+    // por `if (_hasVendorName || cardCode || clientName)` (recompute siempre).
+    // El segundo guard antes del reject SÍ sigue siendo el patrón original.
+    expect(src.match(/if \(_hasVendorName && !_hasVendorUid\)/g)?.length).toBeGreaterThanOrEqual(1);
     expect(src).toMatch(/serverResolveAttempted:\s*true/);
   });
 });

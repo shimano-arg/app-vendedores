@@ -1,0 +1,37 @@
+[
+  {
+    "mode": "NULLABLE",
+    "name": "provincia",
+    "type": "STRING"
+  },
+  {
+    "mode": "NULLABLE",
+    "name": "departamento",
+    "type": "STRING"
+  },
+  {
+    "mode": "NULLABLE",
+    "name": "cabecera",
+    "type": "STRING"
+  },
+  {
+    "mode": "NULLABLE",
+    "name": "prov_depto",
+    "type": "STRING"
+  },
+  {
+    "mode": "NULLABLE",
+    "name": "topo_id",
+    "type": "INTEGER"
+  },
+  {
+    "mode": "NULLABLE",
+    "name": "provincia_norm",
+    "type": "STRING"
+  },
+  {
+    "mode": "NULLABLE",
+    "name": "departamento_norm",
+    "type": "STRING"
+  }
+]

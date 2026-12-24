@@ -58,8 +58,11 @@ export const PACHI_VENDOR_KEY = 'PACHI';
  * (Dashboard), `_exportBtn` (Exportar).
  */
 export const PACHI_HIDDEN_SIDEBAR_LEFT_BTN_IDS = Object.freeze([
-  'seguimiento-btn',
-  'backorders-btn',
+  // v1556 (2026-11-16): 'seguimiento-btn' sale — PACHI ve Cartera con scope
+  // acotado a su propio vendor via canViewCarteraAnalisis + getSeguimientoExternalSet
+  // + firestore.rules cartera_vendor/{vendorKey == myVendorKey()}.
+  // v1545: 'backorders-btn' sale de la lista — PACHI ve Backorder en solo
+  // lectura (autorizado por Mariano 2026-11-02, v1543).
   'asignacion-backorder-btn',
   'forecast-btn',
   'revision-btn',
@@ -100,12 +103,14 @@ export function isHeaderBtnHiddenForPachi(btnId) {
  * `window.openBackordersModal()`) queda bloqueado para PACHI.
  */
 export const PACHI_BLOCKED_OPEN_FNS = Object.freeze([
-  'openBackordersModal',
+  // v1545: 'openBackordersModal' sale de la lista (Backorder solo lectura, v1543).
+  // v1556: 'openCarteraModal' sale — PACHI accede al modal Cartera con scope
+  // acotado a su propio vendor (ver canViewCarteraAnalisis + cartera-vendor.js
+  // populateVendorDropdown filtrado por rol).
   'openAsignacionBackorderModal',
   'openForecastModal',
   'openRepartoModal',
   'openDepositoModal',
-  'openCarteraModal',
   'openSeguimientoModal',
 ]);
 
@@ -191,8 +196,8 @@ export function canRevisionEmailOrUid(email, uid, opts) {
  *
  * Regla:
  *   - User con `canRevisionEmailOrUid` falso → NO (otra razón; sin permisos).
- *   - User PACHI (uid en PACHI_UIDS) → SÍ, pero SOLO si `w.ownerUid === uid`
- *     (puede borrar los pedidos cargados por él mismo, no los de otros VDE).
+ *   - User PACHI (uid en PACHI_UIDS) → SÍ, pero SOLO si lo cargó él
+ *     (`w.ownerUid`) o el cliente es suyo (`w.assignedVendorUid`).
  *   - User VDE regular (shimano domain, no PACHI) → SÍ para cualquier
  *     pedido (preserva comportamiento v540 2026-08-18).
  *
@@ -200,7 +205,7 @@ export function canRevisionEmailOrUid(email, uid, opts) {
  * gate del front chequeaba sólo `email.endsWith('@shimano.*')`. Fix fuente
  * única acá; call-site index.html delega + fallback inline SW stale.
  *
- * @param {{ ownerUid?: string | null } | null | undefined} waitlist
+ * @param {{ ownerUid?: string | null, assignedVendorUid?: string | null } | null | undefined} waitlist
  * @param {string | null | undefined} uid - UID del user activo.
  * @param {string | null | undefined} email - email del user activo.
  * @returns {boolean}
@@ -208,10 +213,9 @@ export function canRevisionEmailOrUid(email, uid, opts) {
 export function canDeleteOwnWaitlist(waitlist, uid, email) {
   if (!canRevisionEmailOrUid(email, uid)) return false;
   if (uid && PACHI_UIDS.includes(uid)) {
-    // PACHI: solo propios.
+    // PACHI: los que cargó él y los de sus clientes.
     if (!waitlist || typeof waitlist !== 'object') return false;
-    const ownerUid = waitlist.ownerUid != null ? String(waitlist.ownerUid) : '';
-    return !!ownerUid && ownerUid === String(uid);
+    return [waitlist.ownerUid, waitlist.assignedVendorUid].includes(uid);
   }
   // VDE regular (shimano domain) o admin: puede borrar cualquiera.
   return true;

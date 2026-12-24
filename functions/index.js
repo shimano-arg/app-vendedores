@@ -12,21 +12,42 @@
  * Region: southamerica-east1 (mismo que Firestore + Storage del proyecto).
  */
 
+import {
+  scrypt as _scryptCb,
+  createHash,
+  createHmac,
+  randomBytes,
+  timingSafeEqual,
+} from 'node:crypto';
 import { getApps, initializeApp } from 'firebase-admin/app';
+import { getAuth } from 'firebase-admin/auth';
 import { FieldValue, getFirestore } from 'firebase-admin/firestore';
+import { getStorage } from 'firebase-admin/storage';
 import { defineSecret } from 'firebase-functions/params';
 import { onDocumentCreated, onDocumentWritten } from 'firebase-functions/v2/firestore';
 import { HttpsError, onCall } from 'firebase-functions/v2/https';
 import { onSchedule } from 'firebase-functions/v2/scheduler';
 import nodemailer from 'nodemailer';
-// @google-cloud/firestore es pesado (~50 MB con gRPC/protobuf) y solo se
-// usa dentro de dailyFirestoreBackup para instanciar FirestoreAdminClient.
-// Cargarlo top-level exhausta el timeout de 10s del "backend spec analysis"
-// del deploy de Firebase Functions. Lazy dynamic import inside la function.
+import { adjustBackorderCore } from './core/adjust-backorder-core.js';
 import { updateAsigLineState } from './core/asig-recycle-core.js';
 // v750 (2026-08-31): tracking de transiciones ASIG para analytics mes-a-mes.
 import { detectAsigTransitions, writeTransitionsBatch } from './core/asig-transitions-core.js';
 import { expireAsigLinesTTL } from './core/asig-ttl-core.js';
+import {
+  authorizeSecretOp,
+  base32Decode,
+  checkRecentGoogleReauth,
+  disableTotpCore,
+  getTotpStatusCore,
+  setPasswordCore,
+  setTotpCore,
+  TransientAuthError,
+  verifyPasswordCore,
+  verifyTotpCore,
+} from './core/auth-secrets-core.js';
+// B2-A (2026-11-26): login + TOTP verificados server-side. S-8 B1.
+// passwordHash/passwordSalt/totpSecret nunca llegan al browser.
+import { verifyLoginCore } from './core/auth-verify-login-core.js';
 // v818 (2026-09-07): auto-envio pedidos confirmed a SAP via CF trigger. Elimina
 // dependencia del auto-send client-side (que solo corria en sesion admin/gerente
 // con SL activo). Fix bug reportado por Mariano: pedidos VDE confirmed quedaban
@@ -40,6 +61,8 @@ import { AUTO_SEND_RESULT, handleAutoSendSap } from './core/auto-send-sap-core.j
 import { runDailyBackup } from './core/backup-core.js';
 // Cache en memoria acotada (Dashboard de Ventas, v1529).
 import { createBoundedCache } from './core/bounded-cache.js';
+// SEC F1A (2026-11-24): gate por rol aprobado (H1, H7, H9).
+import { authorizeCaller, PACHI_UIDS } from './core/caller-role-gate.js';
 import { handleSyncCarteraVendor } from './core/cartera-vendor-core.js';
 // E2 §stock-servidor-atomico (2026-10-23)
 import { commitPedidoCore } from './core/commit-pedido-core.js';
@@ -47,61 +70,130 @@ import { dashboardVentasCore } from './core/dashboard-ventas-core.js';
 // v1056 (2026-09-24): denormaliza attrs comerciales de la última visita al doc
 // del cliente en client_master. Última visita gana (LWW por fecha).
 import { denormVisitToClientMaster } from './core/denorm-visit-to-client-master-core.js';
+// S-7 P0-A Fase 2 (2026-11-25): directory de users sin secretos. Cierra S04
+// para pantallas afectadas por #1445 (Planner + Master Clientes).
+import { getUsersDirectoryCore } from './core/directory-core.js';
+import { isDep12RepartoEnabled } from './core/feature-flags.js';
 // §63 Fase 3 Capa 2 (2026-10-23 v1445): fetchStockLiveCF — live query SL
 // gated por flag app_config/live_sl.enabled (default false).
 import { fetchStockLiveCore } from './core/fetch-stock-live-core.js';
 // v1279 (2026-10-14): FIFO automatico eliminado — reemplazado por reparto
 // manual (reparto-core.js + reparto-migration-core.js). Historia:
 // v1277 dual mode → v1278 FIFO disabled → v1279 FIFO deleted.
-import { runGeminiOcr } from './core/gemini-ocr-core.js';
+import { runGeminiOcr, toClientOcrError } from './core/gemini-ocr-core.js';
+import { guardarCargaEsperaCore } from './core/guardar-carga-espera-core.js';
+import { conHorario } from './core/horario-habil.js';
+import { makeGetRoleDoc } from './core/interno-scope.js';
 import { syncSapInvoices } from './core/invoice-sync-core.js';
+// R01 Fase 2 (v1557-dev 2026-11-18): CFs callable que reemplazan el flow
+// cliente-side de volverAListaEspera + waitlistUnificarOrden. Garantizan
+// §42 via lock atómico. Hoy el frontend NO las invoca (migración queda
+// para Fase 3); el deploy A hace las CFs disponibles en Cloud Run.
+import { movePedidoToWaitlistCore } from './core/move-pedido-to-waitlist-core.js';
 // v774 (2026-09-02): notif email al enviar oferta a SAP (pedido Mariano).
 import { buildEmailContent, sendEmail, shouldNotify } from './core/notify-quotation-sent-core.js';
-import { extractAffectedSkus, recalcSnapshotForSkus } from './core/pedido-snapshot-core.js';
+import { notifyWaitlistCreated } from './core/notify-waitlist-created-core.js';
+import {
+  cambianReservas,
+  extractAffectedSkus,
+  recalcSnapshotForSkus,
+  recalcularVigentes,
+} from './core/pedido-snapshot-core.js';
+import { unaSolaLectura } from './core/pedidos-abiertos-core.js';
+import { pedidosDelMesCore } from './core/pedidos-del-mes-core.js';
+import { consultarPlanDemanda } from './core/plan-demanda-consulta-core.js';
+import { correrReferenciaPlan } from './core/plan-demanda-nocturno-core.js';
+import { plannerFastSync } from './core/planner-fast-sync-core.js';
+import { resolverSugerencia } from './core/planner-ordenes-sueltas-core.js';
 import { handleResendPlannerEmail } from './core/planner-resend-email-core.js';
 // v1005 (2026-09-22): Planner Kanban — trigger email on column transition.
 import { handlePlannerStageChanged } from './core/planner-stage-change-core.js';
 // v939 (SecAudit Sprint 2 MED-15 VULN-L004+L015): rate limit para sapProxy
 // + geminiOcrProxy. Contador atomico en Firestore rate_limits/{uid}.
-import { checkAndIncrementRateLimit, RATE_LIMITS } from './core/rate-limit-core.js';
+// S04b PR-A (2026-11-04): gates de credenciales server-side (inertes en PR-A;
+// el frontend todavia NO las invoca). Ver functions/core/auth-secrets-core.js.
+import {
+  checkAndIncrementRateLimit,
+  checkAuthGateRateLimit,
+  RATE_LIMITS,
+  recordAuthGateResult,
+} from './core/rate-limit-core.js';
+import { consultarRecomendados } from './core/recomendados-consulta-core.js';
+import { correrRecomendados, ESQUEMA_HISTORIAL } from './core/recomendados-nocturno-core.js';
+import { pedirTexto } from './core/recomendados-textos-core.js';
+// (incidente Federico 2026-11-20, v1568+): reconcile pedidos app_only con
+// reason='sap_item_not_found_all_lines' cuando Mariano crea el alta SAP.
+import { reconcileAppOnlyCore } from './core/reconcile-app-only-core.js';
 // §63 (2026-10-23) v1442: endpoint único cross-vendor para los 2 flows que
 // §61 (v1440) destrabó con rule abierta. Cierra el parche.
 import { releaseAsigCore } from './core/release-asig-core.js';
+// @google-cloud/firestore es pesado (~50 MB con gRPC/protobuf) y solo se
+// usa dentro de dailyFirestoreBackup para instanciar FirestoreAdminClient.
+// Cargarlo top-level exhausta el timeout de 10s del "backend spec analysis"
+// del deploy de Firebase Functions. Lazy dynamic import inside la function.
+import { relojGithubCore } from './core/reloj-github-core.js';
 import { checkNewRendicionDuplicate } from './core/rendicion-duplicate-core.js';
 // v1277 (2026-10-14): reparto manual por Pablo. Reemplaza progresivamente al
 // FIFO automatico (que queda en paralelo durante Fase 1 para safety net).
 import {
   applyRepartoManualCore,
   createIngresosRepartoFromDelta,
+  debeBorrarIngresoVirtual,
+  esIngresoTransito,
   reconcileRepartosFaltantes,
   revertSobreAsignadas,
 } from './core/reparto-core.js';
 // v1278 (2026-10-14): migracion ASIG → BO + create ingresos_reparto para
 // SKUs con stock libre. Switchover al reparto manual.
-import { migrateAsigToBOAndCreateReparto } from './core/reparto-migration-core.js';
+// Cleanup biome 2026-11-19: import removido (nunca se usa post-switchover v1279
+// — FIFO auto eliminado reemplazado por reparto manual). Si en el futuro se
+// necesita, re-importar desde ./core/reparto-migration-core.js.
+// E2 reparto-dep12 (2026-11-17): scanners dep 12 detrás de feature flag.
+import {
+  loadFeatureFlagsDoc,
+  scanCancelledTransito,
+  scanDep12ToDep11Transitions,
+} from './core/reparto-transito-core.js';
 // v1184 (2026-10-07): resuelve clientCardCode faltantes en pedidos (incident
 // cowork — ~1570 lineas sin cliente_code en v_pedidos_lines).
 import { handleResolvePedidoCardCode } from './core/resolve-pedido-cardcode-core.js';
+import { actualizarResumenVentas, RESUMEN_DOC } from './core/resumen-ventas-core.js';
 import { handleSapProxy } from './core/sap-proxy-core.js';
+import { sesionReusada } from './core/sap-sesion-reusada.js';
 import { sapGet, sapLogin, sapLogout, sapPost } from './core/sap-sl-client.js';
 import { runSapSlHealthCheck } from './core/sap-sl-health-core.js';
 import { acquireSession, releaseSession } from './core/sap-sl-session.js';
 // v964 (2026-09-17): auto-cancel SQ expiradas (Fase B shadow + Fase C active).
 import { runSqCancelExpired, runSqCancelManualBulk } from './core/sq-cancel-core.js';
+import { refrescarStaging } from './core/staging-app-core.js';
+import { codigosConMinusculas } from './core/stock-sku-lookup.js';
 import { checkStockSyncStale } from './core/stock-sync-alert-core.js';
 // §63 Fase 3 Capa 1 (2026-10-23 v1444): sync stock scheduled nativo
 // (Cloud Scheduler via onSchedule, confiable vs GHA cron que saltea).
+import { syncClientesAuto } from './core/sync-clientes-auto-core.js';
+import { syncClientesSapCore } from './core/sync-clientes-sap-core.js';
+import {
+  parametrosBorrado,
+  syncInvoicesBqIncrementalCore,
+} from './core/sync-invoices-bq-incremental-core.js';
 import { syncSapCatalogStockCore } from './core/sync-sap-catalog-stock-core.js';
 import { handleSyncSapDocTotals } from './core/sync-sap-doc-totals-core.js';
 import { syncSapOrders } from './core/sync-sap-orders-core.js';
 import { handleSyncSapPayments } from './core/sync-sap-payments-core.js';
 // v1053 (2026-09-24): detección SQs cerradas manualmente en SAP (Close Document).
 import { syncSapQuotationClosures } from './core/sync-sap-quotation-closures-core.js';
+import { registrarCorrida } from './core/sync-status-core.js';
 import { handleTriggerRendicionesEmailManual } from './core/trigger-rendiciones-email-core.js';
+// R01 Fase 2 (v1557-dev 2026-11-18): CF callable para unificar waitlists
+// cross-vendor server-side (D12.2 Q4). Reemplaza waitlistUnificarOrden
+// cliente-side. Hoy el frontend NO la invoca.
+import { unifyWaitlistsCore } from './core/unify-waitlists-core.js';
 // E10 §stock-servidor-atomico (2026-10-23)
 import { updatePedidoLinesCore } from './core/update-pedido-lines-core.js';
+import { refrescarVigentes } from './core/vigentes-bq-core.js';
 // v1280 (2026-10-14): TTL 7d waitlists stock-asignado-batch.
 import { expireStockAsignadoWaitlists } from './core/waitlist-ttl-core.js';
+import { handleWaitlistValidate } from './core/waitlist-validate-core.js';
 
 if (!getApps().length) initializeApp();
 
@@ -192,16 +284,24 @@ export const sapProxy = onCall(
         );
       }
     }
-    const sapCfgSnap = await db.doc('app_config/sap_integration').get();
+    // Mejora de velocidad 4: las tres lecturas en paralelo (después del límite,
+    // que sigue primero).
+    const [sapCfgSnap, flagsSnap, rolSnap] = await Promise.all([
+      db.doc('app_config/sap_integration').get(),
+      db.doc('app_config/feature_flags').get(),
+      request.auth ? db.doc(`roles/${request.auth.uid}`).get() : Promise.resolve(null),
+    ]);
     const sapCfg = sapCfgSnap.data() || {};
     const sl = sapCfg.serviceLayer || {};
+    const sesionLectura =
+      (flagsSnap.data() || {}).sap_session_pool_disabled === true
+        ? undefined
+        : sesionReusada('sapProxyLectura');
 
     try {
       return await handleSapProxy(request.data, request.auth ? { uid: request.auth.uid } : null, {
-        getUserRole: async (uid) => {
-          const snap = await db.doc(`roles/${uid}`).get();
-          return (snap.data() || {}).role || null;
-        },
+        getUserRole: async () => ((rolSnap && rolSnap.data()) || {}).role || null,
+        sesionLectura,
         fetch: globalThis.fetch,
         sapConfig: {
           url: sl.url,
@@ -233,6 +333,138 @@ export const sapProxy = onCall(
  * Alerta: configurar log-based metric sobre "dailyFirestoreBackup failed".
  */
 /**
+ * Envuelve una función programada para que deje su estado en el Panel de Control.
+ * @param {string} nombre clave en SINCRONIZACIONES (src/pure/sync-status.js)
+ * @param {() => Promise<import('./core/sync-status-core.js').ResultadoSync | void>} correr
+ */
+const conEstado = (nombre, correr) => async () => {
+  await registrarCorrida({ db: getFirestore(), nombre }, correr);
+};
+
+/**
+ * Mejora de velocidad 1, paso A: rearma la tabla client_applications_vigente
+ * (versión actual de cada ficha) solo si hubo cambios; a las 23, siempre.
+ * Ver functions/core/vigentes-bq-core.js.
+ * Interruptor: app_config/feature_flags.vigentes_bq_disabled.
+ */
+export const refrescarVigentesBqCF = onSchedule(
+  {
+    region: REGION,
+    schedule: 'every 60 minutes',
+    timeZone: 'America/Argentina/Buenos_Aires',
+    retryCount: 0,
+    maxInstances: 1,
+    memory: '256MiB',
+    timeoutSeconds: 300,
+  },
+  conEstado('vigentesBq', async () => {
+    const db = getFirestore();
+    const estadoRef = db.doc('app_config/vigentes_bq');
+    const flagsSnap = await db.doc('app_config/feature_flags').get();
+    const { BigQuery } = await import('@google-cloud/bigquery');
+    const bq = new BigQuery({ projectId: 'app-vendedores-shimano' });
+    const t0 = Date.now();
+    const r = await refrescarVigentes({
+      async consultar(sql) {
+        const [filas] = await bq.query({ query: sql, location: 'southamerica-east1' });
+        return filas.map((/** @type {any} */ f) => ({
+          ultimo: f.ultimo?.value ?? f.ultimo ?? null,
+        }));
+      },
+      leerEstado: async () => (await estadoRef.get()).data(),
+      guardarEstado: (e) => estadoRef.set(e, { merge: true }).then(() => undefined),
+      flags: flagsSnap.data() || {},
+      nowMs: t0,
+    });
+    console.log('refrescarVigentesBqCF', { ...r, durMs: Date.now() - t0 });
+    return r;
+  })
+);
+
+/**
+ * Etapa 2 de la normalización de BigQuery: última versión de cada documento de
+ * la app en shimano_stg, leyendo solo lo nuevo del historial.
+ * Ver functions/core/staging-app-core.js.
+ * Interruptor: app_config/feature_flags.staging_app_disabled.
+ */
+export const stagingAppBqCF = onSchedule(
+  {
+    region: REGION,
+    schedule: 'every 5 minutes',
+    timeZone: 'America/Argentina/Buenos_Aires',
+    retryCount: 0,
+    maxInstances: 1,
+    memory: '256MiB',
+    timeoutSeconds: 240,
+  },
+  conEstado('stagingAppBq', async () => {
+    const db = getFirestore();
+    const estadoRef = db.doc('app_config/staging_app_bq');
+    const flagsSnap = await db.doc('app_config/feature_flags').get();
+    const { BigQuery } = await import('@google-cloud/bigquery');
+    const bq = new BigQuery({ projectId: 'app-vendedores-shimano' });
+    const t0 = Date.now();
+    const r = await refrescarStaging({
+      consultar: async (sql) => (await bq.query({ query: sql, location: 'southamerica-east1' }))[0],
+      leerEstado: async () => (await estadoRef.get()).data(),
+      guardarEstado: (e) => estadoRef.set(e, { merge: true }).then(() => undefined),
+      flags: flagsSnap.data() || {},
+      nowMs: t0,
+    });
+    console.log('stagingAppBqCF', { ...r, durMs: Date.now() - t0 });
+    return r;
+  })
+);
+
+/**
+ * Resumen de ventas del mes para el tablero "Dashboard": lo recalcula cuando
+ * entraron facturas o notas de crédito. Ver functions/core/resumen-ventas-core.js.
+ * Interruptor: app_config/feature_flags.resumen_ventas_disabled.
+ */
+export const resumenVentasCF = onSchedule(
+  {
+    region: REGION,
+    schedule: 'every 15 minutes',
+    timeZone: 'America/Argentina/Buenos_Aires',
+    retryCount: 0,
+    maxInstances: 1,
+    memory: '256MiB',
+    timeoutSeconds: 300,
+  },
+  conEstado('resumenVentas', async () => {
+    const db = getFirestore();
+    const estadoRef = db.doc(RESUMEN_DOC);
+    const col = db.collection('sap_snapshot');
+    const flagsSnap = await db.doc('app_config/feature_flags').get();
+    const { BigQuery } = await import('@google-cloud/bigquery');
+    const bq = new BigQuery({ projectId: 'app-vendedores-shimano' });
+    const r = await actualizarResumenVentas({
+      consultar: async (sql) => (await bq.query({ query: sql, location: 'southamerica-east1' }))[0],
+      leerEstado: async () => (await estadoRef.get()).data(),
+      guardarEstado: (e) => estadoRef.set(e, { merge: true }).then(() => undefined),
+      leerResumenes: async (m) => {
+        const qs = await col.where('anio', '==', m.anio).where('mes', '==', m.mes).get();
+        return Object.fromEntries(qs.docs.map((/** @type {any} */ d) => [d.id, d.data()]));
+      },
+      guardarResumenes: async (cambios) => {
+        const lote = db.batch();
+        for (const [id, datos] of Object.entries(cambios))
+          lote.set(
+            col.doc(id),
+            { ...datos, updatedAt: FieldValue.serverTimestamp() },
+            { merge: true }
+          );
+        await lote.commit();
+      },
+      flags: flagsSnap.data() || {},
+      nowMs: Date.now(),
+    });
+    console.log('resumenVentasCF', r);
+    return r;
+  })
+);
+
+/**
  * syncSapInvoicesToApp — scheduled cada 15 min (E2 del plan BO/ASIG).
  * En SHADOW MODE (default): lee Invoices SAP, resuelve lineage Invoice->SO->SQ,
  * matchea con pedidos-app por transferidoSAP.docEntry. NO modifica pedidos.
@@ -251,14 +483,14 @@ export const syncSapInvoicesToApp = onSchedule(
     timeoutSeconds: 300,
     secrets: [SAP_SL_PASSWORD],
   },
-  async () => {
+  conEstado('facturasPlanner', async () => {
     const db = getFirestore();
     const sapCfgSnap = await db.doc('app_config/sap_integration').get();
     const sapCfg = sapCfgSnap.data() || {};
     const sl = sapCfg.serviceLayer || {};
     if (!sl.url || !sl.companyDB) {
       console.warn('syncSapInvoicesToApp: sap_integration.serviceLayer incompleto, skip');
-      return;
+      return { ok: false, error: 'sin configurar' };
     }
     const result = await syncSapInvoices({
       fetch: globalThis.fetch,
@@ -269,6 +501,7 @@ export const syncSapInvoicesToApp = onSchedule(
         password: SAP_SL_PASSWORD.value(),
       },
       fbDb: db,
+      FieldValue,
       log: (msg, extra) => console.log(msg, extra || {}),
     });
     // Audit log: 1 doc por corrida. Retention se puede sumar despues (30d TTL).
@@ -287,7 +520,81 @@ export const syncSapInvoicesToApp = onSchedule(
       orphans: result.orphans.length,
       errors: result.errors.length,
     });
-  }
+    return { errores: result.errors.length, detalle: `${result.invoicesRead} facturas nuevas` };
+  })
+);
+
+/**
+ * Consulta rápida del Planner, cada minuto: solo órdenes, facturas y cobros
+ * nuevos de SAP. Las revisiones completas de cada 15 minutos siguen igual.
+ */
+export const plannerFastSyncToApp = onSchedule(
+  {
+    region: REGION,
+    schedule: 'every 1 minutes',
+    timeZone: 'America/Argentina/Buenos_Aires',
+    retryCount: 0,
+    maxInstances: 1,
+    memory: '512MiB',
+    timeoutSeconds: 55,
+    secrets: [SAP_SL_PASSWORD],
+  },
+  // Mejora de velocidad 7: de noche y los domingos, cada 15 min (horario-habil.js).
+  conHorario(
+    { getDb: getFirestore, clave: 'plannerRapido', cadaMinFuera: 15 },
+    conEstado('plannerRapido', async () => {
+      const db = getFirestore();
+      const [sapSnap, flagsSnap] = await Promise.all([
+        db.doc('app_config/sap_integration').get(),
+        db.doc('app_config/feature_flags').get(),
+      ]);
+      const sl = (sapSnap.data() || {}).serviceLayer || {};
+      // Mejora de velocidad 4: una sesión de SAP reusada entre vueltas.
+      const sesion =
+        (flagsSnap.data() || {}).sap_session_pool_disabled === true
+          ? undefined
+          : sesionReusada('planner');
+      if (!sl.url || !sl.companyDB) {
+        console.warn('plannerFastSyncToApp: sap_integration.serviceLayer incompleto, skip');
+        return { ok: false, error: 'sin configurar' };
+      }
+      const r = await plannerFastSync({
+        fetch: globalThis.fetch,
+        sapConfig: {
+          url: sl.url,
+          companyDB: sl.companyDB,
+          userName: sl.username || sl.userName,
+          password: SAP_SL_PASSWORD.value(),
+        },
+        fbDb: db,
+        FieldValue,
+        log: (msg, extra) => console.log(msg, extra || {}),
+        sesion,
+      });
+      const leidas = r.facturas?.invoicesRead || 0;
+      // Mismo registro que la revisión completa, solo si hubo facturas.
+      if (leidas) {
+        const ranAt = new Date().toISOString();
+        await db
+          .collection('sap_sync_log')
+          .doc(ranAt.replace(/[:.]/g, '-'))
+          .set({ ranAt, rapida: true, ...r.facturas });
+      }
+      if (r.ordenes || r.sugeridas || leidas || r.cobros || r.errores.length) {
+        console.log('plannerFastSyncToApp summary', {
+          ordenes: r.ordenes,
+          sugeridas: r.sugeridas,
+          facturas: leidas,
+          cobros: r.cobros,
+          errores: r.errores,
+        });
+      }
+      return {
+        errores: r.errores.length,
+        detalle: `${r.ordenes || 0} órdenes, ${leidas} facturas, ${r.cobros || 0} cobros`,
+      };
+    })
+  )
 );
 
 /**
@@ -317,14 +624,14 @@ export const syncSapOrdersToApp = onSchedule(
     timeoutSeconds: 300,
     secrets: [SAP_SL_PASSWORD],
   },
-  async () => {
+  conEstado('ordenes', async () => {
     const db = getFirestore();
     const sapCfgSnap = await db.doc('app_config/sap_integration').get();
     const sapCfg = sapCfgSnap.data() || {};
     const sl = sapCfg.serviceLayer || {};
     if (!sl.url || !sl.companyDB) {
       console.warn('syncSapOrdersToApp: sap_integration.serviceLayer incompleto, skip');
-      return;
+      return { ok: false, error: 'sin configurar' };
     }
     const result = await syncSapOrders({
       fetch: globalThis.fetch,
@@ -338,44 +645,47 @@ export const syncSapOrdersToApp = onSchedule(
       log: (msg, extra) => console.log(msg, extra || {}),
     });
     console.log('syncSapOrdersToApp summary', result);
-  }
+    return { errores: result.errors, detalle: `${result.hits} vinculadas de ${result.checked}` };
+  })
 );
 
 /**
- * v1035 (2026-09-22): syncSapPaymentsToApp — scheduled cada 15 min.
+ * v1035 (2026-09-22): syncSapPaymentsToApp — scheduled cada hora.
+ * Los cobros y facturas nuevos los aplica plannerFastSyncToApp cada minuto; esta
+ * revisión completa recupera lo que esa no ve (ej. un cobro anulado).
  * Cierra la columna "Cobrado" del Planner Kanban que estaba vacía porque
  * nadie escribia `paidAmount` / `paidStatus` en Firestore.
  *
  * Flujo:
  * 1. Lista pedidos abiertos con `sapLinkage.appliedInvoiceDocEntries` no vacío.
- * 2. Enum `/Invoices desc` paginado ($skip=0..500) leyendo DocTotal + PaidToDate.
+ * 2. Pide a SAP DocTotal + PaidToDate solo de esas facturas, de a 20.
  * 3. Para cada pedido, suma invoicedAmount + paidAmount y calcula paidStatus.
  * 4. Escribe `pedidos/{id}` con { paidAmount, invoicedAmount, paidStatus }.
  *
  * paidStatus='paid' hace que `computeColumn` mueva el pedido a Cobrado
  * automatico. Ademas `invoicedAmount` fixea el error residual 9.8% de v1033.
  *
- * Idempotente. Costo: ~25 GETs por corrida (500 invoices / 20 default page).
+ * Idempotente.
  * NO tiene modo shadow — enrichment de fields nuevos, safe para deploy directo.
  */
 export const syncSapPaymentsToApp = onSchedule(
   {
     region: REGION,
-    schedule: 'every 15 minutes',
+    schedule: 'every 60 minutes',
     timeZone: 'America/Argentina/Buenos_Aires',
     retryCount: 1,
     memory: '512MiB',
     timeoutSeconds: 300,
     secrets: [SAP_SL_PASSWORD],
   },
-  async () => {
+  conEstado('cobros', async () => {
     const db = getFirestore();
     const sapCfgSnap = await db.doc('app_config/sap_integration').get();
     const sapCfg = sapCfgSnap.data() || {};
     const sl = sapCfg.serviceLayer || {};
     if (!sl.url || !sl.companyDB) {
       console.warn('syncSapPaymentsToApp: sap_integration.serviceLayer incompleto, skip');
-      return;
+      return { ok: false, error: 'sin configurar' };
     }
     const result = await handleSyncSapPayments({
       fetch: globalThis.fetch,
@@ -389,7 +699,11 @@ export const syncSapPaymentsToApp = onSchedule(
       log: (msg, extra) => console.log(msg, extra || {}),
     });
     console.log('syncSapPaymentsToApp summary', result);
-  }
+    return {
+      errores: result.errors,
+      detalle: `${result.pedidosUpdated} actualizados de ${result.pedidosChecked}`,
+    };
+  })
 );
 
 /**
@@ -405,7 +719,7 @@ export const syncCarteraVendorScheduled = onSchedule(
     memory: '512MiB',
     timeoutSeconds: 300,
   },
-  async () => {
+  conEstado('cartera', async () => {
     const { BigQuery } = await import('@google-cloud/bigquery');
     const bqClient = new BigQuery({ projectId: 'app-vendedores-shimano' });
     const fbDb = getFirestore();
@@ -416,7 +730,7 @@ export const syncCarteraVendorScheduled = onSchedule(
       console.error('syncCarteraVendorScheduled failed', e);
       throw e;
     }
-  }
+  })
 );
 
 /**
@@ -471,78 +785,369 @@ export const syncSapCatalogStockCF = onSchedule(
     schedule: 'every 5 minutes',
     timeZone: 'America/Argentina/Buenos_Aires',
     retryCount: 1,
-    memory: '512MiB',
+    // 512MiB no alcanza desde el 16/12/2026: páginas de 500 y dos listas a la vez.
+    memory: '1GiB',
     timeoutSeconds: 300,
     secrets: [SAP_SL_PASSWORD, GMAIL_APP_PASSWORD],
   },
-  async () => {
-    const db = getFirestore();
-    const sapCfgSnap = await db.doc('app_config/sap_integration').get();
-    const sapCfg = sapCfgSnap.data() || {};
-    const sl = sapCfg.serviceLayer || {};
-    if (!sl.enabled) {
-      console.warn('syncSapCatalogStockCF: serviceLayer.enabled=false, skip');
-      return;
-    }
-    if (!sl.url || !sl.companyDB) {
-      console.warn('syncSapCatalogStockCF: sap_integration.serviceLayer incompleto, skip');
-      return;
-    }
-    const sapConfig = {
-      url: sl.url,
-      companyDB: sl.companyDB,
-      userName: sl.username || sl.userName,
-      password: SAP_SL_PASSWORD.value(),
-      fetch: globalThis.fetch,
-    };
-    const result = await syncSapCatalogStockCore({
-      fbDb: db,
-      sapConfig,
-      log: (msg, extra) => console.log(msg, extra || {}),
-      source: 'cf-scheduled',
-      FieldValue, // v1502 §60: para serverTimestamp en sync-bp-pesca-core.
-    });
-    console.log('syncSapCatalogStockCF summary', {
-      ok: result.ok,
-      itemsSynced: result.itemsSynced,
-      withStock: result.withStock,
-      durationMs: result.durationMs,
-      slRequests: result.slRequests,
-      backorderComputedByCF: result.backorderComputedByCF,
-      backorderSkuCount: result.backorderSkuCount,
-      backorderSlRequests: result.backorderSlRequests,
-      errors: result.errors,
-    });
-
-    // Alerta si stale (típicamente no dispara acá porque recién escribimos).
-    // Útil cuando esta corrida FALLÓ: la alerta leerá el updatedAt viejo.
-    try {
-      const nodemailerMod = await import('nodemailer');
-      const nodemailer = nodemailerMod.default || nodemailerMod;
-      await checkStockSyncStale({
+  // Mejora de velocidad 7: de noche y los domingos, cada 20 min. No más: si SAP no
+  // responde al confirmar, commitPedidoCF usa esta foto solo si tiene menos de 30 min.
+  conHorario(
+    { getDb: getFirestore, clave: 'stock', cadaMinFuera: 20 },
+    conEstado('stock', async () => {
+      const db = getFirestore();
+      const sapCfgSnap = await db.doc('app_config/sap_integration').get();
+      const sapCfg = sapCfgSnap.data() || {};
+      const sl = sapCfg.serviceLayer || {};
+      if (!sl.enabled) {
+        console.warn('syncSapCatalogStockCF: serviceLayer.enabled=false, skip');
+        return { ok: false, error: 'sin configurar' };
+      }
+      if (!sl.url || !sl.companyDB) {
+        console.warn('syncSapCatalogStockCF: sap_integration.serviceLayer incompleto, skip');
+        return { ok: false, error: 'sin configurar' };
+      }
+      const sapConfig = {
+        url: sl.url,
+        companyDB: sl.companyDB,
+        userName: sl.username || sl.userName,
+        password: SAP_SL_PASSWORD.value(),
+        fetch: globalThis.fetch,
+      };
+      const result = await syncSapCatalogStockCore({
         fbDb: db,
-        now: () => Date.now(),
-        log: (msg) => console.log('[alert]', msg),
-        sendEmail: async ({ to, subject, text }) => {
-          const transporter = nodemailer.createTransport({
-            service: 'gmail',
-            auth: {
-              user: 'bot.shimano.pesca@gmail.com',
-              pass: GMAIL_APP_PASSWORD.value(),
-            },
-          });
-          await transporter.sendMail({
-            from: 'bot.shimano.pesca@gmail.com',
-            to,
-            subject,
-            text,
-          });
-        },
+        sapConfig,
+        log: (msg, extra) => console.log(msg, extra || {}),
+        source: 'cf-scheduled',
+        FieldValue, // v1502 §60: para serverTimestamp en sync-bp-pesca-core.
       });
+      console.log('syncSapCatalogStockCF summary', {
+        ok: result.ok,
+        itemsSynced: result.itemsSynced,
+        withStock: result.withStock,
+        durationMs: result.durationMs,
+        slRequests: result.slRequests,
+        backorderComputedByCF: result.backorderComputedByCF,
+        backorderSkuCount: result.backorderSkuCount,
+        backorderSlRequests: result.backorderSlRequests,
+        errors: result.errors,
+      });
+
+      // Alerta si stale (típicamente no dispara acá porque recién escribimos).
+      // Útil cuando esta corrida FALLÓ: la alerta leerá el updatedAt viejo.
+      try {
+        const nodemailerMod = await import('nodemailer');
+        const nodemailer = nodemailerMod.default || nodemailerMod;
+        await checkStockSyncStale({
+          fbDb: db,
+          now: () => Date.now(),
+          log: (msg) => console.log('[alert]', msg),
+          sendEmail: async ({ to, subject, text }) => {
+            const transporter = nodemailer.createTransport({
+              service: 'gmail',
+              auth: {
+                user: 'bot.shimano.pesca@gmail.com',
+                pass: GMAIL_APP_PASSWORD.value(),
+              },
+            });
+            await transporter.sendMail({
+              from: 'bot.shimano.pesca@gmail.com',
+              to,
+              subject,
+              text,
+            });
+          },
+        });
+      } catch (e) {
+        console.warn('syncSapCatalogStockCF alert check fallo', (e && e.message) || e);
+      }
+      return {
+        ok: result.ok,
+        error: result.errors[0],
+        errores: result.errors.length,
+        detalle: `${result.itemsSynced} artículos, ${result.withStock} con stock`,
+      };
+    })
+  )
+);
+
+/**
+ * syncInvoicesBqIncrementalCF — facturas y notas de crédito SAP → BigQuery
+ * cada 5 minutos, solo lo que SAP tocó desde ayer (DELETE+INSERT por
+ * doc_entry en una transacción). El workflow GHA sync-sap-to-bigquery.yml
+ * sigue haciendo el full sync del resto de las tablas; ver el JSDoc del core.
+ *
+ * Interruptor: app_config/feature_flags.invoices_bq_incremental_disabled=true
+ * Borrado por rango (mejora 2): feature_flags.invoices_bq_borrado_rango_disabled=true
+ * vuelve al borrado con subconsulta, sin redeploy.
+ * hace que la corrida no haga nada.
+ * Estado de la última corrida: app_config/invoices_bq_sync.
+ * Requiere que la cuenta de servicio de runtime tenga BigQuery Data Editor
+ * sobre el dataset shimano_app y BigQuery Job User en el proyecto.
+ *
+ * Rollback: borrar la función (firebase functions:delete
+ * syncInvoicesBqIncrementalCF --region southamerica-east1) o prender el
+ * interruptor. El full sync GHA sigue cubriendo como antes.
+ */
+export const syncInvoicesBqIncrementalCF = onSchedule(
+  {
+    region: REGION,
+    schedule: 'every 5 minutes',
+    timeZone: 'America/Argentina/Buenos_Aires',
+    retryCount: 0,
+    memory: '512MiB',
+    timeoutSeconds: 240,
+    secrets: [SAP_SL_PASSWORD],
+  },
+  conEstado('facturasBq', async () => {
+    const db = getFirestore();
+    const flagsSnap = await db.doc('app_config/feature_flags').get();
+    const flags = flagsSnap.data() || {};
+    if (flags.invoices_bq_incremental_disabled === true) {
+      console.log('syncInvoicesBqIncrementalCF: interruptor apagado, skip');
+      return { ok: false, error: 'apagada a mano' };
+    }
+    const sapCfgSnap = await db.doc('app_config/sap_integration').get();
+    const sl = (sapCfgSnap.data() || {}).serviceLayer || {};
+    if (!sl.enabled || !sl.url || !sl.companyDB) {
+      console.warn('syncInvoicesBqIncrementalCF: serviceLayer deshabilitado o incompleto, skip');
+      return { ok: false, error: 'sin configurar' };
+    }
+    const { BigQuery } = await import('@google-cloud/bigquery');
+    const fs = await import('node:fs/promises');
+    const os = await import('node:os');
+    const path = await import('node:path');
+    const BQ_LOCATION = 'southamerica-east1';
+    const bqClient = new BigQuery({ projectId: 'app-vendedores-shimano' });
+    const dataset = bqClient.dataset('shimano_app');
+    const bq = {
+      /** @param {string} table */
+      async getSchema(table) {
+        const [meta] = await dataset.table(table).getMetadata();
+        return (meta.schema && meta.schema.fields) || [];
+      },
+      /** @param {string} table */
+      async getVersion(table) {
+        const [meta] = await dataset.table(table).getMetadata();
+        return String(meta.lastModifiedTime || '');
+      },
+      /** @param {string} table @param {any[]} schema @param {any[]} rows */
+      async loadTruncate(table, schema, rows) {
+        const file = path.join(os.tmpdir(), `${table}-${Date.now()}.ndjson`);
+        await fs.writeFile(file, rows.map((r) => JSON.stringify(r)).join('\n'));
+        try {
+          await dataset.table(table).load(file, {
+            sourceFormat: 'NEWLINE_DELIMITED_JSON',
+            writeDisposition: 'WRITE_TRUNCATE',
+            createDisposition: 'CREATE_IF_NEEDED',
+            schema: { fields: schema },
+            location: BQ_LOCATION,
+          });
+        } finally {
+          await fs.rm(file, { force: true });
+        }
+      },
+      /**
+       * @param {string} sql
+       * @param {Record<string, any>} [params] ids (INT64[]), desde/hasta (DATE)
+       */
+      async query(sql, params) {
+        const [job] = await bqClient.createQueryJob({
+          query: sql,
+          location: BQ_LOCATION,
+          // Fechas con BigQuery.date(): como texto viajaban vacías (ver parametrosBorrado).
+          ...parametrosBorrado(BigQuery, params),
+        });
+        const [rows] = await job.getQueryResults();
+        const bytes = Number(job.metadata?.statistics?.totalBytesBilled || 0);
+        if (/^\s*BEGIN TRANSACTION/.test(sql))
+          console.log('syncInvoicesBqIncrementalCF upsert', {
+            porRango: !!params,
+            totalBytesBilled: bytes,
+            mib: Math.round(bytes / 1048576),
+          });
+        return rows;
+      },
+    };
+    const estadoRef = db.doc('app_config/invoices_bq_sync');
+    const { memoria, ...result } = await syncInvoicesBqIncrementalCore({
+      memoria: ((await estadoRef.get()).data() || {}).memoria,
+      sapConfig: {
+        url: sl.url,
+        companyDB: sl.companyDB,
+        userName: sl.username || sl.userName,
+        password: SAP_SL_PASSWORD.value(),
+        fetch: globalThis.fetch,
+      },
+      acquireSession,
+      releaseSession,
+      bq,
+      borradoPorRango: flags.invoices_bq_borrado_rango_disabled !== true,
+      log: (msg, extra) => console.log(msg, extra || {}),
+    });
+    const nowIso = new Date().toISOString();
+    const estado = {
+      lastRunAt: nowIso,
+      ...(result.ok ? { lastOkAt: nowIso } : {}),
+      lastResult: result,
+      memoria,
+    };
+    // mergeFields reemplaza cada campo entero; con merge, las huellas viejas
+    // se acumularían para siempre.
+    await estadoRef.set(estado, { mergeFields: Object.keys(estado) });
+    console.log('syncInvoicesBqIncrementalCF summary', result);
+    if (!result.ok) {
+      // Que la corrida figure como fallida en Cloud Logging/Scheduler.
+      throw new Error(`syncInvoicesBqIncrementalCF errores: ${result.errors.join(' | ')}`);
+    }
+    const filas = Object.values(result.perEntity || {}).reduce((n, e) => n + (e.merged || 0), 0);
+    return { detalle: `${filas} documentos escritos` };
+  })
+);
+
+/**
+ * relojGithubCF — pone la hora de los trabajos que corren en GitHub Actions
+ * (recarga de BigQuery, controles diarios y correos) y anota cómo salieron.
+ * Los horarios están en core/reloj-github-core.js.
+ *
+ * Interruptor: app_config/feature_flags.reloj_github_disabled=true.
+ * Rollback: apagar el interruptor y devolver el `schedule` a los workflows.
+ */
+export const relojGithubCF = onSchedule(
+  {
+    region: REGION,
+    schedule: 'every 5 minutes',
+    timeZone: 'America/Argentina/Buenos_Aires',
+    retryCount: 0,
+    maxInstances: 1,
+    memory: '256MiB',
+    timeoutSeconds: 240,
+    secrets: [GITHUB_DISPATCH_TOKEN],
+  },
+  conEstado('relojGithub', async () => {
+    const db = getFirestore();
+    const flags = (await db.doc('app_config/feature_flags').get()).data() || {};
+    if (flags.reloj_github_disabled === true) return { ok: false, error: 'apagado a mano' };
+    const r = await relojGithubCore({
+      db,
+      fetch: globalThis.fetch,
+      githubToken: GITHUB_DISPATCH_TOKEN.value(),
+      log: (msg, extra) => console.log(msg, extra || {}),
+    });
+    if (r.arrancados.length || r.errores) console.log('relojGithubCF', r);
+    return r;
+  })
+);
+
+/**
+ * v1535 (APP-02) — syncClientesSapCF: boton "Sincronizar con SAP" del Master
+ * de Clientes. Corre a pedido el sync de clientes SAP → app que ya existe
+ * (syncBpPesca) para que un cliente recien creado en SAP aparezca en el master
+ * sin esperar la corrida programada.
+ *
+ * Wrapper fino (CLAUDE.md §7): la logica vive en core/sync-clientes-sap-core.js
+ * (rol admin/gerente leido de roles/{uid}, lock compartido con
+ * syncSapCatalogStockCF, forceWrite=true, operations_log). Las credenciales SAP
+ * quedan del lado servidor (secret SAP_SL_PASSWORD).
+ *
+ * Respuesta: {ok, nuevos, actualizados, total, durationMs} | {ok:false, code}.
+ * Rollback: borrar este export + redeploy (el resto del sync no depende).
+ */
+export const syncClientesSapCF = onCall(
+  {
+    region: REGION,
+    cors: true,
+    enforceAppCheck: false,
+    memory: '512MiB',
+    timeoutSeconds: 300,
+    secrets: [SAP_SL_PASSWORD],
+  },
+  async (req) => {
+    const auth = req.auth;
+    if (!auth || !auth.uid) {
+      throw new HttpsError('unauthenticated', 'login requerido');
+    }
+    const db = getFirestore();
+    try {
+      return await syncClientesSapCore(
+        {
+          fbDb: db,
+          FieldValue,
+          getUserRole: async (/** @type {string} */ uid) => {
+            const snap = await db.collection('roles').doc(uid).get();
+            const d = snap.exists ? snap.data() || {} : {};
+            return { role: d.role };
+          },
+          loadSapConfig: async () => {
+            const snap = await db.doc('app_config/sap_integration').get();
+            const sl = (snap.data() || {}).serviceLayer || {};
+            if (!sl.enabled || !sl.url || !sl.companyDB) return null;
+            return {
+              url: sl.url,
+              companyDB: sl.companyDB,
+              userName: sl.username || sl.userName || '',
+              password: SAP_SL_PASSWORD.value(),
+              fetch: globalThis.fetch,
+            };
+          },
+          log: (/** @type {string} */ m, /** @type {any} */ extra) => console.log(m, extra || {}),
+        },
+        { auth, data: req.data || {} }
+      );
     } catch (e) {
-      console.warn('syncSapCatalogStockCF alert check fallo', (e && e.message) || e);
+      if (e instanceof HttpsError) throw e;
+      const code = e && /** @type {any} */ (e).code;
+      if (code === 'unauthenticated' || code === 'permission-denied') {
+        throw new HttpsError(code, /** @type {any} */ (e).message || 'sin permiso');
+      }
+      console.error('syncClientesSapCF unexpected error', e);
+      throw new HttpsError('internal', 'sincronizacion de clientes fallo');
     }
   }
+);
+
+/**
+ * Clientes de SAP → app, cada 15 minutos. Trae solo los que SAP modificó desde
+ * ayer; si no hay cambios no lee fichas de clientes. Ver sync-clientes-auto-core.js.
+ */
+export const syncClientesSapScheduled = onSchedule(
+  {
+    region: REGION,
+    schedule: 'every 15 minutes',
+    timeZone: 'America/Argentina/Buenos_Aires',
+    retryCount: 0,
+    maxInstances: 1,
+    memory: '512MiB',
+    timeoutSeconds: 300,
+    secrets: [SAP_SL_PASSWORD],
+  },
+  conEstado('clientes', async () => {
+    const db = getFirestore();
+    const sl = ((await db.doc('app_config/sap_integration').get()).data() || {}).serviceLayer || {};
+    if (!sl.enabled || !sl.url || !sl.companyDB) {
+      return { ok: false, error: 'sin configurar' };
+    }
+    const r = await syncClientesAuto({
+      fbDb: db,
+      FieldValue,
+      sapConfig: {
+        url: sl.url,
+        companyDB: sl.companyDB,
+        userName: sl.username || sl.userName,
+        password: SAP_SL_PASSWORD.value(),
+        fetch: globalThis.fetch,
+      },
+      log: (msg, extra) => console.log(msg, extra || {}),
+    });
+    console.log('syncClientesSapScheduled summary', r);
+    return {
+      ok: r.ok,
+      error: r.error,
+      detalle: r.omitida
+        ? 'salteada: había otra en curso'
+        : `${r.nuevos} nuevos, ${r.confirmados + r.actualizados} actualizados`,
+    };
+  })
 );
 
 export const syncSapDocTotalsToApp = onSchedule(
@@ -555,14 +1160,14 @@ export const syncSapDocTotalsToApp = onSchedule(
     timeoutSeconds: 300,
     secrets: [SAP_SL_PASSWORD],
   },
-  async () => {
+  conEstado('importes', async () => {
     const db = getFirestore();
     const sapCfgSnap = await db.doc('app_config/sap_integration').get();
     const sapCfg = sapCfgSnap.data() || {};
     const sl = sapCfg.serviceLayer || {};
     if (!sl.url || !sl.companyDB) {
       console.warn('syncSapDocTotalsToApp: sap_integration.serviceLayer incompleto, skip');
-      return;
+      return { ok: false, error: 'sin configurar' };
     }
     const result = await handleSyncSapDocTotals({
       fetch: globalThis.fetch,
@@ -576,7 +1181,11 @@ export const syncSapDocTotalsToApp = onSchedule(
       log: (msg, extra) => console.log(msg, extra || {}),
     });
     console.log('syncSapDocTotalsToApp summary', result);
-  }
+    return {
+      errores: result.errors,
+      detalle: `${result.pedidosUpdated} actualizados de ${result.pedidosChecked}`,
+    };
+  })
 );
 
 /**
@@ -591,9 +1200,10 @@ export const syncSapDocTotalsToApp = onSchedule(
  * Fatechi, 2000220/2000221 Desiata). Fix manual con
  * scripts/close-manual-sap-sqs-2026-09-23.cjs. Este CF automatiza la detección.
  *
- * Idempotente. Costo: ~100 GETs/corrida (LOOKAHEAD=2000, page 20 default).
- * FAIL-SAFE: solo cierra pedidos SIN orderDocEntry, SIN qtyInvoiced, SIN
- * paidStatus (=nunca facturamos algo que ya avanzó). Ver core para detalles.
+ * Idempotente. Pide a SAP solo las ofertas de pedidos candidatos, más una
+ * verificación dirigida por cada una cerrada. FAIL-SAFE: NumAtCard solo
+ * encuentra candidatos; el core exige BaseType/BaseEntry/BaseLine y deja en
+ * reintento cualquier consulta incompleta antes de cerrar manualmente.
  */
 export const syncSapQuotationClosuresToApp = onSchedule(
   {
@@ -605,14 +1215,14 @@ export const syncSapQuotationClosuresToApp = onSchedule(
     timeoutSeconds: 300,
     secrets: [SAP_SL_PASSWORD],
   },
-  async () => {
+  conEstado('ofertasCerradas', async () => {
     const db = getFirestore();
     const sapCfgSnap = await db.doc('app_config/sap_integration').get();
     const sapCfg = sapCfgSnap.data() || {};
     const sl = sapCfg.serviceLayer || {};
     if (!sl.url || !sl.companyDB) {
       console.warn('syncSapQuotationClosuresToApp: sap_integration.serviceLayer incompleto, skip');
-      return;
+      return { ok: false, error: 'sin configurar' };
     }
     const result = await syncSapQuotationClosures({
       fetch: globalThis.fetch,
@@ -628,7 +1238,11 @@ export const syncSapQuotationClosuresToApp = onSchedule(
       log: (msg, extra) => console.log(msg, extra || {}),
     });
     console.log('syncSapQuotationClosuresToApp summary', result);
-  }
+    return {
+      errores: result.errors,
+      detalle: `${result.closedInApp} cerradas de ${result.checked}`,
+    };
+  })
 );
 
 /**
@@ -644,7 +1258,13 @@ export const onPedidoWriteRecalcSnapshot = onDocumentWritten(
     region: REGION,
     document: 'pedidos/{pedidoId}',
     retry: false,
-    memory: '256MiB',
+    // v1583 §108 (2026-11-25): bump 256MiB → 512MiB. Discovery Stack midió
+    // 113 OOM/24h sobre 256MiB — misma causa que el bump de commitPedidoCF a
+    // 512MiB post-v1405 (§7 lee pedidos abiertos en memoria). Con 512MiB se
+    // absorbe el pico y las reservas que dependen del snapshot no quedan
+    // stale. Root cause (query completa de pedidos abiertos) queda para
+    // tarea aparte: ver STACK_00_DISCOVERY_BASELINE §2.5 + §3.2 #1.
+    memory: '512MiB',
     timeoutSeconds: 60,
   },
   async (event) => {
@@ -652,6 +1272,7 @@ export const onPedidoWriteRecalcSnapshot = onDocumentWritten(
     const afterData = event.data?.after?.data() ?? null;
     const affectedSkus = extractAffectedSkus(beforeData, afterData);
     if (!affectedSkus.size) return; // pedido sin lines app-source relevantes
+    if (!cambianReservas(beforeData, afterData)) return;
     const db = getFirestore();
     const r = await recalcSnapshotForSkus(
       { fbDb: db, FieldValue, log: (msg, extra) => console.log(msg, extra || {}) },
@@ -918,36 +1539,53 @@ export const onPedidoConfirmedSendToSap = onDocumentWritten(
           db.collection('sap_products').get(),
           db.collection('sap_vendors').get(),
         ]);
-        cliSnap.forEach((d) => {
-          const data = d.data() || {};
-          const nameNorm = String(data.clientName || d.id)
-            .toUpperCase()
-            .normalize('NFD')
-            .replace(/[̀-ͯ]/g, '')
-            .replace(/\s+/g, ' ')
-            .trim();
-          if (nameNorm && data.cardCode) sapClients.set(nameNorm, String(data.cardCode));
-        });
-        prodSnap.forEach((d) => {
-          const data = d.data() || {};
-          if (data.appCode && data.sapItemCode)
-            sapProducts.set(String(data.appCode), String(data.sapItemCode));
-        });
-        venSnap.forEach((d) => {
-          const data = d.data() || {};
-          const vendorKey = String(data.vendorKey || d.id)
-            .toUpperCase()
-            .normalize('NFD')
-            .replace(/[̀-ͯ]/g, '')
-            .replace(/\s+/g, ' ')
-            .trim();
-          const slp = Number(data.slpCode);
-          if (vendorKey && Number.isFinite(slp)) sapVendors.set(vendorKey, slp);
-        });
+        cliSnap.forEach(
+          /** @param {any} d */ (d) => {
+            const data = d.data() || {};
+            const nameNorm = String(data.clientName || d.id)
+              .toUpperCase()
+              .normalize('NFD')
+              .replace(/[̀-ͯ]/g, '')
+              .replace(/\s+/g, ' ')
+              .trim();
+            if (nameNorm && data.cardCode) sapClients.set(nameNorm, String(data.cardCode));
+          }
+        );
+        prodSnap.forEach(
+          /** @param {any} d */ (d) => {
+            const data = d.data() || {};
+            if (data.appCode && data.sapItemCode)
+              sapProducts.set(String(data.appCode), String(data.sapItemCode));
+          }
+        );
+        venSnap.forEach(
+          /** @param {any} d */ (d) => {
+            const data = d.data() || {};
+            const vendorKey = String(data.vendorKey || d.id)
+              .toUpperCase()
+              .normalize('NFD')
+              .replace(/[̀-ͯ]/g, '')
+              .replace(/\s+/g, ' ')
+              .trim();
+            const slp = Number(data.slpCode);
+            if (vendorKey && Number.isFinite(slp)) sapVendors.set(vendorKey, slp);
+          }
+        );
       } catch (mapErr) {
         console.warn('onPedidoConfirmedSendToSap: mapping load failed (non-blocking)', {
           err: mapErr?.message || String(mapErr),
         });
+      }
+
+      // E3 reparto-dep12 §1: el core filtra lineas enTransito del payload SAP
+      // cuando el flag está ON (migra al físico via scanDep12ToDep11Transitions
+      // y el trigger se dispara de nuevo). Fail-open si el doc no existe.
+      let dep12EnabledForSap = false;
+      try {
+        const flagsDoc = await loadFeatureFlagsDoc({ fbDb: db });
+        dep12EnabledForSap = isDep12RepartoEnabled(flagsDoc);
+      } catch {
+        dep12EnabledForSap = false;
       }
 
       const result = await handleAutoSendSap(pedidoId, beforeData, afterData, {
@@ -955,11 +1593,19 @@ export const onPedidoConfirmedSendToSap = onDocumentWritten(
         FieldValue,
         sapClients,
         sapProducts,
+        loadSapItemCodes: async () => {
+          const [snap] = await db.getAll(db.doc('app_config/stock_snapshot'), {
+            fieldMask: ['stock'],
+          });
+          return codigosConMinusculas((snap.data() || {}).stock);
+        },
         sapVendors,
         // v1004 (2026-09-22): DocSeries "APP" del config; buildQuotationPayload
         // lo pasa como payload.Series. Sin esto, SAP aplica default del user SL
         // y clasifica los SQ contra la BU equivocada (bug cross-BU 2026-09-22).
         appSeriesId,
+        // E3 reparto-dep12 §1: skip líneas enTransito del payload.
+        dep12Enabled: dep12EnabledForSap,
         // v991 (SecAudit run-1 HIGH #5): fresh lookup del vendor real del owner
         // desde roles/{uid}.vendor. handleAutoSendSap lo pasa a
         // buildQuotationPayload para resolver SlpCode (en vez de confiar en
@@ -989,6 +1635,7 @@ export const onPedidoConfirmedSendToSap = onDocumentWritten(
         result.result === AUTO_SEND_RESULT.SKIP_NO_LINES ||
         result.result === AUTO_SEND_RESULT.SKIP_NO_CARDCODE ||
         result.result === AUTO_SEND_RESULT.SKIP_LOCKED ||
+        result.result === AUTO_SEND_RESULT.SKIP_DISCOUNT_REJECTED ||
         result.result === AUTO_SEND_RESULT.SKIP_STAGE
       ) {
         // Skips normales — log info para debugging pero no error.
@@ -1060,6 +1707,8 @@ export const onDep11IncreaseCreateReparto = onDocumentWritten(
       fbDb: db,
       /** @param {string} msg @param {Record<string, unknown>} [extra] */
       log: (msg, extra) => console.log(msg, extra || {}),
+      // Los pasos de abajo miran los mismos pedidos: se leen una sola vez.
+      pedidosAbiertos: unaSolaLectura(db),
     };
     const r = await createIngresosRepartoFromDelta(deps, before, after);
     // v1384 (2026-10-21): segunda pasada — reconciliación retrospectiva.
@@ -1068,10 +1717,25 @@ export const onDep11IncreaseCreateReparto = onDocumentWritten(
     // otras reservas). Ejemplo CUDC201HG: fisico 7 estable, 10 clientes en BO
     // pero nunca se creó reparto porque dep11 nunca subió.
     const r2 = await reconcileRepartosFaltantes(deps, after);
-    // v1403 §40.11: reconciliación automática — revierte el excedente de las
-    // sobre-asignadas a BO con closedReason='asig_sin_stock_revertida_a_bo'.
-    // Idempotente (una línea ya revertida no se re-revierte).
-    const r3 = await revertSobreAsignadas(deps, after);
+    // P0 stock: el reconciliador queda en observación. Un snapshot incompleto
+    // jamás autoriza una baja; aplicar un lote exige una aprobación separada y
+    // una revalidación transaccional del pedido/saldo justo antes de escribir.
+    const r3 = await revertSobreAsignadas(deps, after, { dryRun: true });
+    // E2 reparto-dep12: 2 scanners nuevos detrás del feature flag
+    // `dep12_reparto_enabled`. Si el flag está OFF (default), skip — garantiza
+    // que el deploy de E2 no cambie behavior hasta activación consciente.
+    const flagsDoc = await loadFeatureFlagsDoc(deps);
+    const dep12Enabled = isDep12RepartoEnabled(flagsDoc);
+    /** @type {{revertidas: any[], skipped: any[], errors: string[]}} */
+    let r4 = { revertidas: [], skipped: [], errors: [] };
+    /** @type {{migradas: any[], skipped: any[], errors: string[]}} */
+    let r5 = { migradas: [], skipped: [], errors: [] };
+    if (dep12Enabled) {
+      r4 = await scanCancelledTransito(deps, before, after);
+      // Ese paso modificó pedidos: el siguiente necesita leerlos de nuevo.
+      if (r4.revertidas.length) deps.pedidosAbiertos = unaSolaLectura(db);
+      r5 = await scanDep12ToDep11Transitions(deps, after);
+    }
     console.log('onDep11IncreaseCreateReparto done', {
       deltaCreated: r.created.length,
       deltaSkipped: r.skipped.length,
@@ -1087,7 +1751,97 @@ export const onDep11IncreaseCreateReparto = onDocumentWritten(
       // v1522: pedidos que cambiaron durante el cálculo (ej. reparto de Pablo
       // en el medio) — no se escriben en esta vuelta para no pisarlos.
       sobreAsignadasSkipped: (r3.skipped && r3.skipped.length) || 0,
+      // E2 reparto-dep12.
+      dep12Enabled,
+      transitoCanceladasRevertidas: r4.revertidas.length,
+      transitoCanceladasErrors: r4.errors.length,
+      transitoCruzadas: r5.migradas.length,
+      transitoCruzadasErrors: r5.errors.length,
     });
+  }
+);
+
+// Nombre viejo: antes re-exportaba el handler de arriba. Firebase despliega una
+// función por cada export, así que cada cambio de stock corría DOS veces en
+// paralelo y creaba ingresos repetidos. Queda sin efecto; se puede borrar en
+// Firebase y quitar de acá cuando ya no exista en producción.
+export const onStockSnapshotWrittenReparto = onDocumentWritten(
+  {
+    region: REGION,
+    document: 'app_config/stock_snapshot',
+    retry: false,
+    memory: '256MiB',
+    timeoutSeconds: 10,
+  },
+  async () => {}
+);
+
+/**
+ * E3 reparto-dep12 §3: safety-net scheduled.
+ *
+ * Corre cada 60 min como red de seguridad por si el trigger
+ * `onDep11IncreaseCreateReparto` perdió un event (ej. race de deploy, event
+ * duplicado colapsado, CF reinicio). Lee el snapshot actual + invoca
+ * `scanCancelledTransito` + `scanDep12ToDep11Transitions` contra el snapshot
+ * (sin before — los 2 scanners son idempotentes).
+ *
+ * Detrás del feature flag `dep12_reparto_enabled`. OFF por default = no-op.
+ */
+export const scheduledTransitoSafetyNet = onSchedule(
+  {
+    region: REGION,
+    schedule: 'every 60 minutes',
+    timeZone: 'America/Argentina/Buenos_Aires',
+    retryCount: 0,
+    memory: '256MiB',
+    timeoutSeconds: 300,
+  },
+  async () => {
+    const db = getFirestore();
+    const deps = {
+      fbDb: db,
+      /** @param {string} msg @param {Record<string, unknown>} [extra] */
+      log: (msg, extra) => console.log(msg, extra || {}),
+    };
+    const flagsDoc = await loadFeatureFlagsDoc(deps);
+    const dep12Enabled = isDep12RepartoEnabled(flagsDoc);
+    if (!dep12Enabled) {
+      console.log('scheduledTransitoSafetyNet skip', { dep12Enabled });
+      return;
+    }
+    const snapDoc = await db.doc('app_config/stock_snapshot').get();
+    if (!snapDoc.exists) {
+      console.log('scheduledTransitoSafetyNet skip', { reason: 'no_snapshot' });
+      return;
+    }
+    const after = snapDoc.data() || null;
+    if (!after) {
+      console.log('scheduledTransitoSafetyNet skip', { reason: 'empty_snapshot' });
+      return;
+    }
+    // `before=null` fuerza a los scanners a comparar contra "sin stock previo".
+    // Ambos son idempotentes (§104 derivada 2: re-check dentro del tx).
+    const r4 = await scanCancelledTransito(deps, null, after);
+    const r5 = await scanDep12ToDep11Transitions(deps, after);
+    console.log('scheduledTransitoSafetyNet done', {
+      transitoCanceladasRevertidas: r4.revertidas.length,
+      transitoCanceladasErrors: r4.errors.length,
+      transitoCruzadas: r5.migradas.length,
+      transitoCruzadasErrors: r5.errors.length,
+    });
+    // Log operativo para auditoría (§64.2 patrón — fire-and-forget).
+    try {
+      await db.collection('operations_log').add({
+        type: 'transito_safety_net_run',
+        transitoCanceladasRevertidas: r4.revertidas.length,
+        transitoCanceladasErrors: r4.errors.length,
+        transitoCruzadas: r5.migradas.length,
+        transitoCruzadasErrors: r5.errors.length,
+        timestamp: new Date(),
+      });
+    } catch (_e) {
+      /* non-fatal */
+    }
   }
 );
 
@@ -1146,11 +1900,14 @@ export const applyRepartoManualCF = onCall(
         );
       }
     } catch (e) {
+      // SEC-M5 (HARDENING5 B2, 2026-11-19): rol lookup via Firestore puede
+      // fallar con error que incluye path `/roles/<uid>`. Log full al servidor;
+      // mensaje generico ES al cliente.
       if (e instanceof HttpsError) throw e;
-      throw new HttpsError('internal', 'no se pudo validar rol: ' + (e?.message || String(e)));
+      console.error('[applyRepartoManualCF:roleLookup]', e);
+      throw new HttpsError('internal', 'no se pudo validar rol');
     }
     const data = req.data || {};
-    const ingresoId = String(data.ingresoId || '').trim();
     const assignments = Array.isArray(data.assignments) ? data.assignments : [];
     // v1312: eliminations[] opcional ({pedidoId, lineIndex, qtyEliminar}).
     const eliminations = Array.isArray(data.eliminations) ? data.eliminations : [];
@@ -1159,10 +1916,97 @@ export const applyRepartoManualCF = onCall(
     // sin consultar allowSobrante y el core tampoco lo recibia → Pablo veia
     // "assignments y eliminations vacios" al apretar "Cerrar reparto".
     const allowSobrante = data.allowSobrante === true;
-    if (!ingresoId) throw new HttpsError('invalid-argument', 'ingresoId requerido');
-    if (assignments.length === 0 && eliminations.length === 0 && !allowSobrante) {
-      throw new HttpsError('invalid-argument', 'assignments y eliminations vacios');
+
+    // v1649 (2026-12-13): branch virtual — cliente mandó `{virtual:true, sku,
+    // clientesBO, assignments, eliminations}` desde una card virtual (SKU con
+    // BO vigente sin ingreso físico registrado). Crear doc on-demand +
+    // delegar al core con el ingresoId recién creado.
+    let ingresoId = String(data.ingresoId || '').trim();
+    /** @type {string|null} */
+    let createdVirtualDocId = null;
+    if (data.virtual === true) {
+      const vSku = String(data.sku || '')
+        .toUpperCase()
+        .trim();
+      const vClientesBO = Array.isArray(data.clientesBO) ? data.clientesBO : [];
+      if (!vSku) throw new HttpsError('invalid-argument', 'sku requerido para virtual');
+      if (vClientesBO.length === 0) {
+        throw new HttpsError('invalid-argument', 'clientesBO requerido para virtual');
+      }
+      if (assignments.length === 0 && eliminations.length === 0) {
+        throw new HttpsError('invalid-argument', 'assignments y eliminations vacios');
+      }
+      // Anti-race: si otro flow (pipeline onDep11IncreaseCreateReparto o
+      // reconcileRepartosFaltantes) creó un doc activo en el medio, abortar
+      // y pedir al usuario refrescar. Prefiero rechazar antes que generar
+      // 2 docs del mismo SKU (bug "FXS70MHC2 x2 cards" precedente 2026-10-28).
+      try {
+        const existingQ = await db
+          .collection('ingresos_reparto')
+          .where('sku', '==', vSku)
+          .where('status', 'in', ['pending', 'in_progress'])
+          .get();
+        // Un ingreso de tránsito (dep 12) no impide repartir el depósito.
+        if (existingQ.docs.some((/** @type {any} */ d) => !esIngresoTransito(d.data()))) {
+          throw new HttpsError(
+            'aborted',
+            'ya existe un ingreso activo para el SKU ' +
+              vSku +
+              '. Refrescá el modal Reparto y aplicá sobre el card real.'
+          );
+        }
+      } catch (raceErr) {
+        if (raceErr instanceof HttpsError) throw raceErr;
+        console.error('[applyRepartoManualCF:virtual:race]', raceErr);
+        throw new HttpsError('internal', 'no se pudo validar unicidad del SKU');
+      }
+      const nowIso = new Date().toISOString();
+      const sumQty = assignments.reduce(
+        (/** @type {number} */ s, /** @type {any} */ a) => s + (Number(a && a.qtyAsignada) || 0),
+        0
+      );
+      const qtyBackorderTotal = vClientesBO.reduce(
+        (/** @type {number} */ s, /** @type {any} */ c) => s + (Number(c && c.qtyBackorder) || 0),
+        0
+      );
+      try {
+        const ref = await db.collection('ingresos_reparto').add({
+          sku: vSku,
+          qtyIngresada: sumQty,
+          detectedAt: nowIso,
+          status: 'in_progress',
+          clientesBO: vClientesBO,
+          qtyBackorderTotal,
+          clientesCount: vClientesBO.length,
+          appliedAt: null,
+          appliedBy: null,
+          assignments: null,
+          // Audit trail — distingue de ingresos reales del pipeline.
+          source: 'manual-sin-fisico',
+          createdBy: email,
+          createdAt: nowIso,
+          // dedupeKey único — el pipeline usa {sku}|{afterDep11}; este usa iso.
+          dedupeKey: vSku + '|manual-sin-fisico|' + nowIso,
+        });
+        ingresoId = ref.id;
+        createdVirtualDocId = ref.id;
+        console.log('[applyRepartoManualCF:virtual] doc creado', {
+          sku: vSku,
+          id: ref.id,
+          qtyIngresada: sumQty,
+          clientesCount: vClientesBO.length,
+        });
+      } catch (createErr) {
+        console.error('[applyRepartoManualCF:virtual:create]', createErr);
+        throw new HttpsError('internal', 'no se pudo crear el ingreso virtual');
+      }
+    } else {
+      if (!ingresoId) throw new HttpsError('invalid-argument', 'ingresoId requerido');
+      if (assignments.length === 0 && eliminations.length === 0 && !allowSobrante) {
+        throw new HttpsError('invalid-argument', 'assignments y eliminations vacios');
+      }
     }
+
     try {
       const r = await applyRepartoManualCore(
         { fbDb: db, log: (msg, extra) => console.log(msg, extra || {}) },
@@ -1182,10 +2026,35 @@ export const applyRepartoManualCF = onCall(
           allowSobrante,
         }
       );
+      // v1649: si creamos el doc virtual y el core no aplicó nada, rollback
+      // best-effort. Si tocó algún pedido el doc se conserva como registro.
+      if (createdVirtualDocId && debeBorrarIngresoVirtual(r)) {
+        try {
+          await db.collection('ingresos_reparto').doc(createdVirtualDocId).delete();
+          console.log('[applyRepartoManualCF:virtual:rollback]', { id: createdVirtualDocId });
+        } catch (rbErr) {
+          console.error('[applyRepartoManualCF:virtual:rollback-fail]', rbErr);
+        }
+      }
       return r;
     } catch (e) {
+      // v1649: rollback del doc virtual si el core tiró excepción.
+      if (createdVirtualDocId) {
+        try {
+          await db.collection('ingresos_reparto').doc(createdVirtualDocId).delete();
+          console.log('[applyRepartoManualCF:virtual:rollback-throw]', { id: createdVirtualDocId });
+        } catch (rbErr) {
+          console.error('[applyRepartoManualCF:virtual:rollback-throw-fail]', rbErr);
+        }
+      }
+      // SEC-M5 (HARDENING5 B2, 2026-11-19): el core `reparto-core.js` tira
+      // business errors + Firestore tx errors nativos. El `.message` crudo
+      // filtra docIds/paths. Log full al servidor; mensaje generico ES al
+      // cliente. Business errors (`e._errorCode`) no aplican aca — el core
+      // actual no los expone.
       if (e instanceof HttpsError) throw e;
-      throw new HttpsError('internal', 'reparto fallo: ' + (e?.message || String(e)));
+      console.error('[applyRepartoManualCF:general]', e);
+      throw new HttpsError('internal', 'reparto fallo, reintenta en unos segundos');
     }
   }
 );
@@ -1208,6 +2077,10 @@ export const applyRepartoManualCF = onCall(
  *
  * Response:
  *   { ok: true, unitsCancelled, linesCancelled, pedidosMutated, waitlistDeleted }
+ *
+ * Rechazos de negocio sin escrituras (details.errorCode): CLIENT_DATA_MISSING
+ * (falta el cardCode de la orden o del pedido de origen) y
+ * RELEASE_CROSS_CLIENT (la reserva es de otro cliente), además de los de rol.
  */
 export const releaseAsigCF = onCall(
   {
@@ -1240,16 +2113,186 @@ export const releaseAsigCF = onCall(
           action: String(data.action || ''),
           waitlistId: String(data.waitlistId || ''),
           itemIndex: typeof data.itemIndex === 'number' ? data.itemIndex : undefined,
+          // PR G v1579 §Decisión-5: flag del cliente tras confirm().
+          confirmedLastItemRemoval: !!data.confirmedLastItemRemoval,
         }
       );
       return r;
     } catch (e) {
+      // SEC-M5 (HARDENING5 B2, 2026-11-19): el core puede tirar business
+      // errors (`e._errorCode` + message pre-sanitizado por mkErr) o
+      // Firestore tx errors nativos. BUSINESS re-throw preservado;
+      // INFRASTRUCTURE log full + mensaje generico ES.
       if (e instanceof HttpsError) throw e;
       if (e && e._errorCode) {
-        throw new HttpsError(e._errorCode, e.message || 'release asig fallo');
+        // El core adjunta `_errorDetails.errorCode` cuando rechaza por rol o
+        // permiso, para que el cliente muestre el mensaje correspondiente.
+        const details =
+          e._errorDetails && typeof e._errorDetails === 'object' ? e._errorDetails : undefined;
+        throw new HttpsError(e._errorCode, e.message || 'release asig fallo', details);
       }
-      console.error('releaseAsigCF unexpected error', e);
-      throw new HttpsError('internal', 'release asig fallo: ' + (e?.message || String(e)));
+      console.error('[releaseAsigCF:general]', e);
+      throw new HttpsError('internal', 'release asig fallo, reintenta en unos segundos');
+    }
+  }
+);
+
+/**
+ * S-7 P0-A Fase 2 (2026-11-25) — getUsersDirectoryCF
+ *
+ * Endpoint callable que devuelve la lista de users sin secretos. Cierra el
+ * hueco S04 para las pantallas client-side que antes leían
+ * `collection('roles').where('role','==','vendedor').get()` y post #1445
+ * recibirían snapshots vacíos (rama vulnerable removida).
+ *
+ * Consumidores migrados en el mismo PR:
+ *   - index.html loadVdiPartnerUsers (rama vendedor)
+ *   - index.html ensureVdeUsersLoaded
+ *   - src/domains/master-clientes.js (all users)
+ *
+ * Validaciones:
+ *   1. Auth requerida (auth.uid presente).
+ *   2. Rol caller ∈ {admin, gerente, interno, vendedor}. Otros → permission-denied.
+ *   3. Rate limit 600/hr por uid (defensa en profundidad).
+ *   4. Payload saneado por el core (filterRole validado, uids truncado a 50).
+ *
+ * Nunca retorna passwordHash, passwordSalt, totpSecret, totpEnabled
+ * (ver PRIVATE_FIELDS en directory-core.js). El core solo copia los
+ * campos de PUBLIC_FIELDS.
+ */
+export const getUsersDirectoryCF = onCall(
+  {
+    region: REGION,
+    cors: true,
+    enforceAppCheck: false,
+    memory: '256MiB',
+    timeoutSeconds: 60,
+  },
+  async (req) => {
+    const auth = req.auth;
+    if (!auth || !auth.uid) {
+      throw new HttpsError('unauthenticated', 'login requerido');
+    }
+
+    const db = getFirestore();
+
+    // Validar rol del caller. roles/{uid} queda cerrado a cross-vendor
+    // tras #1445; el caller siempre puede leer su propio doc (self-read).
+    let callerRole = null;
+    try {
+      const callerRoleSnap = await db.collection('roles').doc(auth.uid).get();
+      callerRole = callerRoleSnap.exists
+        ? String((callerRoleSnap.data() || {}).role || '').toLowerCase()
+        : null;
+    } catch (e) {
+      // SEC-M5: path contiene UID; log full al servidor, mensaje genérico ES.
+      if (e instanceof HttpsError) throw e;
+      console.error('[getUsersDirectoryCF:roleLookup]', e);
+      throw new HttpsError('internal', 'no se pudo validar rol');
+    }
+
+    if (!['admin', 'gerente', 'interno', 'vendedor'].includes(callerRole || '')) {
+      throw new HttpsError('permission-denied', 'rol no autorizado');
+    }
+
+    // Rate limit (defensa en profundidad). El preset `getUsersDirectoryCF`
+    // da 600 reqs/hr/uid: cubre uso legítimo (Planner refresca varias veces)
+    // y corta abuse loops.
+    const _rl = await checkAndIncrementRateLimit(
+      { fbDb: db, log: (m, extra) => console.log(m, extra || {}) },
+      auth.uid,
+      'getUsersDirectoryCF',
+      RATE_LIMITS.getUsersDirectoryCF.threshold,
+      RATE_LIMITS.getUsersDirectoryCF.windowMs
+    );
+    if (!_rl.allowed) {
+      throw new HttpsError(
+        'resource-exhausted',
+        `Rate limit alcanzado (${_rl.count}/${_rl.threshold}). Reintentá después de ${_rl.resetAt}.`,
+        { resetAt: _rl.resetAt, threshold: _rl.threshold }
+      );
+    }
+
+    try {
+      const result = await getUsersDirectoryCore(
+        {
+          fbDb: db,
+          log: (m, extra) => console.log(m, extra || {}),
+          now: () => new Date(),
+        },
+        req.data || {}
+      );
+      return result;
+    } catch (e) {
+      if (e instanceof HttpsError) throw e;
+      console.error('[getUsersDirectoryCF:general]', e);
+      throw new HttpsError('internal', 'error interno; reintentá en unos segundos');
+    }
+  }
+);
+
+/**
+ * getTotpStatusCF — devuelve el estado TOTP de un usuario sin exponer el secreto.
+ *
+ * S04 B2-b (2026-11-25): reemplaza la lectura directa de /roles/{uid}.totpSecret
+ * en admin-users.js. El secreto crudo jamas sale del servidor; el cliente recibe
+ * solo {enabled, hasSecret, setAt}.
+ *
+ * Permisos: solo admin o gerente pueden consultar el estado TOTP de otro usuario.
+ * Log de auditoria: escribe en operations_log (fire-and-forget).
+ */
+export const getTotpStatusCF = onCall(
+  {
+    region: REGION,
+    cors: true,
+    enforceAppCheck: false,
+    memory: '256MiB',
+    timeoutSeconds: 60,
+  },
+  async (req) => {
+    const auth = req.auth;
+    if (!auth || !auth.uid) {
+      throw new HttpsError('unauthenticated', 'login requerido');
+    }
+    const db = getFirestore();
+    // Verificar rol del caller: solo admin o gerente pueden consultar estado TOTP.
+    let callerRole = null;
+    try {
+      const snap = await db.collection('roles').doc(auth.uid).get();
+      callerRole = snap.exists ? String((snap.data() || {}).role || '').toLowerCase() : null;
+    } catch (e) {
+      if (e instanceof HttpsError) throw e;
+      console.error('[getTotpStatusCF:roleCheck]', e);
+      throw new HttpsError('internal', 'no se pudo validar rol');
+    }
+    if (!['admin', 'gerente'].includes(callerRole || '')) {
+      throw new HttpsError('permission-denied', 'rol no autorizado');
+    }
+    // Validar targetUid.
+    const { targetUid } = req.data || {};
+    if (!targetUid || typeof targetUid !== 'string' || !targetUid.trim()) {
+      throw new HttpsError('invalid-argument', 'targetUid requerido');
+    }
+    // Leer estado TOTP via core (sin exponer secreto crudo).
+    try {
+      const result = await getTotpStatusCore(
+        { fbDb: db, log: (m, extra) => console.log(m, extra || {}) },
+        targetUid
+      );
+      // Auditoria (fire-and-forget).
+      db.collection('operations_log')
+        .add({
+          type: 'totp_status_queried',
+          callerUid: auth.uid,
+          targetUid,
+          at: new Date().toISOString(),
+        })
+        .catch(() => {});
+      return result;
+    } catch (e) {
+      if (e instanceof HttpsError) throw e;
+      console.error('[getTotpStatusCF:core]', e);
+      throw new HttpsError('internal', 'error interno');
     }
   }
 );
@@ -1283,8 +2326,25 @@ export const dashboardVentasCF = onCall(
     if (!ALLOWED_DOMAINS.has(domain)) {
       throw new HttpsError('permission-denied', 'dominio no permitido');
     }
+    // SEC-M11 (2026-11-19): rate limiting BQ consistente con rate-limit-core
+    // existente (sapProxy, updateAsigLineState, etc.). Preset en RATE_LIMITS.
+    const _db = getFirestore();
+    const _rl = await checkAndIncrementRateLimit(
+      { fbDb: _db, log: (m, extra) => console.log(m, extra || {}) },
+      auth.uid,
+      'dashboardVentasCF',
+      RATE_LIMITS.dashboardVentasCF.threshold,
+      RATE_LIMITS.dashboardVentasCF.windowMs
+    );
+    if (!_rl.allowed) {
+      throw new HttpsError(
+        'resource-exhausted',
+        `Rate limit alcanzado (${_rl.count}/${_rl.threshold}). Reintentá después de ${_rl.resetAt}.`,
+        { resetAt: _rl.resetAt, threshold: _rl.threshold }
+      );
+    }
     try {
-      const db = getFirestore();
+      const db = _db;
       /** @type {any} */
       let bq = null;
       return await dashboardVentasCore(
@@ -1334,6 +2394,110 @@ export const dashboardVentasCF = onCall(
       }
       console.error('dashboardVentasCF unexpected error', e);
       throw new HttpsError('internal', 'dashboard ventas fallo');
+    }
+  }
+);
+
+/**
+ * v1540 (2026-11-02, APP-06) — pedidosDelMesCF
+ *
+ * Facturación efectivamente emitida por cliente y SKU de un mes (BigQuery
+ * v_ventas_lineas). Wrapper fino (CLAUDE.md §7): la lógica y el alcance por
+ * rol viven en core/pedidos-del-mes-core.js. El vendedor ve solo sus clientes
+ * (roles/{uid}.vendor, leído acá en el servidor); admin/gerente, todo el país;
+ * v1552: el interno (VDI) ve su zona + la de sus parejas VDE.
+ */
+const _pedidosDelMesCache = createBoundedCache(200);
+
+export const pedidosDelMesCF = onCall(
+  {
+    region: REGION,
+    cors: true,
+    enforceAppCheck: false,
+    memory: '512MiB',
+    timeoutSeconds: 60,
+  },
+  async (req) => {
+    const auth = req.auth;
+    if (!auth || !auth.uid) {
+      throw new HttpsError('unauthenticated', 'login requerido');
+    }
+    const email = String(auth.token?.email || '').toLowerCase();
+    const domain = email.split('@')[1] || '';
+    // Mismos dominios que dashboardVentasCF (PACHI usa gmail.com). El gate
+    // real es roles/{uid} dentro del core.
+    const ALLOWED_DOMAINS = new Set(['shimano.com.ar', 'shimano.uy', 'gmail.com']);
+    if (!ALLOWED_DOMAINS.has(domain)) {
+      throw new HttpsError('permission-denied', 'dominio no permitido');
+    }
+    // SEC-M11 (2026-11-19): rate limiting BQ — ver dashboardVentasCF.
+    const _db = getFirestore();
+    const _rl = await checkAndIncrementRateLimit(
+      { fbDb: _db, log: (m, extra) => console.log(m, extra || {}) },
+      auth.uid,
+      'pedidosDelMesCF',
+      RATE_LIMITS.pedidosDelMesCF.threshold,
+      RATE_LIMITS.pedidosDelMesCF.windowMs
+    );
+    if (!_rl.allowed) {
+      throw new HttpsError(
+        'resource-exhausted',
+        `Rate limit alcanzado (${_rl.count}/${_rl.threshold}). Reintentá después de ${_rl.resetAt}.`,
+        { resetAt: _rl.resetAt, threshold: _rl.threshold }
+      );
+    }
+    try {
+      const db = _db;
+      /** @type {any} */
+      let bq = null;
+      return await pedidosDelMesCore(
+        {
+          runQuery: async (/** @type {any} */ q) => {
+            if (!bq) {
+              const { BigQuery } = await import('@google-cloud/bigquery');
+              bq = new BigQuery({ projectId: 'app-vendedores-shimano' });
+            }
+            const [rows] = await bq.query({
+              query: q.query,
+              params: q.params,
+              types: q.types,
+              location: 'southamerica-east1',
+            });
+            return rows;
+          },
+          getUserRole: async (/** @type {string} */ uid) => {
+            const snap = await db.collection('roles').doc(uid).get();
+            const d = snap.exists ? snap.data() || {} : {};
+            /** @type {string[]} */
+            const partnerVendors = [];
+            // v1552: interno → vendedores pareja (VDE con internalPartnerUid = uid).
+            if (String(d.role || '').toLowerCase() === 'interno') {
+              const ps = await db.collection('roles').where('internalPartnerUid', '==', uid).get();
+              ps.forEach((/** @type {any} */ doc) => {
+                const v = (doc.data() || {}).vendor;
+                if (v) partnerVendors.push(String(v));
+              });
+            }
+            return { role: d.role, vendor: d.vendor, partnerVendors };
+          },
+          cache: _pedidosDelMesCache,
+          now: () => Date.now(),
+          log: (/** @type {string} */ m, /** @type {any} */ extra) => console.log(m, extra || {}),
+        },
+        { auth, data: req.data || {} }
+      );
+    } catch (e) {
+      if (e instanceof HttpsError) throw e;
+      const code = e && /** @type {any} */ (e).code;
+      if (
+        code === 'unauthenticated' ||
+        code === 'permission-denied' ||
+        code === 'invalid-argument'
+      ) {
+        throw new HttpsError(code, e.message || 'pedidos del mes rechazado');
+      }
+      console.error('pedidosDelMesCF unexpected error', e);
+      throw new HttpsError('internal', 'pedidos del mes fallo');
     }
   }
 );
@@ -1389,17 +2553,14 @@ export const fetchStockLiveCF = onCall(
     if (!auth || !auth.uid) {
       throw new HttpsError('unauthenticated', 'login requerido');
     }
+    // SEC F1A-H9 (2026-11-24): rol aprobado leido server-side en vez de
+    // dominio. Se mantiene la excepcion PACHI por UID de v1496 §95
+    // (PACHI_UIDS pasan aunque su doc de rol no tenga un rol aprobado,
+    // salvo que esten deshabilitados o falle la lectura de roles).
     const email = String(auth.token?.email || '').toLowerCase();
-    const domain = email.split('@')[1] || '';
-    // v1496 §95 (2026-10-27) PACHI iter 6: incluir PACHI_UIDS en el gate.
-    // Antes v1496: dominio-only. PACHI real `pachinaba@gmail.com` → gmail.com
-    // → permission-denied → badge "Stock del snapshot" aunque flag live_sl=on.
-    const PACHI_UIDS = ['LaBFi1xkSLObzLEdRoP8fonZ06r2', 'tUJHiLDyLHWvbkpWgCQXWJcucfV2'];
-    const _isShimanoDomain = domain === 'shimano.com.ar' || domain === 'shimano.uy';
-    const _isPachi = PACHI_UIDS.includes(auth.uid);
-    if (!_isShimanoDomain && !_isPachi) {
-      throw new HttpsError('permission-denied', 'dominio no permitido');
-    }
+    await _requireApprovedRole(getFirestore(), auth, 'fetch_stock_live', {
+      extraAllowedUids: PACHI_UIDS,
+    });
     const data = req.data || {};
     const skus = Array.isArray(data.skus)
       ? data.skus.map((/** @type {any} */ s) => String(s || '').trim()).filter(Boolean)
@@ -1496,6 +2657,37 @@ export const fetchStockLiveCF = onCall(
         timeoutMs: typeof data.timeoutMs === 'number' ? data.timeoutMs : undefined,
       }
     );
+    // SEC-H4 (HARDENING5 BATCH 1, 2026-11-19): traducir cap excedido a invalid-argument.
+    // El core devuelve { ok:false, errorCode:'TOO_MANY_SKUS' } sin invocar al SL;
+    // acá lo exponemos al cliente como error explícito en vez de un snapshotFallback
+    // silencioso (mejor señal + previene retries ciegos con el mismo payload).
+    if (result && result.ok === false && result.errorCode === 'TOO_MANY_SKUS') {
+      // SEC-H4 iter2 (HARDENING5 BATCH 1, 2026-11-19): logging AWAIT antes del throw.
+      // §64.2 CLAUDE.md: "TODO rechazo de la CF debe pasar por logging centralizado
+      // AWAIT, no fire-and-forget". El bloque de logging previo venía DESPUÉS del
+      // throw y nunca se ejecutaba. Mismo shape que logCommitRejection (type,
+      // errorCode, userId, userEmail, timestamp) + contexto específico de la CF.
+      try {
+        await db.collection('operations_log').add({
+          type: 'cf_rejected',
+          errorCode: 'TOO_MANY_SKUS',
+          cf: 'fetchStockLiveCF',
+          userId: auth && auth.uid ? auth.uid : null,
+          userEmail: email || null,
+          requested: Array.isArray(skus) ? skus.length : 0,
+          cap: 250,
+          reason: result.reason || 'cap_exceeded',
+          timestamp: new Date(),
+        });
+      } catch (_logErr) {
+        // fail-safe: no bloquear el throw por falla de log.
+        console.warn('operations_log write failed (fetchStockLiveCF TOO_MANY_SKUS)', _logErr);
+      }
+      throw new HttpsError('invalid-argument', result.error || 'demasiados SKUs por request', {
+        errorCode: 'TOO_MANY_SKUS',
+        requested: skus.length,
+      });
+    }
     // operations_log entry fire-and-forget para auditar performance real.
     try {
       const logEntry = {
@@ -1607,12 +2799,39 @@ export const updateAsigLineStateCF = onCall(
         request.data
       );
     } catch (e) {
+      // SEC-M5 (HARDENING5 B2, 2026-11-19): el core `asig-recycle-core.js`
+      // tira `{code, message}` con mensajes pre-sanitizados (hardcoded) —
+      // esos son OK propagar. Pero un error nativo (Firestore tx) también
+      // puede tener forma `{code, message}` en algunas versiones del SDK
+      // con message conteniendo doc paths. Whitelist de codes canónicos
+      // HttpsError: si no entra, degradamos a 'internal' + mensaje genérico.
+      const SAFE_CODES = new Set([
+        'unauthenticated',
+        'permission-denied',
+        'invalid-argument',
+        'not-found',
+        'failed-precondition',
+        'already-exists',
+        'resource-exhausted',
+        'deadline-exceeded',
+        'unavailable',
+        'aborted',
+        'out-of-range',
+      ]);
       if (e && typeof e === 'object' && 'code' in e && 'message' in e) {
-        const err = /** @type {{code: string, message: string}} */ (e);
-        throw new HttpsError(/** @type {any} */ (err.code), err.message);
+        const err = /** @type {{code: string, message: string, details?: any}} */ (e);
+        if (SAFE_CODES.has(String(err.code))) {
+          // Solo se propaga `details.errorCode` (código de negocio para el
+          // mensaje del cliente, ej. INTERNO_FUERA_DE_PAREJA).
+          const details =
+            err.details && typeof err.details.errorCode === 'string'
+              ? { errorCode: err.details.errorCode }
+              : undefined;
+          throw new HttpsError(/** @type {any} */ (err.code), err.message, details);
+        }
       }
-      console.error('updateAsigLineStateCF unexpected error', e);
-      throw new HttpsError('internal', 'Error interno updateAsigLineState');
+      console.error('[updateAsigLineStateCF:general]', e);
+      throw new HttpsError('internal', 'error interno al actualizar estado');
     }
   }
 );
@@ -1658,6 +2877,13 @@ export const geminiOcrProxy = onCall(
     timeoutSeconds: 60,
   },
   async (request) => {
+    // SEC F1A-H9 (2026-11-24): rol aprobado leido server-side antes del
+    // rate limit y del consumo de Gemini. El chequeo de dominio @shimano del
+    // core se mantiene (no se toca gemini-ocr-core.js en este lote).
+    if (!request.auth || !request.auth.uid) {
+      throw new HttpsError('unauthenticated', 'requiere login');
+    }
+    await _requireApprovedRole(getFirestore(), request.auth, 'gemini_ocr');
     // v939 (SecAudit MED-15): rate limit para geminiOcrProxy - cada request
     // consume tokens Gemini pagos. Sin limit, un token comprometido burnea
     // credit ilimitado.
@@ -1687,12 +2913,17 @@ export const geminiOcrProxy = onCall(
         request.data
       );
     } catch (e) {
-      if (e && typeof e === 'object' && 'code' in e && 'message' in e) {
-        const err = /** @type {{code: string, message: string}} */ (e);
-        throw new HttpsError(/** @type {any} */ (err.code), err.message);
-      }
-      console.error('geminiOcrProxy unexpected error', e);
-      throw new HttpsError('internal', 'Error interno geminiOcrProxy');
+      // SEC-M5 (HARDENING5 B2, 2026-11-19): el mensaje de un error de red
+      // puede incluir datos internos. Nunca re-propagar `err.message` crudo. Whitelist de codes canónicos
+      // HttpsError; fallback `internal` + mensaje genérico ES.
+      console.error('[geminiOcrProxy:general]', e);
+      // Ajuste post-revisión H4: los mensajes fijos del core (imagen
+      // demasiado grande, tipo no soportado, tiempo agotado) pasan; el resto
+      // va genérico. Ver toClientOcrError en core/gemini-ocr-core.js.
+      const safeErr = toClientOcrError(e);
+      throw new HttpsError(/** @type {any} */ (safeErr.code), safeErr.message, {
+        errorCode: 'GEMINI_OCR_FAILED',
+      });
     }
   }
 );
@@ -1714,7 +2945,7 @@ export const expireAsigLinesTTLCF = onSchedule(
     schedule: '0 3 * * *',
     timeZone: 'America/Argentina/Buenos_Aires',
     retryCount: 1,
-    memory: '256MiB',
+    memory: '512MiB',
     timeoutSeconds: 300,
   },
   async () => {
@@ -1729,6 +2960,17 @@ export const expireAsigLinesTTLCF = onSchedule(
       pedidosClosed: r.pedidosClosed,
       errors: r.errors.length,
     });
+    // Las reservas que vencieron por fecha no generan ningún guardado.
+    try {
+      const v = await recalcularVigentes({
+        fbDb: db,
+        FieldValue,
+        log: (msg, extra) => console.log(msg, extra || {}),
+      });
+      console.log('recalcularVigentes summary', { skus: v.skusRecalculated });
+    } catch (e) {
+      console.error('recalcularVigentes error', e);
+    }
   }
 );
 
@@ -1809,6 +3051,22 @@ export const closeSqsManuallyCF = onCall(
     const role = roleSnap.exists ? (roleSnap.data() || {}).role : '';
     if (role !== 'admin') {
       throw new HttpsError('permission-denied', 'solo admin');
+    }
+    // SEC-M13 (2026-11-19): rate limiting SL login/logout. Protege contra
+    // abuso de pooled SAP SL sessions.
+    const _rlClose = await checkAndIncrementRateLimit(
+      { fbDb: db, log: (m, extra) => console.log(m, extra || {}) },
+      auth.uid,
+      'closeSqsManuallyCF',
+      RATE_LIMITS.closeSqsManuallyCF.threshold,
+      RATE_LIMITS.closeSqsManuallyCF.windowMs
+    );
+    if (!_rlClose.allowed) {
+      throw new HttpsError(
+        'resource-exhausted',
+        `Rate limit alcanzado (${_rlClose.count}/${_rlClose.threshold}). Reintentá después de ${_rlClose.resetAt}.`,
+        { resetAt: _rlClose.resetAt, threshold: _rlClose.threshold }
+      );
     }
     const pedidoIds = Array.isArray(request.data && request.data.pedidoIds)
       ? request.data.pedidoIds.filter(
@@ -2021,17 +3279,73 @@ export const resolvePedidoCardCodeCF = onSchedule(
     memory: '512MiB',
     timeoutSeconds: 300,
   },
+  conEstado('codigosCliente', async () => {
+    const ahora = new Date();
+    const r = await handleResolvePedidoCardCode({
+      fbDb: getFirestore(),
+      now: () => ahora,
+      // Una vez por día (3 de la mañana) revisa todos los abiertos.
+      completo: ahora.getUTCHours() === 6 && ahora.getUTCMinutes() < 15,
+      log: (msg, extra) => console.log(msg, extra || {}),
+    });
+    console.log('resolvePedidoCardCodeCF summary', r);
+    return {
+      errores: r.writeErrors,
+      detalle: r.missingCardCode
+        ? `${r.missingCardCode - r.unresolved} completados, ${r.unresolved} sin resolver`
+        : 'ninguno pendiente',
+    };
+  })
+);
+
+// (incidente Federico 2026-11-20, v1568+): reconcile pedidos app_only con
+// reason='sap_item_not_found_all_lines'. Scheduler cada 15 min + fail-open
+// §77 si snapshot stale/falta. Reusa trigger onPedidoConfirmedSendToSap via
+// DELETE transferidoSAP (que activa el onDocumentWritten).
+export const reconcilePedidosAppOnlyCF = onSchedule(
+  {
+    region: REGION,
+    schedule: 'every 15 minutes',
+    timeZone: 'America/Argentina/Buenos_Aires',
+    retryCount: 0,
+    memory: '256MiB',
+    timeoutSeconds: 60,
+  },
   async () => {
     const db = getFirestore();
+    const runId = Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
     try {
-      const r = await handleResolvePedidoCardCode({
+      const result = await reconcileAppOnlyCore({
         fbDb: db,
-        now: () => new Date(),
+        FieldValue,
+        now: Date.now,
+        runId,
         log: (msg, extra) => console.log(msg, extra || {}),
+        snapshotMaxAgeMs: 30 * 60 * 1000,
+        maxAttempts: 5,
       });
-      console.log('resolvePedidoCardCodeCF summary', r);
+      console.log('reconcilePedidosAppOnlyCF done', { runId, ...result });
+      // Summary log a operations_log (fire-and-forget).
+      try {
+        await db.collection('operations_log').add({
+          type: 'reconcile_app_only_run',
+          runId,
+          processed: result.processed,
+          reDispatched: result.reDispatched,
+          skipped: result.skipped,
+          maxRetriesExceeded: result.maxRetriesExceeded,
+          errorsCount: (result.errors || []).length,
+          timestamp: new Date(),
+        });
+      } catch (_logErr) {
+        /* non-fatal */
+      }
     } catch (e) {
-      console.error('resolvePedidoCardCodeCF unexpected error', e);
+      console.error('reconcilePedidosAppOnlyCF uncaught', {
+        runId,
+        err: (e && e.message) || String(e),
+        stack: (e && e.stack && e.stack.split('\n').slice(0, 3).join('\n')) || null,
+      });
     }
   }
 );
@@ -2047,34 +3361,45 @@ export const checkSapSlHealthCF = onSchedule(
     memory: '256MiB',
     timeoutSeconds: 60,
   },
-  async () => {
-    const db = getFirestore();
-    const sapCfgSnap = await db.doc('app_config/sap_integration').get();
-    const sapCfg = sapCfgSnap.data() || {};
-    const sl = sapCfg.serviceLayer || {};
-    if (!sl.url || !sl.companyDB) {
-      console.warn('checkSapSlHealthCF skip: sap_integration.serviceLayer no configurado');
-      return;
+  // Mejora de velocidad 7: de noche y los domingos, cada 30 min. No anota en
+  // sync_status: la última corrida sale de su propio documento.
+  conHorario(
+    {
+      getDb: getFirestore,
+      clave: 'saludSap',
+      cadaMinFuera: 30,
+      leerUltima: async (db) =>
+        (await db.doc('app_config/sap_sl_health').get()).data()?.lastCheckAt || null,
+    },
+    async () => {
+      const db = getFirestore();
+      const sapCfgSnap = await db.doc('app_config/sap_integration').get();
+      const sapCfg = sapCfgSnap.data() || {};
+      const sl = sapCfg.serviceLayer || {};
+      if (!sl.url || !sl.companyDB) {
+        console.warn('checkSapSlHealthCF skip: sap_integration.serviceLayer no configurado');
+        return;
+      }
+      try {
+        await runSapSlHealthCheck({
+          fbDb: db,
+          fetch: globalThis.fetch,
+          sapConfig: {
+            url: sl.url,
+            companyDB: sl.companyDB,
+            userName: sl.username || sl.userName,
+            password: SAP_SL_PASSWORD.value(),
+          },
+          log: (msg, extra) => console.log(msg, extra || {}),
+        });
+      } catch (e) {
+        // No hacer throw: si el health check falla, el propio error queda escrito
+        // en el doc por runSapSlHealthCheck. Un throw solo llenaria CF errors log
+        // sin agregar valor.
+        console.warn('checkSapSlHealthCF unexpected error:', e);
+      }
     }
-    try {
-      await runSapSlHealthCheck({
-        fbDb: db,
-        fetch: globalThis.fetch,
-        sapConfig: {
-          url: sl.url,
-          companyDB: sl.companyDB,
-          userName: sl.username || sl.userName,
-          password: SAP_SL_PASSWORD.value(),
-        },
-        log: (msg, extra) => console.log(msg, extra || {}),
-      });
-    } catch (e) {
-      // No hacer throw: si el health check falla, el propio error queda escrito
-      // en el doc por runSapSlHealthCheck. Un throw solo llenaria CF errors log
-      // sin agregar valor.
-      console.warn('checkSapSlHealthCF unexpected error:', e);
-    }
-  }
+  )
 );
 
 export const dailyFirestoreBackup = onSchedule(
@@ -2086,7 +3411,7 @@ export const dailyFirestoreBackup = onSchedule(
     memory: '256MiB',
     timeoutSeconds: 540,
   },
-  async () => {
+  conEstado('respaldo', async () => {
     // Dynamic import (CJS interop): puede venir como .default o directo.
     const firestorePkg = await import('@google-cloud/firestore');
     const v1 = (firestorePkg.default || firestorePkg).v1;
@@ -2101,7 +3426,8 @@ export const dailyFirestoreBackup = onSchedule(
       },
       log: (msg, extra) => console.log(msg, extra || {}),
     });
-  }
+    return { detalle: 'respaldo iniciado' };
+  })
 );
 
 /**
@@ -2640,9 +3966,12 @@ export const setupGetMovimientos = onCall(
         fetchedAtIso: new Date().toISOString(),
       };
     } catch (e) {
+      // SEC-M5 (HARDENING5 B2, 2026-11-19): fetch a sistema SETUP externo
+      // puede fallar con mensajes que incluyen URL + body. Log full al
+      // servidor; mensaje generico ES al cliente.
       if (e instanceof HttpsError) throw e;
-      console.error('setupGetMovimientos unexpected error', e);
-      throw new HttpsError('internal', String(e && e.message ? e.message : e));
+      console.error('[setupGetMovimientos:general]', e);
+      throw new HttpsError('internal', 'error al procesar movimientos');
     }
   }
 );
@@ -2801,10 +4130,26 @@ export const resendPlannerEmail = onCall(
         log: console,
       });
     } catch (err) {
-      if (err?.code && err?.message) {
+      // SEC-M5 (HARDENING5 B2, 2026-11-19): el fallback previo exponía
+      // `err?.message` en el campo `details` del HttpsError (que el SDK
+      // callable sí entrega al cliente), que podía incluir datos internos
+      // del proveedor de correo. Log full server-side; sin `details`.
+      const SAFE_CODES = new Set([
+        'unauthenticated',
+        'permission-denied',
+        'invalid-argument',
+        'not-found',
+        'failed-precondition',
+        'resource-exhausted',
+        'deadline-exceeded',
+        'unavailable',
+        'aborted',
+      ]);
+      if (err?.code && err?.message && SAFE_CODES.has(String(err.code))) {
         throw new HttpsError(err.code, err.message);
       }
-      throw new HttpsError('internal', 'Resend failed', { detail: err?.message });
+      console.error('[resendPlannerEmail:general]', err);
+      throw new HttpsError('internal', 'reenvio fallo, reintenta en unos segundos');
     }
   }
 );
@@ -2869,6 +4214,7 @@ export const triggerPlannerSync = onCall(
         password: SAP_SL_PASSWORD.value(),
       },
       fbDb: db,
+      FieldValue,
       log: (/** @type {string} */ msg, /** @type {Record<string, unknown>} */ extra) =>
         console.log('[triggerPlannerSync]', msg, extra || {}),
     };
@@ -2894,37 +4240,142 @@ export const triggerPlannerSync = onCall(
           ...r,
         });
     } catch (e) {
+      // SEC-M5 (HARDENING5 B2, 2026-11-19): el summary se retorna al cliente
+      // (admin/gerente/interno). Los cores sync-* tiran errors con URL SL,
+      // companyDB, docEntries SAP → leak de infra. Log full al servidor;
+      // mensaje generico en el summary.
+      console.error('[triggerPlannerSync:invoices]', e);
       summary.errors.push({
         step: 'invoices',
-        message: /** @type {any} */ (e)?.message || String(e),
+        message: 'error al sincronizar facturas',
       });
     }
     try {
       summary.orders = await syncSapOrders(deps);
     } catch (e) {
+      console.error('[triggerPlannerSync:orders]', e);
       summary.errors.push({
         step: 'orders',
-        message: /** @type {any} */ (e)?.message || String(e),
+        message: 'error al sincronizar ordenes de venta',
       });
     }
     try {
       summary.payments = await handleSyncSapPayments(deps);
     } catch (e) {
+      console.error('[triggerPlannerSync:payments]', e);
       summary.errors.push({
         step: 'payments',
-        message: /** @type {any} */ (e)?.message || String(e),
+        message: 'error al sincronizar cobranzas',
       });
     }
     try {
       summary.closures = await syncSapQuotationClosures(deps);
     } catch (e) {
+      console.error('[triggerPlannerSync:closures]', e);
       summary.errors.push({
         step: 'closures',
-        message: /** @type {any} */ (e)?.message || String(e),
+        message: 'error al sincronizar cierres de cotizacion',
       });
     }
     console.log('triggerPlannerSync summary', summary);
     return summary;
+  }
+);
+
+/**
+ * DEUDA-M1 R1-R4 (2026-11-19) — onWaitlistWriteValidate
+ *
+ * Trigger onDocumentWritten sobre `revision_waitlist/{waitlistId}`.
+ * Defensa en profundidad complementaria a las rules de A1.2 (PR #1376).
+ *
+ * Observe-only: loguea violaciones a `operations_log.type=
+ * 'sec_m1_waitlist_integrity_violation'` con detalle. NO revierte el write.
+ * Permite medir baseline + ajustar antes de activar hard-revert.
+ *
+ * 4 reglas validadas:
+ * - R1: items[].asigRefs apuntan a pedidos del MISMO clientCardCode.
+ * - R2: transición de stage monotónica (consumed→pending BLOQUEADO).
+ * - R3: clientCardCode inmutable post-create.
+ * - R4: ownerUid + ownerVendor + assignedVendorUid inmutables post-create
+ *       (excepción: _backfill flag para scripts batch legítimos).
+ *
+ * Retry: false. Si falla el log, no bloquea el write (ya ocurrió).
+ */
+export const onWaitlistWriteValidate = onDocumentWritten(
+  {
+    region: REGION,
+    document: 'revision_waitlist/{waitlistId}',
+    retry: false,
+    memory: '256MiB',
+    timeoutSeconds: 30,
+  },
+  async (event) => {
+    try {
+      const waitlistId = event.params.waitlistId;
+      const before = /** @type {any} */ (
+        event.data?.before?.exists ? event.data.before.data() : null
+      );
+      const after = /** @type {any} */ (event.data?.after?.exists ? event.data.after.data() : null);
+      await handleWaitlistValidate({
+        before,
+        after,
+        waitlistId,
+        fbDb: getFirestore(),
+        log: (msg, extra) => console.log('[waitlist-validate]', msg, extra || {}),
+        now: () => Date.now(),
+      });
+    } catch (e) {
+      // Fail-open: el trigger NUNCA bloquea el write (ya ocurrió).
+      console.error('[waitlist-validate] unexpected error (swallowed)', e);
+    }
+  }
+);
+
+/**
+ * Aviso por mail cuando un vendedor externo carga un pedido en Lista de espera.
+ * Lógica y motivo en core/notify-waitlist-created-core.js. El workflow
+ * notify-waitlist.yml queda como respaldo y no repite lo ya avisado.
+ *
+ * Timeout 180s: hasta 45s esperando el Excel más 3 intentos de envío.
+ */
+export const onWaitlistCreatedNotify = onDocumentCreated(
+  {
+    region: REGION,
+    document: 'revision_waitlist/{waitlistId}',
+    retry: false,
+    memory: '256MiB',
+    timeoutSeconds: 180,
+    secrets: [GMAIL_APP_PASSWORD],
+  },
+  async (event) => {
+    const waitlistId = event.params.waitlistId;
+    const gmailUser = 'bot.shimano.pesca@gmail.com';
+    try {
+      const r = await notifyWaitlistCreated(waitlistId, {
+        db: getFirestore(),
+        gerente: 'pablo.gonzalez@shimano.com.ar',
+        enviar: (mail) =>
+          nodemailer
+            .createTransport({
+              service: 'gmail',
+              auth: { user: gmailUser, pass: GMAIL_APP_PASSWORD.value() },
+              connectionTimeout: 10_000,
+              greetingTimeout: 10_000,
+              socketTimeout: 15_000,
+            })
+            .sendMail({ from: gmailUser, ...mail, to: mail.to.join(', ') }),
+        bajarExcel: async (ruta) => (await getStorage().bucket().file(ruta).download())[0],
+        sleep: (ms) => new Promise((ok) => setTimeout(ok, ms)),
+        now: () => Date.now(),
+        serverTimestamp: () => FieldValue.serverTimestamp(),
+        log: (msg, extra) => console.log(msg, extra || {}),
+      });
+      if (r.result === 'fallo_envio') {
+        console.error('[notify-waitlist] sin enviar, queda para el respaldo', { waitlistId });
+      }
+    } catch (e) {
+      console.error('[notify-waitlist] error', { waitlistId, code: e?.code || e?.name });
+    }
   }
 );
 
@@ -3061,9 +4512,29 @@ export const triggerRendicionesEmailManual = onCall(
       );
       return r;
     } catch (e) {
+      // SEC-M5 (HARDENING5 B2, 2026-11-19): el handler puede fallar con
+      // errores de un servicio externo cuyo message puede incluir datos
+      // internos. Whitelist de codes canónicos; mensaje genérico
+      // ES al cliente.
+      console.error('[triggerRendicionesEmailManual:general]', e);
       const err = /** @type {any} */ (e);
-      console.error('[triggerRendicionesEmailManual] error', err);
-      throw new HttpsError(err.code || 'internal', err.message || String(err));
+      if (err instanceof HttpsError) throw err;
+      const SAFE_CODES = new Set([
+        'unauthenticated',
+        'permission-denied',
+        'invalid-argument',
+        'failed-precondition',
+        'resource-exhausted',
+        'deadline-exceeded',
+        'unavailable',
+      ]);
+      if (err && err.code && SAFE_CODES.has(String(err.code)) && typeof err.message === 'string') {
+        throw new HttpsError(err.code, err.message);
+      }
+      throw new HttpsError(
+        'internal',
+        'error al disparar el envio de rendiciones, avisale a Mariano'
+      );
     }
   }
 );
@@ -3092,6 +4563,22 @@ export const generateVentasReportCF = onCall(
     const role = roleSnap.exists ? (roleSnap.data() || {}).role : '';
     if (role !== 'admin' && role !== 'gerente') {
       throw new HttpsError('permission-denied', 'solo admin/gerente');
+    }
+    // SEC-M12 (2026-11-19): rate limiting generateVentasReportCF — 1GiB
+    // memory + BQ scan completo del mes. Preset windowMs=24h evita abuso.
+    const _rlReport = await checkAndIncrementRateLimit(
+      { fbDb: db, log: (m, extra) => console.log(m, extra || {}) },
+      auth.uid,
+      'generateVentasReportCF',
+      RATE_LIMITS.generateVentasReportCF.threshold,
+      RATE_LIMITS.generateVentasReportCF.windowMs
+    );
+    if (!_rlReport.allowed) {
+      throw new HttpsError(
+        'resource-exhausted',
+        `Rate limit alcanzado (${_rlReport.count}/${_rlReport.threshold}). Reintentá después de ${_rlReport.resetAt}.`,
+        { resetAt: _rlReport.resetAt, threshold: _rlReport.threshold }
+      );
     }
     const year = Number(request.data && request.data.year);
     const month = Number(request.data && request.data.month);
@@ -3162,33 +4649,37 @@ export const generateVentasReportCF = onCall(
 
     // Fetch client_master.
     const clientSnap = await db.collection('client_master').get();
-    const clients = clientSnap.docs.map((d) => {
-      const data = d.data() || {};
-      return {
-        cardCode: String(data.sapCardCode || '').trim(),
-        clientName: String(data.clientName || '').trim(),
-        vendor: String(data.vendor || '').trim(),
-        provincia: String(data.provincia || '').trim(),
-        localidad: String(data.localidad || '').trim(),
-      };
-    });
+    const clients = clientSnap.docs.map(
+      /** @param {any} d */ (d) => {
+        const data = d.data() || {};
+        return {
+          cardCode: String(data.sapCardCode || '').trim(),
+          clientName: String(data.clientName || '').trim(),
+          vendor: String(data.vendor || '').trim(),
+          provincia: String(data.provincia || '').trim(),
+          localidad: String(data.localidad || '').trim(),
+        };
+      }
+    );
     console.log('[generateVentasReportCF] clients:', clients.length);
 
     // Fetch sap_vendors.
     const vendSnap = await db.collection('sap_vendors').get();
     const vendors = vendSnap.docs
-      .map((d) => {
-        const data = d.data() || {};
-        const key = String(data.vendorKey || '').trim();
-        if (!key) return null;
-        return {
-          vendorKey: key,
-          slpCode: data.slpCode,
-          slpName: String(data.slpName || '').trim(),
-          zone: String(data.zone || '').trim(),
-        };
-      })
-      .filter((x) => x !== null);
+      .map(
+        /** @param {any} d */ (d) => {
+          const data = d.data() || {};
+          const key = String(data.vendorKey || '').trim();
+          if (!key) return null;
+          return {
+            vendorKey: key,
+            slpCode: data.slpCode,
+            slpName: String(data.slpName || '').trim(),
+            zone: String(data.zone || '').trim(),
+          };
+        }
+      )
+      .filter(/** @param {any} x */ (x) => x !== null);
     console.log('[generateVentasReportCF] vendors:', vendors.length);
 
     // Fetch visitas del mes (via campo fecha YYYY-MM-DD).
@@ -3202,19 +4693,21 @@ export const generateVentasReportCF = onCall(
       .where('fecha', '>=', startStr)
       .where('fecha', '<', endStr)
       .get();
-    const visits = visitSnap.docs.map((d) => {
-      const data = d.data() || {};
-      return {
-        tienda: String(data.tienda || '').trim(),
-        vendor: String(data.vendor || '').trim(),
-        fecha: String(data.fecha || '').trim(),
-        provincia: String(data.provincia || '').trim(),
-        localidad: String(data.localidad || '').trim(),
-        formaContacto: String(data.formaContacto || '').trim(),
-        interactionType: String(data.interactionType || '').trim(),
-        tipo: String(data.tipo || '').trim(),
-      };
-    });
+    const visits = visitSnap.docs.map(
+      /** @param {any} d */ (d) => {
+        const data = d.data() || {};
+        return {
+          tienda: String(data.tienda || '').trim(),
+          vendor: String(data.vendor || '').trim(),
+          fecha: String(data.fecha || '').trim(),
+          provincia: String(data.provincia || '').trim(),
+          localidad: String(data.localidad || '').trim(),
+          formaContacto: String(data.formaContacto || '').trim(),
+          interactionType: String(data.interactionType || '').trim(),
+          tipo: String(data.tipo || '').trim(),
+        };
+      }
+    );
     console.log('[generateVentasReportCF] visits:', visits.length);
 
     // v1252 (2026-10-13): query extra para columna ULTIMA_COMPRA en ws4
@@ -3390,7 +4883,7 @@ export const recomputeClientBuyerStats = onSchedule(
     memory: '1GiB',
     timeoutSeconds: 540,
   },
-  async () => {
+  conEstado('estadisticas', async () => {
     const startMs = Date.now();
     const db = getFirestore();
     const { BigQuery } = await import('@google-cloud/bigquery');
@@ -3446,6 +4939,228 @@ export const recomputeClientBuyerStats = onSchedule(
       Math.round(durationMs / 1000),
       's'
     );
+    return { detalle: `${written} clientes` };
+  })
+);
+
+/**
+ * Pedidos recomendados: cálculo de cada noche, después de las tareas de las
+ * 03:00 a 04:30. Solo lee ventas y stock; no escribe en SAP.
+ */
+export const calcularRecomendadosCF = onSchedule(
+  {
+    region: REGION,
+    schedule: '0 5 * * *',
+    timeZone: 'America/Argentina/Buenos_Aires',
+    retryCount: 1,
+    maxInstances: 1,
+    memory: '1GiB',
+    timeoutSeconds: 540,
+    secrets: [GEMINI_API_KEY],
+  },
+  conEstado('recomendados', async () => {
+    const { BigQuery } = await import('@google-cloud/bigquery');
+    const fs = await import('node:fs/promises');
+    const os = await import('node:os');
+    const path = await import('node:path');
+    const bq = new BigQuery({
+      projectId: 'app-vendedores-shimano',
+      location: 'southamerica-east1',
+    });
+    return correrRecomendados({
+      db: getFirestore(),
+      bq,
+      // Reemplaza la partición del día: repetir la corrida no duplica filas.
+      guardarHistorial: async (fecha, filas) => {
+        const file = path.join(os.tmpdir(), `recomendados-${Date.now()}.ndjson`);
+        await fs.writeFile(file, filas.map((f) => JSON.stringify(f)).join('\n'));
+        try {
+          await bq
+            .dataset('shimano_app')
+            .table(`recomendados_historial$${fecha.replace(/-/g, '')}`)
+            .load(file, {
+              sourceFormat: 'NEWLINE_DELIMITED_JSON',
+              writeDisposition: 'WRITE_TRUNCATE',
+              createDisposition: 'CREATE_IF_NEEDED',
+              timePartitioning: { type: 'DAY', field: 'fecha' },
+              // Una columna nueva del esquema se agrega sola a la tabla.
+              schemaUpdateOptions: ['ALLOW_FIELD_ADDITION'],
+              schema: { fields: ESQUEMA_HISTORIAL },
+              location: 'southamerica-east1',
+            });
+        } finally {
+          await fs.rm(file, { force: true });
+        }
+      },
+      redactar: (lineas) =>
+        pedirTexto({ fetch: globalThis.fetch, apiKey: GEMINI_API_KEY.value() }, lineas),
+      log: (msg, extra) => console.log(msg, extra || {}),
+    });
+  })
+);
+
+/**
+ * Físico del depósito 11 en este momento, o null si hay que usar la última foto.
+ * @param {any} db
+ * @param {string[]} skus
+ */
+async function _fisicoEnVivo(db, skus) {
+  const [flag, cfg] = await Promise.all([
+    db.doc('app_config/live_sl').get(),
+    db.doc('app_config/sap_integration').get(),
+  ]);
+  const sl = (cfg.data() || {}).serviceLayer || {};
+  if (!(flag.data() || {}).enabled || !sl.enabled || !sl.url || !sl.companyDB) return null;
+  const sapConfig = {
+    url: sl.url,
+    companyDB: sl.companyDB,
+    userName: sl.username || sl.userName,
+    password: SAP_SL_PASSWORD.value(),
+    fetch: globalThis.fetch,
+  };
+  /** @type {any} */
+  let sesion = null;
+  const r = await fetchStockLiveCore(
+    {
+      sapConfig,
+      fbDb: db,
+      acquireSlCookie: async () => {
+        sesion = await acquireSession(sapConfig);
+        return sesion.cookie;
+      },
+      releaseSlCookie: (_cookie, ok) => {
+        if (sesion) releaseSession(sesion, ok);
+      },
+      log: (msg, extra) => console.log(msg, extra || {}),
+    },
+    { skus }
+  );
+  return r.ok && !r.snapshotFallback ? r.fisicoDep11 : null;
+}
+
+/**
+ * Plan de demanda: la grilla de cada vendedor (ver, agregar, quitar, guardar
+ * celda). La clave del vendedor se lee de roles/{uid}; nada va a SAP.
+ */
+export const planDemandaCF = onCall(
+  { region: REGION, cors: true, enforceAppCheck: false, memory: '512MiB', timeoutSeconds: 60 },
+  async (req) => {
+    const auth = req.auth;
+    if (!auth?.uid) throw new HttpsError('unauthenticated', 'login requerido');
+    const db = getFirestore();
+    const getUserRole = async (/** @type {string} */ uid) =>
+      (await db.collection('roles').doc(uid).get()).data() || {};
+    const rl = await checkAndIncrementRateLimit(
+      { fbDb: db, log: (m, extra) => console.log(m, extra || {}) },
+      auth.uid,
+      'planDemandaCF',
+      RATE_LIMITS.planDemandaCF.threshold,
+      RATE_LIMITS.planDemandaCF.windowMs
+    );
+    if (!rl.allowed) throw new HttpsError('resource-exhausted', 'Demasiados cambios seguidos');
+    try {
+      return await consultarPlanDemanda({ db, getUserRole }, { auth, data: req.data || {} });
+    } catch (e) {
+      const code = /** @type {any} */ (e)?.code;
+      if (
+        ['unauthenticated', 'permission-denied', 'invalid-argument', 'not-found'].includes(code)
+      ) {
+        throw new HttpsError(code, /** @type {any} */ (e).message);
+      }
+      console.error('planDemandaCF unexpected error', e);
+      throw new HttpsError('internal', 'plan de demanda fallo');
+    }
+  }
+);
+
+/** Plan de demanda: referencia del año anterior y stock libre, cada noche. */
+export const calcularReferenciaPlanDemandaCF = onSchedule(
+  {
+    region: REGION,
+    schedule: '30 4 * * *',
+    timeZone: 'America/Argentina/Buenos_Aires',
+    retryCount: 1,
+    maxInstances: 1,
+    memory: '1GiB',
+    timeoutSeconds: 540,
+  },
+  conEstado('plan_demanda', async () => {
+    const { BigQuery } = await import('@google-cloud/bigquery');
+    return correrReferenciaPlan({
+      db: getFirestore(),
+      bq: new BigQuery({ projectId: 'app-vendedores-shimano', location: 'southamerica-east1' }),
+      ahora: Date.now(),
+    });
+  })
+);
+
+/**
+ * Pedidos recomendados para la pantalla: lista de la cartera y detalle de un
+ * cliente. El rol y el alcance se leen acá; el navegador no elige vendedor.
+ */
+export const pedidosRecomendadosCF = onCall(
+  {
+    region: REGION,
+    cors: true,
+    enforceAppCheck: false,
+    memory: '512MiB',
+    timeoutSeconds: 60,
+    secrets: [SAP_SL_PASSWORD],
+  },
+  async (req) => {
+    const auth = req.auth;
+    if (!auth?.uid) throw new HttpsError('unauthenticated', 'login requerido');
+    const db = getFirestore();
+    const getUserRole = async (/** @type {string} */ uid) => {
+      const d = (await db.collection('roles').doc(uid).get()).data() || {};
+      if (String(d.role || '').toLowerCase() !== 'interno') return d;
+      const parejas = await db.collection('roles').where('internalPartnerUid', '==', uid).get();
+      return {
+        ...d,
+        partnerVendors: parejas.docs.map((/** @type {any} */ x) => x.data().vendor),
+      };
+    };
+    const rl = await checkAndIncrementRateLimit(
+      { fbDb: db, log: (m, extra) => console.log(m, extra || {}) },
+      auth.uid,
+      'pedidosRecomendadosCF',
+      RATE_LIMITS.pedidosRecomendadosCF.threshold,
+      RATE_LIMITS.pedidosRecomendadosCF.windowMs
+    );
+    if (!rl.allowed) throw new HttpsError('resource-exhausted', 'Demasiadas consultas seguidas');
+    try {
+      return await consultarRecomendados(
+        {
+          db,
+          getUserRole,
+          stockEnVivo: (skus) => _fisicoEnVivo(db, skus),
+          facturadoDelMes: (mes) =>
+            pedidosDelMesCore(
+              {
+                runQuery: async (q) => {
+                  const { BigQuery } = await import('@google-cloud/bigquery');
+                  const bq = new BigQuery({ projectId: 'app-vendedores-shimano' });
+                  return (await bq.query({ ...q, location: 'southamerica-east1' }))[0];
+                },
+                getUserRole,
+                cache: _pedidosDelMesCache,
+              },
+              { auth, data: mes }
+            ),
+          log: (msg, extra) => console.log(msg, extra || {}),
+        },
+        { auth, data: req.data || {} }
+      );
+    } catch (e) {
+      const code = /** @type {any} */ (e)?.code;
+      if (
+        ['unauthenticated', 'permission-denied', 'invalid-argument', 'not-found'].includes(code)
+      ) {
+        throw new HttpsError(code, /** @type {any} */ (e).message);
+      }
+      console.error('pedidosRecomendadosCF unexpected error', e);
+      throw new HttpsError('internal', 'pedidos recomendados fallo');
+    }
   }
 );
 
@@ -3509,7 +5224,13 @@ export const commitPedidoCF = onCall(
     region: REGION,
     cors: true,
     enforceAppCheck: false,
-    memory: '256MiB',
+    // FRENTE C OOM fix (2026-11-24): bump 256→512MiB tras incidente del
+    // 2026-11-24 10:50 UTC (revisión 00031-xof: "Memory limit of 256 MiB
+    // exceeded with 273 MiB used"). Combinado con §O1 (lazy parse de
+    // warehouseBreakdown) y §O2 (slim pedidos array) en commit-pedido-core.js
+    // + la instrumentación `operations_log.type='commit_pedido_memory'`.
+    // El bump solo no cierra la causa raíz; es red de seguridad.
+    memory: '512MiB',
     timeoutSeconds: 60,
     // §63 Fase 3 Capa 2 (v1445): necesita el secret para la live SL query
     // cuando el flag app_config/live_sl.enabled=true.
@@ -3521,13 +5242,13 @@ export const commitPedidoCF = onCall(
       throw new HttpsError('unauthenticated', 'login requerido');
     }
     const email = String(auth.token?.email || '').toLowerCase();
-    const domain = email.split('@')[1] || '';
-    // Dominios permitidos (igual que applyRepartoManualCF).
-    const ALLOWED_DOMAINS = new Set(['shimano.com.ar', 'shimano.uy', 'gmail.com']);
-    if (!ALLOWED_DOMAINS.has(domain)) {
-      throw new HttpsError('permission-denied', 'dominio no permitido');
-    }
     const db = getFirestore();
+    // SEC F1A-H1 (2026-11-24): la autorizacion es el rol leido en el
+    // servidor, no el dominio del email (antes pasaba cualquier @gmail.com
+    // sin rol). Usuarios gmail.com con rol aprobado (PACHI) entran por rol.
+    // Auditoría 2026-11-25: el rol leído en el servidor viaja en deps (nunca
+    // en el payload) para el alcance del vendedor interno dentro del core.
+    const callerRole = await _requireApprovedRole(db, auth, 'commit_pedido');
     const data = req.data || {};
     // Payload shape validado dentro del core. Inyectamos owner info del request.
     const payload = {
@@ -3592,6 +5313,9 @@ export const commitPedidoCF = onCall(
           reportError: (err, ctx) => console.error('commitPedidoCore error', err, ctx || {}),
           FieldValue,
           fetchStockLive: fetchStockLiveFn,
+          callerRole: String(callerRole || '').toLowerCase(),
+          callerUid: auth.uid,
+          getRoleDoc: makeGetRoleDoc(db),
         },
         payload
       );
@@ -3599,9 +5323,45 @@ export const commitPedidoCF = onCall(
       // El cliente lo interpreta por `errorCode`.
       return r;
     } catch (e) {
-      // Error inesperado (no de negocio). Log + throw.
-      console.error('commitPedidoCF unexpected', e);
-      throw new HttpsError('internal', 'error inesperado: ' + (e?.message || String(e)));
+      // Error inesperado (no de negocio). Log + throw. SEC-M5: el mensaje al
+      // cliente es genérico; el detalle queda en Cloud Logging y operations_log.
+      // Incidente Fase 2 (2026-11-24, observabilidad): antes del throw,
+      // persistimos a operations_log con context operacional (sin PII, sin
+      // stack trace). Esto permite correlacionar INTERNAL con timestamp,
+      // user, cardCode, revisionName — y cross-check con gcloud logging
+      // (stack trace sigue sólo en console.error → Cloud Logging, no en
+      // Firestore).
+      try {
+        /** @type {any} */
+        const _err = e || {};
+        await db.collection('operations_log').add({
+          type: 'commit_pedido_rejected',
+          errorCode: 'INTERNAL',
+          userId: (auth && auth.uid) || null,
+          userEmail: email || null,
+          cardCode: (data && data.cardCode) || null,
+          draftId: (data && data.draftId) || null,
+          origen: (data && data.origen) || null,
+          clientVersion: (data && data.clientVersion) || null,
+          waitlistOrigenId: (data && data.waitlistOrigenId) || null,
+          // Sólo message (no stack trace; no logeamos paths internos).
+          errMessage: String(_err.message || '').slice(0, 2000),
+          errName: String(_err.name || ''),
+          errCode: _err.code || null,
+          // Contexto Cloud Run — crítico para debuggear OOM / cold start.
+          revisionName: process.env.K_REVISION || null,
+          memoryLimit: process.env.FUNCTION_MEMORY_MB || null,
+          timestamp: new Date(),
+        });
+      } catch (_logErr) {
+        // Fire-and-forget: si el log falla también, warn + seguir con throw.
+        console.warn(
+          'operations_log write failed for INTERNAL',
+          (_logErr && _logErr.message) || _logErr
+        );
+      }
+      console.error('[commitPedidoCF:general]', e);
+      throw new HttpsError('internal', 'error inesperado, reintenta en unos segundos');
     }
   }
 );
@@ -3627,20 +5387,11 @@ export const updatePedidoLinesCF = onCall(
       throw new HttpsError('unauthenticated', 'login requerido');
     }
     const email = String(auth.token?.email || '').toLowerCase();
-    const domain = email.split('@')[1] || '';
-    const ALLOWED_DOMAINS = new Set(['shimano.com.ar', 'shimano.uy', 'gmail.com']);
-    if (!ALLOWED_DOMAINS.has(domain)) {
-      throw new HttpsError('permission-denied', 'dominio no permitido');
-    }
     const db = getFirestore();
-    // Lee role del user para auth check.
-    let role = '';
-    try {
-      const roleDoc = await db.collection('roles').doc(auth.uid).get();
-      role = String((roleDoc.data() || {}).role || '').toLowerCase();
-    } catch (_e) {
-      /* non-fatal, VDE queda sin role */
-    }
+    // SEC F1A-H7 (2026-11-24): rol aprobado obligatorio, leido server-side.
+    // Antes: gate por dominio (incluia gmail.com) y lectura de rol
+    // "non-fatal" (si fallaba seguia con rol vacio). Ahora falla cerrada.
+    const role = await _requireApprovedRole(db, auth, 'update_pedido_lines');
     const data = req.data || {};
     try {
       const r = await updatePedidoLinesCore(
@@ -3650,8 +5401,762 @@ export const updatePedidoLinesCF = onCall(
       );
       return r;
     } catch (e) {
-      console.error('updatePedidoLinesCF unexpected', e);
-      throw new HttpsError('internal', 'error inesperado: ' + (e?.message || String(e)));
+      // SEC-M5 (HARDENING5 B2, 2026-11-19): el `.message` de errors
+      // de Firestore tx puede filtrar docIds + colecciones. Log full
+      // al servidor; mensaje genérico ES al cliente.
+      console.error('[updatePedidoLinesCF:general]', e);
+      throw new HttpsError('internal', 'error inesperado al guardar lineas');
+    }
+  }
+);
+
+// Planner: confirmar o descartar una orden de SAP cargada sin partir de la oferta.
+export const resolvePlannerOrderCF = onCall(
+  {
+    region: REGION,
+    cors: true,
+    enforceAppCheck: false,
+    memory: '512MiB',
+    timeoutSeconds: 60,
+    secrets: [SAP_SL_PASSWORD],
+  },
+  async (req) => {
+    const auth = req.auth;
+    if (!auth || !auth.uid) {
+      throw new HttpsError('unauthenticated', 'login requerido');
+    }
+    const db = getFirestore();
+    const role = await _requireApprovedRole(db, auth, 'resolve_planner_order');
+    try {
+      const sl =
+        ((await db.doc('app_config/sap_integration').get()).data() || {}).serviceLayer || {};
+      return await resolverSugerencia(
+        {
+          fetch: globalThis.fetch,
+          sapConfig: {
+            url: sl.url,
+            companyDB: sl.companyDB,
+            userName: sl.username || sl.userName,
+            password: SAP_SL_PASSWORD.value(),
+          },
+          fbDb: db,
+          log: (msg, extra) => console.warn(msg, extra || {}),
+        },
+        req.data || {},
+        { uid: auth.uid, role }
+      );
+    } catch (e) {
+      console.error('[resolvePlannerOrderCF]', e);
+      throw new HttpsError('internal', 'error inesperado al vincular la orden');
+    }
+  }
+);
+
+// Backorder: +/- del vendedor y del interno sobre sus pedidos y clientes.
+export const adjustBackorderCF = onCall(
+  {
+    region: REGION,
+    cors: true,
+    enforceAppCheck: false,
+    memory: '256MiB',
+    timeoutSeconds: 30,
+  },
+  async (req) => {
+    const auth = req.auth;
+    if (!auth || !auth.uid) {
+      throw new HttpsError('unauthenticated', 'login requerido');
+    }
+    const email = String(auth.token?.email || '').toLowerCase();
+    const db = getFirestore();
+    const role = await _requireApprovedRole(db, auth, 'adjust_backorder');
+    try {
+      return await adjustBackorderCore({ fbDb: db }, req.data || {}, {
+        uid: auth.uid,
+        email,
+        role,
+      });
+    } catch (e) {
+      console.error('[adjustBackorderCF:general]', e);
+      throw new HttpsError('internal', 'error inesperado al ajustar backorder');
+    }
+  }
+);
+
+// Guarda una carga en lista de espera con la decisión sobre el backorder repetido.
+export const guardarCargaEsperaCF = onCall(
+  {
+    region: REGION,
+    cors: true,
+    enforceAppCheck: false,
+    memory: '512MiB',
+    timeoutSeconds: 60,
+  },
+  async (req) => {
+    const auth = req.auth;
+    if (!auth || !auth.uid) {
+      throw new HttpsError('unauthenticated', 'login requerido');
+    }
+    const email = String(auth.token?.email || '').toLowerCase();
+    const db = getFirestore();
+    const role = await _requireApprovedRole(db, auth, 'guardar_carga_espera');
+    try {
+      return await guardarCargaEsperaCore({ fbDb: db }, req.data || {}, {
+        uid: auth.uid,
+        email,
+        role,
+      });
+    } catch (e) {
+      console.error('[guardarCargaEsperaCF:general]', e);
+      throw new HttpsError('internal', 'error inesperado al guardar en lista de espera');
+    }
+  }
+);
+
+// ============================================================
+// S04b PR-A (2026-11-04) — Gates de credenciales server-side.
+// ------------------------------------------------------------
+// Estas Cloud Functions mueven la verificacion de password/TOTP desde el
+// cliente (que hoy lee los secretos de /roles) hacia el servidor, usando
+// /auth_secrets como fuente de verdad (coleccion cerrada a clientes).
+//
+// IMPORTANTE (PR-A): el frontend TODAVIA NO invoca estas funciones. Quedan
+// desplegadas pero inertes -> cero cambio de comportamiento productivo. El
+// cutover de frontend, el freeze de /roles por reglas y la migracion van en
+// PRs posteriores.
+//
+// App Check: enforceAppCheck=false en PR-A, por consistencia con el resto de
+// las CFs (ver §22/§23: el enforcement se habilita gradualmente, una CF a la
+// vez, nunca las criticas en simultaneo, por el precedente de ~66h de
+// propagacion). App Check NO es autenticacion: la identidad sale SIEMPRE de
+// request.auth.uid; App Check solo ataria la app cliente. Su habilitacion es
+// una etapa posterior documentada.
+//
+// Fail-closed: ante error transitorio (TransientAuthError) se lanza
+// 'unavailable' (reintentable); nunca se devuelve ok:true por fallback.
+//
+// scrypt: asincrono (no bloquea event loop); memory 512MiB + concurrency 1 en
+// las CFs de password para acotar el pico de memoria (~32-64 MiB por op).
+// Parametros definitivos SUJETOS A BENCHMARK.
+// ============================================================
+
+/**
+ * Promisify de crypto.scrypt con los opts (incluye maxmem).
+ * @param {string} password
+ * @param {string|Buffer} salt
+ * @param {number} keylen
+ * @param {object} opts
+ * @returns {Promise<Buffer>}
+ */
+function _scryptAsync(password, salt, keylen, opts) {
+  return new Promise((resolve, reject) => {
+    _scryptCb(password, salt, keylen, opts, (err, derivedKey) => {
+      if (err) reject(err);
+      else resolve(derivedKey);
+    });
+  });
+}
+
+/**
+ * HOTP(step) -> codigo TOTP de 6 digitos (HMAC-SHA1). Usa base32Decode
+ * estricto del core (M5).
+ * @param {string} secretBase32
+ * @param {number} step
+ * @returns {string}
+ */
+function _totpCodeAt(secretBase32, step) {
+  const key = base32Decode(secretBase32);
+  const buf = Buffer.alloc(8);
+  // step como entero de 64 bits big-endian (hi suele ser 0 en la practica).
+  buf.writeUInt32BE(Math.floor(step / 0x100000000), 0);
+  buf.writeUInt32BE(step >>> 0, 4);
+  const hmac = createHmac('sha1', key).update(buf).digest();
+  const offset = hmac[hmac.length - 1] & 0x0f;
+  const code =
+    ((hmac[offset] & 0x7f) << 24) |
+    ((hmac[offset + 1] & 0xff) << 16) |
+    ((hmac[offset + 2] & 0xff) << 8) |
+    (hmac[offset + 3] & 0xff);
+  return String(code % 1000000).padStart(6, '0');
+}
+
+/**
+ * Construye los deps inyectables del core con las primitivas reales.
+ * @param {any} db  Firestore Admin instance
+ */
+function _buildAuthSecretsDeps(db) {
+  return {
+    fbDb: db,
+    now: () => new Date(),
+    log: (/** @type {string} */ msg, /** @type {any} */ extra) => console.log(msg, extra || {}),
+    scryptAsync: _scryptAsync,
+    sha256Hex: async (/** @type {string} */ str) =>
+      createHash('sha256').update(String(str)).digest('hex'),
+    randomBytesHex: (/** @type {number} */ n) => randomBytes(n).toString('hex'),
+    timingSafeEqualHex: (/** @type {string} */ aHex, /** @type {string} */ bHex) => {
+      try {
+        const a = Buffer.from(String(aHex), 'hex');
+        const b = Buffer.from(String(bHex), 'hex');
+        if (a.length !== b.length || a.length === 0) return false;
+        return timingSafeEqual(a, b);
+      } catch (_e) {
+        return false;
+      }
+    },
+    totpCodeAt: _totpCodeAt,
+  };
+}
+
+/**
+ * SEC F1A (2026-11-24): exige rol aprobado (vendedor/interno/gerente/admin)
+ * leido server-side de roles/{uid}. Rechazo -> HttpsError permission-denied
+ * con details.errorCode='ROLE_REQUIRED' + registro en operations_log
+ * (lo hace authorizeCaller con await). Falla cerrada si la lectura falla:
+ * en ese caso sale 'unavailable' con details.errorCode='ROLE_CHECK_UNAVAILABLE'
+ * (reintentable).
+ * @param {any} db
+ * @param {{uid: string, token?: any}} auth
+ * @param {string} via  prefijo del type en operations_log (`<via>_rejected`).
+ * @param {{extraAllowedUids?: ReadonlyArray<string>}} [opts]
+ * @returns {Promise<string>} rol normalizado del caller.
+ */
+async function _requireApprovedRole(db, auth, via, opts = {}) {
+  const r = await authorizeCaller({
+    fbDb: db,
+    uid: auth.uid,
+    email: String(auth.token?.email || '').toLowerCase(),
+    via,
+    extraAllowedUids: opts.extraAllowedUids,
+    log: (msg, extra) => console.warn(msg, extra || {}),
+  });
+  if (!r.ok) {
+    console.warn(`${via} rechazado por rol`, { uid: auth.uid, reason: r.reason, role: r.role });
+    throw new HttpsError(/** @type {any} */ (r.code), r.message, {
+      errorCode: r.errorCode || 'ROLE_REQUIRED',
+      reason: r.reason,
+    });
+  }
+  return r.role;
+}
+
+/**
+ * Lee el rol de un uid server-side (fuente de verdad roles/{uid}).
+ * @param {any} db
+ * @param {string} uid
+ * @returns {Promise<string|null>}
+ */
+async function _readRole(db, uid) {
+  try {
+    const snap = await db.collection('roles').doc(uid).get();
+    return String((snap.data() || {}).role || '').toLowerCase() || null;
+  } catch (_e) {
+    return null;
+  }
+}
+
+/**
+ * H1 (S04b): exige reautenticacion Google reciente para operaciones self sobre
+ * secretos (setPasswordGate self). Valida SOLO claims del token verificado por
+ * Firebase (nunca booleanos del frontend):
+ *  - request.auth presente.
+ *  - auth_time entero valido (segundos epoch).
+ *  - no futuro (sin tolerancia de skew: 0 <= now - auth_time).
+ *  - firebase.sign_in_provider === 'google.com'.
+ *  - antiguedad <= 300s (inclusive en 300).
+ * Falla -> HttpsError('failed-precondition') sin exponer el token/claims.
+ * @param {any} auth  req.auth del onCall
+ * @param {number} nowSec  Math.floor(Date.now()/1000)
+ */
+function _assertRecentGoogleReauth(auth, nowSec) {
+  // Logica pura + testeable en el core (checkRecentGoogleReauth); aca solo el
+  // mapeo a HttpsError sin exponer el token ni los claims.
+  const r = checkRecentGoogleReauth(auth && auth.token, nowSec);
+  if (!r.ok) {
+    throw new HttpsError(
+      'failed-precondition',
+      'reautenticá con Google para cambiar tu contraseña'
+    );
+  }
+}
+
+/**
+ * D8 T65: motivo para operations_log. Solo valores de una allowlist de enums
+ * (nunca datos del usuario ni del secreto). Desconocido -> 'other'.
+ * @param {any} r
+ */
+function _authGateReasonForLog(r) {
+  const ALLOWED = [
+    'invalid',
+    'no_secret',
+    'no_password',
+    'no_totp',
+    'incomplete',
+    'unknown_version',
+    'empty',
+    'format',
+  ];
+  const reason = r && typeof r.reason === 'string' ? r.reason : null;
+  if (!reason) return null;
+  return ALLOWED.includes(reason) ? reason : 'other';
+}
+
+/**
+ * Log de evento de auth-gate a operations_log, SIN secretos. Best-effort.
+ * @param {any} db
+ * @param {Record<string, unknown>} entry
+ */
+async function _logAuthGate(db, entry) {
+  try {
+    await db
+      .collection('operations_log')
+      .add(Object.assign({ type: 'auth_gate', at: new Date().toISOString() }, entry));
+  } catch (_e) {
+    /* no-op */
+  }
+}
+
+/**
+ * verifyPasswordGate — SELF-OP. Verifica la password del propio usuario contra
+ * /auth_secrets. uid SIEMPRE de request.auth.uid (nunca de params).
+ */
+export const verifyPasswordGate = onCall(
+  { region: REGION, enforceAppCheck: false, memory: '512MiB', timeoutSeconds: 30, concurrency: 1 },
+  async (req) => {
+    const auth = req.auth;
+    if (!auth || !auth.uid) throw new HttpsError('unauthenticated', 'login requerido');
+    const uid = auth.uid; // SELF-OP: jamas se acepta targetUid del cliente.
+    const db = getFirestore();
+    const deps = _buildAuthSecretsDeps(db);
+    // Rate-limit + lockout (fail-closed ante abuso).
+    const rl = await checkAuthGateRateLimit(
+      deps,
+      uid,
+      'verifyPasswordGate',
+      RATE_LIMITS.verifyPasswordGate.threshold,
+      RATE_LIMITS.verifyPasswordGate.windowMs
+    );
+    if (!rl.allowed) {
+      await _logAuthGate(db, {
+        op: 'verifyPasswordGate',
+        uid,
+        result: rl.locked ? 'locked' : 'rate_limited',
+      });
+      throw new HttpsError(
+        'resource-exhausted',
+        rl.locked ? 'bloqueado temporalmente' : 'demasiados intentos'
+      );
+    }
+    try {
+      const r = await verifyPasswordCore(deps, uid, String((req.data && req.data.password) || ''));
+      // D8 T65: solo reason 'invalid' suma failStreak; no_secret/no_totp/
+      // incomplete/etc. no se registran (ver classifyAuthGateResult).
+      const rec = await recordAuthGateResult(deps, uid, 'verifyPasswordGate', r);
+      await _logAuthGate(db, {
+        op: 'verifyPasswordGate',
+        uid,
+        result:
+          rec.outcome === 'success' ? 'ok' : rec.outcome === 'failure' ? 'fail' : 'not_counted',
+        reason: _authGateReasonForLog(r),
+      });
+      return { ok: rec.outcome === 'success' }; // contrato público sin cambios; nunca hash/salt/reason al cliente
+    } catch (e) {
+      if (e instanceof TransientAuthError) {
+        console.error('verifyPasswordGate transient', e.message);
+        throw new HttpsError('unavailable', 'no se pudo verificar ahora, reintentá');
+      }
+      console.error('verifyPasswordGate unexpected', e);
+      throw new HttpsError('internal', 'error inesperado');
+    }
+  }
+);
+
+/**
+ * verifyTotpGate — SELF-OP. Verifica un codigo TOTP del propio usuario con
+ * anti-replay atomico. uid SIEMPRE de request.auth.uid.
+ */
+export const verifyTotpGate = onCall(
+  { region: REGION, enforceAppCheck: false, memory: '256MiB', timeoutSeconds: 30 },
+  async (req) => {
+    const auth = req.auth;
+    if (!auth || !auth.uid) throw new HttpsError('unauthenticated', 'login requerido');
+    const uid = auth.uid;
+    const db = getFirestore();
+    const deps = _buildAuthSecretsDeps(db);
+    const rl = await checkAuthGateRateLimit(
+      deps,
+      uid,
+      'verifyTotpGate',
+      RATE_LIMITS.verifyTotpGate.threshold,
+      RATE_LIMITS.verifyTotpGate.windowMs
+    );
+    if (!rl.allowed) {
+      await _logAuthGate(db, {
+        op: 'verifyTotpGate',
+        uid,
+        result: rl.locked ? 'locked' : 'rate_limited',
+      });
+      throw new HttpsError(
+        'resource-exhausted',
+        rl.locked ? 'bloqueado temporalmente' : 'demasiados intentos'
+      );
+    }
+    try {
+      const r = await verifyTotpCore(deps, uid, String((req.data && req.data.code) || ''));
+      // D8 T65: solo reason 'invalid' suma failStreak; no_secret/no_totp/
+      // incomplete/etc. no se registran (ver classifyAuthGateResult).
+      const rec = await recordAuthGateResult(deps, uid, 'verifyTotpGate', r);
+      await _logAuthGate(db, {
+        op: 'verifyTotpGate',
+        uid,
+        result:
+          rec.outcome === 'success' ? 'ok' : rec.outcome === 'failure' ? 'fail' : 'not_counted',
+        reason: _authGateReasonForLog(r),
+      });
+      return { ok: rec.outcome === 'success' }; // contrato público sin cambios; nunca hash/salt/reason al cliente
+    } catch (e) {
+      if (e instanceof TransientAuthError) {
+        console.error('verifyTotpGate transient', e.message);
+        throw new HttpsError('unavailable', 'no se pudo verificar ahora, reintentá');
+      }
+      console.error('verifyTotpGate unexpected', e);
+      throw new HttpsError('internal', 'error inesperado');
+    }
+  }
+);
+
+/**
+ * authVerifyLoginCF — B2-A (2026-11-26). Verifica email+password+TOTP
+ * completamente server-side. NUNCA devuelve passwordHash / passwordSalt /
+ * totpSecret al browser.
+ *
+ * INPUT (req.data):
+ *   { email: string, password: string, totpCode?: string }
+ *
+ * OUTPUT OK:
+ *   { ok: true, uid: string, role: string }
+ * OUTPUT FAIL:
+ *   { ok: false, code: string, message: string, requiresTotp?: true }
+ *
+ * Errores transientes (TransientAuthError) -> HttpsError('unavailable', ...).
+ * Nunca ok:true por fallback silencioso (fail-closed).
+ */
+export const authVerifyLoginCF = onCall(
+  { region: REGION, enforceAppCheck: false, memory: '512MiB', timeoutSeconds: 30, concurrency: 2 },
+  async (req) => {
+    // No exige auth.uid — el caller todavia NO tiene un token Firebase Auth.
+    // La verificacion de credenciales IS el login.
+    const data = req.data || {};
+    const db = getFirestore();
+    const authSecretsDeps = _buildAuthSecretsDeps(db);
+    // sha256EmailHash: usar la misma primitiva sha256Hex del deps pero
+    // aplicada al email (el hash sirve como doc-id del rate-limit para que
+    // el email nunca sea el id del documento en Firestore).
+    const sha256EmailHash = async (/** @type {string} */ email) =>
+      createHash('sha256').update(String(email)).digest('hex');
+    const deps = Object.assign({}, authSecretsDeps, {
+      fbDb: db,
+      getUserByEmail: (/** @type {string} */ email) => getAuth().getUserByEmail(email),
+    });
+    try {
+      return await verifyLoginCore(deps, {
+        email: String(data.email || ''),
+        password: String(data.password || ''),
+        totpCode: data.totpCode != null ? String(data.totpCode) : null,
+        sha256EmailHash,
+      });
+    } catch (e) {
+      if (e instanceof TransientAuthError) {
+        console.error('authVerifyLoginCF transient', e.message);
+        throw new HttpsError('unavailable', 'no se pudo verificar ahora, reintentá');
+      }
+      console.error('authVerifyLoginCF unexpected', e);
+      throw new HttpsError('internal', 'error inesperado');
+    }
+  }
+);
+
+/**
+ * setPasswordGate — SELF o ADMIN. Setea la password (dual-write atomico
+ * auth_secrets + roles). self: targetUid == caller; admin: targetUid ajeno y
+ * callerRole == 'admin' (verificado server-side).
+ */
+export const setPasswordGate = onCall(
+  { region: REGION, enforceAppCheck: false, memory: '512MiB', timeoutSeconds: 30, concurrency: 1 },
+  async (req) => {
+    const auth = req.auth;
+    if (!auth || !auth.uid) throw new HttpsError('unauthenticated', 'login requerido');
+    const callerUid = auth.uid;
+    const data = req.data || {};
+    const targetUid = String(data.targetUid || callerUid);
+    const db = getFirestore();
+    const callerRole = await _readRole(db, callerUid);
+    const authz = authorizeSecretOp({ callerUid, callerRole, targetUid });
+    if (!authz.allowed) throw new HttpsError('permission-denied', 'no autorizado');
+    // H1 (S04b): el cambio de la PROPIA contraseña exige reauth Google reciente
+    // (<=300s). El path admin sobre tercero NO exige reauth del target (ya
+    // valido rol server-side via authorizeSecretOp mode='admin').
+    if (authz.mode === 'self') {
+      _assertRecentGoogleReauth(auth, Math.floor(Date.now() / 1000));
+    }
+    const deps = _buildAuthSecretsDeps(db);
+    // M2 (S04b): rate-limit por UID ANTES de scrypt/transaccion (op costosa).
+    // Ventana fija sin lockout (no bloquear admin; recuperacion automatica).
+    const rl = await checkAndIncrementRateLimit(
+      { fbDb: db, log: (m, e) => console.log(m, e || {}) },
+      callerUid,
+      'setPasswordGate',
+      RATE_LIMITS.setPasswordGate.threshold,
+      RATE_LIMITS.setPasswordGate.windowMs
+    );
+    if (!rl.allowed) {
+      await _logAuthGate(db, { op: 'setPasswordGate', uid: callerUid, result: 'rate_limited' });
+      throw new HttpsError(
+        'resource-exhausted',
+        `límite alcanzado, reintentá luego de ${rl.resetAt}`
+      );
+    }
+    try {
+      const r = await setPasswordCore(deps, { targetUid, password: String(data.password || '') });
+      await _logAuthGate(db, {
+        op: 'setPasswordGate',
+        uid: callerUid,
+        targetUid,
+        mode: authz.mode,
+        result: 'ok',
+      });
+      return { ok: r.ok };
+    } catch (e) {
+      if (e instanceof TransientAuthError) {
+        console.error('setPasswordGate transient', e.message);
+        throw new HttpsError('unavailable', 'no se pudo guardar ahora, reintentá');
+      }
+      console.error('setPasswordGate unexpected', e);
+      throw new HttpsError('internal', 'error inesperado');
+    }
+  }
+);
+
+/**
+ * setTotpGate — ADMIN-OP. Activa TOTP para un usuario (dual-write atomico).
+ * Requiere callerRole == 'admin' (TOTP no es self-service por diseño).
+ */
+export const setTotpGate = onCall(
+  { region: REGION, enforceAppCheck: false, memory: '256MiB', timeoutSeconds: 30 },
+  async (req) => {
+    const auth = req.auth;
+    if (!auth || !auth.uid) throw new HttpsError('unauthenticated', 'login requerido');
+    const db = getFirestore();
+    const callerRole = await _readRole(db, auth.uid);
+    if (callerRole !== 'admin') throw new HttpsError('permission-denied', 'solo admin');
+    const data = req.data || {};
+    const targetUid = String(data.targetUid || '');
+    if (!targetUid) throw new HttpsError('invalid-argument', 'targetUid requerido');
+    const deps = _buildAuthSecretsDeps(db);
+    // M2 (S04b): rate-limit admin-op por UID antes de la transaccion.
+    const rlT = await checkAndIncrementRateLimit(
+      { fbDb: db, log: (m, e) => console.log(m, e || {}) },
+      auth.uid,
+      'authSecretAdminOp',
+      RATE_LIMITS.authSecretAdminOp.threshold,
+      RATE_LIMITS.authSecretAdminOp.windowMs
+    );
+    if (!rlT.allowed) {
+      await _logAuthGate(db, {
+        op: 'setTotpGate',
+        uid: auth.uid,
+        targetUid,
+        result: 'rate_limited',
+      });
+      throw new HttpsError(
+        'resource-exhausted',
+        `límite alcanzado, reintentá luego de ${rlT.resetAt}`
+      );
+    }
+    try {
+      const r = await setTotpCore(deps, {
+        targetUid,
+        secretBase32: String(data.secretBase32 || ''),
+        enabledBy: String(auth.token?.email || ''),
+      });
+      await _logAuthGate(db, { op: 'setTotpGate', uid: auth.uid, targetUid, result: 'ok' });
+      return { ok: r.ok };
+    } catch (e) {
+      if (e instanceof TransientAuthError) {
+        console.error('setTotpGate transient', e.message);
+        throw new HttpsError('unavailable', 'no se pudo guardar ahora, reintentá');
+      }
+      console.error('setTotpGate unexpected', e);
+      throw new HttpsError('internal', 'error inesperado');
+    }
+  }
+);
+
+/**
+ * disableTotpGate — ADMIN-OP. Desactiva TOTP de un usuario (dual-write atomico).
+ */
+export const disableTotpGate = onCall(
+  { region: REGION, enforceAppCheck: false, memory: '256MiB', timeoutSeconds: 30 },
+  async (req) => {
+    const auth = req.auth;
+    if (!auth || !auth.uid) throw new HttpsError('unauthenticated', 'login requerido');
+    const db = getFirestore();
+    const callerRole = await _readRole(db, auth.uid);
+    if (callerRole !== 'admin') throw new HttpsError('permission-denied', 'solo admin');
+    const data = req.data || {};
+    const targetUid = String(data.targetUid || '');
+    if (!targetUid) throw new HttpsError('invalid-argument', 'targetUid requerido');
+    const deps = _buildAuthSecretsDeps(db);
+    // M2 (S04b): rate-limit admin-op por UID antes de la transaccion.
+    const rlD = await checkAndIncrementRateLimit(
+      { fbDb: db, log: (m, e) => console.log(m, e || {}) },
+      auth.uid,
+      'authSecretAdminOp',
+      RATE_LIMITS.authSecretAdminOp.threshold,
+      RATE_LIMITS.authSecretAdminOp.windowMs
+    );
+    if (!rlD.allowed) {
+      await _logAuthGate(db, {
+        op: 'disableTotpGate',
+        uid: auth.uid,
+        targetUid,
+        result: 'rate_limited',
+      });
+      throw new HttpsError(
+        'resource-exhausted',
+        `límite alcanzado, reintentá luego de ${rlD.resetAt}`
+      );
+    }
+    try {
+      const r = await disableTotpCore(deps, { targetUid, deleteFieldValue: FieldValue.delete() });
+      await _logAuthGate(db, { op: 'disableTotpGate', uid: auth.uid, targetUid, result: 'ok' });
+      return { ok: r.ok };
+    } catch (e) {
+      if (e instanceof TransientAuthError) {
+        console.error('disableTotpGate transient', e.message);
+        throw new HttpsError('unavailable', 'no se pudo guardar ahora, reintentá');
+      }
+      console.error('disableTotpGate unexpected', e);
+      throw new HttpsError('internal', 'error inesperado');
+    }
+  }
+);
+
+/**
+ * R01 Fase 2 (v1557-dev 2026-11-18) — movePedidoToWaitlistCF.
+ *
+ * Mueve un pedido `stage='pending'` sin SAP a `/revision_waitlist` y
+ * elimina el pedido atómicamente. Garantiza §42 (a lo sumo 1 waitlist
+ * abierta por cardCode) via lock atómico `revision_waitlist_locks/{cardCode}`
+ * escrito dentro de la misma `runTransaction` (§58 ALL reads before writes).
+ *
+ * Fail-closed H2: si la pre-tx query falla Y el lock está vacío, rechaza
+ * con `failed-precondition` + `{reason: 'preflight-unverifiable'}`. No
+ * crea nunca un waitlist "fantasma".
+ *
+ * Permisos: admin/gerente/interno OR VDE owner OR VDE con
+ * `assignedVendorUid === auth.uid`.
+ *
+ * Reemplaza (cuando el frontend se migre en Fase 3) el flow cliente-side
+ * `volverAListaEspera` en index.html. Hoy el frontend NO invoca este CF.
+ */
+export const movePedidoToWaitlistCF = onCall(
+  { region: REGION, cors: true, enforceAppCheck: false, memory: '256MiB', timeoutSeconds: 30 },
+  async (/** @type {any} */ req) => {
+    const auth = req.auth;
+    if (!auth || !auth.uid) throw new HttpsError('unauthenticated', 'login requerido');
+    const email = String(auth.token?.email || '').toLowerCase();
+    const domain = email.split('@')[1] || '';
+    if (domain !== 'shimano.com.ar' && domain !== 'shimano.uy') {
+      throw new HttpsError('permission-denied', 'dominio no permitido');
+    }
+    const data = req.data || {};
+    try {
+      const r = await movePedidoToWaitlistCore(
+        {
+          fbDb: getFirestore(),
+          log: (/** @type {any} */ m, /** @type {any} */ extra) => console.log(m, extra || {}),
+          now: () => Date.now(),
+        },
+        { auth, pedidoId: String(data.pedidoId || '') }
+      );
+      return r;
+    } catch (e) {
+      if (e instanceof HttpsError) throw e;
+      if (e && /** @type {any} */ (e)._errorCode) {
+        // Propagar `_errorData` del core como `details` del HttpsError
+        // para que el cliente pueda distinguir sub-casos del mismo code
+        // (ej. failed-precondition con reason='preflight-unverifiable'
+        // vs 'stage cambió mid-tx') sin string-matchear el message.
+        const errData = /** @type {any} */ (e)._errorData || undefined;
+        throw new HttpsError(/** @type {any} */ (e)._errorCode, e.message || 'move fallo', errData);
+      }
+      // SEC-M5 (HARDENING5 B2, 2026-11-19): Firestore tx errors nativos
+      // pueden filtrar docIds/paths. Log full al servidor; mensaje generico
+      // ES. Business errors (_errorCode + _errorData) preservados arriba.
+      console.error('[movePedidoToWaitlistCF:general]', e);
+      throw new HttpsError('internal', 'operacion fallo, reintenta en unos segundos');
+    }
+  }
+);
+
+/**
+ * R01 Fase 2 (v1557-dev 2026-11-18) — unifyWaitlistsCF.
+ *
+ * Unifica múltiples waitlists del mismo cardCode en una (target). Las
+ * absorbidas pasan a `stage='consumed'`. El servidor construye el
+ * `unifiedPayload` server-side (D12.2 Q4 — NO confía en el cliente).
+ *
+ * Mismas garantías de §42/§58 que movePedidoToWaitlistCF. Campos
+ * inmutables: ownerUid, assignedVendorUid, assignedVendorEmail,
+ * ownerVendor, clientCardCode, createdAt del target.
+ *
+ * Permisos (D12.2 Q4): admin/gerente/interno OR VDE con ownership
+ * (assignedVendorUid === auth.uid OR ownerUid === auth.uid) en target
+ * Y todos los absorbidos.
+ *
+ * Reemplaza (cuando el frontend se migre en Fase 3) el flow cliente-side
+ * `waitlistUnificarOrden` en index.html. Hoy el frontend NO invoca este CF.
+ */
+export const unifyWaitlistsCF = onCall(
+  { region: REGION, cors: true, enforceAppCheck: false, memory: '256MiB', timeoutSeconds: 60 },
+  async (/** @type {any} */ req) => {
+    const auth = req.auth;
+    if (!auth || !auth.uid) throw new HttpsError('unauthenticated', 'login requerido');
+    const email = String(auth.token?.email || '').toLowerCase();
+    const domain = email.split('@')[1] || '';
+    if (domain !== 'shimano.com.ar' && domain !== 'shimano.uy') {
+      throw new HttpsError('permission-denied', 'dominio no permitido');
+    }
+    const data = req.data || {};
+    try {
+      const r = await unifyWaitlistsCore(
+        {
+          fbDb: getFirestore(),
+          now: () => Date.now(),
+        },
+        {
+          auth,
+          targetWaitlistId: String(data.targetWaitlistId || ''),
+          absorbedWaitlistIds: Array.isArray(data.absorbedWaitlistIds)
+            ? data.absorbedWaitlistIds
+            : [],
+        }
+      );
+      return r;
+    } catch (e) {
+      if (e instanceof HttpsError) throw e;
+      if (e && /** @type {any} */ (e)._errorCode) {
+        const errData = /** @type {any} */ (e)._errorData || undefined;
+        throw new HttpsError(
+          /** @type {any} */ (e)._errorCode,
+          e.message || 'unify fallo',
+          errData
+        );
+      }
+      // SEC-M5 (HARDENING5 B2, 2026-11-19): Firestore tx errors nativos
+      // pueden filtrar docIds/paths de los waitlists absorbidos. Log full
+      // al servidor; mensaje generico ES. Business errors preservados arriba.
+      console.error('[unifyWaitlistsCF:general]', e);
+      throw new HttpsError('internal', 'unify fallo, reintenta en unos segundos');
     }
   }
 );

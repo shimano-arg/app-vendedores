@@ -9,6 +9,21 @@
  *   llamado a cualquier de sus window.foo (que en el shell son stubs proxy).
  */
 
+// Stack S-6 T2 (2026-11-25): capacidades de cache estable + pre-warming
+// expuestas al inline para wire en modales Pedido en Espera + Reparto.
+// Fuentes: PR #1440 (schedulePrewarm + friends) + PR #1441 (getStockBreakdownCached).
+// stock-cache.js importa `getStockBreakdown` del pure, por lo tanto el cache
+// delega al mismo breakdown que el resto de la app (equivalencia garantizada).
+import {
+  buildStockCacheKey,
+  clearStockCache,
+  getStockBreakdownCached,
+  getStockCacheStats,
+  STOCK_CACHE_TTL_MS,
+} from './domains/stock-cache.js';
+import { abrirValidarBackorder } from './domains/validar-backorder.js';
+import { crearCargaEspera } from './domains/validar-backorder-cargas.js';
+import { crearConfirmacion } from './domains/validar-backorder-confirmar.js';
 // E3 (e2b-perf 2026-07-28): loader para chunks lazy.
 import { installChunkStubs } from './loader.js';
 // §J (v1455 2026-10-25) — Absorción de BO al confirmar. Pure + espejo en functions/core.
@@ -17,6 +32,8 @@ import {
   buildBackfillUpdate,
   computeBoAbsorption,
 } from './pure/absorb-bo-on-confirm.js';
+// Validar backorder al cargar. Pure + espejo en functions/core.
+import * as backorderCarga from './pure/backorder-carga.js';
 import {
   computeBackorderExportRows,
   formatBackorderFiltrosHeader,
@@ -41,6 +58,13 @@ import { formatAsigHuerfanaAviso, planCpstOrigenes } from './pure/cpst-origenes-
 import { computeCpstRevertPlan, sumRevertUnits } from './pure/cpst-revert-plan.js';
 import { calcClientDiscount } from './pure/discount.js';
 import { findSapDuplicateForProvisorio } from './pure/duplicate.js';
+// v1534 (2026-11-02): alcance por rol de las exportaciones (auditoría 46, Etapa 1).
+import {
+  buildExportScope,
+  normVendorKey as normExportVendorKey,
+  resolvePedidoVendorKey,
+  vendorColumnForPedido,
+} from './pure/export-scope.js';
 import {
   FICHA_CLASIF_LABELS,
   fichaClienteBuyerRow,
@@ -49,7 +73,27 @@ import {
   findCmDataByCardCode,
   labelForFichaField,
 } from './pure/ficha-cliente-labels.js';
+import { buildFichaClienteMaster } from './pure/ficha-cliente-master.js';
+import {
+  isValidSegmentacionValue,
+  normalizeSegmentacion,
+  SEGMENTACION_FIELD_KEYS,
+  SEGMENTACION_FIELDS,
+  segmentacionLabel,
+} from './pure/ficha-segmentacion.js';
 import { passesTypeFilter } from './pure/filters.js';
+// R12 §3 (2026-11-30): guard anti-cross-environment para firebaseConfig.
+// Previene el bug R11 §6 (bundle con projectId prod servido desde staging host).
+import {
+  classifyHostname,
+  enforceFirebaseEnvGuard,
+  evaluateFirebaseEnvGuard,
+  DEV_HOSTNAMES as FBG_DEV_HOSTNAMES,
+  PROD_HOSTNAMES as FBG_PROD_HOSTNAMES,
+  STAGING_HOSTNAMES as FBG_STAGING_HOSTNAMES,
+  PROD_PROJECT_ID,
+  STAGING_PROJECT_ID,
+} from './pure/firebase-env-guard.js';
 // v1499 §98 (2026-10-27): política de lectura Firestore server vs cache.
 // Fuente única de qué colecciones críticas siempre van a server.
 import {
@@ -71,10 +115,17 @@ import { L_BO_ENTRY_TEXTS } from './pure/l_bo_entry_texts.js';
 // jerga técnica. Formato: una oración qué pasó + una oración qué hacer.
 import {
   formatMensajeConCodigo,
+  formatServerErrorAlert,
   getMensajeParaErrorCode,
+  getServerErrorCode,
+  isRoleRequiredError,
   MENSAJES_VENDEDOR,
   PALABRAS_PROHIBIDAS,
+  SERVER_ERROR_CODES_MAPEADOS,
 } from './pure/mensajes-vendedor.js';
+// Stack S-7 P1-C (v1588 2026-11-25) — pure fn para enforcement pre-confirm de
+// versión mínima. Testeable + espejo usable server-side si en el futuro se migra.
+import { compareAppVersion, parseAppVersion, shouldForceReload } from './pure/min-version-check.js';
 import {
   displayVendorName,
   escapeHtml,
@@ -154,7 +205,16 @@ import {
 import {
   buildPopupStockSkuLineas,
   renderPopupStockSkuPlainText,
+  renderPopupStockSkuPlainTextMultiBlock,
 } from './pure/popup-stock-sku-lineas.js';
+import {
+  buildDepsHash,
+  clearPrewarmCache,
+  getPrewarmedBreakdown,
+  getPrewarmStats,
+  cacheKeyFor as prewarmCacheKeyFor,
+  schedulePrewarm,
+} from './pure/prewarm-stock.js';
 import {
   formatProductCatLineParts,
   formatProductDesc,
@@ -163,12 +223,10 @@ import {
 import { matchSkuFromTitle } from './pure/product-match.js';
 import { suggestForSku } from './pure/product-suggestions.js';
 import { renderSkeletonRowsPure } from './pure/render-skeleton.js';
-// v1498 §97 (2026-10-27): consolidar clientesBO por cliente+SKU en Reparto.
-// Fuente única para evitar filas duplicadas (ej. URQUIOLA + CUDC201XG con
-// 2 pedidos distintos aparecía 2 veces; ahora 1 fila con la suma).
 import {
   consolidateClientesBO,
   distributeQtyFifo,
+  distributeRepartoCliente,
   groupKeyForClienteBO,
 } from './pure/reparto-consolidate.js';
 // v1505 (2026-10-28): pure fns del nuevo Reparto EXPORT MANUAL + IMPORT.
@@ -196,11 +254,23 @@ import {
   safeStr,
   safeTs,
 } from './pure/reparto-export-rows.js';
+import { filtroClientesReparto } from './pure/reparto-filtro-cliente.js';
 import { redistributeAsigLine } from './pure/reparto-stock-asig.js';
+// v1498 §97 (2026-10-27): consolidar clientesBO por cliente+SKU en Reparto.
+// Fuente única para evitar filas duplicadas (ej. URQUIOLA + CUDC201XG con
+// 2 pedidos distintos aparecía 2 veces; ahora 1 fila con la suma).
+import {
+  buildVirtualRepartoCards,
+  isVirtualIngreso,
+  separarIngresosVigentes,
+  VIRTUAL_INGRESO_ID_PREFIX,
+  VIRTUAL_INGRESO_SOURCE,
+} from './pure/reparto-virtual.js';
 import { reportCriticalErrorPure } from './pure/report-critical-error.js';
 import {
   enrichPayloadWithClientVendor,
   formatAssignedVendorReason,
+  masterRowVendor,
   resolveClientVendorFromMaster,
 } from './pure/resolve-client-vendor.js';
 // PR4 (v1477 2026-10-26 §75): fix "undefined" en Pedidos > Confirmados
@@ -227,8 +297,31 @@ import {
   formatUnifyConfirmMessage,
   mergeWaitlistIntoOrderLines,
 } from './pure/review-guard-unify.js';
+import { codigoComoEnSap } from './pure/sap-item-code.js';
 import { matchesAllTokens } from './pure/search.js';
-import { getStockBreakdown, STOCK_LABELS } from './pure/stock-breakdown.js';
+import {
+  buildAgregadosDeps,
+  isVistaParcial,
+  reservasDesactualizadas,
+} from './pure/stock-agregados-deps.js';
+import {
+  getStockBreakdown,
+  invalidateStockBreakdownCache,
+  STOCK_LABELS,
+} from './pure/stock-breakdown.js';
+// R8 §3 (2026-11-30): freshness de STOCK_MAP + anti-regresión.
+// Expuesto a index.html para loadStockSnapshot, _applyStockSnapshotDoc,
+// syncSapStock y el badge del header (_updateSapHealthBadge).
+import {
+  buildFreshness as buildStockFreshness,
+  classifyFreshness as classifyStockFreshness,
+  describeFreshness as describeStockFreshness,
+  humanizeAge as humanizeStockAge,
+  FRESHNESS_THRESHOLDS as STOCK_FRESHNESS_THRESHOLDS,
+  SOURCE_PRIORITY as STOCK_SOURCE_PRIORITY,
+  shouldApplyStockUpdate,
+  toMsEpoch as toMsEpochStock,
+} from './pure/stock-freshness.js';
 import {
   getStockDesglose,
   getStockPorCliente,
@@ -244,6 +337,9 @@ import {
   TOOLTIP_FALTAN as SUG_TOOLTIP_FALTAN,
   explicarMatch as sugExplicarMatch,
 } from './pure/sugerencias-explain.js';
+// resumirSincronizaciones lo importa directo el chunk del Panel de Control
+// (2026-12-22): así la lista de controles no ocupa lugar en el paquete principal.
+import { textoActualizado } from './pure/sync-status.js';
 import {
   buildAsigRefsForLine,
   buildUnifiedFromAudit,
@@ -252,6 +348,7 @@ import {
   mergeLinesFromOrders,
 } from './pure/unificar-ordenes.js';
 import { computeVirtualAsigFifo } from './pure/virtual-asig-fifo.js';
+import * as visitasRapidas from './pure/visitas-rapidas.js';
 // v1466 (2026-10-26): hotfix STOCK_CHANGED loop reportado por Santi ~16:46 ART.
 // Waitlists CPST con pedidosOrigenes[] en doc pero items[].origen vacío → el
 // payload CF llegaba sin origen → fórmula global → qtyBO>0 → STOCK_CHANGED.
@@ -266,10 +363,33 @@ import { buildWaitlistExportRows, isStockAsignadoItem } from './pure/waitlist-ex
 import { shouldIncludeWaitlistDoc } from './pure/waitlist-filter.js';
 import { computeHasExceed } from './pure/waitlist-has-exceed.js';
 import {
+  isWaitlistQtyMinusDisabled,
+  nextWaitlistQty,
+  parseWaitlistQtyInput,
+} from './pure/waitlist-qty-stepper.js';
+// R10 §11 Opt 8 (2026-11-30): query builder para filtrar closedAt==null server-side.
+// Feature flag OFF por default — prototipo aislado. Ver pure/waitlist-query-builder.js.
+import {
+  applyClientFilter as applyWaitlistClientFilter,
+  buildWaitlistQuery,
+  isWaitlistClosedFilterEnabled,
+  WAITLIST_CLOSED_FILTER_FLAG,
+} from './pure/waitlist-query-builder.js';
+import {
   buildExcludedPedidoIdsForRepetido,
   filterYaEnOtroPedidoForLine,
   lineCountsAsPedidoAnterior,
 } from './pure/waitlist-repetido-filter.js';
+// Filtro de vendedor + card "Disponible (Con Stock)" del panel Pedidos en espera.
+import {
+  buildFirmesPropiasIndex,
+  buildVendorFilterOptions,
+  computeDisponibleConStockTotal,
+  filterWaitlistsByVendor,
+  VENDOR_FILTER_ALL,
+  VENDOR_FILTER_NONE,
+  waitlistVendorKey,
+} from './pure/waitlist-sidebar-summary.js';
 import {
   findOpenWaitlistsForClient,
   formatWaitlistForConfirm,
@@ -282,12 +402,15 @@ import {
   filterWaitlistsForVendor,
   isWaitlistVisibleForVendor,
 } from './pure/waitlist-visibility.js';
+import { normalizeWarehouseBreakdown } from './pure/warehouse-breakdown-normalize.js';
 import { computeWaitlistCardClasses, isWaitlistCpst } from './pure/wl-sidebar-classes.js';
 import { createSapClient } from './sap-client.js';
 import { applySentryUserContext } from './sentry.js';
 // Dominios que quedan en el shell (side-effect imports, cada uno registra window.foo).
 // Estos DEBEN estar en el shell porque el inline los llama al login vía
 // attachFirebaseListeners() o durante init.
+import './domains/planner/grupos.js';
+import './domains/planner/revision.js';
 import './domains/targets.js'; // ensureTargetsListener al login
 import './domains/campanias.js'; // isCampaignApplicableToVendor + describeCampaignScope
 import './domains/dashboard.js'; // listenCampaigns al login + getVendorForKey + renderDashboard
@@ -310,6 +433,10 @@ import './domains/sap-integration-modal.js'; // ensureSapVendorsListener al logi
 import './domains/sap-service-layer.js'; // sapSL objeto usado por sap-auto-send
 import './domains/sap-auto-send-listener.js'; // ensureSapAutoSendListener reactivo
 import './domains/sap-admin-panel.js'; // listenSapMaps + ensureSapConfigListener al login
+// Stack S-2 T4 (fire-and-forget, 20% sampling, no behavior change).
+import './domains/recomendados-boton.js'; // botón de Pedidos recomendados según permiso
+import './domains/mobile-shell.js'; // Inicio + barra inferior del celular (v1660)
+import './domains/instrumentation.js'; // initInstrumentation (Web Vitals + cache + timing)
 
 // v810 (Loop iter 7): panel-control extraido a chunk lazy (Mariano-only, on-demand).
 // Stubs registrados abajo. NO importar aca — el chunk se carga cuando Mariano
@@ -386,13 +513,16 @@ installChunkStubs('forecast', [
   'exportRecoExcel',
   'discontinueSku',
   'reactivateSku',
-  'openDiscontinuedModal',
-  'editMultiplier',
-  'resetMultiplier',
+  'onRecoTarjeta',
 ]);
 installChunkStubs('panel-control', ['openPanelControl', 'closePanelControl', 'renderPanelControl']);
 // v1529 (2026-10-29): Dashboard de Ventas (chunk lazy, misma lista que build.js).
 installChunkStubs('dashboard-ventas', ['openDashboardVentas', 'closeDashboardVentas']);
+// v1540 APP-06: Pedidos del mes (facturación por cliente/SKU).
+installChunkStubs('pedidos-del-mes', ['openPedidosDelMes', 'closePedidosDelMes']);
+installChunkStubs('pedidos-recomendados', ['openPedidosRecomendados', 'closePedidosRecomendados']);
+installChunkStubs('plan-demanda', ['openPlanDemanda', 'closePlanDemanda']);
+installChunkStubs('plan-demanda-boton', ['mostrarBotonPlanDemanda']);
 // v1283 (2026-10-20): reemplazo de 'seguimiento' chunk por 'cartera-vendor'.
 // El modal viejo (6 tabs) fue tirado; el nuevo es dashboard de analisis de
 // cartera por vendedor. Ver docs/superpowers/specs/2026-10-20-cartera-vendor-analisis-design.md
@@ -460,7 +590,16 @@ const phase0 = {
     suggestForSku,
     passesTypeFilter,
     shouldIncludeWaitlistDoc,
+    // R10 §11 Opt 8 (2026-11-30): expose query builder + flag reader.
+    waitlistQueryBuilder: {
+      buildWaitlistQuery,
+      isWaitlistClosedFilterEnabled,
+      applyClientFilter: applyWaitlistClientFilter,
+      WAITLIST_CLOSED_FILTER_FLAG,
+    },
     computeHasExceed,
+    // v1538 APP-03: control [−][n][+] de Pedido original (modal Pedido en espera).
+    waitlistQtyStepper: { nextWaitlistQty, parseWaitlistQtyInput, isWaitlistQtyMinusDisabled },
     computeWaitlistCardClasses,
     isWaitlistCpst,
     findOpenWaitlistsForClient,
@@ -491,6 +630,25 @@ const phase0 = {
       isWaitlistVisibleForVendor,
       filterWaitlistsForVendor,
     },
+    // Panel Pedidos en espera: filtro de vendedor + card Disponible (Con Stock).
+    waitlistSidebarSummary: {
+      buildFirmesPropiasIndex,
+      buildVendorFilterOptions,
+      computeDisponibleConStockTotal,
+      filterWaitlistsByVendor,
+      VENDOR_FILTER_ALL,
+      VENDOR_FILTER_NONE,
+      waitlistVendorKey,
+    },
+    // v1534 (2026-11-02): alcance por rol de las exportaciones (lo usa
+    // chunks/exports-core.js; expuesto para pruebas desde la consola).
+    exportScope: {
+      buildExportScope,
+      normVendorKey: normExportVendorKey,
+      resolvePedidoVendorKey,
+      vendorColumnForPedido,
+    },
+    masterRowVendor,
     resolveClientVendorFromMaster,
     enrichPayloadWithClientVendor,
     formatAssignedVendorReason,
@@ -528,7 +686,11 @@ const phase0 = {
       MENSAJES_VENDEDOR,
       PALABRAS_PROHIBIDAS,
       getMensajeParaErrorCode,
+      SERVER_ERROR_CODES_MAPEADOS,
+      getServerErrorCode,
+      formatServerErrorAlert,
       formatMensajeConCodigo,
+      isRoleRequiredError,
     },
     // PR1 (v1474 2026-10-26 §71) — parse fecha tolerante a múltiples formatos.
     // v1479 (2026-10-27 §76): pedidoDateForPlanner + plannerCutoffIsoForQuery
@@ -540,6 +702,15 @@ const phase0 = {
       isFirestoreTimestamp,
       pedidoDateForPlanner,
       plannerCutoffIsoForQuery,
+    },
+    // Stack S-7 P1-C (v1588 2026-11-25) — enforcement pre-confirm de versión
+    // mínima. `shouldForceReload` decide; el hook del navegador (en
+    // index.html) consume el resultado y muestra modal + reload preservando
+    // borrador en localStorage['shimano_zonas_pending_v1'] (CLAUDE.md §101).
+    minVersionCheck: {
+      parseAppVersion,
+      shouldForceReload,
+      compareAppVersion,
     },
     // v1484 §83 (2026-10-27) — resolve prov/loc huérfano via client_master.
     // v1488 §86 (2026-10-27) — fuente única para los 2 exports de backorder
@@ -553,6 +724,8 @@ const phase0 = {
     },
     // v1482 §82 (2026-10-27) — Ficha Cliente labels fuente única. Reusado por
     // exportMasterClientes + cartera-vendor columna TIPO + tests.
+    // v1539 APP-04: ficha desplegable del Master de Clientes.
+    fichaClienteMaster: { buildFichaClienteMaster },
     fichaClienteLabels: {
       FICHA_CLASIF_LABELS,
       labelForFichaField,
@@ -564,6 +737,13 @@ const phase0 = {
       // no matcheaba el doc real con los campos Ficha.
       findCmDataByCardCode,
     },
+    fichaSegmentacion: {
+      SEGMENTACION_FIELDS,
+      SEGMENTACION_FIELD_KEYS,
+      isValidSegmentacionValue,
+      normalizeSegmentacion,
+      segmentacionLabel,
+    },
     // PR4 (v1477 2026-10-26 §75) — resolve-line-desc.
     // PR2 (v1504 2026-10-28) — + resolveLineDescLive (catalog gana) + builder.
     resolveLineDesc: {
@@ -572,6 +752,8 @@ const phase0 = {
       buildCatalogDescMapFromProducts,
       hasDesc,
     },
+    // Validar backorder al cargar. Pure + espejo.
+    backorderCarga,
     // §J (v1455 2026-10-25) — BO absorb al confirmar. Pure + espejo.
     absorbBoOnConfirm: {
       computeBoAbsorption,
@@ -621,10 +803,21 @@ const phase0 = {
     },
     // v1498 §97 (2026-10-27): consolidar clientesBO por cliente+SKU en
     // Reparto. Fuente única (fix bug URQUIOLA + CUDC201XG 2 filas → 1 fila 17 un).
+    filtroClientesReparto,
     repartoConsolidate: {
       consolidateClientesBO,
       distributeQtyFifo,
+      distributeRepartoCliente,
       groupKeyForClienteBO,
+    },
+    // v1649 (2026-12-13): cards virtuales del modal Reparto para SKUs con BO
+    // vigente sin ingreso físico. Permite reparto manual pre-ingreso.
+    repartoVirtual: {
+      buildVirtualRepartoCards,
+      isVirtualIngreso,
+      separarIngresosVigentes,
+      VIRTUAL_INGRESO_ID_PREFIX,
+      VIRTUAL_INGRESO_SOURCE,
     },
     // v1505 (2026-10-28): template editable Reparto + import validator.
     // 9 columnas (7 editables + 2 técnicas grises) + fórmula Excel.
@@ -650,6 +843,22 @@ const phase0 = {
       shouldIgnoreCachedSnapshot,
       shouldAcceptSnapshot,
     },
+    // R8 §3 (2026-11-30): estado de frescura de STOCK_MAP + anti-regresión.
+    // Usado por index.html para:
+    //  - loadStockSnapshot (fetch stock.json): no sobrescribe fuente más nueva.
+    //  - _applyStockSnapshotDoc (listener Firestore): fuente primaria.
+    //  - syncSapStock (admin SL manual): fuente intermedia.
+    //  - _updateSapHealthBadge (header): texto + color según status.
+    stockFreshness: {
+      buildFreshness: buildStockFreshness,
+      classifyFreshness: classifyStockFreshness,
+      describeFreshness: describeStockFreshness,
+      humanizeAge: humanizeStockAge,
+      shouldApplyStockUpdate,
+      toMsEpoch: toMsEpochStock,
+      FRESHNESS_THRESHOLDS: STOCK_FRESHNESS_THRESHOLDS,
+      SOURCE_PRIORITY: STOCK_SOURCE_PRIORITY,
+    },
     // Tarea L (v1457 2026-10-25) — "entrada del backorder" (filas rojas) +
     // Excel idéntico. Pure + espejo. Textos UI aparte en L_BO_ENTRY_TEXTS.
     boEntry: {
@@ -671,15 +880,43 @@ const phase0 = {
     formatAge,
     renderSkeletonRowsPure,
     reportCriticalErrorPure,
+    stockAgregados: { buildAgregadosDeps, isVistaParcial, reservasDesactualizadas },
     getStockRealmenteDisponible,
     getStockDesglose,
     getStockPorCliente,
     getStockPorClienteMemo,
     getStockUtilizableParaClienteExAsig,
     getStockBreakdown,
+    invalidateStockBreakdownCache,
     STOCK_LABELS,
+    normalizeWarehouseBreakdown,
+    // Stack S-6 T2 (2026-11-25) — cache + prewarm wrappers del breakdown.
+    // Grupo `stockCache` (PR #1441): getStockBreakdownCached envuelve
+    // getStockBreakdown con cache por contenido (clave = SKU + estado
+    // observable) y TTL 30s. Drop-in: devuelve el MISMO shape que el pure
+    // en cold miss y la misma ref en hit.
+    stockCache: {
+      getStockBreakdownCached,
+      buildStockCacheKey,
+      clearStockCache,
+      getStockCacheStats,
+      STOCK_CACHE_TTL_MS,
+    },
+    // Grupo `prewarmStock` (PR #1440): schedulePrewarm pre-carga breakdown
+    // de un lote de SKUs en background (via requestAnimationFrame o similar
+    // en el caller). buildDepsHash arma la clave para identificar el estado
+    // actual de pedidos+snapshot. clearPrewarmCache se llama en logout.
+    prewarmStock: {
+      schedulePrewarm,
+      getPrewarmedBreakdown,
+      buildDepsHash,
+      cacheKeyFor: prewarmCacheKeyFor,
+      clearPrewarmCache,
+      getPrewarmStats,
+    },
     buildPopupStockSkuLineas,
     renderPopupStockSkuPlainText,
+    renderPopupStockSkuPlainTextMultiBlock,
     buildWaitlistExportRows,
     isStockAsignadoItem,
     dispParaLineaReview,
@@ -704,15 +941,33 @@ const phase0 = {
     findStuckPendingPedidos,
     findDeadProvisorios,
     summarizeStorageUsage,
+    textoActualizado,
     summarizeCfHealth,
   },
   sentry: { applySentryUserContext },
   sap: { createSapClient },
+  // R12 §3 (2026-11-30): guard de ambiente Firebase. index.html lo usa post-boot
+  // (si cargó a tiempo) para loguear estructurado + hard-fail en el caso
+  // hostname staging + projectId prod. El bundle también incluye el guard
+  // inline en index.html como safety net si el import tardío no estuvo listo.
+  firebaseEnvGuard: {
+    classifyHostname,
+    evaluateFirebaseEnvGuard,
+    enforceFirebaseEnvGuard,
+    PROD_PROJECT_ID,
+    STAGING_PROJECT_ID,
+    PROD_HOSTNAMES: FBG_PROD_HOSTNAMES,
+    STAGING_HOSTNAMES: FBG_STAGING_HOSTNAMES,
+    DEV_HOSTNAMES: FBG_DEV_HOSTNAMES,
+  },
 };
 
 if (typeof window !== 'undefined') {
   // @ts-expect-error — window augmentation runtime-only
   window.__phase0 = phase0;
+  // Código del producto como está escrito en SAP (lo usa todo envío a SAP).
+  // @ts-expect-error — augmentation runtime-only
+  window.sapGetProductCode = (c) => codigoComoEnSap(c, window._sapStockCodes);
   // v426 (2026-08-07): displayVendorName expuesto globalmente porque el
   // inline de index.html tambien lo necesita (varios lugares que muestran
   // titleCase(vendor) al user y ahora deben usar el helper con override).
@@ -725,6 +980,72 @@ if (typeof window !== 'undefined') {
   // v1346: motor sugerencias expuesto al inline (modal Sugerencias).
   // @ts-expect-error — augmentation runtime-only
   window.suggestForSku = suggestForSku;
+  // Pantalla "validar backorder al cargar": la abren las cargas del inline.
+  // @ts-expect-error — augmentation runtime-only
+  window.abrirValidarBackorder = abrirValidarBackorder;
+  // Visita / Contacto rápido en lista para tildar: helpers para el modal inline.
+  // @ts-expect-error — augmentation runtime-only
+  window.visitasRapidas = visitasRapidas;
+  // Guardar en lista de espera. `firebase` y las funciones del inline se
+  // resuelven al usarlas: todavía no existen cuando carga el bundle.
+  const w = /** @type {any} */ (window);
+  const ordenEnEspera = (/** @type {string} */ id) =>
+    w.firebase.firestore().collection('revision_waitlist').doc(id);
+  const cargaEspera = crearCargaEspera({
+    leerModo: async () => {
+      const snap = await w.firebase
+        .firestore()
+        .collection('app_config')
+        .doc('backorder_carga')
+        .get();
+      return snap.exists ? snap.data().modo : null;
+    },
+    actual: (payload, sourceLabel, opts) =>
+      w._createOrUnifyWaitlistPayload(payload, sourceLabel, opts),
+    llamar: async (envio) => {
+      const fns = w.firebase.app().functions('southamerica-east1');
+      return (await fns.httpsCallable('guardarCargaEsperaCF')(envio)).data;
+    },
+    abrirPantalla: (data, previas) => abrirValidarBackorder(data, { previas }),
+    enriquecer: (payload) => w._enrichPayloadWithClientVendor(payload),
+    leerOrden: async (id) => (await ordenEnEspera(id).get()).data(),
+    preguntaUnificar: (orden, otras) => w._textoUnificarEspera(orden, otras),
+    confirmar: (texto) => window.confirm(texto),
+    avisar: (texto, ms) => w.showSyncTag(texto, ms),
+    mostrarError: (texto) => window.alert(texto),
+    registrarFallo: (e, sourceLabel) =>
+      w._logClientWriteFailed('revision_waitlist', e, {
+        handler: 'guardarCargaEspera',
+        op: sourceLabel,
+      }),
+    refDe: ordenEnEspera,
+    ahora: () => Date.now(),
+    nuevoId: () => w.firebase.firestore().collection('revision_waitlist').doc().id,
+  });
+  // Confirmar pedidos y Generar Backorder: mismo interruptor.
+  const confirmacion = crearConfirmacion({
+    activa: cargaEspera.activa,
+    enviar: (docData) => w._tryCommitPedidoCF(docData),
+    abrirPantalla: abrirValidarBackorder,
+    esperar: (texto) => {
+      if (texto) w.showSyncTag(texto, 90000);
+      else document.getElementById('sync-tag')?.classList.remove('show');
+    },
+    avisar: (texto, ms) => w.showSyncTag(texto, ms),
+    mostrarError: (texto) => window.alert(texto),
+    confirmar: (texto) => window.confirm(texto),
+    recargar: () => window.location.reload(),
+    registrarFallo: (e) =>
+      w._logClientWriteFailed('pedidos', e, { handler: 'confirmarPedido', op: 'confirmar' }),
+    nuevoId: () => w.firebase.firestore().collection('pedidos').doc().id,
+  });
+  w._confirmacionBackorder = confirmacion;
+  w._iniciarCargaEspera = (/** @type {boolean} */ hayUsuario) => {
+    confirmacion.olvidar();
+    return cargaEspera.iniciarSesion(hayUsuario);
+  };
+  w._cargaEsperaActiva = cargaEspera.activa;
+  w._guardarCargaEspera = cargaEspera.guardar;
   // v1435 §58: textos autoexplicativos (leyenda, tooltips, etiqueta por fila)
   // expuestos a los handlers inline del modal Sugerencias.
   // @ts-expect-error — augmentation runtime-only

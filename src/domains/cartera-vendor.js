@@ -15,6 +15,7 @@
  * Plan: docs/superpowers/plans/2026-10-20-cartera-vendor-analisis.md
  */
 
+import { fmtMoney } from '../pure/cartera-money.js';
 import { applyChipFilter, sortClientes } from '../pure/cartera-vendor-filter.js';
 // v1482 §82 (2026-10-27): fuente única de labels Ficha Cliente. La columna
 // TIPO antes mostraba el código ("B") en vez del label legible ("B - sin
@@ -33,21 +34,21 @@ let sortBy = 'diasSinCompra';
 let sortDir = 'desc';
 
 const CHIPS = [
-  { id: 'todos', label: 'Todos' },
-  { id: 'baseActiva90d', label: 'Base activa 90d' },
-  { id: 'dormidosVisita30d', label: 'Dormidos visita 30d' },
-  { id: 'dormidosCompra90d', label: 'Dormidos compra 90d' },
-  { id: 'nuncaVisitados', label: 'Nunca visitados' },
-  { id: 'nuncaCompraron', label: 'Nunca compraron' },
+  { id: 'todos', label: 'TOTAL CARTERA' },
+  { id: 'baseActiva90d', label: 'BASE ACTIVA' },
+  { id: 'dormidosVisita30d', label: 'SIN COMPRA HACE 30 DIAS' },
+  { id: 'dormidosCompra90d', label: 'SIN COMPRA HACE 90 DIAS' },
+  { id: 'nuncaVisitados', label: 'NUNCA VISITO/CONTACTO' },
+  { id: 'nuncaCompraron', label: 'NUNCA COMPRO' },
 ];
 
 const KPI_CARDS = [
-  { chip: 'todos', label: 'Total cartera', color: '#64748b' },
-  { chip: 'baseActiva90d', label: 'Base activa 90d', color: '#16a34a' },
-  { chip: 'dormidosVisita30d', label: 'Dormidos vis 30d', color: '#ea580c' },
-  { chip: 'dormidosCompra90d', label: 'Dormidos com 90d', color: '#dc2626' },
-  { chip: 'nuncaVisitados', label: 'Nunca visitados', color: '#7c3aed' },
-  { chip: 'nuncaCompraron', label: 'Nunca compraron', color: '#be185d' },
+  { chip: 'todos', label: 'TOTAL CARTERA', color: '#64748b' },
+  { chip: 'baseActiva90d', label: 'BASE ACTIVA', color: '#16a34a' },
+  { chip: 'dormidosVisita30d', label: 'SIN COMPRA HACE 30 DIAS', color: '#ea580c' },
+  { chip: 'dormidosCompra90d', label: 'SIN COMPRA HACE 90 DIAS', color: '#dc2626' },
+  { chip: 'nuncaVisitados', label: 'NUNCA VISITO/CONTACTO', color: '#7c3aed' },
+  { chip: 'nuncaCompraron', label: 'NUNCA COMPRO', color: '#be185d' },
 ];
 
 // v1384 (2026-10-21): whitelist de los 6 VDE reales operativos (pedido Mariano).
@@ -60,6 +61,7 @@ const VENDORS_WHITELIST = new Set([
   'FEDERICO CASTELANELLI',
   'GONZALO DE LA ROSA',
   'IOANNIS PALKOUDAKIS',
+  'JONATHAN',
   'MAURICIO GIL',
   'PACHI',
   'SANTIAGO ESTEBAN',
@@ -79,12 +81,51 @@ window.closeCarteraModal = function closeCarteraModal() {
 };
 
 // === Dropdown de vendors ===
+// v1556 (2026-11-16): filtro por rol del user actual.
+// - admin/gerente/viewer: lista completa (los 6 VDEs whitelist).
+// - interno: fallback a listar todos (el server rechazara vendors fuera de parejas,
+//   pero el dropdown muestra todo para preservar el comportamiento historico).
+// - vendedor: SOLO su propio assignedVendor, auto-seleccionado + bloqueado.
+// Patron §44/§46/§59: cada VDE ve SUS clientes, nunca cross-vendor.
 async function populateVendorDropdown() {
   const sel = /** @type {HTMLSelectElement|null} */ (
     document.getElementById('cartera-vendor-select')
   );
   if (!sel) return;
   if (sel.options.length > 1) return;
+
+  // Resolvemos el rol + assignedVendor del window (seteados por applyRoleVisibility).
+  const userRole = typeof window !== 'undefined' ? window.userRole : null;
+  const assignedVendor = typeof window !== 'undefined' ? window.assignedVendor : null;
+
+  // Caso VDE: forzar el dropdown a UN solo vendor + bloquear.
+  if (userRole === 'vendedor') {
+    if (!assignedVendor || !VENDORS_WHITELIST.has(assignedVendor)) {
+      // Sin vendor canonico o fuera de whitelist: no mostrar opciones (fail-safe).
+      sel.disabled = true;
+      return;
+    }
+    const opt = document.createElement('option');
+    opt.value = assignedVendor;
+    opt.textContent = assignedVendor;
+    sel.appendChild(opt);
+    sel.value = assignedVendor;
+    sel.disabled = true;
+    // Disparar el change una vez para cargar el dashboard directo.
+    if (typeof window.onCarteraVendorChange === 'function') {
+      // setTimeout para que el DOM del modal termine de montarse antes del fetch.
+      setTimeout(() => {
+        try {
+          window.onCarteraVendorChange();
+        } catch (_e) {
+          /* ignore */
+        }
+      }, 0);
+    }
+    return;
+  }
+
+  // Admin/gerente/interno/viewer: comportamiento historico (lista completa).
   try {
     // @ts-expect-error
     const snap = await firebase.firestore().collection('cartera_vendor').get();
@@ -377,14 +418,6 @@ function buildDateCell(fechaIso, dias, dangerThreshold) {
   diasEl.textContent = `${dias}d`;
   td.appendChild(diasEl);
   return td;
-}
-
-/** @param {number} n */
-function fmtMoney(n) {
-  if (!n || n === 0) return '-';
-  if (n >= 1_000_000) return `$ ${(n / 1_000_000).toFixed(1)}M`;
-  if (n >= 1_000) return `$ ${(n / 1_000).toFixed(0)}k`;
-  return `$ ${n}`;
 }
 
 // === UI state helpers ===
