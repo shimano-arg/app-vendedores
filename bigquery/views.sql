@@ -485,7 +485,7 @@ WHERE inv.cancelled = 'tNO';
 --
 -- El gap huerfano (1454 SKUs BIKE con backorder invisible) queda
 -- pendiente. Cuando el user tenga mas RAM o migre a Power BI Service,
--- se puede reintroducir el fix (ver PLAN_POWERBI.md o el commit e5cef77
+-- se puede reintroducir el fix (ver el commit e5cef77
 -- para la version amplia).
 --
 -- FIX 2026-07-13: sync_sap_to_bigquery.py filtra Items por

@@ -1,29 +1,39 @@
-// R — mergea ORDEN 526 (incoming) dentro de ORDEN 524 (target) para
-// PONTORIERO (C20175569635). Causa: violación §42 porque la 526 no se
-// unificó al crearla el 2026-10-22 13:38 (cache local del creator sin la
-// 524 → el helper cayó al create path).
+// R — fusiona dos órdenes abiertas de la lista de espera del mismo cliente:
+// la orden absorbida entra en la orden destino. Sirve para reparar una
+// violación §42 (la segunda orden no se unificó al crearla porque el cache
+// local del creador no tenía la primera).
 //
 // Lógica reusa el patrón de v1382 Unificar orden + v1404 §42 unificación:
-//   - target (524) mantiene su orderNumber, vendor, createdAt.
-//   - items[] del 526 se agregan al items[] del 524 (sin dedup SKU).
-//   - pedidosOrigenes del 526 se agregan al target con dedup
+//   - la destino mantiene su orderNumber, vendor, createdAt.
+//   - items[] de la absorbida se agregan al items[] de la destino (sin dedup SKU).
+//   - pedidosOrigenes de la absorbida se agregan a la destino con dedup
 //     (pedidoId, lineIndex).
-//   - unifiedFrom[] del target recibe audit:
-//       {orderNumber:524, source:'creacion_cpst', timestamp:original, by:original}
-//       {orderNumber:526, source:'unificacion_absorbida', timestamp:nowIso, by:'script-manual'}
-//   - 526 queda consumed: stage='consumed', closedAt=nowIso,
+//   - unifiedFrom[] de la destino recibe el registro de las dos órdenes.
+//   - la absorbida queda consumed: stage='consumed', closedAt=nowIso,
 //     closedReason='unified_into_v42', unifiedInto=target._id,
-//     unifiedIntoOrderNumber=524.
+//     unifiedIntoOrderNumber=orden destino.
 //
-// Autorizado por Mariano 2026-10-22 (v1415 §42.1).
+// Uso (sin --apply solo muestra; los tres datos son obligatorios):
+//   node scripts/audit/R_fusionar_dos_ordenes_espera.cjs --cardcode=CARDCODE --destino=N --absorbe=N
+//   ... --apply   ESCRIBE en producción: pedir autorización antes.
 
 const PROJECT = 'app-vendedores-shimano';
 const argv = process.argv.slice(2);
 const APPLY = argv.includes('--apply');
 
-const CARD_CODE = 'C20175569635';
-const TARGET_ORDER = 524;
-const ABSORB_ORDER = 526;
+function arg(name) {
+  const a = argv.find((x) => x.startsWith('--' + name + '='));
+  return a ? a.slice(name.length + 3).trim() : '';
+}
+const CARD_CODE = arg('cardcode').toUpperCase();
+const TARGET_ORDER = Number(arg('destino'));
+const ABSORB_ORDER = Number(arg('absorbe'));
+
+const ordenValida = (n) => Number.isInteger(n) && n > 0;
+if (!CARD_CODE || !ordenValida(TARGET_ORDER) || !ordenValida(ABSORB_ORDER) || TARGET_ORDER === ABSORB_ORDER) {
+  console.error('Faltan datos o son inválidos: --cardcode=CARDCODE --destino=N --absorbe=N (órdenes distintas)');
+  process.exit(1);
+}
 
 async function main() {
   const admin = require('../../functions/node_modules/firebase-admin');
@@ -32,7 +42,7 @@ async function main() {
 
   const nowIso = new Date().toISOString();
   console.log('================================================================');
-  console.log(`R — Merge ORDEN ${ABSORB_ORDER} → ${TARGET_ORDER} (PONTORIERO) @ ${nowIso}`);
+  console.log(`R — Merge ORDEN ${ABSORB_ORDER} → ${TARGET_ORDER} (${CARD_CODE}) @ ${nowIso}`);
   console.log('================================================================');
   console.log('Modo:', APPLY ? 'APPLY' : 'DRY-RUN');
   console.log();
@@ -60,8 +70,8 @@ async function main() {
     throw new Error(`No encontré ORDEN ${ABSORB_ORDER} abierta para ${CARD_CODE}`);
   }
 
-  console.log(`Target (524): _id=${target._id} items=${(target.items || []).length} createdAt=${target.createdAt}`);
-  console.log(`Absorb (526): _id=${absorb._id} items=${(absorb.items || []).length} createdAt=${absorb.createdAt}`);
+  console.log(`Target (${TARGET_ORDER}): _id=${target._id} items=${(target.items || []).length} createdAt=${target.createdAt}`);
+  console.log(`Absorb (${ABSORB_ORDER}): _id=${absorb._id} items=${(absorb.items || []).length} createdAt=${absorb.createdAt}`);
   console.log();
 
   // Build merged items (append incoming, no dedup — mismo pattern que v1382).
@@ -97,7 +107,7 @@ async function main() {
     orderNumber: ABSORB_ORDER,
     source: 'unificacion_absorbida',
     timestamp: nowIso,
-    by: 'scripts/audit/R_merge_pontoriero_524_526.cjs',
+    by: 'scripts/audit/R_fusionar_dos_ordenes_espera.cjs',
   });
 
   const updateTarget = {
@@ -137,7 +147,7 @@ async function main() {
   batch.update(db.collection('revision_waitlist').doc(absorb._id), updateAbsorb);
   await batch.commit();
   console.log(`OK — ORDEN ${ABSORB_ORDER} absorbida en ${TARGET_ORDER}.`);
-  console.log(`PONTORIERO queda con 1 sola orden abierta en lista de espera (${TARGET_ORDER}).`);
+  console.log(`${CARD_CODE} queda con 1 sola orden abierta en lista de espera (${TARGET_ORDER}).`);
 }
 
 main().catch((e) => {
