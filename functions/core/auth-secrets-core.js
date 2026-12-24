@@ -12,10 +12,9 @@
  * frontend TODAVIA NO las invoca (quedan inertes). No cambian comportamiento
  * productivo. No tocan `firestore.rules` ni ejecutan migracion.
  *
- * FUENTE DE VERDAD de verificacion: `/auth_secrets/{uid}`. Durante la
- * transicion los setters hacen dual-write (auth_secrets + roles, atomico) para
- * mantener `/roles` vigente de cara al rollback; `/roles` NO se usa para
- * verificar aca.
+ * FUENTE DE VERDAD: `/auth_secrets/{uid}`. Los setters guardan los secretos
+ * solo ahi; en `/roles` queda unicamente el booleano `totpEnabled` (marca del
+ * Panel Usuarios).
  *
  * FAIL-CLOSED: ante error transitorio (Firestore no responde, etc.) estas
  * funciones LANZAN (el wrapper lo traduce a un error reintentable); ante
@@ -295,14 +294,8 @@ export function authorizeSecretOp({ callerUid, callerRole, targetUid }) {
 }
 
 /**
- * Setea password (dual-write ATOMICO auth_secrets + roles) con scrypt-v2.
+ * Setea password con scrypt-v2, solo en auth_secrets.
  * self-op o admin-op segun authorizeSecretOp (el wrapper valida y pasa el mode).
- * Escribe en auth_secrets la version nueva; en roles mantiene el shape legacy
- * (passwordHash/passwordSalt) para que el rollback a lectura-/roles sea
- * consistente durante la transicion (se retira en el cleanup).
- *
- * NOTA: el dual-write a /roles usa SHA-256 legacy (mismo shape que hoy) para
- * compatibilidad del gate viejo durante el rollback; auth_secrets lleva scrypt.
  *
  * @param {AuthSecretsDeps} deps
  * @param {{targetUid: string, password: string}} args
@@ -341,7 +334,8 @@ export async function setPasswordCore(deps, { targetUid, password }) {
 }
 
 /**
- * Setea/activa TOTP (admin-op). Dual-write atomico auth_secrets + roles.
+ * Setea/activa TOTP (admin-op). El secreto va solo a auth_secrets; en roles
+ * queda el booleano totpEnabled, que no es secreto (marca del Panel Usuarios).
  * @param {AuthSecretsDeps} deps
  * @param {{targetUid: string, secretBase32: string, enabledBy?: string}} args
  * @returns {Promise<{ok: boolean}>}
@@ -353,20 +347,21 @@ export async function setTotpCore(deps, { targetUid, secretBase32, enabledBy }) 
   }
   const nowIso = _now(deps).toISOString();
   const asRef = deps.fbDb.collection('auth_secrets').doc(targetUid);
-  // B2-c (Stack S-10, 2026-11-26): corte del dual-write a /roles. El bit
-  // totpEnabled + totpSecret residual en /roles queda stale; verifyTotpCore
-  // lee SOLO /auth_secrets (B2-a desplegado). Cleanup residual: B3 script.
-  // Mantenemos enabledBy en el audit del propio /auth_secrets.
+  const rolesRef = deps.fbDb.collection('roles').doc(targetUid);
   try {
-    await asRef.set(
-      {
-        totpSecret: secretBase32,
-        totpLastStep: -1,
-        totpUpdatedAt: nowIso,
-        totpEnabledBy: enabledBy || '',
-      },
-      { merge: true }
-    );
+    await deps.fbDb.runTransaction(async (/** @type {any} */ tx) => {
+      tx.set(
+        asRef,
+        {
+          totpSecret: secretBase32,
+          totpLastStep: -1,
+          totpUpdatedAt: nowIso,
+          totpEnabledBy: enabledBy || '',
+        },
+        { merge: true }
+      );
+      tx.set(rolesRef, { totpEnabled: true }, { merge: true });
+    });
     return { ok: true };
   } catch (e) {
     throw new TransientAuthError('setTotp fallo: ' + ((e && e.message) || e));
@@ -374,7 +369,7 @@ export async function setTotpCore(deps, { targetUid, secretBase32, enabledBy }) 
 }
 
 /**
- * Desactiva TOTP (admin-op). Dual-write atomico.
+ * Desactiva TOTP (admin-op). Borra tambien la copia vieja del secreto en roles.
  * @param {AuthSecretsDeps} deps
  * @param {{targetUid: string, deleteFieldValue: any}} args  deleteFieldValue = FieldValue.delete()
  * @returns {Promise<{ok: boolean}>}
@@ -383,15 +378,16 @@ export async function disableTotpCore(deps, { targetUid, deleteFieldValue }) {
   if (!targetUid) throw new TransientAuthError('targetUid requerido');
   const nowIso = _now(deps).toISOString();
   const asRef = deps.fbDb.collection('auth_secrets').doc(targetUid);
-  // B2-c (Stack S-10, 2026-11-26): corte del dual-write a /roles. Si queda
-  // totpEnabled=true en /roles tras este call, es stale: verifyTotpCore lee
-  // /auth_secrets y el totpSecret ahi ya fue borrado. B3 script limpia
-  // los campos residuales en /roles de forma centralizada.
+  const rolesRef = deps.fbDb.collection('roles').doc(targetUid);
   try {
-    await asRef.set(
-      { totpSecret: deleteFieldValue, totpLastStep: deleteFieldValue, totpDisabledAt: nowIso },
-      { merge: true }
-    );
+    await deps.fbDb.runTransaction(async (/** @type {any} */ tx) => {
+      tx.set(
+        asRef,
+        { totpSecret: deleteFieldValue, totpLastStep: deleteFieldValue, totpDisabledAt: nowIso },
+        { merge: true }
+      );
+      tx.set(rolesRef, { totpEnabled: false, totpSecret: deleteFieldValue }, { merge: true });
+    });
     return { ok: true };
   } catch (e) {
     throw new TransientAuthError('disableTotp fallo: ' + ((e && e.message) || e));
@@ -410,9 +406,11 @@ export async function getTotpStatusCore(deps, targetUid) {
   const snap = await deps.fbDb.collection('auth_secrets').doc(targetUid).get();
   if (!snap.exists) return { enabled: false, hasSecret: false, setAt: null };
   const data = snap.data() || {};
+  // Mismo criterio que el login: hay 2FA si hay secreto.
+  const hasSecret = typeof data.totpSecret === 'string' && data.totpSecret.length > 0;
   return {
-    enabled: !!data.totpEnabled,
-    hasSecret: typeof data.totpSecret === 'string' && data.totpSecret.length > 0,
-    setAt: data.totpSetAt || null,
+    enabled: hasSecret,
+    hasSecret,
+    setAt: data.totpSetAt || data.totpUpdatedAt || null,
   };
 }

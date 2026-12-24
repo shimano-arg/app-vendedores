@@ -110,7 +110,7 @@ describe('integracion emulador: gating', () => {
 // Sólo se registra cuando el emulador está disponible; si no, no agrega tests
 // (ni skips). Con emulador corre contra Firestore real.
 if (emulatorAvailable)
-  describe('integracion emulador: dual-write + anti-replay', () => {
+  describe('integracion emulador: setters + anti-replay', () => {
     beforeAll(() => {
       app = initializeApp({ projectId: 'demo-s04b' }, 's04b-' + Date.now());
       db = getFirestore(app);
@@ -129,12 +129,13 @@ if (emulatorAvailable)
       await db.collection('roles').doc('iu1').set({ role: 'vendedor', email: 'v@x.com' });
     });
 
-    it('setPasswordCore escribe auth_secrets + roles y verifyPasswordCore valida', async () => {
+    it('setPasswordCore escribe solo auth_secrets y verifyPasswordCore valida', async () => {
       await setPasswordCore(deps(), { targetUid: 'iu1', password: 'Integr#123' });
       const as = (await db.collection('auth_secrets').doc('iu1').get()).data();
       const roles = (await db.collection('roles').doc('iu1').get()).data();
       expect(as.pwVersion).toBe('scrypt-v2');
-      expect(roles.passwordHash).toBeTruthy();
+      expect(roles.passwordHash).toBeUndefined();
+      expect(roles.passwordSalt).toBeUndefined();
       expect(roles.role).toBe('vendedor');
       expect((await verifyPasswordCore(deps(), 'iu1', 'Integr#123')).ok).toBe(true);
       expect((await verifyPasswordCore(deps(), 'iu1', 'mal')).ok).toBe(false);

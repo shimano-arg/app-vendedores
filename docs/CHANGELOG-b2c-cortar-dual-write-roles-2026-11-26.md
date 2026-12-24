@@ -122,3 +122,9 @@ Post-deploy verificar en `operations_log` del ambiente real que:
 - `tests/functions/auth-secrets-core.test.js` — mock `.set()`, 6 tests B2-c, limpieza del bloque legacy.
 - `tests/functions/auth-verify-login-core.test.js` — mock `.set()` en el `docRef` del helper local.
 - `docs/CHANGELOG-b2c-cortar-dual-write-roles-2026-11-26.md` — esta entry.
+
+## Ajuste del 2026-12-24
+
+- `setTotpCore` y `disableTotpCore` dejan en `/roles` solo el booleano `totpEnabled`, que usa la marca del Panel Usuarios. El secreto no se copia; al desactivar se borra también la copia vieja.
+- `getTotpStatusCore` informa activo si hay secreto. Antes leía un campo que nadie escribía.
+- Las pruebas con emulador ya no esperan la copia de los secretos.

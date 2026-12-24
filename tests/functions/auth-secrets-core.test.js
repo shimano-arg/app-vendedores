@@ -350,11 +350,12 @@ describe('M5 base32Decode estricto', () => {
 });
 
 // B2-c (Stack S-10, 2026-11-26): corte del dual-write a /roles.
-// Verifica que setPassword/setTotp/disableTotp NO tocan la coleccion /roles.
+// Verifica que setPassword/setTotp/disableTotp NO copian secretos a /roles.
+// Lo unico que TOTP deja ahi es el booleano totpEnabled (marca del Panel).
 // Precedente: B2-a (v1573 commit b9023ada 2026-11-25) migro login+TOTP a CF
 // callable; verifyPasswordCore + verifyTotpCore ya leen SOLO /auth_secrets.
 // Si este test rompe en el futuro, se re-abrio la dependencia dual-write.
-describe('B2-c: no dual-write a /roles', () => {
+describe('B2-c: los secretos no se copian a /roles', () => {
   it('setPasswordCore escribe solo /auth_secrets (sin /roles)', async () => {
     const db = makeMockDb();
     const deps = baseDeps(db);
@@ -377,7 +378,7 @@ describe('B2-c: no dual-write a /roles', () => {
     expect(db._store.get('auth_secrets/u1').pwVersion).toBe(PW_VERSION_CURRENT);
   });
 
-  it('setTotpCore escribe solo /auth_secrets (sin /roles)', async () => {
+  it('setTotpCore: secreto solo en /auth_secrets, /roles lleva solo totpEnabled', async () => {
     const db = makeMockDb();
     const deps = baseDeps(db);
     await setTotpCore(deps, {
@@ -388,10 +389,10 @@ describe('B2-c: no dual-write a /roles', () => {
     expect(db._store.has('auth_secrets/u1')).toBe(true);
     expect(db._store.get('auth_secrets/u1').totpSecret).toBe('JBSWY3DPEHPK3PXP');
     expect(db._store.get('auth_secrets/u1').totpEnabledBy).toBe('admin@shimano.com.ar');
-    expect(db._store.has('roles/u1')).toBe(false);
+    expect(db._store.get('roles/u1')).toEqual({ totpEnabled: true });
   });
 
-  it('setTotpCore con doc /roles preexistente NO lo muta', async () => {
+  it('setTotpCore con doc /roles preexistente solo prende la marca', async () => {
     const db = makeMockDb({
       'roles/u1': { role: 'vendedor', totpEnabled: false, totpSecret: null },
     });
@@ -402,11 +403,10 @@ describe('B2-c: no dual-write a /roles', () => {
       enabledBy: 'admin@shimano.com.ar',
     });
     const rolesAfter = db._store.get('roles/u1');
-    expect(rolesAfter.totpEnabled).toBe(false); // stale pero sin lectores (B2-a).
-    expect(rolesAfter.totpSecret).toBe(null);
+    expect(rolesAfter).toEqual({ role: 'vendedor', totpEnabled: true, totpSecret: null });
   });
 
-  it('disableTotpCore escribe solo /auth_secrets (sin /roles)', async () => {
+  it('disableTotpCore borra el secreto y apaga la marca', async () => {
     const db = makeMockDb({
       'auth_secrets/u1': { totpSecret: 'JBSWY3DPEHPK3PXP', totpLastStep: 42 },
     });
@@ -416,10 +416,10 @@ describe('B2-c: no dual-write a /roles', () => {
     expect('totpSecret' in asAfter).toBe(false);
     expect('totpLastStep' in asAfter).toBe(false);
     expect(asAfter.totpDisabledAt).toBeTruthy();
-    expect(db._store.has('roles/u1')).toBe(false);
+    expect(db._store.get('roles/u1')).toEqual({ totpEnabled: false });
   });
 
-  it('disableTotpCore con doc /roles preexistente NO lo muta', async () => {
+  it('disableTotpCore borra tambien la copia vieja del secreto en /roles', async () => {
     const db = makeMockDb({
       'auth_secrets/u1': { totpSecret: 'JBSWY3DPEHPK3PXP', totpLastStep: 42 },
       'roles/u1': { role: 'vendedor', totpEnabled: true, totpSecret: 'JBSWY3DPEHPK3PXP' },
@@ -427,7 +427,6 @@ describe('B2-c: no dual-write a /roles', () => {
     const deps = baseDeps(db);
     await disableTotpCore(deps, { targetUid: 'u1', deleteFieldValue: FAKE_DELETE });
     const rolesAfter = db._store.get('roles/u1');
-    expect(rolesAfter.totpEnabled).toBe(true); // stale; B3 limpia residuos.
-    expect(rolesAfter.totpSecret).toBe('JBSWY3DPEHPK3PXP');
+    expect(rolesAfter).toEqual({ role: 'vendedor', totpEnabled: false });
   });
 });

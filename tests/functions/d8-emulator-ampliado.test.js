@@ -156,7 +156,7 @@ if (emulatorAvailable)
         expect(asAfterSet.totpSecret).toBe(SECRET);
         expect(asAfterSet.totpLastStep).toBe(-1);
         expect(rolesAfterSet.totpEnabled).toBe(true);
-        expect(rolesAfterSet.totpSecret).toBe(SECRET);
+        expect(rolesAfterSet.totpSecret).toBeUndefined();
 
         // 2) Verificar con codigo valido
         const nowMs = Date.now();
@@ -166,7 +166,7 @@ if (emulatorAvailable)
         const verifyR = await verifyTotpCore(dAt, 'iu2', code);
         expect(verifyR.ok).toBe(true);
 
-        // 3) Desactivar TOTP (dual-write delete)
+        // 3) Desactivar TOTP
         await disableTotpCore(d, { targetUid: 'iu2', deleteFieldValue: FieldValue.delete() });
         const asAfterDisable = (await db.collection('auth_secrets').doc('iu2').get()).data();
         const rolesAfterDisable = (await db.collection('roles').doc('iu2').get()).data();
@@ -175,7 +175,6 @@ if (emulatorAvailable)
         expect(asAfterDisable.totpDisabledAt).toBeDefined();
         expect(rolesAfterDisable.totpEnabled).toBe(false);
         expect(rolesAfterDisable.totpSecret).toBeUndefined();
-        expect(rolesAfterDisable.totpDisabledAt).toBeDefined();
 
         // 4) verify debe ser no_totp (ni secret ni totpLastStep quedan)
         const verifyAfter = await verifyTotpCore(dAt, 'iu2', code);
@@ -296,8 +295,8 @@ if (emulatorAvailable)
       });
     });
 
-    describe('E-01 ampliado: dual-write setTotpCore refleja ambas colecciones', () => {
-      it('setTotpCore escribe en auth_secrets y roles de forma consistente', async () => {
+    describe('E-01 ampliado: setTotpCore no copia el secreto a roles', () => {
+      it('el secreto va solo a auth_secrets; roles lleva solo totpEnabled', async () => {
         const SECRET = 'KVKFKRCPNZQUYMLXOVYDSQKJKZDTSRLD';
         await setTotpCore(deps(), {
           targetUid: 'iu2',
@@ -308,16 +307,13 @@ if (emulatorAvailable)
         const as = (await db.collection('auth_secrets').doc('iu2').get()).data();
         const roles = (await db.collection('roles').doc('iu2').get()).data();
 
-        // Invariante: ambos tienen el mismo secret.
         expect(as.totpSecret).toBe(SECRET);
-        expect(roles.totpSecret).toBe(SECRET);
+        expect(roles.totpSecret).toBeUndefined();
         // Invariante: auth_secrets reinicia step; roles marca enabled=true.
         expect(as.totpLastStep).toBe(-1);
         expect(roles.totpEnabled).toBe(true);
-        // Invariante: timestamps presentes y coincidentes al segundo.
         expect(as.totpUpdatedAt).toBeDefined();
-        expect(roles.totpEnabledAt).toBeDefined();
-        expect(roles.totpEnabledBy).toBe('admin2@x');
+        expect(as.totpEnabledBy).toBe('admin2@x');
       });
     });
 
