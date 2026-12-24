@@ -18,6 +18,7 @@ const tramo = (desde, hasta) => {
 const CODIGO = [
   tramo('const LEGACY_VENDOR_ALIAS', 'window._canonVendor'),
   tramo('function computeColumn(pedido)', '// v1005: Planner sub-tab toggle'),
+  tramo('function openPlannerBoardModal()', '// =========='),
   tramo('const PLANNER_COLUMNS = [', '// v1006 Planner: drag-drop handlers'),
   tramo('function _plannerJuntas(id)', '// Única escritura manual del tablero'),
   tramo("const PLANNER_LISTO = 'listo_facturar'", 'const PLANNER_EVENTOS'),
@@ -54,7 +55,7 @@ function elemento() {
 }
 
 /** Arma el Planner con un Firestore simulado. */
-function armar({ abierto = true, politica = () => true } = {}) {
+function armar({ abierto = true, politica = () => true, rol = 'admin' } = {}) {
   const els = {};
   const document = {
     // biome-ignore lint/suspicious/noAssignInExpressions: elementos a demanda
@@ -102,12 +103,14 @@ function armar({ abierto = true, politica = () => true } = {}) {
     'document',
     'Option',
     'fbDb',
-    `const userRole = 'admin', assignedVendor = '', currentUser = { uid: 'u1' };
+    'userRole',
+    `const assignedVendor = 'V', currentUser = { uid: 'u1' };
      const plannerShowClosed = false;
      const getMyAllowedVendorKeys = () => new Set();
      const escapeHtml = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => '&#' + c.charCodeAt(0) + ';');
      const escapeAttr = escapeHtml;
-     const renderPlannerConfig = () => {};
+     const renderPlannerConfig = () => {}, setPlannerSubtab = () => {};
+     const startPlannerSyncCountdown = () => {}, stopPlannerSyncCountdown = () => {};
      const onPlannerCardDragStart = null, onPlannerCardDragEnd = null;
      const onPlannerColDragOver = null, onPlannerColDrop = null, onPlannerColDragLeave = null;
      var plannerPedidosCache = new Map(), plannerWaitlistCache = new Map();
@@ -118,12 +121,16 @@ function armar({ abierto = true, politica = () => true } = {}) {
        pedidos: plannerPedidosCache, espera: plannerWaitlistCache,
        dibujar: renderPlannerKanban, escuchar: attachPlannerListeners,
        suscribirPedidos: _subscribePlannerPedidos,
+       abrir: openPlannerBoardModal, cerrar: closePlannerBoardModal,
        fecha: _plannerFmtDate, pesos: _plannerArs, tarjeta: renderPlannerCard,
      };`
-  )(window, document, Option, {
-    collection: consulta,
-    doc: () => consulta('config'),
-  });
+  )(
+    window,
+    document,
+    Option,
+    { collection: consulta, doc: () => consulta('config') },
+    rol
+  );
   return {
     ...api,
     window,
@@ -280,5 +287,161 @@ describe('fecha y moneda', () => {
 
   it('sin total muestra una raya', () => {
     expect(armar().tarjeta({ id: 'x' }, 'oferta')).toContain('planner-card-total">—<');
+  });
+});
+
+describe('cuándo se dibuja', () => {
+  const ESPERA_MS = 100;
+  /** Aviso de Firestore: `cambios` es lo que cambió desde el anterior. */
+  const aviso = (docs, cambios = docs.length) => ({
+    metadata: {},
+    docChanges: () => Array(cambios).fill({}),
+    forEach: (f) => docs.forEach((d) => f({ id: d.id, data: () => d })),
+  });
+  const pasar = () => vi.advanceTimersByTime(ESPERA_MS);
+  /** Planner escuchando y con el primer aviso de cada consulta ya dibujado. */
+  const enMarcha = (opciones) => {
+    const p = armar(opciones);
+    p.escuchar();
+    p.avisos.pedidos(aviso(PEDIDOS));
+    p.avisos.revision_waitlist(aviso([ESPERA]));
+    pasar();
+    return p;
+  };
+
+  it('tres avisos juntos dan un solo dibujo, con lo de los tres', () => {
+    const p = armar();
+    p.escuchar();
+    p.avisos.config({ exists: false });
+    p.avisos.pedidos(aviso(PEDIDOS));
+    p.avisos.revision_waitlist(aviso([ESPERA]));
+    pasar();
+    expect(p.dibujos()).toBe(1);
+    expect(p.html()).toContain('data-pedido-id="o1"');
+    expect(p.html()).toContain('data-pedido-id="w1"');
+  });
+
+  it('avisos sin parar no postergan el dibujo', () => {
+    const p = armar();
+    p.escuchar();
+    for (let i = 0; i < 10; i++) {
+      p.avisos.pedidos(aviso(PEDIDOS));
+      vi.advanceTimersByTime(30);
+    }
+    expect(p.dibujos()).toBeGreaterThanOrEqual(2);
+  });
+
+  it.each(['pedidos', 'revision_waitlist'])('%s: el primer aviso dibuja aunque venga vacío', (c) => {
+    const p = armar();
+    p.escuchar();
+    p.avisos[c](aviso([]));
+    pasar();
+    expect(p.dibujos()).toBe(1);
+  });
+
+  it.each([
+    ['pedidos', PEDIDOS],
+    ['revision_waitlist', [ESPERA]],
+  ])('%s: un aviso sin cambios no redibuja y uno con cambios sí', (c, docs) => {
+    const p = enMarcha();
+    const antes = p.dibujos();
+    p.avisos[c](aviso(docs, 0));
+    pasar();
+    expect(p.dibujos()).toBe(antes);
+    p.avisos[c](aviso(docs, 1));
+    pasar();
+    expect(p.dibujos()).toBe(antes + 1);
+  });
+
+  it.each(['pedidos', 'revision_waitlist'])(
+    '%s: si la política descartó un aviso, el siguiente dibuja aunque diga sin cambios',
+    (c) => {
+      let aceptar = true;
+      const p = enMarcha({ politica: () => aceptar });
+      const antes = p.dibujos();
+      const nuevo = { ...(c === 'pedidos' ? PEDIDOS[0] : ESPERA), id: 'nuevo' };
+      aceptar = false;
+      p.avisos[c](aviso([nuevo], 1));
+      pasar();
+      expect(p.dibujos()).toBe(antes);
+      aceptar = true;
+      p.avisos[c](aviso([nuevo], 0));
+      pasar();
+      expect(p.dibujos()).toBe(antes + 1);
+      expect(p.html()).toContain('data-pedido-id="nuevo"');
+    }
+  );
+
+  it('la política se consulta en todos los avisos, también sin cambios o cerrado', () => {
+    const p = enMarcha();
+    const consultas = p.window._applyReadPolicyDecision;
+    consultas.mockClear();
+    p.avisos.pedidos(aviso(PEDIDOS, 0));
+    p.cerrar();
+    p.avisos.pedidos(aviso(PEDIDOS, 0));
+    p.avisos.revision_waitlist(aviso([ESPERA], 0));
+    expect(consultas.mock.calls.map((c) => c[0])).toEqual([
+      'pedidos',
+      'pedidos',
+      'revision_waitlist',
+    ]);
+  });
+
+  it('cerrado no dibuja y al abrir muestra lo último', () => {
+    const p = enMarcha({ rol: 'vendedor' });
+    p.cerrar();
+    const antes = p.dibujos();
+    const nuevo = { ...PEDIDOS[0], id: 'nuevo' };
+    p.avisos.pedidos(aviso([nuevo], 1));
+    p.dibujar();
+    pasar();
+    expect(p.dibujos()).toBe(antes);
+    expect([...p.pedidos.keys()]).toEqual(['nuevo']);
+    p.abrir();
+    expect(p.dibujos()).toBe(antes + 1);
+    expect(p.html()).toContain('data-pedido-id="nuevo"');
+    expect(p.html()).not.toContain('data-pedido-id="o1"');
+  });
+
+  it('cerrar con un dibujo pendiente lo cancela', () => {
+    const p = enMarcha();
+    const antes = p.dibujos();
+    p.avisos.pedidos(aviso(PEDIDOS, 1));
+    p.cerrar();
+    pasar();
+    expect(p.dibujos()).toBe(antes);
+  });
+
+  it('un filtro dibuja en el momento y absorbe el dibujo pendiente', () => {
+    const p = enMarcha();
+    const antes = p.dibujos();
+    p.avisos.pedidos(aviso(PEDIDOS, 1));
+    p.dibujar();
+    expect(p.dibujos()).toBe(antes + 1);
+    pasar();
+    expect(p.dibujos()).toBe(antes + 1);
+  });
+
+  it('al volver a suscribirse, el primer aviso dibuja otra vez', () => {
+    const p = enMarcha();
+    const antes = p.dibujos();
+    p.suscribirPedidos();
+    p.avisos.pedidos(aviso([], 0));
+    pasar();
+    expect(p.dibujos()).toBe(antes + 1);
+    expect(p.pedidos.size).toBe(0);
+  });
+
+  it('cuando cambian las altas se vuelve a filtrar la lista de espera', () => {
+    const p = enMarcha({ rol: 'vendedor' });
+    p.avisos.revision_waitlist(aviso([ESPERA], 0));
+    pasar();
+    expect(p.espera.size).toBe(0);
+    const antes = p.dibujos();
+    p.window._waitlistMasterVendor = () => 'V';
+    p.window._refilterPlannerWaitlist();
+    pasar();
+    expect(p.espera.size).toBe(1);
+    expect(p.dibujos()).toBe(antes + 1);
   });
 });

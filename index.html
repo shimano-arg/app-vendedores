@@ -38016,6 +38016,8 @@ async function onPlannerColDrop(ev) {
   try {
     await _plannerGuardar(_plannerJuntas(draggedId).map(p => p.id), { plannerStage }, plannerStage);
 
+    // Si quedó un dibujo pendiente va antes: después cortaría la animación.
+    if (_plannerDibujoT) renderPlannerKanban();
     // Spring feedback on the moved card (best-effort — motion may not be loaded yet).
     requestAnimationFrame(() => {
       const dropped = document.querySelector('[data-pedido-id="' + draggedId + '"]');
@@ -38079,11 +38081,13 @@ function _subscribePlannerPedidos() {
   // auxiliares que ya tienen su propia política.
   const _policyPl = (window.__phase0 && window.__phase0.pure
     && window.__phase0.pure.firestoreReadPolicy) || null;
+  let _pendiente = true; // ver _plannerPedirDibujo
   const _plHandler = (snap) => {
     // v1501 §103: decisión offline-aware.
     if (_policyPl && snap && snap.metadata && typeof window._applyReadPolicyDecision === 'function') {
-      if (!window._applyReadPolicyDecision('pedidos', snap.metadata)) return;
+      if (!window._applyReadPolicyDecision('pedidos', snap.metadata)) { _pendiente = true; return; }
     }
+    if (!_pendiente && !snap.docChanges().length) return;
     plannerPedidosCache.clear();
     snap.forEach(d => {
       const p = { id: d.id, ...d.data() };
@@ -38093,7 +38097,8 @@ function _subscribePlannerPedidos() {
       }
       plannerPedidosCache.set(d.id, p);
     });
-    renderPlannerKanban();
+    _pendiente = false;
+    _plannerPedirDibujo();
   };
   const _plErr = (err) => console.warn('pedidos listener:', err?.message);
   unsubPlannerPedidos = _policyPl
@@ -38115,7 +38120,7 @@ function attachPlannerListeners() {
   unsubPlannerConfig = db.doc('app_config/planner_responsables').onSnapshot(snap => {
     plannerResponsablesCache = snap.exists ? (snap.data() || {}) : {};
     renderPlannerConfig();
-    renderPlannerKanban();
+    _plannerPedirDibujo();
   }, err => console.warn('planner_responsables listener:', err?.message));
 
   _subscribePlannerPedidos();
@@ -38138,14 +38143,20 @@ function attachPlannerListeners() {
     && window.__phase0.pure.firestoreReadPolicy) || null;
   const _plWlQuery = db.collection('revision_waitlist').orderBy('createdAt', 'asc');
   let _plWlLastSnap = null;
+  let _pendiente = true; // ver _plannerPedirDibujo
   // v1652: el filtro del VDE depende de las altas, que pueden llegar despues.
-  window._refilterPlannerWaitlist = () => { if (unsubPlannerWaitlist && _plWlLastSnap) _plWlHandler(_plWlLastSnap); };
+  window._refilterPlannerWaitlist = () => {
+    if (!unsubPlannerWaitlist || !_plWlLastSnap) return;
+    _pendiente = true;
+    _plWlHandler(_plWlLastSnap);
+  };
   const _plWlHandler = (snap) => {
     // v1501 §103: decisión offline-aware.
     if (_policyPlWl && snap && snap.metadata && typeof window._applyReadPolicyDecision === 'function') {
-      if (!window._applyReadPolicyDecision('revision_waitlist', snap.metadata)) return;
+      if (!window._applyReadPolicyDecision('revision_waitlist', snap.metadata)) { _pendiente = true; return; }
     }
     _plWlLastSnap = snap;
+    if (!_pendiente && !snap.docChanges().length) return;
     plannerWaitlistCache.clear();
     const _wlFilter = (window.__phase0 && window.__phase0.pure && window.__phase0.pure.shouldIncludeWaitlistDoc);
     snap.forEach(d => {
@@ -38175,7 +38186,8 @@ function attachPlannerListeners() {
       }
       plannerWaitlistCache.set(d.id, { id: d.id, ...data });
     });
-    renderPlannerKanban();
+    _pendiente = false;
+    _plannerPedirDibujo();
   };
   const _plWlErr = (err) => console.warn('revision_waitlist listener:', err?.message);
   unsubPlannerWaitlist = _policyPlWl
@@ -38183,9 +38195,27 @@ function attachPlannerListeners() {
     : _plWlQuery.onSnapshot(_plWlHandler, _plWlErr);
 }
 
+function _plannerAbierto() {
+  const modal = document.getElementById('planner-board-modal');
+  return !!modal && modal.style.display !== 'none';
+}
+
+// Dibujo pedido por un aviso de Firestore: los que llegan juntos se resuelven
+// en uno solo. Cerrado no hace falta, porque al abrir siempre se dibuja.
+// Un aviso sin cambios no se procesa, salvo que haya algo `_pendiente`: es el
+// primero o viene después de uno que la política de lectura descartó. Ahí lo que
+// Firestore da por ya avisado todavía no llegó al tablero.
+var _plannerDibujoT = null;
+function _plannerPedirDibujo() {
+  if (_plannerDibujoT || !_plannerAbierto()) return;
+  _plannerDibujoT = setTimeout(() => renderPlannerKanban(), 100);
+}
+
 function renderPlannerKanban() {
+  clearTimeout(_plannerDibujoT);
+  _plannerDibujoT = null;
   const root = document.getElementById('planner-kanban-root');
-  if (!root) return;
+  if (!root || !_plannerAbierto()) return;
 
   // v1014: refrescar options del filtro de mes (idempotente; incluye el mes actual).
   try { renderPlannerMonthFilterOptions(); } catch (e) { /* swallow */ }
