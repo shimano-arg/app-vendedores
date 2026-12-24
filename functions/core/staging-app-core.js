@@ -23,6 +23,7 @@ const PROYECTO = 'app-vendedores-shimano';
 /** Colecciones con staging. Se suman de a una, después del control de cada una. */
 export const COLECCIONES = [
   { nombre: 'pedidos', historial: 'pedidos_raw_raw_changelog', tabla: 'app_pedidos' },
+  { nombre: 'visitas', historial: 'visits_raw_raw_changelog', tabla: 'app_visitas' },
 ];
 
 /** Se vuelve a leer este tramo ya leído: el MERGE no repite ni pisa lo más nuevo. */

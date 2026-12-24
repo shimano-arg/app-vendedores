@@ -12,7 +12,7 @@ import {
   sqlRearmar,
 } from '../../functions/core/staging-app-core.js';
 
-const [PEDIDOS] = COLECCIONES;
+const [PEDIDOS, VISITAS] = COLECCIONES;
 // 15:10 en Argentina (UTC-3).
 const TARDE = Date.parse('2026-12-28T18:10:00Z');
 const hace = (/** @type {number} */ min, desde = TARDE) =>
@@ -30,6 +30,7 @@ function armar({ hasta = /** @type {string | undefined} */ (hace(5)), nuevas = 0
     }),
     leerEstado: async () => (hasta ? { pedidos: { hasta } } : undefined),
     guardarEstado,
+    colecciones: [PEDIDOS],
     flags: /** @type {Record<string, unknown>} */ ({}),
     nowMs: TARDE,
   };
@@ -81,15 +82,22 @@ describe('refrescarStaging', () => {
 
   it('si falla, avisa y no avanza la marca; las otras colecciones siguen', async () => {
     const { deps, guardarEstado } = armar({ nuevas: 1 });
-    const otra = { nombre: 'visitas', historial: 'visits_raw_raw_changelog', tabla: 'app_visitas' };
     const original = deps.consultar.getMockImplementation();
     deps.consultar.mockImplementation(async (sql) => {
       if (sql.startsWith('MERGE')) throw new Error('falló');
       return /** @type {any} */ (original)(sql);
     });
-    const r = await refrescarStaging({ ...deps, colecciones: [PEDIDOS, otra] });
+    const r = await refrescarStaging({ ...deps, colecciones: [PEDIDOS, VISITAS] });
     expect(r).toMatchObject({ ok: false, errores: 1, error: 'pedidos: falló' });
     expect(guardarEstado).toHaveBeenCalledTimes(1);
+    expect(guardarEstado).toHaveBeenCalledWith({ visitas: { hasta: hace(0) } });
+  });
+
+  it('al sumar visitas, la primera corrida arma su tabla y no toca pedidos', async () => {
+    const { deps, consultas, guardarEstado } = armar();
+    const r = await refrescarStaging({ ...deps, colecciones: undefined });
+    expect(r).toEqual({ ok: true, detalle: 'pedidos: sin cambios; visitas: rearmada' });
+    expect(consultas).toEqual([sqlHayNovedades(PEDIDOS, desde(hace(5))), sqlRearmar(VISITAS)]);
     expect(guardarEstado).toHaveBeenCalledWith({ visitas: { hasta: hace(0) } });
   });
 
@@ -116,11 +124,14 @@ describe('consultas', () => {
     }
   });
 
-  it('el script de creación es el mismo SQL que usa la función', () => {
+  it.each([
+    ['01_app_pedidos.sql', PEDIDOS],
+    ['02_app_visitas.sql', VISITAS],
+  ])('el script %s es el mismo SQL que usa la función', (archivo, coleccion) => {
     const script = readFileSync(
-      new URL('../../bigquery/etapa2/01_app_pedidos.sql', import.meta.url),
+      new URL(`../../bigquery/etapa2/${archivo}`, import.meta.url),
       'utf8'
     ).replace(/\r\n/g, '\n');
-    expect(script).toContain(`${sqlRearmar(PEDIDOS)};`);
+    expect(script).toContain(`${sqlRearmar(coleccion)};`);
   });
 });
