@@ -1,0 +1,284 @@
+// Planner: el tablero que se ve, y cuándo se dibuja. Corre el código real del
+// index con pedidos inventados.
+import { readFileSync } from 'node:fs';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import * as grupos from '../../src/domains/planner/grupos.js';
+import * as parseDateFlexible from '../../src/pure/parse-date-flexible.js';
+import * as vaASap from '../../src/pure/pedido-va-a-sap.js';
+import * as edad from '../../src/pure/planner-column-age.js';
+
+const HTML = readFileSync('index.html', 'utf8').replace(/\r\n/g, '\n');
+const tramo = (desde, hasta) => {
+  const i = HTML.indexOf(desde);
+  const j = HTML.indexOf(hasta, i);
+  if (i < 0 || j < 0) throw new Error(`No está en index.html: ${desde} … ${hasta}`);
+  return HTML.slice(i, j);
+};
+
+const CODIGO = [
+  tramo('const LEGACY_VENDOR_ALIAS', 'window._canonVendor'),
+  tramo('function computeColumn(pedido)', '// v1005: Planner sub-tab toggle'),
+  tramo('const PLANNER_COLUMNS = [', '\n];') + '\n];',
+  tramo('function _plannerJuntas(id)', '// Única escritura manual del tablero'),
+  tramo("const PLANNER_LISTO = 'listo_facturar'", 'const PLANNER_EVENTOS'),
+  tramo('function _plannerFacturacionHtml', '// Detalle de la tarjeta: una sección'),
+  tramo('function _subscribePlannerPedidos()', 'async function togglePlannerWaitlistState'),
+  tramo('function _plannerFmtDate(ts)', '// v1006 Planner modal state vars'),
+].join('\n');
+
+const AHORA = new Date('2026-12-20T15:00:00.000Z');
+const FECHA = { day: '2-digit', month: '2-digit' };
+const PESOS = { style: 'currency', currency: 'ARS', maximumFractionDigits: 0 };
+
+/** Elemento mínimo: alcanza para lo que usa el tablero. */
+function elemento() {
+  return {
+    style: {},
+    dataset: {},
+    hijos: [],
+    get firstChild() {
+      return this.hijos[0];
+    },
+    removeChild() {
+      this.hijos.shift();
+    },
+    appendChild(h) {
+      this.hijos.push(h);
+    },
+    replaceChildren(...h) {
+      this.hijos = h;
+    },
+    querySelectorAll: () => [],
+    addEventListener() {},
+  };
+}
+
+/** Arma el Planner con un Firestore simulado. */
+function armar({ abierto = true, politica = () => true } = {}) {
+  const els = {};
+  const document = {
+    // biome-ignore lint/suspicious/noAssignInExpressions: elementos a demanda
+    getElementById: (id) => (els[id] ??= elemento()),
+    createElement: elemento,
+  };
+  const raiz = document.getElementById('planner-kanban-root');
+  let html = '';
+  let dibujos = 0;
+  Object.defineProperty(raiz, 'innerHTML', {
+    get: () => html,
+    set: (v) => {
+      html = v;
+      dibujos++;
+    },
+  });
+  const modal = document.getElementById('planner-board-modal');
+  modal.style.display = abierto ? 'flex' : 'none';
+
+  const avisos = {};
+  const consulta = (nombre) => {
+    const q = {
+      where: () => q,
+      orderBy: () => q,
+      onSnapshot: (...a) => {
+        avisos[nombre] = a.find((x) => typeof x === 'function');
+        return () => {};
+      },
+    };
+    return q;
+  };
+  const window = {
+    plannerGrupos: grupos,
+    _applyReadPolicyDecision: vi.fn(politica),
+    _waitlistMasterVendor: () => '',
+    __phase0: {
+      pure: { parseDateFlexible, ...vaASap, ...edad, firestoreReadPolicy: {} },
+    },
+  };
+  function Option(texto, value) {
+    return { texto, value };
+  }
+  const api = new Function(
+    'window',
+    'document',
+    'Option',
+    'fbDb',
+    `const userRole = 'admin', assignedVendor = '', currentUser = { uid: 'u1' };
+     const plannerShowClosed = false;
+     const getMyAllowedVendorKeys = () => new Set();
+     const escapeHtml = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => '&#' + c.charCodeAt(0) + ';');
+     const escapeAttr = escapeHtml;
+     const renderPlannerConfig = () => {};
+     const onPlannerCardDragStart = null, onPlannerCardDragEnd = null;
+     const onPlannerColDragOver = null, onPlannerColDrop = null, onPlannerColDragLeave = null;
+     var plannerPedidosCache = new Map(), plannerWaitlistCache = new Map();
+     var plannerResponsablesCache = {};
+     var unsubPlannerPedidos = null, unsubPlannerWaitlist = null, unsubPlannerConfig = null;
+     ${CODIGO}
+     return {
+       pedidos: plannerPedidosCache, espera: plannerWaitlistCache,
+       dibujar: renderPlannerKanban, escuchar: attachPlannerListeners,
+       suscribirPedidos: _subscribePlannerPedidos,
+       fecha: _plannerFmtDate, pesos: _plannerArs, tarjeta: renderPlannerCard,
+     };`
+  )(window, document, Option, {
+    collection: consulta,
+    doc: () => consulta('config'),
+  });
+  return {
+    ...api,
+    window,
+    modal,
+    avisos,
+    html: () => html,
+    dibujos: () => dibujos,
+  };
+}
+
+const linea = (extra) => ({
+  code: 'SKU1',
+  state: 'confirmed',
+  qty: 2,
+  qtyOpen: 2,
+  precio: 1500.5,
+  ...extra,
+});
+const PEDIDOS = [
+  {
+    id: 'o1',
+    clientName: 'Cliente <Uno>',
+    vendorAssigned: 'VENDEDOR A',
+    createdAt: '2026-12-15T15:00:00.000Z',
+    orderNumber: 'ORDEN 1',
+    transferidoSAP: { docNum: 101, transferredAt: '2026-12-16T15:00:00.000Z' },
+    lines: [linea(), linea({ qty: 3, enTransito: true })],
+    observaciones: 'Entregar a la mañana',
+  },
+  {
+    id: 'o2',
+    clientName: 'Cliente Dos',
+    createdAt: { toDate: () => new Date('2026-12-18T15:00:00.000Z') },
+    orderNumber: 'ORDEN 2',
+    transferidoSAP: { docNum: 102 },
+    closedAt: '2026-12-19T15:00:00.000Z',
+    closedReason: 'sap_manual_close',
+    lines: [],
+  },
+  ...['3', '4'].map((n) => ({
+    id: `s${n}`,
+    clientName: 'Cliente Tres',
+    vendorAssigned: 'VENDEDOR B',
+    createdAt: `2026-12-1${n}T15:00:00.000Z`,
+    orderNumber: `ORDEN ${n}`,
+    plannerGrupo: 'g1',
+    plannerStage: 'listo_facturar',
+    transferidoSAP: { docNum: 200 + Number(n), orderDocEntry: 9, orderDocNum: 300 + Number(n) },
+    lines: [linea({ qty: Number(n), enTransito: true })],
+  })),
+  {
+    id: 'f1',
+    clientName: 'Cliente Cuatro',
+    vendorAssigned: 'VENDEDOR A',
+    createdAt: Date.parse('2026-12-10T15:00:00.000Z'),
+    orderNumber: 'ORDEN 5',
+    firstInvoicedAt: '2026-12-12T15:00:00.000Z',
+    transferidoSAP: { docNum: 105, orderDocEntry: 10, orderDocNum: 305 },
+    lines: [linea({ qtyInvoiced: 1 })],
+  },
+  {
+    id: 'c1',
+    clientName: 'Cliente Cinco',
+    vendorAssigned: 'VENDEDOR B',
+    createdAt: '2026-12-05T15:00:00.000Z',
+    orderNumber: 'ORDEN 6',
+    paidStatus: 'paid',
+    paidAmount: 1234567.89,
+    cobradoAt: '2026-12-11T15:00:00.000Z',
+    plannerAttachments: [{}, {}],
+    lines: [linea({ qtyInvoiced: 2 })],
+  },
+  {
+    id: 'viejo',
+    clientName: 'De otro mes',
+    createdAt: '2026-11-05T15:00:00.000Z',
+    paidStatus: 'paid',
+    paidAmount: 999,
+  },
+];
+const ESPERA = {
+  id: 'w1',
+  clientName: 'Cliente Seis',
+  ownerVendor: 'VENDEDOR A',
+  createdAt: '2026-12-19T15:00:00.000Z',
+  orderNumber: 'ORDEN 7',
+  lines: [{ code: 'SKU2', qty: 4, precio: 250 }],
+};
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  vi.setSystemTime(AHORA);
+});
+afterEach(() => vi.useRealTimers());
+
+describe('resultado del tablero', () => {
+  const dibujado = () => {
+    const p = armar();
+    for (const x of PEDIDOS) p.pedidos.set(x.id, x);
+    p.espera.set(ESPERA.id, ESPERA);
+    p.dibujar();
+    return p.html();
+  };
+
+  it('el HTML es el mismo de siempre', () => {
+    expect(dibujado()).toMatchSnapshot();
+  });
+
+  it('cantidad, orden y subtotal de cada columna', () => {
+    const columnas = dibujado()
+      .split('<div class="planner-col" ')
+      .slice(1)
+      .map((c) => ({
+        columna: c.match(/data-col="(\w+)"/)[1],
+        cantidad: Number(c.match(/planner-col-count">(\d+)/)[1]),
+        subtotal: c.match(/planner-col-subtotal">([^<]*)/)[1].replace(/\D/g, ''),
+        tarjetas: [...c.matchAll(/data-pedido-id="(\w+)"/g)].map((m) => m[1]),
+      }));
+    expect(columnas).toEqual([
+      { columna: 'lista_espera', cantidad: 1, subtotal: '1000', tarjetas: ['w1'] },
+      { columna: 'oferta', cantidad: 2, subtotal: '7503', tarjetas: ['o2', 'o1'] },
+      { columna: 'ordenes', cantidad: 2, subtotal: '10504', tarjetas: ['s3'] },
+      { columna: 'facturar', cantidad: 1, subtotal: '1501', tarjetas: ['f1'] },
+      { columna: 'cobrado', cantidad: 1, subtotal: '1234568', tarjetas: ['c1'] },
+    ]);
+  });
+});
+
+describe('fecha y moneda', () => {
+  const instante = new Date('2026-03-05T15:00:00.000Z');
+  it.each([
+    ['texto ISO', instante.toISOString()],
+    ['Timestamp', { toDate: () => instante }],
+    ['Timestamp sin métodos', { seconds: instante.getTime() / 1000, nanoseconds: 0 }],
+    ['número', instante.getTime()],
+    ['Date', instante],
+  ])('fecha desde %s', (_nombre, valor) => {
+    expect(armar().fecha(valor)).toBe(instante.toLocaleDateString('es-AR', FECHA));
+  });
+
+  it.each([null, undefined, '', 0, 'no es fecha', {}])('sin fecha válida: %s', (valor) => {
+    expect(armar().fecha(valor)).toBe('');
+  });
+
+  it.each([0, -1500.4, 0.5, 1234.56, 98765432.1, '2500', null, undefined])('pesos: %s', (v) => {
+    expect(armar().pesos(v)).toBe((Number(v) || 0).toLocaleString('es-AR', PESOS));
+  });
+
+  it.each([0, 1234.56, 98765432.1])('total de la tarjeta: %s', (paidAmount) => {
+    expect(armar().tarjeta({ id: 'x', paidAmount }, 'cobrado')).toContain(
+      `planner-card-total">${paidAmount.toLocaleString('es-AR', PESOS)}<`
+    );
+  });
+
+  it('sin total muestra una raya', () => {
+    expect(armar().tarjeta({ id: 'x' }, 'oferta')).toContain('planner-card-total">—<');
+  });
+});
