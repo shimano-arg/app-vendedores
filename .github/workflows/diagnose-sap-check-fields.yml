@@ -59,10 +59,10 @@ jobs:
           OUT_DIR: ${{ github.workspace }}/out-diag
         run: python scripts/diagnose_sap_check_deposit_fields.py
 
-      - name: Upload artifact
+      - name: Mandar los archivos por mail
         if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: sl-schema-dump
-          path: out-diag/
-          retention-days: 7
+        env:
+          GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
+          MAIL_FROM: bot.shimano.pesca@gmail.com
+          MAIL_TO: mariano.erbino@shimano.com.ar
+        run: python scripts/mandar_archivos.py "Diagnóstico de cheques en SAP" "out-diag/*"

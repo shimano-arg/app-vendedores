@@ -74,6 +74,7 @@ import {
   INTERNO_SOLO_PEDIDO_PROPIO_MESSAGE,
   makeGetRoleDoc,
 } from './interno-scope.js';
+import { unirRecomendados } from './recomendados-marca.js';
 import { mergeLinesFromOrders } from './unificar-ordenes.js';
 
 /**
@@ -884,6 +885,7 @@ export async function movePedidoToWaitlistCore(deps, params) {
           items: mergedItems,
           pedidosOrigenes: mergedOrigenes,
           unifiedFrom: unifiedFromAcc,
+          ...unirRecomendados([targetData, fresh_data, ...extraAbsorbed.map((ex) => ex.data)]),
           updatedAt: nowIso,
         };
         // Hereda source='stock-asignado-batch' §42 v1404.
@@ -974,6 +976,7 @@ export async function movePedidoToWaitlistCore(deps, params) {
         pedidosOrigenes: dedupePedidosOrigenes(
           Array.isArray(fresh_data.pedidosOrigenes) ? fresh_data.pedidosOrigenes : []
         ),
+        ...unirRecomendados([fresh_data]),
         stage: 'active',
         closedAt: null,
         createdAt: nowIso,

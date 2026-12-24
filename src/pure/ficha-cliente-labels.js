@@ -36,6 +36,7 @@ export const FICHA_CLASIF_LABELS = Object.freeze({
     A: 'A - fijo 3% / anticipado 3%',
     B: 'B - sin descuento',
     C: 'C - sin descuento',
+    D: 'D - sin descuento',
   }),
   fidelidad: Object.freeze({
     ALTA: 'Alta',

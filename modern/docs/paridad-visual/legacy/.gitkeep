@@ -1,0 +1,8 @@
+# Paridad visual — screenshots del app legacy (`index.html`).
+#
+# Mariano pega acá las capturas del app legacy equivalentes a cada
+# ruta del modern App Shell, siguiendo la convención
+# `<viewport>/<slug>.png` (ver `../MATRIZ.md` y `../README.md`).
+#
+# El agente NO puede capturar el legacy porque requiere credenciales
+# Firebase productivas que no están disponibles en el worktree.

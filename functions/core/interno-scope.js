@@ -71,11 +71,19 @@ async function anyCandidateIsMyPartnerVde(callerUid, candidateUids, getRoleDoc) 
   return { ok: false, unreadable };
 }
 
+const CREADOR = ['ownerUid', 'createdByUid', 'cargadoPorUid'];
+
 /**
- * @param {{ callerUid: string, doc: any, propioFields: string[], getRoleDoc: GetRoleDoc }} p
+ * @param {{ callerUid: string, doc: any, propioFields: string[], parejaFields?: string[], getRoleDoc: GetRoleDoc }} p
  * @returns {Promise<ScopeResult>}
  */
-async function evaluateScope({ callerUid, doc, propioFields, getRoleDoc }) {
+async function evaluateScope({
+  callerUid,
+  doc,
+  propioFields,
+  parejaFields = ['ownerUid', 'assignedVendorUid'],
+  getRoleDoc,
+}) {
   const uid = uidOf(callerUid);
   if (!uid) return { ok: false, via: '', reason: 'sin_caller' };
   if (!doc || typeof doc !== 'object') return { ok: false, via: '', reason: 'sin_documento' };
@@ -87,7 +95,7 @@ async function evaluateScope({ callerUid, doc, propioFields, getRoleDoc }) {
   }
   const r = await anyCandidateIsMyPartnerVde(
     uid,
-    [uidOf(doc.ownerUid), uidOf(doc.assignedVendorUid)],
+    parejaFields.map((f) => uidOf(doc[f])),
     getRoleDoc
   );
   if (r.ok) return { ok: true, via: 'pareja', reason: '' };
@@ -105,7 +113,24 @@ export function evaluatePedidoScopeInterno({ callerUid, pedido, getRoleDoc }) {
   return evaluateScope({
     callerUid,
     doc: pedido,
-    propioFields: ['ownerUid', 'createdByUid', 'cargadoPorUid'],
+    propioFields: CREADOR,
+    getRoleDoc,
+  });
+}
+
+/**
+ * Igual que la anterior, pero manda quién creó el pedido y no de quién es el
+ * cliente: `assignedVendorUid` no da permiso.
+ *
+ * @param {{ callerUid: string, pedido: any, getRoleDoc: GetRoleDoc }} p
+ * @returns {Promise<ScopeResult>}
+ */
+export function evaluatePedidoCreadoEnParejaInterno({ callerUid, pedido, getRoleDoc }) {
+  return evaluateScope({
+    callerUid,
+    doc: pedido,
+    propioFields: CREADOR,
+    parejaFields: CREADOR,
     getRoleDoc,
   });
 }

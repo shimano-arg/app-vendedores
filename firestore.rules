@@ -303,14 +303,18 @@ service cloud.firestore {
 
     // Auditoria seguridad 2026-11-25 (revision adversarial #1422, M1/M2):
     // mismo alcance del interno sobre ordenes en espera.
-    // - Orden propia: ownerUid o cargadoPorUid es el interno (ninguno de los
+    // - Orden propia: ownerUid o cargadoPorUid es quien llama (ninguno de los
     //   dos esta en la lista hasOnly del update, no se pueden "apropiar").
     // - Orden de su pareja: ownerUid o assignedVendorUid es su VDE pareja
     //   (evaluado sobre el documento ANTES del cambio: el interno no puede
     //   adjudicarse una orden ajena seteandole assignedVendorUid).
-    function waitlistPropiaDelInterno() {
+    function waitlistPropia() {
       return resource.data.get('ownerUid', null) == request.auth.uid
         || resource.data.get('cargadoPorUid', null) == request.auth.uid;
+    }
+    // El vendedor figura como vendedor del cliente (documento ANTES del cambio).
+    function waitlistDeMiCliente() {
+      return isVendor() && resource.data.get('assignedVendorUid', null) == request.auth.uid;
     }
     function waitlistDeMiParejaVDE() {
       return pedidoDeMiParejaVDE();
@@ -427,7 +431,8 @@ service cloud.firestore {
             // orderNumber: decision Mariano 2026-09-14 (Sprint 1 Q2)
             'orderNumber',
             // Planner Kanban
-            'plannerStage', 'plannerHistory', 'plannerEmails',
+            // plannerGrupo: órdenes que van en una misma factura.
+            'plannerStage', 'plannerHistory', 'plannerEmails', 'plannerGrupo',
             'plannerAttachments', 'paidStatus', 'paidAmount', 'paidToDate',
             // Sync SAP payments escribe desde CF syncSapPaymentsToApp
             'invoicedAmount', 'paidSyncedAt',
@@ -462,7 +467,8 @@ service cloud.firestore {
             'observaciones', 'notes', 'clientNotes', 'updatedAt', 'updatedBy',
             'month', 'monthIdx', 'year',
             'repartoHistory', 'lastRepartoAt', 'lastRepartoBy',
-            'plannerStage', 'plannerHistory', 'plannerEmails', 'plannerAttachments'
+            'plannerStage', 'plannerHistory', 'plannerEmails', 'plannerAttachments',
+            'plannerGrupo'
           ])
           // H3 revision: mover la tarjeta a una columna de cobro equivale a
           // marcar cobro; eso no entra en "modificar" para la pareja.
@@ -505,7 +511,8 @@ service cloud.firestore {
             'orderNumber',
             // Planner Kanban (Task 2, 2026-09-22): etapa kanban + historial +
             // emails notif + adjuntos + estado/monto/fecha de pago.
-            'plannerStage', 'plannerHistory', 'plannerEmails',
+            // plannerGrupo: órdenes que van en una misma factura.
+            'plannerStage', 'plannerHistory', 'plannerEmails', 'plannerGrupo',
             'plannerAttachments', 'paidStatus', 'paidAmount', 'paidToDate',
             // Fase 2 v1035 (2026-09-22): sync SAP payments escribe estos
             // fields desde el CF syncSapPaymentsToApp cada 15min.
@@ -541,7 +548,8 @@ service cloud.firestore {
             'observaciones', 'notes', 'clientNotes', 'updatedAt', 'updatedBy',
             'month', 'monthIdx', 'year',
             'orderNumber',
-            'plannerStage', 'plannerHistory', 'plannerEmails',
+            // plannerGrupo: órdenes que van en una misma factura.
+            'plannerStage', 'plannerHistory', 'plannerEmails', 'plannerGrupo',
             'plannerAttachments',
             // NOTA v1585: paidStatus/paidAmount/paidToDate/invoicedAmount/paidSyncedAt
             // EXCLUIDOS para pedido ajeno. Ver §108.
@@ -1490,6 +1498,8 @@ service cloud.firestore {
     // Excel; cuando el VDE editaba qty o cambiaba orden desde su sesion,
     // Firestore bloqueaba porque el ownerUid era del VDI. La lista de
     // espera es colaborativa por naturaleza -> cualquier reader edita.
+    // 2026-12-22: deja de ser colaborativa. El vendedor edita y borra las que
+    // cargo el y las de sus clientes, las haya cargado quien las haya cargado.
     match /revision_waitlist/{docId} {
       allow read: if isReader();
       allow create: if isReader() && request.resource.data.ownerUid == request.auth.uid;
@@ -1567,14 +1577,17 @@ service cloud.firestore {
           )
           || resource.data.get('assignedVendorUid', '') == ''
         )
-        // Auditoria 2026-11-25 (M1/M2): el interno edita o consume solo
-        // ordenes propias o de su pareja. Vendedor/admin/gerente sin cambio.
-        && (!isInterno() || waitlistPropiaDelInterno() || waitlistDeMiParejaVDE());
-      // Auditoria 2026-11-25 (M2): el interno borra solo ordenes propias
-      // (antes borraba cualquiera). Admin/gerente sin restriccion; el resto,
-      // solo las propias (sin cambio).
+        // Admin y gerente: cualquiera. El resto: las que cargo. El vendedor,
+        // ademas, las de sus clientes; el interno, las de su pareja.
+        && (isAdminOrGerente() || waitlistPropia() || waitlistDeMiCliente()
+            || (isInterno() && waitlistDeMiParejaVDE()));
+      // Auditoria 2026-11-25 (M2): el interno ya no borra cualquiera.
+      // Decision de Mariano 2026-12-22: borra, igual que edita, las propias y
+      // las de su pareja. Admin/gerente sin restriccion. El vendedor, las
+      // propias y las de sus clientes.
       allow delete: if isAdminOrGerente()
-                    || (isInterno() && waitlistPropiaDelInterno())
+                    || (isInterno() && (waitlistPropia() || waitlistDeMiParejaVDE()))
+                    || waitlistDeMiCliente()
                     || (isReader() && resource.data.ownerUid == request.auth.uid);
     }
 
@@ -1646,6 +1659,33 @@ service cloud.firestore {
       // sin rol) leia y listaba la coleccion. Ahora solo roles aprobados.
       allow read: if isReader();
       allow write: if false;
+    }
+
+    // Pedidos recomendados: el navegador no accede. Los entrega una funcion que
+    // filtra por la cartera de quien consulta; los escribe el calculo nocturno.
+    match /pedidos_recomendados/{cardCode} {
+      allow read, write: if false;
+    }
+    match /pedidos_recomendados_eventos/{eventoId} {
+      allow read, write: if false;
+    }
+
+    // v1688+ Plan de demanda: el navegador no accede. Lee y escribe solo la
+    // funcion planDemandaCF y el calculo nocturno (Admin SDK).
+    match /plan_demanda/{id} {
+      allow read, write: if false;
+    }
+    match /plan_demanda_cambios/{id} {
+      allow read, write: if false;
+    }
+    match /plan_demanda_articulos/{id} {
+      allow read, write: if false;
+    }
+    match /plan_demanda_referencia/{id} {
+      allow read, write: if false;
+    }
+    match /plan_demanda_en_camino/{id} {
+      allow read, write: if false;
     }
 
     // v1346 Telemetria del modal de sugerencias. Cada apertura crea un doc;

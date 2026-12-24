@@ -27,6 +27,11 @@
  */
 
 import { detectTransitoCancelaciones } from './detect-stock-increases.js';
+import {
+  applyReservationLedgerDeltas,
+  readReservationLedgerInTransaction,
+} from './stock-reservation-ledger-core.js';
+import { whsDeSku } from './stock-sku-lookup.js';
 import { DEP_FISICO, DEP_TRANSITO, getQtyFromBreakdown } from './warehouse-constants.js';
 
 const INGRESOS_REPARTO_COLLECTION = 'ingresos_reparto';
@@ -78,12 +83,49 @@ function parseWhsBreakdown(raw) {
 }
 
 /**
+ * Builds the SAP evidence map used by positive ledger deltas.  A transition
+ * consumes the transit bucket and creates a physical-deposit reservation; the
+ * latter must be backed by the same complete, fresh snapshot that gated the
+ * transition.  Negative deltas do not need source evidence.
+ *
+ * @param {any} snapshot
+ * @returns {Map<string, {sapNetAvailable:any, snapshotUpdatedAt:any, source?:any, complete?:boolean}>}
+ */
+function buildLedgerSourceByKey(snapshot) {
+  const whs = parseWhsBreakdown(snapshot && snapshot.warehouseBreakdown);
+  const source = snapshot && (snapshot.source || snapshot.stockSource || snapshot.sourceSystem);
+  const snapshotUpdatedAt = snapshot && (snapshot.updatedAt || snapshot.sourceUpdatedAt);
+  const complete = !!(
+    snapshot &&
+    snapshot.stockSnapshotComplete === true &&
+    snapshot.warehouseBreakdownComplete === true
+  );
+  const out = new Map();
+  for (const [sku, values] of Object.entries(whs)) {
+    for (const warehouse of [DEP_FISICO, DEP_TRANSITO]) {
+      const raw = values && values[String(warehouse)];
+      out.set(`${String(sku).toUpperCase()}|${warehouse}`, {
+        sapNetAvailable: raw,
+        snapshotUpdatedAt,
+        source,
+        complete,
+      });
+    }
+  }
+  return out;
+}
+
+/**
  * Carga pedidos abiertos (`closedAt == null`) UNA sola vez.
  *
  * @param {any} deps
  * @returns {Promise<Array<{id:string, data:any}>>}
  */
 async function loadOpenPedidos(deps) {
+  if (deps.pedidosAbiertos) {
+    const docs = await deps.pedidosAbiertos();
+    return docs.map((/** @type {any} */ d) => ({ id: d.id, data: d.data() || {} }));
+  }
   const snap = await deps.fbDb.collection('pedidos').where('closedAt', '==', null).get();
   /** @type {Array<{id:string, data:any}>} */
   const out = [];
@@ -181,7 +223,7 @@ export async function scanCancelledTransito(deps, beforeSnap, afterSnap) {
   // Aplicar por pedido en tx (§58 + §104 derivada 2: re-lectura dentro del tx).
   for (const [pedidoId, items] of porPedido) {
     try {
-      await deps.fbDb.runTransaction(async (/** @type {any} */ tx) => {
+      const txResult = await deps.fbDb.runTransaction(async (/** @type {any} */ tx) => {
         const ref = deps.fbDb.collection('pedidos').doc(pedidoId);
         const snap = await tx.get(ref); // READ (§58)
         if (!snap.exists) {
@@ -190,6 +232,10 @@ export async function scanCancelledTransito(deps, beforeSnap, afterSnap) {
         }
         const data = snap.data() || {};
         const lines = Array.isArray(data.lines) ? data.lines.slice() : [];
+        /** @type {Array<{sku:string, warehouse:number, delta:number}>} */
+        const ledgerDeltas = [];
+        /** @type {TransitoCancelResult['revertidas']} */
+        const txRevertidas = [];
         for (const item of items) {
           const idx = item.lineIndex;
           const orig = lines[idx];
@@ -200,6 +246,7 @@ export async function scanCancelledTransito(deps, beforeSnap, afterSnap) {
           const prevQo = Number(orig.qtyOpen) || 0;
           const qtyRevertir = Math.min(item.qtyOpen, prevQo);
           if (qtyRevertir <= 0) continue;
+          ledgerDeltas.push({ sku: item.sku, warehouse: DEP_TRANSITO, delta: -qtyRevertir });
           const keep = prevQo - qtyRevertir;
           // Caso 1: revert TOTAL — la ASIG queda qty=0 → convertir a cancelled
           // + append BO. §104: nunca ASIG con qtyOpen<=0.
@@ -242,7 +289,7 @@ export async function scanCancelledTransito(deps, beforeSnap, afterSnap) {
             asigRevertidaReason: 'partida_cancelada_en_transito',
             splitFromLineIndex: idx,
           });
-          out.revertidas.push({
+          txRevertidas.push({
             sku: item.sku,
             pedidoId,
             lineIndex: idx,
@@ -250,8 +297,28 @@ export async function scanCancelledTransito(deps, beforeSnap, afterSnap) {
             cardCode: item.cardCode,
           });
         }
+        // Read and update the shared transit ledger in this transaction before
+        // writing the pedido.  A missing/invalid row aborts the whole mutation
+        // while the control is enabled; it must never be treated as zero.
+        if (ledgerDeltas.length > 0) {
+          const ledgerContext = await readReservationLedgerInTransaction({
+            tx,
+            fbDb: deps.fbDb,
+            deltas: ledgerDeltas,
+            nowMs: now.getTime(),
+          });
+          applyReservationLedgerDeltas({
+            tx,
+            context: ledgerContext,
+            deltas: ledgerDeltas,
+            nowIso,
+            mutation: 'scanCancelledTransito',
+          });
+        }
         tx.update(ref, { lines, updatedAt: nowIso }); // WRITE (§58)
+        return txRevertidas;
       });
+      out.revertidas.push(...(txResult || []));
     } catch (e) {
       const msg = pedidoId + ': ' + (e && e.message ? e.message : String(e));
       out.errors.push(msg);
@@ -300,6 +367,7 @@ export async function scanDep12ToDep11Transitions(deps, afterSnap) {
   const nowIso = now.toISOString();
 
   const whs = parseWhsBreakdown(afterSnap && afterSnap.warehouseBreakdown);
+  const ledgerSourceByKey = buildLedgerSourceByKey(afterSnap);
 
   let openPedidos;
   try {
@@ -350,7 +418,7 @@ export async function scanDep12ToDep11Transitions(deps, afterSnap) {
   // Aplicar por pedido con tx (§58 + §104 derivada 2).
   for (const [pedidoId, items] of porPedido) {
     try {
-      await deps.fbDb.runTransaction(async (/** @type {any} */ tx) => {
+      const txResult = await deps.fbDb.runTransaction(async (/** @type {any} */ tx) => {
         const ref = deps.fbDb.collection('pedidos').doc(pedidoId);
         const snap = await tx.get(ref);
         if (!snap.exists) {
@@ -359,6 +427,10 @@ export async function scanDep12ToDep11Transitions(deps, afterSnap) {
         }
         const data = snap.data() || {};
         const lines = Array.isArray(data.lines) ? data.lines.slice() : [];
+        /** @type {Array<{sku:string, warehouse:number, delta:number}>} */
+        const ledgerDeltas = [];
+        /** @type {TransitionResult['migradas']} */
+        const txMigradas = [];
         let mutated = false;
         for (const item of items) {
           const orig = lines[item.lineIndex];
@@ -366,15 +438,21 @@ export async function scanDep12ToDep11Transitions(deps, afterSnap) {
             // Cambió entre scan y tx (§104). Skip.
             continue;
           }
-          const fisico = getQtyFromBreakdown(whs[item.sku] || {}, DEP_FISICO);
+          const fisico = getQtyFromBreakdown(whsDeSku(whs, item.sku), DEP_FISICO);
           const demanda = transitoDemandaPorSku.get(item.sku) || 0;
           if (fisico < demanda) continue; // no cubre; esperá al próximo delta.
+          const qtyMigrada = Number(orig.qtyOpen) || 0;
+          if (qtyMigrada <= 0) continue;
           lines[item.lineIndex] = Object.assign({}, orig, {
             enTransito: false,
             enDep11At: nowIso,
           });
+          ledgerDeltas.push(
+            { sku: item.sku, warehouse: DEP_TRANSITO, delta: -qtyMigrada },
+            { sku: item.sku, warehouse: DEP_FISICO, delta: qtyMigrada }
+          );
           mutated = true;
-          out.migradas.push({
+          txMigradas.push({
             sku: item.sku,
             pedidoId,
             lineIndex: item.lineIndex,
@@ -382,9 +460,27 @@ export async function scanDep12ToDep11Transitions(deps, afterSnap) {
           });
         }
         if (mutated) {
+          const ledgerContext = await readReservationLedgerInTransaction({
+            tx,
+            fbDb: deps.fbDb,
+            deltas: ledgerDeltas,
+            sourceByKey: ledgerSourceByKey,
+            nowMs: now.getTime(),
+          });
+          applyReservationLedgerDeltas({
+            tx,
+            context: ledgerContext,
+            deltas: ledgerDeltas,
+            sourceByKey: ledgerSourceByKey,
+            nowIso,
+            mutation: 'scanDep12ToDep11Transitions',
+          });
           tx.update(ref, { lines, updatedAt: nowIso });
+          return txMigradas;
         }
+        return [];
       });
+      out.migradas.push(...(txResult || []));
     } catch (e) {
       const msg = pedidoId + ': ' + (e && e.message ? e.message : String(e));
       out.errors.push(msg);

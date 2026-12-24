@@ -43,6 +43,15 @@ describe('v1496 §95 — canDeleteOwnWaitlist pure fn', () => {
     );
   });
 
+  it('T3b PACHI real: puede borrar el de su cliente que cargó otro', async () => {
+    const mod = await import('../../../src/pure/pachi-restrictions.js');
+    const uid = 'LaBFi1xkSLObzLEdRoP8fonZ06r2';
+    const w = { ownerUid: 'OTRO', assignedVendorUid: uid };
+    expect(mod.canDeleteOwnWaitlist(w, uid, 'pachinaba@gmail.com')).toBe(true);
+    const ajena = { ownerUid: 'OTRO', assignedVendorUid: 'OTRO' };
+    expect(mod.canDeleteOwnWaitlist(ajena, uid, 'pachinaba@gmail.com')).toBe(false);
+  });
+
   it('T4 VDE regular shimano: puede borrar cualquier pedido (comportamiento v540)', async () => {
     const mod = await import('../../../src/pure/pachi-restrictions.js');
     const w = { ownerUid: 'ALGUIEN' };

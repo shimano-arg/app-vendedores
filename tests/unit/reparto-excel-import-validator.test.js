@@ -112,7 +112,7 @@ describe('T5: Filas duplicadas (mismo RepartoId+CardCode+Codigo 2+ veces) → er
 
 describe('T6: RepartoId que ya no existe (reparto cerrado) → error reparto_cerrado', () => {
   it('rechaza por status done', () => {
-    const res = validateRepartoExcelImport([row()], [reparto({ status: 'done' })]);
+    const res = validateRepartoExcelImport([row({ asignado: 1 })], [reparto({ status: 'done' })]);
     expect(res.errores.length).toBe(1);
     expect(res.errores[0].type).toBe('reparto_cerrado');
   });
@@ -120,7 +120,10 @@ describe('T6: RepartoId que ya no existe (reparto cerrado) → error reparto_cer
 
 describe('T6b: RepartoId que no existe (no coincide con ningún reparto activo) → error not_found', () => {
   it('rechaza con el error correcto', () => {
-    const res = validateRepartoExcelImport([row({ repartoId: 'ING-INEXISTENTE' })], [reparto()]);
+    const res = validateRepartoExcelImport(
+      [row({ repartoId: 'ING-INEXISTENTE', asignado: 1 })],
+      [reparto()]
+    );
     expect(res.errores.length).toBe(1);
     expect(res.errores[0].type).toBe('not_found');
   });
@@ -247,7 +250,7 @@ describe('Edge cases', () => {
     expect(res.errores.length).toBe(0);
   });
   it('empty repartos array → todas not_found', () => {
-    const res = validateRepartoExcelImport([row()], []);
+    const res = validateRepartoExcelImport([row({ asignado: 1 })], []);
     expect(res.errores.length).toBe(1);
     expect(res.errores[0].type).toBe('not_found');
   });

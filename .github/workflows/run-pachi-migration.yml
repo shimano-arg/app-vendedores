@@ -93,11 +93,10 @@ jobs:
             python scripts/migrate_pachi_to_santi_coverage.py --apply
           fi
 
-      - name: Upload migration backup (si apply corrio)
+      - name: Mandar los archivos por mail
         if: ${{ inputs.dry_run == false }}
-        uses: actions/upload-artifact@v4
-        with:
-          name: pachi-migration-backup
-          path: scripts/_backups/pachi_migration_*.json
-          retention-days: 90
-          if-no-files-found: warn
+        env:
+          GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
+          MAIL_FROM: bot.shimano.pesca@gmail.com
+          MAIL_TO: mariano.erbino@shimano.com.ar
+        run: python scripts/mandar_archivos.py "Respaldo de la migración de clientes" "scripts/_backups/pachi_migration_*.json"

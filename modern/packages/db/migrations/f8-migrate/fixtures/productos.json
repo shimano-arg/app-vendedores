@@ -1,0 +1,12 @@
+[
+  { "sku": "SIM-PRD-001", "nombre": "PRODUCTO-SIM-001", "marca": "SHIMANO", "familia": "FAM-A", "subfamilia": "SUB-A1", "precio_lista": 1000.00, "moneda": "ARS", "activo": true },
+  { "sku": "SIM-PRD-002", "nombre": "PRODUCTO-SIM-002", "marca": "SHIMANO", "familia": "FAM-A", "subfamilia": "SUB-A2", "precio_lista": 1500.50, "moneda": "ARS", "activo": true },
+  { "sku": "SIM-PRD-003", "nombre": "PRODUCTO-SIM-003", "marca": "PESCA",   "familia": "FAM-B", "subfamilia": "SUB-B1", "precio_lista": 2500.00, "moneda": "ARS", "activo": true },
+  { "sku": "SIM-PRD-004", "nombre": "PRODUCTO-SIM-004", "marca": "PESCA",   "familia": "FAM-B", "subfamilia": "SUB-B2", "precio_lista": 3200.75, "moneda": "ARS", "activo": false },
+  { "sku": "SIM-PRD-005", "nombre": "PRODUCTO-SIM-005", "marca": "BIKE",    "familia": "FAM-C", "subfamilia": "SUB-C1", "precio_lista": 50.00,   "moneda": "USD", "activo": true },
+  { "sku": "SIM-PRD-006", "nombre": "PRODUCTO-SIM-006", "marca": "BIKE",    "familia": "FAM-C", "subfamilia": "SUB-C1", "precio_lista": 125.00,  "moneda": "USD", "activo": true },
+  { "sku": "SIM-PRD-007", "nombre": "PRODUCTO-SIM-007", "marca": "OTROS",   "familia": "FAM-D", "subfamilia": "SUB-D1", "precio_lista": 800.00,  "moneda": "ARS", "activo": true },
+  { "sku": "SIM-PRD-008", "nombre": "PRODUCTO-SIM-008", "marca": "SHIMANO", "familia": "FAM-A", "subfamilia": "SUB-A1", "precio_lista": 1100.00, "moneda": "ARS", "activo": true },
+  { "sku": "SIM-PRD-009", "nombre": "PRODUCTO-SIM-009", "marca": null,      "familia": null,    "subfamilia": null,     "precio_lista": 450.00,  "moneda": "ARS", "activo": true },
+  { "sku": "SIM-PRD-010", "nombre": "PRODUCTO-SIM-010", "marca": "SHIMANO", "familia": "FAM-A", "subfamilia": "SUB-A3", "precio_lista": 9999.99, "moneda": "ARS", "activo": true }
+]

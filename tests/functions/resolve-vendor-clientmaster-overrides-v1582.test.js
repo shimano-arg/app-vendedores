@@ -2,8 +2,8 @@
 /**
  * hotfix 2026-11-25 — `resolveClientVendorServerSide` lee `client_master` +
  * `vendor_overrides` ANTES del pure (approvedAltas). Precedencia §102:
- *   override SHOP > override LOC > override PROV > client_master.vendor >
- *   approvedAltas (fallthrough).
+ *   override SHOP > override LOC > override PROV > alta SAP con ese CardCode >
+ *   client_master.vendor > approvedAltas por nombre (fallthrough).
  *
  * Precedente: VDI reportó `INTERNO_CLIENTE_FUERA_DE_PAREJA` sobre pedidos
  * propios. Caso: Mariano reasignaba un cliente via "Reasignar Zonas" (modal
@@ -307,6 +307,42 @@ describe('resolveClientVendorServerSide — client_master + vendor_overrides (§
     });
     const r = await resolveClientVendorServerSide({ fbDb: db, clientName: 'TIENDA SIN SAP CODE' });
     expect(r.vendorKey).toBe('FEDERICO CASTELANELLI');
+    expect(r.vendorUid).toBe('uid-federico');
+  });
+
+  // Al reasignar un cliente la app cambia el alta SAP y no toca client_master:
+  // el pedido quedaba a nombre del vendedor anterior.
+  const ALTA = {
+    status: 'approved',
+    cardCodeSap: 'C1',
+    comercio: 'CLIENTE UNO',
+    assignedVendor: 'GONZALO DE LA ROSA',
+  };
+  const COPIA_VIEJA = {
+    sapCardCode: 'C1',
+    clientName: 'CLIENTE UNO',
+    provincia: 'BUENOS AIRES',
+    localidad: 'LOCALIDAD VIEJA',
+    vendor: 'FEDERICO CASTELANELLI',
+  };
+  const resolver = (/** @type {any} */ extra) =>
+    resolveClientVendorServerSide({
+      fbDb: makeMockDb({ roles: USERS_4, altas: [ALTA], clientMaster: [COPIA_VIEJA], ...extra }),
+      cardCode: 'C1',
+      clientName: 'CLIENTE UNO',
+    });
+
+  it('T11: el alta SAP le gana a la copia vieja de client_master', async () => {
+    expect((await resolver({})).vendorUid).toBe('uid-gonzalo');
+  });
+
+  it('T12: una reasignación puntual de la tienda le gana al alta', async () => {
+    const tienda = { scope: 'shop', clientName: 'CLIENTE UNO', newVendor: 'PACHI' };
+    expect((await resolver({ overrides: [tienda] })).vendorUid).toBe('uid-pachi');
+  });
+
+  it('T13: un alta sin vendedor no tapa a client_master', async () => {
+    const r = await resolver({ altas: [{ ...ALTA, assignedVendor: '' }] });
     expect(r.vendorUid).toBe('uid-federico');
   });
 });

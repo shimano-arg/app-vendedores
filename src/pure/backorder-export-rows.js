@@ -214,7 +214,7 @@ export function formatBackorderFiltrosHeader(filtros) {
   if (f.vendorKey) parts.push(`vendedor="${f.vendorKey}"`);
   if (f.mesYYYYMM) parts.push(`mes=${f.mesYYYYMM}`);
   if (f.urgencyFilter) parts.push(`urgencia=${f.urgencyFilter}`);
-  if (f.includeExpired === false) parts.push('solo_vigentes_90d');
+  if (f.includeExpired === false) parts.push('solo_vigentes');
   return parts.length > 0
     ? `Filtros: ${parts.join(', ')}`
     : 'Filtros: ninguno (toda la cola §40.1)';

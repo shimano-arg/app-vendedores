@@ -244,8 +244,17 @@ const sapSL = {
   //  - IMPORTANTE: el caller DEBE tratar "no está en map" como "no verificable"
   //    (fail-safe → no marcar como degraded), NO como "available=0".
   async preCheckStockWhs11(itemCodes) {
+    // SAP distingue mayúsculas: se consulta con el código como está en SAP. El
+    // mapa que se devuelve sigue con claves en mayúsculas.
+    const comoEnSap = (c) =>
+      typeof sapGetProductCode === 'function' ? sapGetProductCode(c) || c : c;
     const codes = Array.from(
-      new Set((itemCodes || []).map((c) => String(c || '').trim()).filter(Boolean))
+      new Set(
+        (itemCodes || [])
+          .map((c) => String(c || '').trim())
+          .filter(Boolean)
+          .map(comoEnSap)
+      )
     );
     if (codes.length === 0) {
       return { ok: true, availabilityMap: new Map(), errors: [] };

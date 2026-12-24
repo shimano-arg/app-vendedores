@@ -1,0 +1,63 @@
+# syntax=docker/dockerfile:1.7
+# ============================================================
+# Dockerfile.api - Hono + Node runtime
+# Multi-stage. Target: Cloud Run.
+# ============================================================
+
+ARG NODE_VERSION=20.11.0
+
+# ------------- stage: deps -------------
+FROM node:${NODE_VERSION}-slim AS deps
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
+RUN corepack enable && corepack prepare pnpm@9.12.0 --activate
+
+WORKDIR /repo
+COPY pnpm-workspace.yaml package.json ./
+COPY apps/api/package.json           apps/api/
+COPY packages/shared/package.json    packages/shared/
+COPY packages/db/package.json        packages/db/
+RUN pnpm fetch
+
+# ------------- stage: build -------------
+FROM deps AS build
+WORKDIR /repo
+COPY . .
+RUN pnpm install --offline --frozen-lockfile=false
+RUN pnpm --filter @shimano/shared build
+RUN pnpm --filter @shimano/db build
+RUN pnpm --filter @shimano/api build
+
+# ------------- stage: prod-deps -------------
+FROM deps AS prod-deps
+WORKDIR /repo
+COPY . .
+RUN pnpm install --prod --offline --frozen-lockfile=false
+
+# ------------- stage: runner -------------
+FROM node:${NODE_VERSION}-slim AS runner
+ENV NODE_ENV=production
+ENV API_PORT=8787
+
+RUN groupadd --system --gid 1001 nodejs \
+ && useradd --system --uid 1001 --gid nodejs hono
+
+WORKDIR /app
+
+COPY --from=prod-deps --chown=hono:nodejs /repo/node_modules               ./node_modules
+COPY --from=prod-deps --chown=hono:nodejs /repo/apps/api/node_modules       ./apps/api/node_modules
+COPY --from=build     --chown=hono:nodejs /repo/apps/api/dist               ./apps/api/dist
+COPY --from=build     --chown=hono:nodejs /repo/apps/api/package.json       ./apps/api/package.json
+COPY --from=build     --chown=hono:nodejs /repo/packages/shared/dist        ./packages/shared/dist
+COPY --from=build     --chown=hono:nodejs /repo/packages/shared/package.json ./packages/shared/package.json
+COPY --from=build     --chown=hono:nodejs /repo/packages/db/dist            ./packages/db/dist
+COPY --from=build     --chown=hono:nodejs /repo/packages/db/package.json    ./packages/db/package.json
+
+USER hono
+EXPOSE 8787
+
+HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
+  CMD node -e "fetch('http://localhost:8787/health').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"
+
+CMD ["node", "apps/api/dist/index.js"]

@@ -33,6 +33,7 @@
  */
 
 import { lineReservesStock } from './pedido-snapshot-core.js';
+import { whsDeSku } from './stock-sku-lookup.js';
 
 export const AUTO_CONFIRM_RESULT = Object.freeze({
   SKIP_DISABLED: 'skip_disabled',
@@ -81,7 +82,7 @@ function _parseWarehouseBreakdown(snap) {
  */
 function _computeAvailableWhs11(sku, warehouseBreakdown, openPedidos, selfPedidoId, nowMs) {
   const skuUp = String(sku).toUpperCase();
-  const whsBreakdown = warehouseBreakdown[skuUp] || warehouseBreakdown[sku] || {};
+  const whsBreakdown = whsDeSku(warehouseBreakdown, sku) || {};
   const physical = Number(whsBreakdown[SALES_WAREHOUSE]) || 0;
   let reservedByOthers = 0;
   for (const p of openPedidos) {
@@ -239,11 +240,16 @@ export async function autoConfirmPendingPedidos({
         const stockShortfalls = [];
         /** @type {Record<string, number>} */
         const availBySku = {};
+        // Sumar por SKU: dos renglones de 3 contra 3 libres son 6 pedidas.
+        /** @type {Record<string, number>} */
+        const wantedBySku = {};
         for (const l of confirmedLines) {
           const wanted = Number(l.qtyOpen || l.qty || 0);
           if (wanted <= 0) continue;
           const sku = String(l.code || '').toUpperCase();
           if (!sku) continue;
+          wantedBySku[sku] = (wantedBySku[sku] || 0) + wanted;
+          if (sku in availBySku) continue;
           const available = _computeAvailableWhs11(
             sku,
             warehouseBreakdown || {},
@@ -252,6 +258,9 @@ export async function autoConfirmPendingPedidos({
             nowMs
           );
           availBySku[sku] = available;
+        }
+        for (const [sku, wanted] of Object.entries(wantedBySku)) {
+          const available = availBySku[sku];
           if (wanted > available) {
             stockShortfalls.push({ sku, wanted, available });
           }

@@ -20,9 +20,12 @@
   "devDependencies": {
     "@biomejs/biome": "^2.5.6",
     "@firebase/rules-unit-testing": "^5.0.1",
+    "ajv": "^8.20.0",
+    "ajv-formats": "^3.0.1",
     "esbuild": "^0.28.1",
     "fast-check": "^4.10.2",
     "fast-glob": "^3.3.2",
+    "js-yaml": "^5.5.0",
     "lighthouse": "^13.4.1",
     "mapshaper": "^0.7.61",
     "papaparse": "^5.5.4",

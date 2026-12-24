@@ -1,0 +1,8 @@
+# Paridad visual — screenshots del modern App Shell.
+#
+# El script `modern/scripts/capture-ui-screenshots.ts` genera acá los
+# PNG por (ruta × viewport). La carpeta vive versionada vacía para
+# marcar el destino; los PNG generados **no** se commitean a menos que
+# Mariano apruebe específicamente un snapshot como referencia manual
+# (los baselines "oficiales" del spec Playwright viven en
+# `modern/apps/web/e2e/visual-regression.spec.ts-snapshots/`).

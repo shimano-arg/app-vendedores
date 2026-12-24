@@ -105,6 +105,31 @@ describe('H3 — interno modifica pedidos de su pareja VDE', () => {
     );
   });
 
+  it('pareja: tilda y destilda "Listo para facturar", también si lo cargó el gerente; en otra pareja no', async () => {
+    const marcar = (id, plannerStage) =>
+      updateDoc(doc(authedDb(UID.internoPartnered), 'pedidos', id), {
+        plannerStage,
+        plannerHistory: [{ stage: plannerStage || 'no_facturar', movedBy: UID.internoPartnered }],
+        updatedAt: new Date(),
+      });
+    for (const id of ['p-pareja', 'p-gerente-pareja']) {
+      await assertSucceeds(marcar(id, 'listo_facturar'));
+      await assertSucceeds(marcar(id, null));
+    }
+    await assertFails(marcar('p-gerente-otra', 'listo_facturar'));
+  });
+
+  it('une órdenes en una factura: el VDE las suyas, el interno propias y de su pareja; ajenas no', async () => {
+    const unir = (uid, id) =>
+      updateDoc(doc(authedDb(uid), 'pedidos', id), { plannerGrupo: 'g1', updatedAt: new Date() });
+    await assertSucceeds(unir(UID.vendor, 'p-pareja'));
+    await assertSucceeds(unir(UID.vendor, 'p-gerente-pareja'));
+    await assertSucceeds(unir(UID.internoPartnered, 'p-gerente-pareja'));
+    await assertSucceeds(unir(UID.interno, 'p-propio-interno'));
+    await assertFails(unir(UID.vendor, 'p-gerente-otra'));
+    await assertFails(unir(UID.internoPartnered, 'p-gerente-otra'));
+  });
+
   it('pareja: NO mueve la tarjeta a columnas de cobro (cobrado_parcial / cobrado_full)', async () => {
     for (const stage of ['cobrado_parcial', 'cobrado_full']) {
       await assertFails(

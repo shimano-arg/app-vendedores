@@ -158,7 +158,11 @@ function fixture({ wlOwner, pedOwner }) {
     roles: {
       'uid-int': { role: 'interno' },
       'uid-int-otro': { role: 'interno' },
-      'uid-vde-pareja': { role: 'vendedor', internalPartnerUid: 'uid-int' },
+      'uid-vde-pareja': {
+        role: 'vendedor',
+        vendor: 'VDE PAREJA',
+        internalPartnerUid: 'uid-int',
+      },
       'uid-vde-otro': { role: 'vendedor', internalPartnerUid: 'uid-int-otro' },
       'uid-ger': { role: 'gerente' },
     },
@@ -173,6 +177,14 @@ function fixture({ wlOwner, pedOwner }) {
     },
     revision_waitlist: {
       'wl-origen': { clientCardCode: 'C001', orderNumber: 700, ...wlOwner },
+    },
+    client_applications: {
+      'alta-c001': {
+        status: 'approved',
+        cardCodeSap: 'C001',
+        comercio: 'CLIENTE C001',
+        assignedVendor: 'VDE PAREJA',
+      },
     },
     app_config: {
       stock_snapshot: {
@@ -217,6 +229,7 @@ function run(state, callerRole, payload, extra = {}) {
       now: () => new Date('2026-11-25T15:00:00.000Z'),
       FieldValue: { serverTimestamp: () => 'FV', delete: () => '<<deleted>>' },
       callerRole,
+      callerUid: callerRole === 'interno' ? payload.ownerUid : undefined,
       ...extra,
     },
     payload

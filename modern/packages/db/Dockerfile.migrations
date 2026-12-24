@@ -1,0 +1,36 @@
+# Dockerfile para ejecutar migraciones PostgreSQL
+# One-shot container: ejecuta migraciones 001-032 y termina
+
+FROM node:20-alpine
+
+WORKDIR /migrations
+
+# 1. Copy package + lock
+COPY pnpm-lock.yaml package.json ./
+COPY pnpm-workspace.yaml .
+COPY modern/packages/db/package.json ./modern/packages/db/
+
+# 2. Install pnpm + dependencies (incluye drizzle-kit, postgres client)
+RUN corepack enable pnpm && \
+    pnpm install --frozen-lockfile
+
+# 3. Copy migration files + schema
+COPY modern/packages/db/migrations ./migrations
+COPY modern/packages/db/schema.ts ./schema.ts
+COPY modern/packages/db/drizzle.config.ts ./drizzle.config.ts
+
+# 4. Set env defaults (pueden ser overridden via docker run -e)
+ENV DATABASE_URL=postgresql://postgres:change_me_local_only@postgres:5432/app_db
+ENV NODE_ENV=production
+
+# 5. Health check: verify target DB reachable before running
+# (psql -c "SELECT 1" via npx)
+HEALTHCHECK NONE
+
+# 6. Entrypoint: execute migrations
+# Espera a que PostgreSQL esté listo (ver docker-compose depends_on)
+ENTRYPOINT ["sh", "-c", "npm run migrate"]
+
+# 7. Script esperado en package.json:
+# "migrate": "drizzle-kit migrate"
+# (o similar que corra migraciones pendientes)

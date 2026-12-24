@@ -22,8 +22,14 @@
 // (bundle __phase0.pure), findSapDuplicateForProvisorio (bundle), clientLocId,
 // normClientName (bundle __phase0.pure).
 import { buildFichaClienteMaster, findCarteraCliente } from '../pure/ficha-cliente-master.js';
+import {
+  isValidSegmentacionValue,
+  normalizeSegmentacion,
+  SEGMENTACION_FIELD_KEYS,
+} from '../pure/ficha-segmentacion.js';
 import { jsArgAttr } from '../pure/html-safe.js';
 import { buildMasterClientesScope } from '../pure/master-clientes-scope.js';
+import { separarEmpleados } from '../pure/master-empleados.js';
 import {
   mensajeSyncClientesSap,
   SYNC_CLIENTES_SAP_TEXTOS,
@@ -1187,18 +1193,14 @@ function inferVendorFromProvince(provUp) {
     'LA PAMPA',
     'MENDOZA',
   ];
-  const SANTIAGO_PROVS = [
-    'SAN JUAN',
-    'JUJUY',
-    'SALTA',
-    'CATAMARCA',
-    'SANTIAGO DEL ESTERO',
-    'LA RIOJA',
-    'TUCUMAN',
-  ];
+  // 22/12/2026: Jujuy, Salta, Tucumán y Santiago del Estero pasan a JONATHAN
+  // (VDE Z3, pareja de Santiago).
+  const JONATHAN_PROVS = ['JUJUY', 'SALTA', 'TUCUMAN', 'SANTIAGO DEL ESTERO'];
+  const SANTIAGO_PROVS = ['SAN JUAN', 'CATAMARCA', 'LA RIOJA'];
   // Las PACHI_COVERAGE_PROVS asignan oficialmente a SANTI (Diego 2026-09-10).
   if (PACHI_COVERAGE_PROVS.includes(p)) return 'SANTIAGO ESTEBAN';
   if (IOANNIS_PROVS.includes(p)) return 'IOANNIS PALKOUDAKIS';
+  if (JONATHAN_PROVS.includes(p)) return 'JONATHAN';
   if (SANTIAGO_PROVS.includes(p)) return 'SANTIAGO ESTEBAN';
   if (p === 'ENTRE RIOS') return 'MAURICIO GIL';
   if (p === 'SANTA FE') return 'MAURICIO GIL'; // default; loc del cluster PACHI se re-asigna manual (coverage se maneja aparte)
@@ -2341,6 +2343,14 @@ window.renderMasterClientesTable = function () {
       (e) => !getCurrent(entryDocId(e), e.provincia, e.localidad, e.nombre, e.tipo)
     );
 
+  // v1654: empleados (compras internas) ocultos por defecto.
+  const _chkEmpl = document.getElementById('mc-ocultar-empleados');
+  const _ocultarEmpl = !!(_chkEmpl && _chkEmpl.checked);
+  const _sep = separarEmpleados(entries, _ocultarEmpl);
+  entries = _sep.visibles;
+  const _emplCount = document.getElementById('mc-empl-count');
+  if (_emplCount) _emplCount.textContent = _sep.empleados ? '(' + _sep.empleados + ')' : '';
+
   entries.sort(
     (a, b) =>
       a.provincia.localeCompare(b.provincia) ||
@@ -2370,7 +2380,15 @@ window.renderMasterClientesTable = function () {
   document.getElementById('mc-stats').innerHTML = statsHtml;
 
   if (!entries.length) {
-    cont.innerHTML = '<div class="mc-empty">No hay tiendas con esos filtros.</div>';
+    cont.innerHTML =
+      '<div class="mc-empty">No hay tiendas con esos filtros.' +
+      (_ocultarEmpl && _sep.empleados
+        ? ' Hay ' +
+          _sep.empleados +
+          (_sep.empleados === 1 ? ' empleado oculto' : ' empleados ocultos') +
+          ': destild&aacute; &laquo;No mostrar empleados&raquo; para verlos.'
+        : '') +
+      '</div>';
     return;
   }
 
@@ -2905,27 +2923,56 @@ window.onMcAddrInput = function (input, docId, originalSaved) {
 // cliente operativo (que queda detras). Default sigue siendo 'cm-cli-status'
 // para preservar el feedback del dropdown cliTipo que no pasa el 3er arg.
 window.saveClientCategoriaFromModal = async function (fieldName, sel, statusElId) {
+  const fieldPath = String(fieldName || '');
+  const isSegmentacionField = fieldPath.startsWith('segmentacionComercial.');
+  const segmentacionField = isSegmentacionField
+    ? fieldPath.slice('segmentacionComercial.'.length)
+    : '';
+  const isKnownSegmentacionField = SEGMENTACION_FIELD_KEYS.includes(segmentacionField);
+  const _fichaEditorOptIn = typeof window !== 'undefined' && window.currentUserFichaEditor === true;
+  const _canEditFichaCliente = () => {
+    if (isSegmentacionField) {
+      return userRole === 'admin' || userRole === 'gerente' || _fichaEditorOptIn;
+    }
+    if (typeof canWrite === 'function' && canWrite()) return true;
+    if (_fichaEditorOptIn) return true;
+    return false;
+  };
   // v1420 §54 (2026-10-22): además de canWrite() (admin/vendedor/gerente),
   // permitir usuarios con flag fichaClienteEditorFull=true (Ioannis + Santiago,
   // role=interno). El flag se setea en el fetch de /roles al login y expone en
   // window.currentUserFichaEditor. Las rules Firestore reflejan la misma lógica
   // via isFichaClienteEditor() helper.
-  const _canEditFichaCliente = () => {
-    if (typeof canWrite === 'function' && canWrite()) return true;
-    if (typeof window !== 'undefined' && window.currentUserFichaEditor === true) return true;
-    return false;
-  };
+  if (isSegmentacionField && !isKnownSegmentacionField) {
+    console.warn('saveClientCategoriaFromModal: campo de segmentacion desconocido', fieldPath);
+    return;
+  }
   if (!_canEditFichaCliente()) {
-    alert('Tu rol no permite cambiar la categorizacion del cliente.');
+    alert(
+      isSegmentacionField
+        ? 'Tu rol no permite editar la segmentación comercial.'
+        : 'Tu rol no permite cambiar la categorizacion del cliente.'
+    );
     const modalEl = document.getElementById('client-modal');
     const cmData = clientMasterCache.get(modalEl.dataset.docId) || {};
-    sel.value = cmData[fieldName] || '';
+    const previous = isSegmentacionField
+      ? normalizeSegmentacion(cmData.segmentacionComercial)[segmentacionField]
+      : cmData[fieldPath];
+    sel.value = previous || '';
     return;
   }
   const modalEl = document.getElementById('client-modal');
   const docId = modalEl && modalEl.dataset.docId;
   if (!docId) return;
   const newVal = sel.value || '';
+  if (isSegmentacionField && !isValidSegmentacionValue(segmentacionField, newVal)) {
+    alert('Valor no válido para la segmentación comercial.');
+    return;
+  }
+  const cachedBefore = clientMasterCache.get(docId) || {};
+  const previousValue = isSegmentacionField
+    ? normalizeSegmentacion(cachedBefore.segmentacionComercial)[segmentacionField]
+    : cachedBefore[fieldPath];
   const meta = {
     vendor: modalEl.dataset.vendor || '',
     provincia: modalEl.dataset.provincia || '',
@@ -2944,13 +2991,37 @@ window.saveClientCategoriaFromModal = async function (fieldName, sel, statusElId
       updatedByFichaEditor: typeof window !== 'undefined' && window.currentUserFichaEditor === true,
       updatedAt: firebase.firestore.FieldValue.serverTimestamp(),
     });
-    update[fieldName] = newVal;
-    await fbDb.collection('client_master').doc(docId).set(update, { merge: true });
+    if (isSegmentacionField) {
+      // update() con field-path evita pisar las otras dimensiones si dos
+      // editores guardan campos distintos en paralelo. Para una ficha nueva,
+      // set({merge:true}) conserva el comportamiento de alta existente.
+      update['segmentacionComercial.' + segmentacionField] = newVal;
+      const ref = fbDb.collection('client_master').doc(docId);
+      if (clientMasterCache.has(docId)) await ref.update(update);
+      else {
+        delete update['segmentacionComercial.' + segmentacionField];
+        update.segmentacionComercial = { [segmentacionField]: newVal };
+        await ref.set(update, { merge: true });
+      }
+      const cached = clientMasterCache.get(docId);
+      if (cached) {
+        cached.segmentacionComercial = {
+          ...normalizeSegmentacion(cached.segmentacionComercial),
+          [segmentacionField]: newVal,
+        };
+        clientMasterCache.set(docId, cached);
+      }
+    } else {
+      update[fieldPath] = newVal;
+      await fbDb.collection('client_master').doc(docId).set(update, { merge: true });
+    }
     if (status) {
       status.innerHTML =
-        '<span style="color:var(--color-success)">&#10003; Categorizacion guardada</span>';
+        '<span style="color:var(--color-success)">&#10003; ' +
+        (isSegmentacionField ? 'Segmentación guardada' : 'Categorización guardada') +
+        '</span>';
       setTimeout(() => {
-        if (status.innerHTML.indexOf('Categorizacion') >= 0) status.innerHTML = '';
+        if (status.innerHTML.indexOf('guardada') >= 0) status.innerHTML = '';
       }, 2200);
     }
   } catch (e) {
@@ -2960,8 +3031,7 @@ window.saveClientCategoriaFromModal = async function (fieldName, sel, statusElId
         '<span style="color:var(--color-danger-strong)">Error guardando: ' +
         escapeHtml(e.message || String(e)) +
         '</span>';
-    const cmData = clientMasterCache.get(docId) || {};
-    sel.value = cmData[fieldName] || '';
+    sel.value = previousValue || '';
   } finally {
     sel.disabled = false;
   }

@@ -26,7 +26,7 @@
  *
  * @typedef {Object} GeminiOcrInput
  * @property {string} imageBase64 Solo la parte base64 (sin el prefijo "data:image/...;base64,").
- * @property {string} mimeType Ej. "image/jpeg", "image/png".
+ * @property {string} mimeType Ej. "image/jpeg", "image/png", "application/pdf".
  *
  * @typedef {Object} GeminiOcrResult
  * @property {string|null} numeroTicket
@@ -41,7 +41,7 @@
  */
 
 const SHIMANO_DOMAINS = ['shimano.com.ar', 'shimano.uy'];
-const GEMINI_MODEL = 'gemini-2.5-flash';
+export const GEMINI_MODEL = 'gemini-2.5-flash';
 const DEFAULT_TIMEOUT_MS = 45000;
 
 // Extraido verbatim del frontend v550 (rendiciones.js:51-87). Cambios de
@@ -211,7 +211,15 @@ function _isShimanoEmail(email) {
  * para reducir superficie de abuso (nadie deberia mandar video/audio
  * en OCR de ticket).
  */
-const ALLOWED_MIME = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/heic', 'image/heif']);
+const PDF_MIME = 'application/pdf';
+const ALLOWED_MIME = new Set([
+  'image/jpeg',
+  'image/png',
+  'image/webp',
+  'image/heic',
+  'image/heif',
+  PDF_MIME,
+]);
 
 /**
  * Limite defensivo: 10 MB base64 = ~7.5 MB imagen. Gemini acepta mas
@@ -219,6 +227,15 @@ const ALLOWED_MIME = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/he
  * quemar credito en payloads absurdos.
  */
 const MAX_BASE64_SIZE = 10 * 1024 * 1024;
+
+/** PDF de hasta 8 MB, igual que MAX_PDF_BYTES del cliente (base64 ocupa 4/3). */
+const MAX_PDF_BASE64_SIZE = Math.ceil((8 * 1024 * 1024) / 3) * 4;
+
+/** Se suma al prompt solo con PDF: las facturas suelen traer copias por hoja. */
+const GEMINI_OCR_PROMPT_PDF =
+  '\n\nEl comprobante es un PDF. Todo lo dicho sobre la imagen vale para el documento. ' +
+  'Si trae varias hojas con copias del mismo comprobante (ORIGINAL, DUPLICADO, TRIPLICADO), ' +
+  'tomalo una sola vez y NO sumes los totales.';
 
 /**
  * Ejecuta un OCR de ticket con Gemini y devuelve el JSON parseado.
@@ -249,11 +266,18 @@ export async function runGeminiOcr(deps, auth, input) {
   if (!imageBase64 || typeof imageBase64 !== 'string') {
     throw { code: 'invalid-argument', message: 'imageBase64 requerido' };
   }
-  if (imageBase64.length > MAX_BASE64_SIZE) {
+  const esPdf = mimeType === PDF_MIME;
+  if (esPdf && imageBase64.length > MAX_PDF_BASE64_SIZE) {
+    throw { code: 'invalid-argument', message: 'PDF demasiado grande (max 8 MB)' };
+  }
+  if (!esPdf && imageBase64.length > MAX_BASE64_SIZE) {
     throw { code: 'invalid-argument', message: 'imagen demasiado grande (max ~7.5 MB)' };
   }
   if (!mimeType || typeof mimeType !== 'string' || !ALLOWED_MIME.has(mimeType)) {
-    throw { code: 'invalid-argument', message: 'mimeType no soportado (jpeg/png/webp/heic/heif)' };
+    throw {
+      code: 'invalid-argument',
+      message: 'mimeType no soportado (jpeg/png/webp/heic/heif/pdf)',
+    };
   }
   // Validar base64 rapido — rechaza data URLs con prefijo, chars invalidos.
   if (!/^[A-Za-z0-9+/=]+$/.test(imageBase64)) {
@@ -275,7 +299,7 @@ export async function runGeminiOcr(deps, auth, input) {
     contents: [
       {
         parts: [
-          { text: GEMINI_OCR_PROMPT },
+          { text: esPdf ? GEMINI_OCR_PROMPT + GEMINI_OCR_PROMPT_PDF : GEMINI_OCR_PROMPT },
           { inline_data: { mime_type: mimeType, data: imageBase64 } },
         ],
       },
@@ -401,7 +425,8 @@ const OCR_SAFE_FIXED_MESSAGES = new Set([
   'solo @shimano puede OCRizar tickets',
   'imageBase64 requerido',
   'imagen demasiado grande (max ~7.5 MB)',
-  'mimeType no soportado (jpeg/png/webp/heic/heif)',
+  'PDF demasiado grande (max 8 MB)',
+  'mimeType no soportado (jpeg/png/webp/heic/heif/pdf)',
   'imageBase64 debe ser base64 puro (sin data: prefix)',
   'Gemini no responde. Reintentar o completar manual.',
   'Gemini no respondio bien. Reintentar o completar manual.',

@@ -21,6 +21,8 @@
 //
 // Cross-scope state: NONE. es local al módulo (solo usado por
 // flashSaved). No hay listeners onSnapshot.
+import { etiquetaStock } from '../pure/stock-label.js';
+
 function populateProductFilters() {
   const cats = [...new Set(PRODUCTS.map((p) => p.cat).filter(Boolean))].sort();
   document.getElementById('pm-cat').innerHTML =
@@ -357,6 +359,8 @@ function renderProductPicker() {
         _catParts.map((x) => '<span>' + escapeHtml(x) + '</span>').join('') +
         '</div>';
     }
+    const st = etiquetaStock(stockSt, disp, trans); // solo celular: no hay tooltip
+    html += `<div class="m-solo m-stock ${st.clase}">${st.texto}</div>`;
     html += '</div>';
     html += ctrlHtml + '</div>';
   });
@@ -744,12 +748,14 @@ function renderOrderLines() {
           )
         : l.desc || l.code || '';
     html += '<div class="pname">' + escapeHtml(_descPP) + boWarning + '</div>';
+    html += '<span class="m-solo m-rotulo">Precio</span>';
     html +=
       '<input type="number" class="qty" min="0" step="any" value="' +
       pr +
       '" placeholder="$" title="Precio unitario" onchange="setOrderPrice(\'' +
       escapeAttr(l.code) +
       '\', this.value)"/>';
+    html += '<span class="m-solo m-rotulo">Cant.</span>';
     html +=
       '<input type="number" class="qty" min="0" step="1" value="' +
       q +

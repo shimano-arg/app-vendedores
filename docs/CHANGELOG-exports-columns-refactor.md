@@ -78,14 +78,15 @@ Hoja `Backorder_SKU` (4 columnas):
 
 Hoja Backorder_SKU se calcula client-side con reduce por SKU de los rows de Backorder_Clientes (suma `CANTIDAD_BACKORDER` + `SUBTOTAL`, mantiene `NOMBRE_DEL_PRODUCTO` del primer match). Order DESC por SUBTOTAL.
 
-**PEDIDOS DEL MES.xlsx** (8 columnas):
+**PEDIDOS DEL MES.xlsx** (9 columnas):
 
-`FECHA_DE_PEDIDO | CLIENTE | ID_PEDIDO | SKU | NOMBRE_DEL_PRODUCTO | CANTIDAD | SUBTOTAL | LOCALIDAD`
+`FECHA_DE_PEDIDO | CLIENTE | NOMBRE_DE_FANTASIA | ID_PEDIDO | SKU | NOMBRE_DEL_PRODUCTO | CANTIDAD | SUBTOTAL | LOCALIDAD`
 
 | Columna | Fuente de datos (`pedidos.lines[]`) |
 |---|---|
 | FECHA_DE_PEDIDO | `fecha` (derivada de `pedido.createdAt`) |
 | CLIENTE | `p.clientName` |
+| NOMBRE_DE_FANTASIA | `clientMeta[clientCardCode].customFantasia`, con fallback a `approvedAltasList[].fantasia` por `comercio`/`fantasia`; vacio si no resuelve |
 | ID_PEDIDO | `p._fsId` |
 | SKU | `l.code` |
 | NOMBRE_DEL_PRODUCTO | `l.desc \|\| l.name` |

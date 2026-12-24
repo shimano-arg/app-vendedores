@@ -133,6 +133,9 @@ describe('v1525 reparto en una sola transaccion', () => {
           return {
             ...d,
             get: async () => {
+              if (id === 'stock_reservation_ledger_control') {
+                return { exists: false, data: () => ({}) };
+              }
               calls++;
               return {
                 exists: true,

@@ -694,6 +694,8 @@ window.openClientApplicationDetail = async function (appId, notifId) {
     }
     const a = Object.assign({ _id: appId }, snap.data());
     const c = document.getElementById('ca-detail-content');
+    const titulo = document.querySelector('#ca-detail-modal h2');
+    if (titulo) titulo.textContent = 'Solicitud de alta de cliente';
     let h =
       '<div style="padding:18px 20px;font-size:12px;color:var(--text-primary);line-height:1.6">';
     h +=
@@ -800,7 +802,7 @@ window.openClientApplicationDetail = async function (appId, notifId) {
       h +=
         '<input id="ca-cardcode" type="text" placeholder="C-12345 / dejar vacio si todavia no se creo el BP" value="' +
         escapeAttr(preCardCode) +
-        '" style="width:100%;padding:7px 10px;border:1.5px solid var(--border-default);border-radius:5px;font-size:12px;font-family:Consolas,monospace;font-weight:700"/>';
+        '" style="width:100%;padding:7px 10px;border:1.5px solid var(--border-default);border-radius:5px;font-size:12px;font-family:var(--font-app);font-weight:700"/>';
       h +=
         '<div style="font-size:10px;color:var(--text-muted);margin-top:3px">Sin CardCode la tienda aparece en el mapa pero no se puede crear pedido (DTW lo necesita).</div></div>';
       h +=
@@ -1242,7 +1244,7 @@ function notifItemHtml(n, opts) {
     h += '<div class="nm">' + escapeHtml(n.message || '') + '</div>';
     h +=
       '<div class="nf"><span>' +
-      escapeHtml((n.localidad || '') + ' &middot; ' + (n.provincia || '')) +
+      escapeHtml((n.localidad || '') + ' · ' + (n.provincia || '')) +
       '</span><span>' +
       escapeHtml(dtStr) +
       '</span></div>';

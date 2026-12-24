@@ -68,6 +68,7 @@ from openpyxl.drawing.image import Image as XLImage
 from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.utils import get_column_letter
 from openpyxl.worksheet.table import Table, TableStyleInfo
+from registro_publico import priv  # noqa: E402
 
 MAIL_FROM = os.environ.get("MAIL_FROM", "bot.shimano.pesca@gmail.com")
 MAIL_TO = os.environ.get("MAIL_TO", "mariano.erbino@shimano.com.ar")
@@ -565,7 +566,7 @@ def send_email(xlsx_bytes: bytes, count: int) -> None:
     with smtplib.SMTP_SSL("smtp.gmail.com", 465) as srv:
         srv.login(MAIL_FROM, GMAIL_APP_PASSWORD)
         srv.send_message(msg)
-    print(f"[mail] OK - asunto: {subject}")
+    print(f"[mail] OK - asunto: {priv(subject)}")
 
 
 def mark_as_notified(rendiciones) -> None:

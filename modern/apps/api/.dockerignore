@@ -1,0 +1,38 @@
+# Node
+node_modules
+npm-debug.log
+pnpm-debug.log
+yarn-error.log
+
+# Git
+.git
+.gitignore
+
+# Environment
+.env
+.env.local
+.env.*.local
+
+# IDE
+.vscode
+.idea
+*.swp
+*.swo
+*~
+.DS_Store
+
+# Build artifacts (pre-build)
+dist
+build
+
+# Tests
+__tests__
+*.test.ts
+*.spec.ts
+coverage
+
+# Misc
+README.md
+.github
+docs
+*.md

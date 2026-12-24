@@ -94,6 +94,55 @@ function makeDeps({ ingresoDoc, pedidoDoc, stockSnapshotPreTx, stockSnapshotInTx
 }
 
 describe('E5 reparto hardening — concurrencia', () => {
+  it('P0: con ledger activo reserva el saldo compartido en la misma transacción que el pedido', async () => {
+    const now = new Date();
+    const stock = {
+      source: 'SAP',
+      stockSnapshotComplete: true,
+      warehouseBreakdownComplete: true,
+      updatedAt: now,
+      warehouseBreakdown: { 'SKU-LEDGER': { 11: 4, 12: 0 } },
+    };
+    const deps = makeDeps({
+      ingresoDoc: {
+        _fsId: 'ing-ledger',
+        sku: 'SKU-LEDGER',
+        qtyIngresada: 4,
+        status: 'pending',
+        clientesBO: [{ pedidoId: 'ped-ledger', lineIndex: 0, cardCode: 'C001', qtyBackorder: 3 }],
+        clientesCount: 1,
+      },
+      pedidoDoc: {
+        _fsId: 'ped-ledger',
+        closedAt: null,
+        clientCardCode: 'C001',
+        lines: [{ code: 'SKU-LEDGER', state: 'BO', qty: 3, qtyOpen: 3 }],
+      },
+      stockSnapshotPreTx: stock,
+      stockSnapshotInTx: stock,
+    });
+    deps._state.app_config = {
+      stock_reservation_ledger_control: { enabled: true },
+    };
+    deps._state.stock_reservation_ledger = {
+      '11--SKU-LEDGER': {
+        active: true,
+        complete: true,
+        sku: 'SKU-LEDGER',
+        warehouse: 11,
+        reservedApp: 0,
+        sapDeductedApp: 0,
+      },
+    };
+    const r = await applyRepartoManualCore(deps, {
+      ingresoId: 'ing-ledger',
+      assignments: [{ pedidoId: 'ped-ledger', lineIndex: 0, qtyAsignada: 3 }],
+      eliminations: [],
+    });
+    expect(r.ok).toBe(true);
+    expect(deps._state.stock_reservation_ledger['11--SKU-LEDGER'].reservedApp).toBe(3);
+  });
+
   it('aborta si stockFisicoDep11 bajó entre pre-tx y txn (G1.G02 race)', async () => {
     const stockPreTx = {
       warehouseBreakdown: { 'SKU-A': { 11: 10 } },

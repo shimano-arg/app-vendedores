@@ -49,6 +49,7 @@ from zoneinfo import ZoneInfo
 
 from google.cloud import bigquery
 from google.oauth2 import service_account
+from registro_publico import priv  # noqa: E402
 
 # ============================================================
 # Config
@@ -192,7 +193,7 @@ def fetch_kpis(client: bigquery.Client) -> dict:
           AND {PESCA_FILTER}
     """
     totales = dict(next(iter(client.query(q_totales).result())))
-    log(f'  totales: {totales}')
+    log(f'  totales: {priv(totales)}')
 
     q_target = f"""
         SELECT ROUND(SUM(target_ars), 0) AS target_ars
@@ -201,7 +202,7 @@ def fetch_kpis(client: bigquery.Client) -> dict:
     """
     target_row = next(iter(client.query(q_target).result()), None)
     target_ars = float(dict(target_row).get('target_ars') or 0) if target_row else 0
-    log(f'  target mes: {target_ars}')
+    log(f'  target mes: {priv(target_ars)}')
 
     q_clientes = f"""
         DECLARE hoy DATE DEFAULT CURRENT_DATE('America/Argentina/Buenos_Aires');
@@ -543,7 +544,7 @@ Este correo se ve mejor en HTML. Abrí el tablero completo en Power BI: {POWERBI
         cid=f'<{logo_cid}>',
     )
 
-    log(f'[SMTP] enviando a {MAIL_TO}... subject={subject!r}')
+    log(f'[SMTP] enviando a {MAIL_TO}... subject={priv(subject)!r}')
     with smtplib.SMTP_SSL('smtp.gmail.com', 465, timeout=30) as smtp:
         smtp.login(MAIL_FROM, GMAIL_APP_PASSWORD)
         smtp.send_message(msg)

@@ -1,0 +1,12 @@
+# R24 P5.H — las capturas ad-hoc del script `capture-ui-screenshots.ts`
+# NO se versionan. Los baselines "oficiales" del spec Playwright
+# viven aparte en:
+#   modern/apps/web/e2e/visual-regression.spec.ts-snapshots/
+#
+# Mariano puede commitear puntualmente un PNG si lo marca como
+# "referencia" (y actualiza MATRIZ.md con el path), haciendo
+# `git add -f`.
+moderno/desktop/*.png
+moderno/mobile/*.png
+legacy/desktop/*.png
+legacy/mobile/*.png

@@ -77,9 +77,9 @@ describe('SEC-H4 — fetchStockLiveCore cap MAX_SKUS_PER_REQUEST', () => {
     expect(r.errorCode).toBeUndefined();
     expect(r.reason).toBe('ok');
     expect(r.snapshotFallback).toBe(false);
-    expect(r.slRequests).toBe(5); // 250 / 50 = 5 batches
-    // 5 batches = 5 fetch calls.
-    expect(fetchFn).toHaveBeenCalledTimes(5);
+    expect(r.slRequests).toBe(13); // ceil(250 / 20) = 13 batches
+    // 13 batches = 13 fetch calls.
+    expect(fetchFn).toHaveBeenCalledTimes(13);
     // Todos los 250 SKUs vinieron del live.
     expect(r.skusLive.length).toBe(250);
     expect(r.skusSnapshot.length).toBe(0);

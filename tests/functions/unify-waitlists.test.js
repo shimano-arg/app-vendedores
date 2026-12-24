@@ -630,6 +630,26 @@ describe('unifyWaitlistsCore — §40.5 preservación asigRefs/origen', () => {
     expect(keys).toEqual(['P1|0', 'P2|4']);
   });
 
+  it('la marca de Pedidos recomendados de las dos órdenes queda en la unificada', async () => {
+    const db = makeMockDb();
+    seedRole(db, 'uid-admin', 'admin');
+    const marca = (recId, sku) => ({ recId, sku, qty: 1, at: 'x' });
+    seedWL(db, 'wl-t', { recomendados: [marca('r1', 'A')] });
+    seedWL(db, 'wl-a', { recomendados: [marca('r1', 'A'), marca('r2', 'B')] });
+    await unifyWaitlistsCore(
+      { fbDb: db, now: () => 1000000 },
+      {
+        auth: { uid: 'uid-admin', token: {} },
+        targetWaitlistId: 'wl-t',
+        absorbedWaitlistIds: ['wl-a'],
+      }
+    );
+    expect(db._store.get('revision_waitlist/wl-t').recomendados).toEqual([
+      marca('r1', 'A'),
+      marca('r2', 'B'),
+    ]);
+  });
+
   it('§42 v1404: source=stock-asignado-batch heredado si absorbed lo tenía y target no', async () => {
     const db = makeMockDb();
     seedRole(db, 'uid-admin', 'admin');

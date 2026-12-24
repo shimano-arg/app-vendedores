@@ -17,6 +17,12 @@
  */
 
 import { FICHA_CLASIF_LABELS } from './ficha-cliente-labels.js';
+import {
+  normalizeSegmentacion,
+  SEGMENTACION_FIELD_KEYS,
+  SEGMENTACION_FIELDS,
+  segmentacionLabel,
+} from './ficha-segmentacion.js';
 
 export const SIN_INFO = 'Sin información registrada';
 export const CARGANDO = 'Cargando…';
@@ -180,8 +186,10 @@ export function buildFichaClienteMaster(input) {
     add(ident, 'Tipo en SAP', first(a.sapCardType));
     if (a.sapValid !== undefined || a.sapFrozen !== undefined) {
       const est = [];
-      if (a.sapValid !== undefined) est.push(a.sapValid ? 'Activo' : 'Inactivo');
-      if (a.sapFrozen) est.push('Bloqueado');
+      // SAP manda 'tYES' / 'tNO' como texto: 'tNO' no puede contar como sí.
+      const si = (/** @type {any} */ v) => v === true || txt(v).toUpperCase() === 'TYES';
+      if (txt(a.sapValid)) est.push(si(a.sapValid) ? 'Activo' : 'Inactivo');
+      if (si(a.sapFrozen)) est.push('Bloqueado');
       add(ident, 'Estado en SAP', est.join(' · '));
     }
     add(ident, 'División SAP', first(a.sapDivision));
@@ -207,6 +215,13 @@ export function buildFichaClienteMaster(input) {
     add(com, 'Redes', first(a.redes));
   }
   if (cm) {
+    // Segmentación comercial. "Tipo de cliente" ya se usa arriba para la
+    // categoría de descuentos, por eso acá se aclara que es el tamaño.
+    const seg = normalizeSegmentacion(cm.segmentacionComercial);
+    for (const k of SEGMENTACION_FIELD_KEYS) {
+      const label = k === 'tipoCliente' ? 'Tamaño del cliente' : SEGMENTACION_FIELDS[k].label;
+      add(com, label, seg[k] ? segmentacionLabel(k, seg[k]) : '');
+    }
     add(com, 'Fidelidad', clasif('fidelidad', cm.fidelidad));
     add(com, 'Tamaño', clasif('tamano', cm.tamano));
     add(com, 'Especialización', clasif('especializacion', cm.especializacion));

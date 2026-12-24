@@ -36,6 +36,7 @@ const _VENDOR_PRINCIPAL_KEYWORDS = [
   'MARTIN',
   'PACHI',
   'IOANNIS',
+  'JONATHAN',
 ];
 function normalizeVendorForReport(/** @type {any} */ name) {
   const vn = normVendor(name);

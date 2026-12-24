@@ -6,6 +6,8 @@
 // (~18123-19812) requerirán E2.n.2 y E2.n.3 (regla #14 CLAUDE.md).
 // Cross-scope state: NONE. Sin listeners.
 import { buildExportScope } from '../pure/export-scope.js';
+import { esEmpleadoMaster } from '../pure/master-empleados.js';
+import { esComprobantePdf } from '../pure/rendicion-comprobante.js';
 
 // v1534 (2026-11-02) — alcance por rol de las exportaciones (auditoría 46,
 // Etapa 1). Regla en src/pure/export-scope.js: el vendedor ve solo pedidos de
@@ -218,6 +220,7 @@ window.exportMasterClientes = async function () {
     'FEDERICO CASTELANELLI': 'IOANNIS PALKOUDAKIS',
     'GONZALO DE LA ROSA': 'IOANNIS PALKOUDAKIS',
     'MAURICIO GIL': 'SANTIAGO ESTEBAN',
+    JONATHAN: 'SANTIAGO ESTEBAN',
     PACHI: 'SANTIAGO ESTEBAN',
   };
   function lookupZone(vendorKey) {
@@ -359,15 +362,16 @@ window.exportMasterClientes = async function () {
   // los ~1000 POINTS del padron historico, que no representaba el universo
   // real operable hoy.
   const rows = [];
+  // v1655: los empleados (compras internas) no son de ningún vendedor. No van
+  // con las tiendas: solo el export global los lleva, en una hoja aparte.
+  const rowsEmpleados = [];
+  // Clientes que el Master muestra desde el padrón: su alta SAP no se repite,
+  // aunque sea de otro vendedor (misma regla que getAllStoreEntries).
+  const clavesPadron = new Set();
   POINTS.forEach((p) => {
     const province = p.province || '';
     const localityMap = p.name || '';
     const dept = p.dept || '';
-    const vendor = p.vendor || '';
-    // v331: filtrar por scope de vendor del usuario que exporta.
-    if (!inScope(vendor)) return;
-    const zone = lookupZone(vendor);
-    const vdi = VDE_TO_VDI[vendor] || '';
     const lat = p.lat != null ? p.lat : '';
     const lon = p.lon != null ? p.lon : '';
     // Solo clientes regulares (no prospects, no distribuidores) que pasen
@@ -376,6 +380,14 @@ window.exportMasterClientes = async function () {
       if (!name) return;
       if (typeof isSapConfirmed !== 'function' || !isSapConfirmed(province, localityMap, name))
         return;
+      clavesPadron.add(province.toUpperCase() + '|' + name.toLowerCase());
+      // v1655: vendedor del CLIENTE (reasignaciones incluidas), el mismo que
+      // muestra el Master. Antes salía el de la localidad.
+      const vendorMaster =
+        typeof getEffectiveVendorForClient === 'function'
+          ? getEffectiveVendorForClient(p, name)
+          : p.vendor || '';
+      const vendor = vendorMaster === '__DISTRIBUTOR__' ? '' : vendorMaster;
       const k = 'C|' + province + '|' + localityMap + '|' + name;
       // Estado: habilitado/cancelado/pendiente (legacy contacted set).
       let estado = 'Habilitado'; // por definicion ya esta SAP-confirmado
@@ -401,6 +413,12 @@ window.exportMasterClientes = async function () {
         const altaMatch = altas.find((a) => (a.comercio || a.fantasia || '') === name);
         if (altaMatch) cardCode = altaMatch.cardCodeSap || '';
       }
+      const esEmpleado = esEmpleadoMaster({ vendor, sapCardCode: cardCode });
+      if (esEmpleado) {
+        if (scopeSet !== null) return;
+      } else if (!inScope(vendor)) return; // v331: scope de quien exporta.
+      const zone = lookupZone(vendor);
+      const vdi = VDE_TO_VDI[vendor] || '';
       // v1482 §82: Buyer stats indexado por cardCode SAP.
       const _buyerStats = cardCode ? buyerStatsIdx.get(cardCode) || null : null;
       // v1485 §84 BUG FIX: buscar cmData autoritativo por cardCode. El
@@ -408,7 +426,7 @@ window.exportMasterClientes = async function () {
       // apuntar al doc EQUIVOCADO (ver comment arriba). _findByCard scan por
       // sapCardCode garantiza encontrar el doc con los campos Ficha.
       const _cmDataForFicha = _findByCard(cardCode, clientMasterCache) || cmData;
-      rows.push(
+      (esEmpleado ? rowsEmpleados : rows).push(
         Object.assign(
           {
             'CardCode SAP': cardCode,
@@ -446,12 +464,7 @@ window.exportMasterClientes = async function () {
   //     incluyen para que el export refleje el universo comercial completo
   //     que el gerente esta gestionando, no solo los cerrados en SAP.
   //     Los provisorios pueden no tener direccion todavia -> se aceptan igual.
-  const seen = new Set();
-  rows.forEach((r) => {
-    seen.add(
-      (r.Provincia || '').toString().toUpperCase() + '|' + (r['Nombre tienda'] || '').toLowerCase()
-    );
-  });
+  const seen = clavesPadron;
   if (typeof approvedAltasList !== 'undefined' && approvedAltasList.length) {
     approvedAltasList.forEach((a) => {
       if (!a) return;
@@ -471,8 +484,12 @@ window.exportMasterClientes = async function () {
       if (seen.has(dupKey)) return;
       seen.add(dupKey);
       const vendor = a.assignedVendor || '';
+      const esEmpleado = esEmpleadoMaster({ vendor, sapCardCode: a.cardCodeSap });
+      if (esEmpleado) {
+        if (scopeSet !== null) return;
+      }
       // v331: mismo filtro de scope aplica a altas SAP/provisorias.
-      if (!inScope(vendor)) return;
+      else if (!inScope(vendor)) return;
       const zone = lookupZone(vendor);
       const vdi = VDE_TO_VDI[vendor] || '';
       const loc = a.localidadFinal || a.localidad || '(sin localidad)';
@@ -483,7 +500,7 @@ window.exportMasterClientes = async function () {
       // via Ficha). _findByCard retorna ese doc. Fallback al propio alta `a`
       // si el cliente no está en client_master (ej. provisorio sin cardCode).
       const _altaCmData = a.cardCodeSap ? _findByCard(a.cardCodeSap, clientMasterCache) || a : a;
-      rows.push(
+      (esEmpleado ? rowsEmpleados : rows).push(
         Object.assign(
           {
             'CardCode SAP': a.cardCodeSap || '',
@@ -514,13 +531,15 @@ window.exportMasterClientes = async function () {
   }
 
   // Ordenar por provincia, localidad, nombre.
-  rows.sort((a, b) => {
+  const _porUbicacion = (a, b) => {
     const p = (a.Provincia || '').localeCompare(b.Provincia || '');
     if (p !== 0) return p;
     const l = (a['Localidad (mapa)'] || '').localeCompare(b['Localidad (mapa)'] || '');
     if (l !== 0) return l;
     return (a['Nombre tienda'] || '').localeCompare(b['Nombre tienda'] || '');
-  });
+  };
+  rows.sort(_porUbicacion);
+  rowsEmpleados.sort(_porUbicacion);
 
   if (!rows.length) {
     alert(
@@ -724,8 +743,8 @@ window.exportMasterClientes = async function () {
   // Nombres y orden son fijos. Columnas sin fuente estable quedan vacias
   // (ej. ULTIMA_VISITA/CONTACTO_FECHA requiere agregado adicional desde
   // visits; ver docs/CHANGELOG-exports-columns-refactor.md para el listado).
-  /** @type {Array<Record<string, any>>} */
-  const rowsMariano = rowsFiltered.map((r) => ({
+  /** @type {(r: any) => Record<string, any>} */
+  const _filaMariano = (r) => ({
     CARDCODE_SAP: r['CardCode SAP'] || '',
     NOMBRE_TIENDA: r['Nombre tienda'] || '',
     TIPO_CLIENTE: r.Tipo || '', // v1565: Tipo (Cliente actual / Provisorio).
@@ -763,12 +782,24 @@ window.exportMasterClientes = async function () {
         return '';
       }
     })(),
-  }));
+  });
   const fname = 'Master Clientes_' + scopeLbl + '_' + ts + '.xlsx';
-  await downloadXlsx(fname, [{ name: 'Master Clientes', rows: rowsMariano }]);
+  const hojas = [{ name: 'Master Clientes', rows: rowsFiltered.map(_filaMariano) }];
+  if (rowsEmpleados.length) {
+    hojas.push({
+      name: 'Empleados',
+      rows: rowsEmpleados.map((r) => {
+        const fila = _filaMariano(_fillDash(r));
+        delete fila.VENDEDOR_ASIGNADO;
+        return fila;
+      }),
+    });
+  }
+  await downloadXlsx(fname, hojas);
   showSyncTag(
     rows.length +
       ' clientes exportados' +
+      (rowsEmpleados.length ? ' + ' + rowsEmpleados.length + ' empleados en hoja aparte' : '') +
       (scopeSet === null ? '' : ' (scope: ' + [...scopeSet].join(', ') + ')')
   );
 };
@@ -1455,6 +1486,13 @@ async function exportRendicionesForMonth(anio, monthIdx) {
       } catch (e) {
         console.warn('embebiendo foto rendicion', it.id, e);
       }
+    } else if (r.fotoTicketUrl && typeof r.fotoTicketUrl === 'string' && esComprobantePdf(r)) {
+      // 2026-12-22: factura PDF. No se puede pegar como imagen: va el enlace.
+      try {
+        const cell = row.getCell(FOTO_COL_IDX + 1);
+        cell.value = { text: 'Abrir factura PDF', hyperlink: r.fotoTicketUrl };
+        cell.font = { color: { argb: 'FF0563C1' }, underline: true };
+      } catch (_e) {}
     } else if (r.fotoTicketUrl && typeof r.fotoTicketUrl === 'string') {
       // v711 (2026-08-28): fetch la foto desde Storage y embeberla como imagen.
       try {
@@ -2593,10 +2631,12 @@ async function exportPedidosMesForMonth(anio, monthIdx) {
       if (!l) return;
       const qty = Number(l.qty) || 0;
       const precio = Number(l.priceAtCreation || l.precio || 0);
-      // v1565 (2026-11-18): 8 columnas exactas por pedido Mariano.
+      // v1565 (2026-11-18) + export request: columnas operativas por pedido
+      // Mariano, incluyendo el nombre de fantasia del local.
       rows.push({
         FECHA_DE_PEDIDO: fecha,
         CLIENTE: p.clientName || '',
+        NOMBRE_DE_FANTASIA: nombreLocalFantasia,
         ID_PEDIDO: p._fsId || '',
         SKU: l.code || '',
         NOMBRE_DEL_PRODUCTO: l.desc || l.name || '',
@@ -2604,8 +2644,6 @@ async function exportPedidosMesForMonth(anio, monthIdx) {
         SUBTOTAL: Math.round(qty * precio),
         LOCALIDAD: p.locName || '',
       });
-      // v1565: nombreLocalFantasia + idx siguen computados (no exportados).
-      void nombreLocalFantasia;
       void idx;
       void scope;
     });
@@ -2642,6 +2680,7 @@ window.exportTargetsZonas = async function () {
     'FEDERICO CASTELANELLI': 'IOANNIS PALKOUDAKIS',
     'GONZALO DE LA ROSA': 'IOANNIS PALKOUDAKIS',
     'MAURICIO GIL': 'SANTIAGO ESTEBAN',
+    JONATHAN: 'SANTIAGO ESTEBAN',
     PACHI: 'SANTIAGO ESTEBAN',
   };
   function regionOf(prov) {

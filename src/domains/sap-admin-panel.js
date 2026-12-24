@@ -231,7 +231,7 @@ function renderSapConfig() {
     escapeAttr(seriesId) +
     '" ' +
     (isAdmin ? '' : 'disabled') +
-    ' style="flex:1;padding:9px 12px;border:1.5px solid var(--border-default);border-radius:6px;font-family:Consolas,monospace;font-size:14px;font-weight:700;color:#0c4a6e"/>' +
+    ' style="flex:1;padding:9px 12px;border:1.5px solid var(--border-default);border-radius:6px;font-family:var(--font-app);font-size:14px;font-weight:700;color:#0c4a6e"/>' +
     (isAdmin
       ? '<button class="app-btn-pill app-btn-cyan sap-series-save-btn" onclick="saveSapAppSeries()">Guardar</button>'
       : '') +
@@ -274,9 +274,9 @@ function renderSapConfig() {
     '<div style="background:var(--bg-elevated);border:1px solid var(--border-subtle);border-radius:8px;padding:14px 16px;margin-bottom:14px">' +
     '<div style="font-size:11px;font-weight:800;text-transform:uppercase;letter-spacing:.4px;color:var(--text-secondary);margin-bottom:8px">UDFs que se completan automaticamente</div>' +
     '<table style="width:100%;font-size:11px;border-collapse:collapse">' +
-    '<tr style="background:var(--bg-secondary)"><td style="padding:7px 10px;font-family:Consolas,monospace;font-weight:700;color:var(--color-accent-violet);border-bottom:1px solid var(--border-subtle)">U_AppOrigen</td><td style="padding:7px 10px;border-bottom:1px solid var(--border-subtle)">Constante: <code>SHIMANO_APP_VENDEDORES</code></td></tr>' +
-    '<tr><td style="padding:7px 10px;font-family:Consolas,monospace;font-weight:700;color:var(--color-accent-violet);border-bottom:1px solid var(--border-subtle)">U_AppOrderId</td><td style="padding:7px 10px;border-bottom:1px solid var(--border-subtle)">ID Firestore del pedido (~28 chars). Tambien se copia a <code>NumAtCard</code> como backup legible.</td></tr>' +
-    '<tr style="background:var(--bg-secondary)"><td style="padding:7px 10px;font-family:Consolas,monospace;font-weight:700;color:var(--color-accent-violet)">U_AppBatchId</td><td style="padding:7px 10px">ID unico del lote de export: <code>BATCH-YYYYMMDD-HHMMSS-XXXX</code>. Todos los pedidos de un mismo ZIP comparten este ID.</td></tr>' +
+    '<tr style="background:var(--bg-secondary)"><td style="padding:7px 10px;font-family:var(--font-app);font-weight:700;color:var(--color-accent-violet);border-bottom:1px solid var(--border-subtle)">U_AppOrigen</td><td style="padding:7px 10px;border-bottom:1px solid var(--border-subtle)">Constante: <code>SHIMANO_APP_VENDEDORES</code></td></tr>' +
+    '<tr><td style="padding:7px 10px;font-family:var(--font-app);font-weight:700;color:var(--color-accent-violet);border-bottom:1px solid var(--border-subtle)">U_AppOrderId</td><td style="padding:7px 10px;border-bottom:1px solid var(--border-subtle)">ID Firestore del pedido (~28 chars). Tambien se copia a <code>NumAtCard</code> como backup legible.</td></tr>' +
+    '<tr style="background:var(--bg-secondary)"><td style="padding:7px 10px;font-family:var(--font-app);font-weight:700;color:var(--color-accent-violet)">U_AppBatchId</td><td style="padding:7px 10px">ID unico del lote de export: <code>BATCH-YYYYMMDD-HHMMSS-XXXX</code>. Todos los pedidos de un mismo ZIP comparten este ID.</td></tr>' +
     '</table>' +
     '</div>' +
     // --- Sincronizar catalogo de productos desde SAP ---
@@ -674,19 +674,19 @@ function renderSapServiceLayer() {
   h +=
     '<input id="sl-url" type="text" placeholder="https://shimano-sap.seidor.com.ar:50000" value="' +
     escapeAttr(cfg.url || 'https://shimano-sap.seidor.com.ar:50000') +
-    '" style="width:100%;padding:8px 10px;border:1.5px solid var(--border-default);border-radius:5px;font-size:12px;font-family:Consolas,monospace"/></div>';
+    '" style="width:100%;padding:8px 10px;border:1.5px solid var(--border-default);border-radius:5px;font-size:12px;font-family:var(--font-app)"/></div>';
   h +=
     '<div><label style="font-size:11px;font-weight:700;color:var(--text-secondary);display:block;margin-bottom:4px">Company DB</label>';
   h +=
     '<input id="sl-company" type="text" placeholder="SHIMANO_SAU" value="' +
     escapeAttr(cfg.companyDB || 'SHIMANO_SAU') +
-    '" style="width:100%;padding:8px 10px;border:1.5px solid var(--border-default);border-radius:5px;font-size:12px;font-family:Consolas,monospace"/></div>';
+    '" style="width:100%;padding:8px 10px;border:1.5px solid var(--border-default);border-radius:5px;font-size:12px;font-family:var(--font-app)"/></div>';
   h +=
     '<div><label style="font-size:11px;font-weight:700;color:var(--text-secondary);display:block;margin-bottom:4px">Usuario (UserName)</label>';
   h +=
     '<input id="sl-user" type="text" placeholder="APP_VENDEDORES" value="' +
     escapeAttr(cfg.username || 'APP_VENDEDORES') +
-    '" style="width:100%;padding:8px 10px;border:1.5px solid var(--border-default);border-radius:5px;font-size:12px;font-family:Consolas,monospace"/></div>';
+    '" style="width:100%;padding:8px 10px;border:1.5px solid var(--border-default);border-radius:5px;font-size:12px;font-family:var(--font-app)"/></div>';
   h +=
     '<div><label style="font-size:11px;font-weight:700;color:var(--text-secondary);display:block;margin-bottom:4px">Password</label>';
   h +=
@@ -1067,7 +1067,8 @@ window.enviarPedidosASAPViaServiceLayer = async function (pedidos) {
           /** @type {Array<{code: string, requested: number, available: number, lineIdx: number}>} */
           const degraded = [];
           docLines.forEach((d, idx) => {
-            const avail = map.has(d.ItemCode) ? map.get(d.ItemCode).available : 0;
+            const enMapa = map.get(String(d.ItemCode).toUpperCase());
+            const avail = enMapa ? enMapa.available : 0;
             if ((Number(d.Quantity) || 0) > avail) {
               degraded.push({
                 code: d.ItemCode,

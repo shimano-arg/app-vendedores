@@ -1,0 +1,302 @@
+name: Modern CI Aggregator (R22 Frente D)
+
+# R19 Frente D: aggregator CROSS-WORKFLOW que depende de los gates reales.
+# R20 Frente B §7: suma `pg-sap-outbox` y `Documentation safety` al conjunto.
+# R21 §8: elimina grace-period 90s que interpretaba ausencia como skip
+# legítimo. Ahora la aplicabilidad se determina por CONDICIONES
+# VERIFICABLES (evento + branch + paths) y la ausencia → FAIL explícito.
+# R22 Frente D: suma TODOS los jobs modernos aplicables (no solo 4 legacy):
+#   - Lint + Typecheck + Test + Build (modern/)
+#   - Integration Hono + PG 16 (R14 §7)
+#   - Playwright full (navigation + API-backed)
+#   - Security audit (modern/)
+#   - F8 E2E Aggregator
+#   Si algún job aplicable queda "missing" → FAIL (no acepta SKIP por falta
+#   de infraestructura).
+#
+# Lista de checks aplicables (se calcula en runtime, no se cacha):
+#   Siempre aplicables en PR y en push a main:
+#     - test                     (test-and-lint.yml -> job `test`)
+#     - security-tests           (test-and-lint.yml -> job `security-tests`)
+#     - functions-with-emulator  (test-and-lint.yml -> job `functions-with-emulator`)
+#     - e2e-tests                (test-and-lint.yml -> job `e2e-tests`)
+#   Aplicables cuando el PR/push toca paths de modern/ (changed files):
+#     - Lint + Typecheck + Test + Build (modern/)   (test-modern.yml)
+#     - Integration Hono + PG 16 (R14 §7)           (test-modern.yml)
+#     - Playwright full (navigation + API-backed)   (test-modern.yml)
+#     - Security audit (modern/)                    (test-modern.yml)
+#     - pg-assertions            (modern-pg-assertions.yml)
+#     - pg-sap-outbox            (modern-pg-assertions.yml)
+#     - F8 E2E Aggregator        (f8-e2e-emulator.yml)
+#   Aplicables por path de documentación:
+#     - Documentation safety     (docs-safety.yml, paths **/*.md)
+#
+# Problema R20 (resuelto por R21):
+#   El aggregator anterior tenía un GRACE_SECS=90 que, si pasados 90s un
+#   check seguía "missing", lo contaba como OK asumiendo path-filter. Eso
+#   es un fail-closed INCORRECTO: una falla silenciosa del workflow (ej.
+#   YAML inválido, runner congestión, trigger roto) se volvía PASS.
+#
+# Solución R21 §8 + R22 §8:
+#   - Determinamos la lista de checks aplicables por CONDICIONES
+#     EXPLÍCITAS: evento + branch + path-filter contra changed files.
+#   - Si un check es aplicable y no aparece → FAIL (no "skip legítimo").
+#   - Si un check NO es aplicable (por path-filter) → NO lo esperamos
+#     (no está en la lista).
+#   - Si todos skipped por path → aggregator también skippea (OK trivial).
+#   - Logs claros: para cada check se imprime `expected | actual | reason`.
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: modern-ci-aggregator-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  checks: read
+  actions: read
+  pull-requests: read
+
+jobs:
+  modern-ci-aggregator:
+    name: modern-ci-aggregator
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - name: Checkout (sparse — solo workflows + paths para log)
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+
+      - name: Resolve SHA to inspect
+        id: sha
+        env:
+          EVENT: ${{ github.event_name }}
+          PR_SHA: ${{ github.event.pull_request.head.sha }}
+          PUSH_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT" = "pull_request" ]; then
+            echo "sha=$PR_SHA" >> "$GITHUB_OUTPUT"
+          else
+            echo "sha=$PUSH_SHA" >> "$GITHUB_OUTPUT"
+          fi
+          echo "Evaluating aggregate status for SHA: ${PR_SHA:-$PUSH_SHA}"
+
+      - name: Determine applicable checks (R21 §8)
+        id: applicable
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ steps.sha.outputs.sha }}
+        run: |
+          set -euo pipefail
+          # Base para diff de changed files.
+          if [ "$EVENT" = "pull_request" ] && [ -n "${BASE_SHA:-}" ]; then
+            BASE="$BASE_SHA"
+          else
+            # push a main: diff contra el parent (HEAD^).
+            BASE="$(git rev-parse HEAD^ 2>/dev/null || echo "")"
+          fi
+
+          if [ -n "$BASE" ]; then
+            CHANGED="$(git diff --name-only "$BASE"...HEAD 2>/dev/null || true)"
+          else
+            # Fallback: si no podemos resolver base, consideramos TODO cambiado.
+            # Esto es FAIL-CLOSED: todas las checks path-filtered se vuelven
+            # aplicables (safer side).
+            CHANGED="(all-files-fallback)"
+          fi
+
+          echo "Changed files (sample):"
+          echo "$CHANGED" | head -20
+          echo "---"
+
+          # Reglas de aplicabilidad (deben coincidir exactamente con las
+          # `on.pull_request.paths` de cada workflow invocado).
+          #
+          # SIEMPRE aplicables en PR/push (sin paths filter):
+          #   - test-and-lint.yml (4 jobs legacy).
+          APPLICABLE="test|security-tests|functions-with-emulator|e2e-tests"
+
+          # test-modern.yml: trigger no tiene paths filter global pero los
+          # JOBS internos usan `if: has_modern_changes==true`. Para el
+          # aggregator eso significa: si hay cambios en modern/, los 4 jobs
+          # DEBEN reportar success/failure (no missing). Si no hay cambios,
+          # internamente se skippean y el aggregator los marca OK.
+          MODERN_TOUCHED=false
+          if echo "$CHANGED" | grep -qE '^(modern/|\.github/workflows/test-modern\.yml|\(all-files-fallback\))' ; then
+            MODERN_TOUCHED=true
+            APPLICABLE="$APPLICABLE|Lint + Typecheck + Test + Build (modern/)|Integration Hono + PG 16 (R14 §7)|Playwright full (navigation + API-backed)|Security audit (modern/)"
+          fi
+
+          # modern-pg-assertions.yml trigger paths (hard-coded en el workflow).
+          if echo "$CHANGED" | grep -qE '^(modern/packages/db/|modern/apps/api/src/sap/|modern/apps/api/src/workers/sap-outbox-worker\.ts|modern/apps/api/__tests__/behavior/sap-outbox|\.github/workflows/modern-pg-assertions\.yml|\(all-files-fallback\))' ; then
+            APPLICABLE="$APPLICABLE|pg-assertions|pg-sap-outbox"
+          fi
+
+          # f8-e2e-emulator.yml trigger paths (hard-coded).
+          if echo "$CHANGED" | grep -qE '^(modern/packages/db/migrations/|\.github/workflows/f8-e2e-emulator\.yml|\(all-files-fallback\))' ; then
+            APPLICABLE="$APPLICABLE|F8 E2E Aggregator"
+          fi
+
+          # docs-safety.yml trigger paths (hard-coded).
+          if echo "$CHANGED" | grep -qE '\.md$|^(\.github/workflows/docs-safety\.yml)|\(all-files-fallback\)' ; then
+            APPLICABLE="$APPLICABLE|Documentation safety"
+          fi
+
+          echo "Applicable checks (pipe-separated): $APPLICABLE"
+          echo "applicable=$APPLICABLE" >> "$GITHUB_OUTPUT"
+          echo "modern_touched=$MODERN_TOUCHED" >> "$GITHUB_OUTPUT"
+
+      - name: Wait for applicable checks and evaluate fail-closed
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          SHA: ${{ steps.sha.outputs.sha }}
+          APPLICABLE_PIPE: ${{ steps.applicable.outputs.applicable }}
+        run: |
+          set -euo pipefail
+
+          # Timeout MAX: 30 min cubre el peor caso (e2e + pg concurrentes).
+          # NO hay grace-period para "missing" — si un check aplicable no
+          # aparece en 30 min, FAIL.
+          MAX_SECS=$(( 30 * 60 ))
+          START=$(date +%s)
+          INTERVAL=20
+          ATTEMPT=0
+
+          # Convertir pipe-separated en array (soporta nombres con espacios).
+          IFS='|'
+          read -r -a NAMES <<< "$APPLICABLE_PIPE"
+          unset IFS
+
+          echo "::group::Lista fija de checks aplicables"
+          for n in "${NAMES[@]}"; do echo "  - $n"; done
+          echo "::endgroup::"
+
+          # R22 Frente D: "missing" DEBE bloquear. Un check aplicable que no
+          # emite resultado es tratado como FAIL (no SKIP por ausencia de
+          # infraestructura). Solo un `conclusion: skipped` self-declared
+          # por el propio workflow se cuenta OK.
+          evaluate_once() {
+            local tmp=/tmp/checks.json
+            gh api --paginate \
+              "repos/${GH_REPO}/commits/${SHA}/check-runs?per_page=100" \
+              > "$tmp"
+
+            local missing=()
+            local failed=()
+            local pending=()
+            local ok=()
+            local all_skipped=true
+
+            for name in "${NAMES[@]}"; do
+              local info
+              info=$(jq -c \
+                --arg n "$name" \
+                '.check_runs | map(select(.name==$n)) | sort_by(.started_at) | last' \
+                "$tmp")
+              local expected="$name"
+              local actual="?"
+              local reason="?"
+
+              if [ "$info" = "null" ] || [ -z "$info" ]; then
+                actual="missing"
+                reason="no run encontrado para el SHA — bloquea (R22 §8)"
+                missing+=("$name")
+                all_skipped=false
+                echo "  check[$expected] | expected=success/skipped | actual=$actual | reason=$reason"
+                continue
+              fi
+
+              local status conclusion
+              status=$(echo "$info"   | jq -r '.status')
+              conclusion=$(echo "$info" | jq -r '.conclusion')
+
+              if [ "$status" != "completed" ]; then
+                actual="$status"
+                reason="aún no terminó"
+                pending+=("$name($status)")
+                all_skipped=false
+                echo "  check[$expected] | expected=completed | actual=$actual | reason=$reason"
+                continue
+              fi
+
+              actual="$conclusion"
+              case "$conclusion" in
+                success|neutral)
+                  reason="completed ok"
+                  ok+=("$name")
+                  all_skipped=false
+                  ;;
+                skipped)
+                  # R21 §8: skipped sólo es OK si el workflow lo declara
+                  # explícitamente (el check corrió y se auto-skipped).
+                  reason="completed skipped (self-declared por workflow)"
+                  ok+=("$name")
+                  ;;
+                failure|cancelled|timed_out|action_required|stale)
+                  reason="completed con conclusion fallida"
+                  failed+=("$name($conclusion)")
+                  all_skipped=false
+                  ;;
+                *)
+                  reason="conclusion desconocida (ruta por defecto -> FAIL)"
+                  failed+=("$name($conclusion:unknown)")
+                  all_skipped=false
+                  ;;
+              esac
+              echo "  check[$expected] | expected=success/skipped | actual=$actual | reason=$reason"
+            done
+
+            echo "--- iteration ${ATTEMPT} summary ---"
+            echo "ok:         ${ok[*]:-<none>}"
+            echo "pending:    ${pending[*]:-<none>}"
+            echo "failed:     ${failed[*]:-<none>}"
+            echo "missing:    ${missing[*]:-<none>}"
+            echo "all_skipped: $all_skipped"
+
+            # Fail fast si hay failed.
+            if [ "${#failed[@]}" -gt 0 ]; then
+              return 1
+            fi
+            # Done si no quedan pending ni missing.
+            if [ "${#pending[@]}" -eq 0 ] && [ "${#missing[@]}" -eq 0 ]; then
+              # Si TODOS están skipped (self-declared), el aggregator
+              # también skippea (OK trivial, R22 §3).
+              if [ "$all_skipped" = "true" ]; then
+                echo "::notice title=Modern CI Aggregator::Todos skipped (self-declared) -> aggregator SKIP trivial"
+              fi
+              return 0
+            fi
+            return 2
+          }
+
+          while :; do
+            ATTEMPT=$(( ATTEMPT + 1 ))
+            set +e
+            evaluate_once
+            rc=$?
+            set -e
+            if [ "$rc" = "0" ]; then
+              echo "::notice title=Modern CI Aggregator::Todos los checks aplicables PASS"
+              exit 0
+            fi
+            if [ "$rc" = "1" ]; then
+              echo "::error title=Modern CI Aggregator::Al menos un check aplicable fallo o no emitio resultado"
+              exit 1
+            fi
+            NOW=$(date +%s)
+            ELAPSED=$(( NOW - START ))
+            if [ "$ELAPSED" -ge "$MAX_SECS" ]; then
+              echo "::error title=Modern CI Aggregator::Timeout ${MAX_SECS}s. Checks aplicables NO reportaron resultado — FAIL (fail-closed R22 §8)"
+              exit 1
+            fi
+            sleep "$INTERVAL"
+          done

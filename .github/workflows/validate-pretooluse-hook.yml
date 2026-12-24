@@ -1,0 +1,61 @@
+name: Validate PreToolUse Hook (R11)
+
+on:
+  pull_request:
+    paths:
+      - ".claude/hooks/pre-tool-use-gate.ps1"
+      - ".claude/settings.json"
+      - "tests/powershell/governance/pre-tool-use-gate.tests.ps1"
+      - ".github/workflows/validate-pretooluse-hook.yml"
+  push:
+    branches:
+      - main
+    paths:
+      - ".claude/hooks/pre-tool-use-gate.ps1"
+      - "tests/powershell/governance/pre-tool-use-gate.tests.ps1"
+
+permissions:
+  contents: read
+
+jobs:
+  pretooluse-tests:
+    name: Run PreToolUse hook self-tests
+    # Correr en Windows es lo mas fiel al entorno real (powershell.exe 5.1).
+    # pwsh en ubuntu-latest tambien ejecuta el hook pero las semanticas de
+    # Add-Content/Out-File difieren levemente; mantenemos ambos para cobertura.
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Show PowerShell version
+        shell: powershell
+        run: $PSVersionTable | Format-List
+      - name: Run pre-tool-use-gate.tests.ps1
+        shell: powershell
+        run: |
+          powershell -NoProfile -ExecutionPolicy Bypass -File tests/powershell/governance/pre-tool-use-gate.tests.ps1
+          if ($LASTEXITCODE -ne 0) {
+            Write-Error "PreToolUse hook self-tests failed with exit $LASTEXITCODE"
+            exit $LASTEXITCODE
+          }
+
+  pretooluse-syntax-lint:
+    name: Static parse of hook script
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install PowerShell
+        run: |
+          # pwsh ya viene preinstalado en ubuntu-latest (runners github).
+          pwsh --version
+      - name: Parse hook (AST only, sin ejecutar)
+        shell: pwsh
+        run: |
+          $errors = $null
+          $null = [System.Management.Automation.Language.Parser]::ParseFile(
+            "$PWD/.claude/hooks/pre-tool-use-gate.ps1", [ref]$null, [ref]$errors
+          )
+          if ($errors -and $errors.Count -gt 0) {
+            $errors | ForEach-Object { Write-Output $_ }
+            exit 1
+          }
+          Write-Output "parse OK"

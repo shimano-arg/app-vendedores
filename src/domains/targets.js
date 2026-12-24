@@ -286,7 +286,7 @@ function renderTargetsTable() {
       visitasVal +
       '" oninput="onTgtInputChange(this)"/></td>';
     html +=
-      '<td style="text-align:right;font-weight:800;color:#0369a1;font-family:ui-monospace,Menlo,monospace;background:#f0f9ff" id="tgt-total-' +
+      '<td style="text-align:right;font-weight:800;color:#0369a1;font-family:var(--font-app);background:#f0f9ff" id="tgt-total-' +
       m +
       '">' +
       (totalMes > 0 ? '$' + totalMes.toLocaleString('es-AR') : '-') +

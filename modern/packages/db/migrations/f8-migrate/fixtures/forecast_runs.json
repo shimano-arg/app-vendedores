@@ -1,0 +1,57 @@
+[
+  {
+    "versionId": "sim-v3-2026-11-01",
+    "approach": "statsforecast-v3-sintetico",
+    "generatedAt": "2026-11-01T08:00:00Z",
+    "isCurrent": true,
+    "wapeMedian": 0.28,
+    "nSubfamilias": 2,
+    "nWapeLt03": 1,
+    "nWapeLt05": 2,
+    "updatedAt": "2026-11-01T08:00:00Z",
+    "subfamilias": [
+      {
+        "subfamiliaSlug": "sim-canas-mar",
+        "subfamilia": "SIM CAÑAS MAR",
+        "wape": 0.22,
+        "bias": 0.05,
+        "mae": 12.5,
+        "nObs": 36,
+        "horizon": 6,
+        "backtestH": 6,
+        "backtestWindows": 3,
+        "approach": "statsforecast-v3-sintetico",
+        "forecast": [
+          { "ds": "2026-12-01", "h": 1, "yHat": 50, "piLo": 40, "piHi": 60, "model": "autoarima" },
+          { "ds": "2027-01-01", "h": 2, "yHat": 52, "piLo": 41, "piHi": 63, "model": "autoarima" }
+        ]
+      },
+      {
+        "subfamiliaSlug": "sim-reels-mar",
+        "subfamilia": "SIM REELS MAR",
+        "wape": 0.34,
+        "bias": -0.02,
+        "nObs": 30,
+        "horizon": 6,
+        "approach": "statsforecast-v3-sintetico",
+        "forecast": [
+          { "ds": "2026-12-01", "h": 1, "yHat": 30, "model": "croston" }
+        ]
+      }
+    ]
+  },
+  {
+    "versionId": "sim-v3-2026-10-01",
+    "approach": "statsforecast-v3-sintetico",
+    "generatedAt": "2026-10-01T08:00:00Z",
+    "isCurrent": true,
+    "updatedAt": "2026-10-01T08:00:00Z",
+    "subfamilias": []
+  },
+  {
+    "versionId": "sim-BAD-shape",
+    "approach": "",
+    "generatedAt": "not-a-date",
+    "subfamilias": []
+  }
+]

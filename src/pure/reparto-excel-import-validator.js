@@ -208,6 +208,7 @@ export function validateRepartoExcelImport(filas, repartosActivos) {
 
     const asignadoNuevo = Number(row.Asignado || 0) || 0;
     const eliminarNuevo = Number(row.Eliminar || 0) || 0;
+    const tieneCambios = asignadoNuevo > 0 || eliminarNuevo > 0;
 
     // 2. Duplicados (misma clave 2+ veces).
     const key = matchKey(repartoId, cardCode, sku);
@@ -228,9 +229,10 @@ export function validateRepartoExcelImport(filas, repartosActivos) {
       continue;
     }
 
-    // 3. Reparto cerrado (status != pending/in_progress).
+    // 3. Reparto cerrado (status != pending/in_progress). Acá y en el 4, una fila
+    // sin cantidades no pide nada: si el cliente ya no espera, se ignora.
     const reparto = indexRepartoId.get(repartoId);
-    if (reparto) {
+    if (reparto && tieneCambios) {
       const status = String(reparto.status || '').toLowerCase();
       if (status !== 'pending' && status !== 'in_progress' && status !== '') {
         errores.push({
@@ -254,6 +256,7 @@ export function validateRepartoExcelImport(filas, repartosActivos) {
     // 4. Not found: clave no matchea ningún reparto activo.
     const matched = indexMatch.get(key);
     if (!matched) {
+      if (!tieneCambios) continue;
       errores.push({
         rowIndex: rowIdx,
         type: 'not_found',
@@ -318,7 +321,6 @@ export function validateRepartoExcelImport(filas, repartosActivos) {
     }
 
     // Match válido.
-    const tieneCambios = asignadoNuevo > 0 || eliminarNuevo > 0;
     reconocidas.push({
       rowIndex: rowIdx,
       repartoId: String(matched.reparto._id),

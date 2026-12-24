@@ -155,6 +155,7 @@ window.cancelPedido = function () {
   const keyToDelete = currentOrderKey;
   // 1) Local: borrar la key del objeto en memoria + localStorage.
   delete orders[keyToDelete];
+  if (window._soltarOrdenEspera) window._soltarOrdenEspera(keyToDelete);
   try {
     localStorage.setItem(ORDERS_KEY, JSON.stringify(orders));
   } catch (_e) {}
@@ -241,6 +242,7 @@ window.openReviewDialog = function (mode) {
   const feSel = document.getElementById('rv-forma-entrega');
   if (feSel) feSel.value = '';
   [
+    'rv-observaciones',
     'rv-transp-nombre',
     'rv-transp-direccion',
     'rv-cliente-direccion',
@@ -450,6 +452,8 @@ window.validateReviewAndPasarAPendientes = async function () {
     });
     // Limpiar cualquier error anterior visible.
     showReviewError('');
+    // Cada borrador tiene su orden en espera: cargar la de este antes de compararla.
+    if (window._usarBorrador) window._usarBorrador(currentOrderKey);
     // 1) Sanity: hay pedido con lineas?
     let ord = [];
     if (currentOrderClient && currentOrderClient.stage === 'pending') {
@@ -1356,12 +1360,14 @@ function renderReviewLines() {
       badgeReview +
       badgeNoStock +
       '</div>';
+    html += '<span class="m-solo m-rotulo">Precio</span>';
     html +=
       '<input type="number" min="0" step="any" value="' +
       p +
       '" placeholder="$" onchange="setOrderPrice(\'' +
       escapeAttr(l.code) +
       '\', this.value);renderReviewLines()" title="Precio unitario"/>';
+    html += '<span class="m-solo m-rotulo">Cant.</span>';
     html +=
       '<input type="number" min="0" step="1" value="' +
       q +

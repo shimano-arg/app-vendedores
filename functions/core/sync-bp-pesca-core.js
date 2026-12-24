@@ -39,6 +39,7 @@
 // envuelven fetch SAP (load /States, fetch /BusinessPartners, orquestador).
 // Captura e.cause.code (SELF_SIGNED_CERT_IN_CHAIN, ECONN*, ENOTFOUND, timeout)
 // manteniendo e.message como prefijo compat.
+import { createHash } from 'node:crypto';
 import { formatFetchError } from './fetch-error-format.js';
 
 /* --------------------------------------------------------------------
@@ -203,12 +204,14 @@ export async function loadArProvincesMap({ sapConfig, cookie, log }) {
  * @param {{url: string}} params.sapConfig
  * @param {string} params.cookie
  * @param {(msg: string, ctx?: any) => void} [params.log]
+ * @param {string} [params.desde] YYYY-MM-DD: solo clientes modificados desde ese día.
  * @returns {Promise<{bps: Array<any>, slRequests: number, pages: number, error: string|null}>}
  */
-export async function fetchBpPescaFromSl({ sapConfig, cookie, log }) {
+export async function fetchBpPescaFromSl({ sapConfig, cookie, log, desde }) {
   const _log = log || (() => {});
   const typeFilter = "(CardType eq 'cCustomer' or CardType eq 'cLid')";
-  const initialPath = '/b1s/v1/BusinessPartners?$filter=' + encodeURIComponent(typeFilter);
+  const filtro = desde ? `${typeFilter} and UpdateDate ge '${desde}'` : typeFilter;
+  const initialPath = '/b1s/v1/BusinessPartners?$filter=' + encodeURIComponent(filtro);
   /** @type {Array<any>} */
   const bps = [];
   let path = initialPath;
@@ -579,6 +582,61 @@ export function buildBpBasePayload(bp, provincesMap, FieldValue) {
 }
 
 /**
+ * Huella de lo que dice SAP de un cliente. Se guarda en la ficha para saber si
+ * SAP cambió desde la última vez, sin confundirlo con ediciones hechas en la app.
+ *
+ * @param {Record<string, any>} payload salida de buildBpBasePayload
+ */
+export function huellaSap(payload) {
+  const { syncedAt: _s, updatedAt: _u, ...datos } = payload;
+  const ordenado = Object.keys(datos)
+    .sort()
+    .map((k) => [k, datos[k]]);
+  return createHash('sha1').update(JSON.stringify(ordenado)).digest('hex');
+}
+
+/**
+ * true si la ficha ya tiene todos los valores del payload (sin contar fechas
+ * de sincronización).
+ *
+ * @param {Record<string, any>} payload
+ * @param {any} ficha
+ */
+function sinCambios(payload, ficha) {
+  return Object.keys(payload).every(
+    (k) => k === 'syncedAt' || k === 'updatedAt' || payload[k] === ficha[k]
+  );
+}
+
+/**
+ * Descarta los clientes que no son de pesca y los que SAP no tocó desde la
+ * última vez. Lee solo las fichas de esos clientes, no toda la colección.
+ *
+ * @param {{fbDb: any, bps: any[], provincesMap: Record<string, string>, FieldValue: any}} p
+ * @returns {Promise<any[]>}
+ */
+export async function filtrarBpsConCambios({ fbDb, bps, provincesMap, FieldValue }) {
+  const pesca = bps.filter((bp) => PESCA_DIVISION_VALUES.has(getBpDivision(bp)));
+  /** @type {Map<string, string>} */
+  const huellas = new Map();
+  for (let i = 0; i < pesca.length; i += 30) {
+    const codigos = pesca.slice(i, i + 30).map((bp) => String(bp.CardCode || '').trim());
+    const snap = await fbDb
+      .collection('client_applications')
+      .where('cardCodeSap', 'in', codigos)
+      .get();
+    snap.forEach((/** @type {any} */ d) => {
+      const data = d.data() || {};
+      if (data.sapSyncHash) huellas.set(data.cardCodeSap, data.sapSyncHash);
+    });
+  }
+  return pesca.filter((bp) => {
+    const { payload, cardcode } = buildBpBasePayload(bp, provincesMap, FieldValue);
+    return huellas.get(cardcode) !== huellaSap(payload);
+  });
+}
+
+/**
  * Aplica guards v299+/v300+ sobre un payload cuando hay match existente.
  * Preserva fantasia manual + provincia/localidad bloqueadas por provinciaLocSource.
  *
@@ -659,7 +717,7 @@ export function applyManualFieldPreservation(payload, match, cardcode, cardname)
  * @param {Record<string, string>} [params.provincesMap]
  * @param {boolean} [params.dryRun]
  * @param {(msg: string, ctx?: any) => void} [params.log]
- * @returns {Promise<{created: number, updated_prov_to_conf: number, updated_existing: number, skipped_unknown_vendor: number, skipped_not_pesca: number}>}
+ * @returns {Promise<{created: number, updated_prov_to_conf: number, updated_existing: number, skipped_unknown_vendor: number, skipped_not_pesca: number, unchanged: number}>}
  */
 export async function upsertBpPescaToFirestore(params) {
   const { fbDb, FieldValue, bps } = params;
@@ -673,6 +731,7 @@ export async function upsertBpPescaToFirestore(params) {
     updated_existing: 0,
     skipped_unknown_vendor: 0,
     skipped_not_pesca: 0,
+    unchanged: 0,
   };
   // Diagnóstico sample (Python v285+/v286+).
   if (bps.length) {
@@ -690,6 +749,7 @@ export async function upsertBpPescaToFirestore(params) {
     }
     const built = buildBpBasePayload(bp, provincesMap, FieldValue);
     const { payload, cardcode, cardname } = built;
+    payload.sapSyncHash = huellaSap(payload);
     const match = findMatch(bp, existingApps, { log: _log });
     const preservation = applyManualFieldPreservation(payload, match, cardcode, cardname);
     for (const line of preservation.logs) _log(line);
@@ -781,6 +841,9 @@ export async function upsertBpPescaToFirestore(params) {
           cardcode +
           (wasFuzzy ? ' [AUTO-FUZZY ' + Number(match.__fuzzy_score || 0).toFixed(3) + ']' : '')
       );
+    } else if (sinCambios(payload, match)) {
+      // Cada escritura también viaja a BigQuery: no reescribir lo mismo.
+      stats.unchanged++;
     } else {
       // UPDATE existing.
       if (dryRun) {
@@ -819,8 +882,10 @@ export async function upsertBpPescaToFirestore(params) {
  *   saltea el gate dry-run del flag `bpSyncByCF` (boton manual "Sincronizar con
  *   SAP" del Master de Clientes, siempre escribe). No toca el flag ni la corrida
  *   programada (que no lo pasa). `forceDryRun=true` sigue ganando.
+ * @param {string} [params.desde] YYYY-MM-DD: modo incremental. Trae solo lo que
+ *   SAP modificó desde ese día y escribe solo lo que cambió.
  * @param {(msg: string, ctx?: any) => void} [params.log]
- * @returns {Promise<{ok: boolean, stats?: any, error?: string, slRequests: number, bpSyncByCFFlag: boolean, dryRun: boolean, fetchError?: string|null}>}
+ * @returns {Promise<{ok: boolean, stats?: any, error?: string, slRequests: number, bpSyncByCFFlag: boolean, dryRun: boolean, fetchError?: string|null, revisados?: number}>}
  */
 export async function syncBpPesca(params) {
   const { fbDb, FieldValue, sapConfig, cookie } = params;
@@ -848,6 +913,9 @@ export async function syncBpPesca(params) {
   );
   let slRequests = 0;
   try {
+    if (params.desde) {
+      return await syncBpPescaIncremental({ ...params, dryRun, bpSyncByCFFlag, log: _log });
+    }
     const provRes = await loadArProvincesMap({ sapConfig, cookie, log: _log });
     slRequests += provRes.slRequests;
     const bpRes = await fetchBpPescaFromSl({ sapConfig, cookie, log: _log });
@@ -909,4 +977,31 @@ export async function syncBpPesca(params) {
     _log('[bp] FATAL sync BPs pesca: ' + msg + '. Sigo sin abortar el sync general.');
     return { ok: false, error: msg, slRequests, bpSyncByCFFlag, dryRun };
   }
+}
+
+/**
+ * Variante incremental de syncBpPesca. Si SAP corta la lista o no da las
+ * provincias, no escribe nada: la próxima corrida lo retoma.
+ *
+ * @param {any} p
+ */
+async function syncBpPescaIncremental(p) {
+  const { fbDb, FieldValue, sapConfig, cookie, desde, dryRun, bpSyncByCFFlag, log } = p;
+  const base = { ok: true, bpSyncByCFFlag, dryRun };
+  const bpRes = await fetchBpPescaFromSl({ sapConfig, cookie, log, desde });
+  let slRequests = bpRes.slRequests;
+  const revisados = bpRes.bps.length;
+  if (bpRes.error || !revisados) {
+    return { ...base, slRequests, revisados, fetchError: bpRes.error };
+  }
+  const provRes = await loadArProvincesMap({ sapConfig, cookie, log });
+  slRequests += provRes.slRequests;
+  if (provRes.error) return { ...base, slRequests, revisados, fetchError: provRes.error };
+
+  const provincesMap = provRes.map;
+  const bps = await filtrarBpsConCambios({ fbDb, bps: bpRes.bps, provincesMap, FieldValue });
+  const stats = bps.length
+    ? await upsertBpPescaToFirestore({ fbDb, FieldValue, bps, provincesMap, dryRun, log })
+    : undefined;
+  return { ...base, stats, slRequests, revisados, fetchError: null };
 }

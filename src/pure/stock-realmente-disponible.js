@@ -49,7 +49,19 @@ import { getStockBreakdown, invalidateStockBreakdownCache } from './stock-breakd
  *   reservan stock — las items del CPST ya estaban reservadas como ASIG para el
  *   cliente, y pasar al waitlist no debe liberarlas (sino otro VDE las robaria).
  *   Entries normales (VDE carga pedido manual) NO reservan — son pre-carga.
+ * @property {boolean} [snapshotAgregados] Usar los totales del servidor (ver stock-agregados-deps.js).
+ * @property {(sku: string) => number} [getAsignadaBySku]
+ * @property {(sku: string) => number} [getConfirmadaBySku]
  */
+
+/**
+ * @param {((sku: string) => number) | undefined} fn
+ * @param {string} sku
+ * @returns {number}
+ */
+function _agregado(fn, sku) {
+  return typeof fn === 'function' ? Number(fn(sku)) || 0 : 0;
+}
 
 /**
  * Estados que reservan stock. `confirmed` fue enviado a SAP pero aun no
@@ -59,11 +71,9 @@ const _STATES_QUE_RESERVAN = new Set(['confirmed', 'BO', 'ASIG']);
 
 // v957/v959: constantes para expiracion de reserva.
 // v1198 (2026-10-08): bajado 15 -> 7 dias por pedido Mariano. Aplica ASIG + confirmed.
-// v1388 (2026-10-21): BO NO vence a los 7 dias (regla CLAUDE.md §37). Hard cap
-// de 90 dias como red de seguridad. confirmed sigue con 7 dias pero con hard
-// cap de 60 dias sobre confirmedAt (regla §38). ASIG no cambia.
+// v1388 (2026-10-21): confirmed sigue con 7 dias pero con hard cap de 60 dias
+// sobre confirmedAt (regla §38). ASIG no cambia. El BO no vence.
 const RESERVA_TTL_DAYS = 7;
-const _BO_TTL_DAYS = 90; // §37: BO no vence a 7d, red seguridad a 90d.
 const CONFIRMED_HARD_CAP_DAYS = 60; // §38: aunque confirmedAt reciente, 60d es el tope duro.
 // v8 §E1 (2026-11-17 Reparto dep 12): hard cap para líneas enTransito.
 // ASIG+enTransito: 30d. confirmed+enTransito: usa CONFIRMED_HARD_CAP_DAYS (60d).
@@ -163,8 +173,6 @@ export function lineReservesStock(line, nowMs, pedido, opts) {
     // v1392 (2026-10-21, CLAUDE.md §40 reemplaza §34): BO NO reserva stock.
     // El back order es cola de clientes esperando reparto + base de forecast.
     // Reservan solo ASIG + confirmed + waitlistCpst.
-    // El TTL §37 90d sobre createdAt se mantiene en el bucket backorderApp
-    // (para filtrar cola y forecast) pero NO afecta reservas.
     return false;
   }
   if (state === 'confirmed') {
@@ -337,6 +345,15 @@ export function getStockPorCliente(sku, cardCode, deps, opts) {
       }
     }
   }
+  // Reservas de pedidos que este usuario no puede cargar (otros vendedores):
+  // lo que suma el total del servidor por encima de lo que se ve acá.
+  if (deps && deps.snapshotAgregados === true) {
+    reservadasPorOtros +=
+      Math.max(
+        0,
+        _agregado(deps.getConfirmadaBySku, skuUp) - b.confirmadasSinFacturar.totalFisico
+      ) + Math.max(0, _agregado(deps.getAsignadaBySku, skuUp) - b.asignadas.totalFisico);
+  }
   return {
     fisico,
     reservadasPorCliente,
@@ -390,7 +407,11 @@ export function getStockPorClienteMemo(sku, cardCode, deps, opts) {
     skuUp && deps && typeof deps.getStockFisico === 'function'
       ? Number(deps.getStockFisico(skuUp)) || 0
       : 0;
-  const key = skuUp + '|' + ccUp + '|' + fisico;
+  const agregados =
+    deps.snapshotAgregados === true
+      ? _agregado(deps.getConfirmadaBySku, skuUp) + '/' + _agregado(deps.getAsignadaBySku, skuUp)
+      : '';
+  const key = skuUp + '|' + ccUp + '|' + fisico + '|' + agregados;
 
   let bucket = _stockPorClienteMemo.get(pedidos);
   const now = Date.now();

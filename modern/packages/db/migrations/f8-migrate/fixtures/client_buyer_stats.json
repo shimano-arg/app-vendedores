@@ -1,0 +1,80 @@
+[
+  {
+    "cardCode": "CARD-0001",
+    "cardName": "CLIENTE SINTETICO UNO",
+    "provincia": "BUENOS AIRES",
+    "localidad": "LA PLATA",
+    "direccion": "CALLE SIM 100",
+    "lastRunAt": "2026-11-28T06:00:00Z",
+    "updatedAt": "2026-11-28T06:00:00Z",
+    "stats_3m": {
+      "montoTotal": 150000,
+      "montoBruto": 160000,
+      "notasCreditoArs": -10000,
+      "notasCreditoCount": 1,
+      "facturasCount": 5,
+      "montoPromedio": 30000,
+      "primeraCompra": "2026-08-01",
+      "ultimaCompra": "2026-11-15",
+      "frecuenciaDias": 22.5,
+      "facturasPorMes": 1.67,
+      "diasDesdeUltima": 13,
+      "topSku": [
+        { "sku": "SIM-PRD-001", "nombre": "Producto sim 1", "qty": 10, "monto": 50000, "pctMonto": 33.33, "categoria": "CANAS" },
+        { "sku": "SIM-PRD-002", "nombre": "Producto sim 2", "qty": 5,  "monto": 25000, "pctMonto": 16.67, "categoria": "REELS" }
+      ],
+      "topCategoria": [
+        { "categoria": "CANAS", "monto": 50000, "pctMonto": 33.33 },
+        { "categoria": "REELS", "monto": 25000, "pctMonto": 16.67 }
+      ]
+    },
+    "stats_6m": {
+      "montoTotal": 320000,
+      "montoBruto": 340000,
+      "notasCreditoArs": -20000,
+      "notasCreditoCount": 2,
+      "facturasCount": 11,
+      "montoPromedio": 29090,
+      "primeraCompra": "2026-05-01",
+      "ultimaCompra": "2026-11-15",
+      "facturasPorMes": 1.83,
+      "topSku": [],
+      "topCategoria": []
+    }
+  },
+  {
+    "cardCode": "CARD-0003",
+    "cardName": "CLIENTE SINTETICO TRES",
+    "provincia": "CORDOBA",
+    "updatedAt": "2026-11-27T06:00:00Z",
+    "stats_12m": {
+      "montoTotal": 800000,
+      "montoBruto": 820000,
+      "notasCreditoArs": -20000,
+      "notasCreditoCount": 1,
+      "facturasCount": 20,
+      "montoPromedio": 40000,
+      "primeraCompra": "2025-12-01",
+      "ultimaCompra": "2026-11-20",
+      "facturasPorMes": 1.67,
+      "topSku": [],
+      "topCategoria": []
+    }
+  },
+  {
+    "cardCode": "CARD-9999-ORPHAN",
+    "cardName": "HUERFANO",
+    "updatedAt": "2026-11-28T06:00:00Z",
+    "stats_3m": {
+      "montoTotal": 0,
+      "montoBruto": 0,
+      "notasCreditoArs": 0,
+      "notasCreditoCount": 0,
+      "facturasCount": 0,
+      "montoPromedio": 0,
+      "facturasPorMes": 0,
+      "topSku": [],
+      "topCategoria": []
+    }
+  }
+]

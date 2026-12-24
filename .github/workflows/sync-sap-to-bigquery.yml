@@ -1,11 +1,14 @@
 name: Sync SAP to BigQuery
+# El reloj distingue las dos corridas por este título.
+run-name: Sync SAP to BigQuery (${{ inputs.modo }})
 
 # Owner: Mariano
 # SLA: ver schedule — tolerar 1 fallo
 # Criticality: critical
 # On failure: 3 fallos seguidos → email a Owner
 
-# Corre cada 30 min. Complementa al sync-sap-catalog-stock.yml (que va a
+# Una recarga completa por noche y, en días hábiles, varias corridas de
+# novedades (scripts/bq_incremental.py). Complementa al sync-sap-catalog-stock.yml (que va a
 # Firestore para el frontend). Este va directo a BigQuery para el pipeline
 # Power BI:
 #
@@ -21,21 +24,15 @@ name: Sync SAP to BigQuery
 #                              backfill 2026-07-07.
 
 on:
-  schedule:
-    # v757 (2026-08-31): vuelta a cada 30 min (era cada 15 desde v508).
-    # Motivo: los weekends GitHub Actions cron scheduler skipea runs cuando
-    # el runner esta saturado — el 2026-08-31 hubo un gap de 4.5 horas sin
-    # sync (Mariano reporto facturas ausentes en tablero SAR). Con intervalo
-    # de 15 min contra runs de 33-37 min, la concurrency guard skipea 100%
-    # de las alternantes; el intervalo real efectivo era ~30 min anyway.
-    # Volver a 30 min explicito reduce load del GH scheduler + hace explicito
-    # el intervalo real.
-    #
-    # Offset :08/:38 para NO chocar con sync-sap-catalog-stock (que corre en
-    # :02/:07/:12/:17/... cada 5 min).
-    - cron: '8,38 * * * *'
+  # El horario lo lleva relojGithubCF (functions/core/reloj-github-core.js).
   workflow_dispatch:
     inputs:
+      modo:
+        description: 'completa = 12 meses; novedades = solo lo que pudo cambiar'
+        type: choice
+        options: [completa, novedades]
+        required: false
+        default: completa
       dry_run:
         description: 'Modo dry-run (no escribe a BigQuery, solo loguea)'
         type: boolean
@@ -51,9 +48,9 @@ on:
         required: false
         default: '0'
       history_months:
-        description: 'Meses de historial de Invoices/Quotations (default 24)'
+        description: 'Meses de historial de Invoices/Quotations'
         required: false
-        default: '24'
+        default: '12'
 
 permissions:
   contents: read
@@ -99,6 +96,7 @@ jobs:
         env:
           FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
           SAP_SL_PASSWORD: ${{ secrets.SAP_SL_PASSWORD }}
+          MODO: ${{ inputs.modo }}
           DRY_RUN: ${{ inputs.dry_run }}
           SL_INSECURE: ${{ inputs.sl_insecure }}
           SL_MAX_DOCS: ${{ inputs.max_docs }}
@@ -143,8 +141,8 @@ jobs:
               f"Power BI muestra datos viejos para toda la organización.\n\n"
               f"Revisa los logs del run para causa raiz (conexion SL, SSL,\n"
               f"HTTP 400 por schema items, timeout, etc.).\n\n"
-              f"Si el fallo persiste cada 30 min, considerar pausar el cron\n"
-              f"(comentar schedule en .github/workflows/sync-sap-to-bigquery.yml)\n"
+              f"Si el fallo persiste, considerar quitar el trabajo de TRABAJOS\n"
+              f"(functions/core/reloj-github-core.js)\n"
               f"hasta resolver la causa."
           )
           msg = MIMEText(body, 'plain', 'utf-8')

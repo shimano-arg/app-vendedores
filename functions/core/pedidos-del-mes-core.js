@@ -31,7 +31,9 @@
 
 const DS = 'app-vendedores-shimano.shimano_app';
 const T_VENTAS = `\`${DS}.v_ventas_lineas\``;
-const T_ALTAS = `\`${DS}.client_applications_raw_raw_latest\``;
+// Localidad del cliente: la copia por hora de las fichas (mejora de velocidad
+// 1), que lee la mitad que la vista _raw_latest y tiene los mismos datos.
+const T_ALTAS_VIGENTE = `\`${DS}.client_applications_vigente\``;
 const TZ_ART = 'America/Argentina/Buenos_Aires';
 
 export const CACHE_TTL_MS = 10 * 60 * 1000;
@@ -136,7 +138,7 @@ export function normalizePeriodo(data, nowMs) {
  */
 export const VDI_PARTNERS_FALLBACK = Object.freeze({
   'IOANNIS PALKOUDAKIS': ['FEDERICO CASTELANELLI', 'GONZALO DE LA ROSA'],
-  'SANTIAGO ESTEBAN': ['MAURICIO GIL', 'PACHI'],
+  'SANTIAGO ESTEBAN': ['MAURICIO GIL', 'PACHI', 'JONATHAN'],
 });
 
 /**
@@ -205,7 +207,7 @@ WITH loc AS (
       NULLIF(TRIM(JSON_VALUE(data, '$.localidadFinal')), ''),
       NULLIF(TRIM(JSON_VALUE(data, '$.localidad')), '')
     )) AS localidad
-  FROM ${T_ALTAS}
+  FROM ${T_ALTAS_VIGENTE}
   WHERE JSON_VALUE(data, '$.cardCodeSap') IS NOT NULL
   GROUP BY 1
 )
@@ -347,6 +349,128 @@ export function agruparFacturacion(rows) {
   };
 }
 
+/** Cantidad de meses de la vista Matriz (terminando en el mes actual). */
+export const MESES_MATRIZ = 12;
+
+/**
+ * Los últimos `n` meses hasta `actual` inclusive, del más viejo al más nuevo.
+ * @param {{ anio: number, mes: number }} actual
+ * @param {number} [n]
+ * @returns {{ anio: number, mes: number }[]}
+ */
+export function mesesHasta(actual, n = MESES_MATRIZ) {
+  const fin = actual.anio * 12 + (actual.mes - 1);
+  const out = [];
+  for (let k = fin - n + 1; k <= fin; k++)
+    out.push({ anio: Math.floor(k / 12), mes: (k % 12) + 1 });
+  return out;
+}
+
+/**
+ * Matriz: facturado neto por cliente y mes contable en el rango. Valores del
+ * usuario solo como parámetros. Mes codificado como anio*12+mes.
+ * @param {{ anio: number, mes: number }[]} meses
+ * @param {{ nacional: boolean, vendedor: string|null, vendedores?: string[] }} alcance
+ * @returns {BqQuery}
+ */
+export function buildMatrizQuery(meses, alcance) {
+  const vendedores = Array.isArray(alcance.vendedores)
+    ? alcance.vendedores
+    : alcance.vendedor
+      ? [alcance.vendedor]
+      : [];
+  if (!alcance.nacional && vendedores.length === 0) {
+    throw mkErr('permission-denied', 'alcance sin vendedores');
+  }
+  const a = meses[0];
+  const b = meses[meses.length - 1];
+  return {
+    query: `-- pedidosDelMes:matriz
+WITH loc AS (
+  SELECT
+    JSON_VALUE(data, '$.cardCodeSap') AS card_code,
+    ANY_VALUE(COALESCE(
+      NULLIF(TRIM(JSON_VALUE(data, '$.localidadFinal')), ''),
+      NULLIF(TRIM(JSON_VALUE(data, '$.localidad')), '')
+    )) AS localidad
+  FROM ${T_ALTAS_VIGENTE}
+  WHERE JSON_VALUE(data, '$.cardCodeSap') IS NOT NULL
+  GROUP BY 1
+)
+SELECT
+  v.card_code,
+  ANY_VALUE(v.card_name) AS card_name,
+  ANY_VALUE(UPPER(TRIM(v.assigned_vendor))) AS vendedor,
+  ANY_VALUE(v.provincia_cliente) AS provincia,
+  ANY_VALUE(loc.localidad) AS localidad,
+  v.anio_contable AS anio,
+  v.mes_contable AS mes,
+  SUM(v.importe_linea_ars) AS ars
+FROM ${T_VENTAS} v
+LEFT JOIN loc ON loc.card_code = v.card_code
+WHERE v.is_pesca = TRUE
+  AND v.assigned_vendor IS NOT NULL
+  AND v.anio_contable * 12 + v.mes_contable BETWEEN @desde AND @hasta
+  AND (COALESCE(ARRAY_LENGTH(@vendedores), 0) = 0 OR UPPER(TRIM(v.assigned_vendor)) IN UNNEST(@vendedores))
+GROUP BY v.card_code, v.anio_contable, v.mes_contable`,
+    params: { desde: a.anio * 12 + a.mes, hasta: b.anio * 12 + b.mes, vendedores },
+    types: { desde: 'INT64', hasta: 'INT64', vendedores: ['STRING'] },
+  };
+}
+
+/**
+ * @typedef {{ cardCode: string, nombre: string, localidad: string, provincia: string,
+ *   vendedor: string, porMes: number[], totalArs: number, mesesConCompra: number }} ClienteMatriz
+ */
+
+/**
+ * Arma la matriz desde las filas (cliente, mes). Puro. Un mes neto negativo
+ * (nota de crédito) se conserva pero no cuenta como mes con compra.
+ * @param {any[]} rows
+ * @param {{ anio: number, mes: number }[]} meses
+ * @returns {{ clientes: ClienteMatriz[], totalesMes: number[], kpis: { clientes: number, ars: number } }}
+ */
+export function agruparMatriz(rows, meses) {
+  /** @type {Map<number, number>} */
+  const idx = new Map(meses.map((m, i) => [m.anio * 12 + m.mes, i]));
+  /** @type {Map<string, ClienteMatriz>} */
+  const porCliente = new Map();
+  for (const r of rows || []) {
+    if (!r) continue;
+    const cc = txt(r.card_code);
+    const i = idx.get(num(r.anio) * 12 + num(r.mes));
+    if (!cc || i === undefined) continue;
+    let c = porCliente.get(cc);
+    if (!c) {
+      c = {
+        cardCode: cc,
+        nombre: txt(r.card_name) || cc,
+        localidad: txt(r.localidad),
+        provincia: txt(r.provincia),
+        vendedor: txt(r.vendedor),
+        porMes: meses.map(() => 0),
+        totalArs: 0,
+        mesesConCompra: 0,
+      };
+      porCliente.set(cc, c);
+    }
+    c.porMes[i] = r2(c.porMes[i] + num(r.ars));
+  }
+  const totalesMes = meses.map(() => 0);
+  let total = 0;
+  const clientes = [...porCliente.values()];
+  for (const c of clientes) {
+    c.totalArs = r2(c.porMes.reduce((a, x) => a + x, 0));
+    c.mesesConCompra = c.porMes.filter((x) => x > 0).length;
+    c.porMes.forEach((x, i) => {
+      totalesMes[i] = r2(totalesMes[i] + x);
+    });
+    total += c.totalArs;
+  }
+  clientes.sort((a, b) => b.totalArs - a.totalArs || a.nombre.localeCompare(b.nombre));
+  return { clientes, totalesMes, kpis: { clientes: clientes.length, ars: r2(total) } };
+}
+
 /**
  * @param {PedidosDelMesDeps} deps
  * @param {{ auth: any, data: any }} params
@@ -358,7 +482,10 @@ export async function pedidosDelMesCore(deps, params) {
   const { auth, data } = params || {};
   if (!auth || !auth.uid) throw mkErr('unauthenticated', 'login requerido');
 
+  const vista = data && data.vista !== undefined ? data.vista : 'mes';
+  if (vista !== 'mes' && vista !== 'matriz') throw mkErr('invalid-argument', 'vista desconocida');
   const alcance = resolveAlcance(await deps.getUserRole(auth.uid));
+  if (vista === 'matriz') return matrizCore(deps, auth, alcance, now);
   const periodo = normalizePeriodo(data, now);
 
   // La clave usa el alcance (no el uid): dos admins comparten la misma vista.
@@ -386,5 +513,34 @@ export async function pedidosDelMesCore(deps, params) {
       periodo,
       clientes: kpis.clientes,
     });
+  return value;
+}
+
+/**
+ * Vista Matriz: clientes por los últimos MESES_MATRIZ meses. Misma caché y
+ * mismo alcance que la vista de un mes; la clave lleva el mes actual.
+ * @param {PedidosDelMesDeps} deps
+ * @param {any} auth
+ * @param {{ nacional: boolean, vendedor: string|null, vendedores?: string[] }} alcance
+ * @param {number} now
+ */
+async function matrizCore(deps, auth, alcance, now) {
+  const meses = mesesHasta(mesActualArt(now));
+  const ult = meses[meses.length - 1];
+  const scope = alcance.nacional ? '*' : (alcance.vendedores || [alcance.vendedor]).join('+');
+  const cacheKey = `${scope}|matriz|${ult.anio}-${ult.mes}`;
+  const cached = deps.cache ? deps.cache.get(cacheKey) : null;
+  if (cached && now - cached.at < CACHE_TTL_MS) return structuredClone(cached.value);
+  const rows = await deps.runQuery(buildMatrizQuery(meses, alcance));
+  const value = {
+    vista: 'matriz',
+    meses,
+    alcance,
+    ...agruparMatriz(rows, meses),
+    generadoAt: new Date(now).toISOString(),
+  };
+  if (deps.cache) deps.cache.set(cacheKey, { at: now, value: structuredClone(value) });
+  if (deps.log)
+    deps.log('pedidosDelMes matriz ok', { uid: auth.uid, clientes: value.kpis.clientes });
   return value;
 }

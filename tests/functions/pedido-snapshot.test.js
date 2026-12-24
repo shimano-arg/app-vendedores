@@ -1,10 +1,12 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
   aggregateForSku,
+  aggregateManySkus,
   extractAffectedSkus,
   lineReservesStock,
   readSyncMode,
   recalcSnapshotForSkus,
+  recalcularVigentes,
 } from '../../functions/core/pedido-snapshot-core.js';
 
 function makeFakeFbDb(initialState = {}) {
@@ -293,7 +295,7 @@ describe('aggregateForSku', () => {
       expect(r.asig).toBe(5);
     });
 
-    it('v1388 §37: BO con pedido.createdAt >90d NO cuenta (red seguridad 90d)', () => {
+    it('el BO no vence: con más de 90 días sigue contando', () => {
       const pedidos = [
         {
           clientCardCode: 'C1',
@@ -303,8 +305,10 @@ describe('aggregateForSku', () => {
           lines: [{ code: 'X', qtyOpen: 8, state: 'BO' }],
         },
       ];
-      const r = aggregateForSku(pedidos, 'X', now);
-      expect(r.bo).toBe(0);
+      expect(aggregateForSku(pedidos, 'X', now).bo).toBe(8);
+      const uno = aggregateManySkus(pedidos, new Set(['X']), now).get('X');
+      expect(uno.bo).toBe(8);
+      expect(uno.boByClient.get('C1')).toBe(8);
     });
 
     it('v1388 §37: BO 30d SI cuenta (regla cambiada 2026-10-21, BO no vence a 7d)', () => {
@@ -546,6 +550,50 @@ describe('recalcSnapshotForSkus — shadow', () => {
     const updateWrite = fbDb._writes.find((w) => w.type === 'update');
     expect(updateWrite.data['backorderBySkuApp.A']).toBe(2);
     expect(updateWrite.data['asigBySkuApp.B']).toBe(3);
+  });
+});
+
+describe('recalcularVigentes', () => {
+  it('baja a cero una reserva que venció sin que nadie guarde el pedido', async () => {
+    const haceDias = (d) => new Date(Date.now() - d * 24 * 60 * 60 * 1000).toISOString();
+    const linea = (code, dias) => ({ code, qtyOpen: 3, state: 'ASIG', asigAt: haceDias(dias) });
+    const data = {
+      clientCardCode: 'C001',
+      closedAt: null,
+      transferidoSAP: { via: 'service_layer_auto' },
+      lines: [linea('VENCIDA', 8), linea('VIGENTE', 2)],
+    };
+    const fbDb = makeFakeFbDb({
+      syncState: { mode: 'active' },
+      pedidos: [{ id: 'P1', data }],
+    });
+    fbDb._store.snapshots['app_config/stock_snapshot_app'] = {
+      asigBySkuApp: { VENCIDA: 3, VIGENTE: 3, SIN_RESERVA: 0, 'RARO/1': 2 },
+    };
+    const r = await recalcularVigentes({ fbDb, log: vi.fn() });
+    expect(r.skusRecalculated).toBe(2);
+    const { data: escrito } = fbDb._writes.find((w) => w.type === 'update');
+    expect(escrito['asigBySkuApp.VENCIDA']).toBe(0);
+    expect(escrito['asigBySkuApp.VIGENTE']).toBe(3);
+  });
+
+  it('recupera un BO abierto que el resumen tenía en cero, con una sola lectura', async () => {
+    const data = {
+      clientCardCode: 'C001',
+      closedAt: null,
+      createdAt: '2020-01-01T00:00:00Z',
+      transferidoSAP: { via: 'service_layer_auto' },
+      lines: [
+        { code: 'VIEJO', qtyOpen: 3, state: 'BO' },
+        { code: 'RARO/1', qtyOpen: 3, state: 'BO' },
+      ],
+    };
+    const fbDb = makeFakeFbDb({ syncState: { mode: 'active' }, pedidos: [{ id: 'P1', data }] });
+    fbDb._store.snapshots['app_config/stock_snapshot_app'] = { backorderBySkuApp: { VIEJO: 0 } };
+    const coleccion = vi.spyOn(fbDb, 'collection');
+    const r = await recalcularVigentes({ fbDb, log: vi.fn() });
+    expect(r.totals).toEqual({ VIEJO: { bo: 3, asig: 0 } });
+    expect(coleccion.mock.calls.filter(([c]) => c === 'pedidos')).toHaveLength(1);
   });
 });
 

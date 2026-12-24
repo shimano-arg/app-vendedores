@@ -60,7 +60,10 @@ describe('v1490 §88 — listeners pedidos para VDE usan assignedVendorUid', () 
   it('T5 referencia al bug precedente (ORDEN 516) en comment', () => {
     const idx = INDEX_HTML.indexOf("ensureListenerWithFallback(\n    'pedidos_own'");
     // El comment v1490 §88 debería estar justo antes del ensureListenerWithFallback.
-    const commentSlice = INDEX_HTML.slice(Math.max(0, idx - 1500), idx);
+    // v1590 (2026-11-30 — Firestore Opt 1): el bloque de comments crecio con
+    // el aviso del skip para admin/gerente/viewer/interno, por eso bump el
+    // tamaño del slice de 1500 → 3000 para que siga alcanzando el §88.
+    const commentSlice = INDEX_HTML.slice(Math.max(0, idx - 3000), idx);
     expect(commentSlice).toMatch(/v1490.*§88|§88.*v1490/);
     expect(commentSlice).toContain('assignedVendorUid');
   });

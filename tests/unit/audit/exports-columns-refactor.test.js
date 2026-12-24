@@ -138,6 +138,8 @@ describe('v1565 §refactor exports — columnas exactas por export', () => {
   it('PEDIDOS DEL MES: shape de rows + nombre de archivo + worksheet', () => {
     expect(EXPORTS_CORE).toMatch(/FECHA_DE_PEDIDO:/);
     expect(EXPORTS_CORE).toMatch(/CLIENTE:/);
+    expect(EXPORTS_CORE).toMatch(/NOMBRE_DE_FANTASIA:\s*nombreLocalFantasia/);
+    expect(EXPORTS_CORE).not.toContain('void nombreLocalFantasia');
     expect(EXPORTS_CORE).toMatch(/ID_PEDIDO:/);
     expect(EXPORTS_CORE).toMatch(/NOMBRE_DEL_PRODUCTO:/);
     expect(EXPORTS_CORE).toMatch(/CANTIDAD:/);

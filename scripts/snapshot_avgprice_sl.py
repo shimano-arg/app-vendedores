@@ -35,6 +35,8 @@ Uso:
     python scripts/snapshot_avgprice_sl.py --fecha 2026-10-23 --dry-run
     python scripts/snapshot_avgprice_sl.py --fecha 2026-10-23          # real
 """
+from __future__ import annotations
+
 import argparse
 import json
 import os
@@ -43,9 +45,22 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 import requests
-import firebase_admin
-from firebase_admin import credentials, firestore
-from google.cloud import bigquery
+from registro_publico import priv  # noqa: E402
+
+# 2026-12-09: imports de firebase_admin + google.cloud.bigquery son lazy
+# (dentro de init_firebase_admin / init_bq). Mismo patron que
+# scripts/sl_ca_bundle.py vs scripts/sync_sap_to_firestore.py: el job CI
+# `test` corre con solo `requests` instalado y los imports pesados solo se
+# necesitan en ejecucion real. `from __future__ import annotations`
+# permite referir a `bigquery.Client` en type hints sin evaluarlos al
+# importar.
+
+# 2026-12-09: helper SSL compartido con el resto de los scripts SL (fix P0 B2,
+# ver scripts/sl_ca_bundle.py + tests/python/test_sl_ca_bundle.py). Sin esto,
+# el job fallo 3 lunes seguidos (23/11, 30/11, 07/12) con
+# SSLError: self-signed certificate in certificate chain.
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from sl_ca_bundle import configure_session_verify, SlCaBundleError  # noqa: E402
 
 
 BQ_PROJECT = 'app-vendedores-shimano'
@@ -61,30 +76,51 @@ SQL_PAYLOAD = {
 PREFER_PAGE_SIZE = 1000
 FALLBACK_PAGE_SIZE = 20
 MIN_FILAS_VALIDAS = 3000
+# 2026-12-09: guard de cobertura regression. Si la carga nueva trae <90% de los
+# SKUs de la ultima corrida oitm_avg_price_sl_* exitosa, abortar sin pisar.
+# Previene que una lectura parcial borre un snapshot bueno.
+MIN_COBERTURA_VS_ULTIMO = 0.90
 
 
 def init_firebase_admin():
-    """Inicializa firebase_admin con FIREBASE_SERVICE_ACCOUNT env var (GH Actions)
-    o ADC local (gcloud auth application-default login)."""
-    if firebase_admin._apps:
-        return
-    sa_json = os.environ.get('FIREBASE_SERVICE_ACCOUNT', '').strip()
-    if sa_json:
-        if not sa_json.startswith('{'):
-            import base64
-            sa_json = base64.b64decode(sa_json).decode('utf-8')
-        sa_data = json.loads(sa_json)
-        firebase_admin.initialize_app(credentials.Certificate(sa_data),
-                                      {'projectId': BQ_PROJECT})
-        print('[init] firebase_admin via FIREBASE_SERVICE_ACCOUNT env var')
-    else:
-        firebase_admin.initialize_app(credentials.ApplicationDefault(),
-                                      {'projectId': BQ_PROJECT})
-        print('[init] firebase_admin via ADC local')
+    """Inicializa firebase_admin y devuelve un firestore.Client listo.
+
+    2026-12-10: antes la funcion solo inicializaba y el caller hacia
+    `firestore.client()`. Al mover `from firebase_admin import firestore`
+    al scope local (lazy import, fix del CI `test`), el nombre `firestore`
+    dejaba de existir en `main()` y el workflow fallaba con
+    NameError. La funcion ahora devuelve el client y encapsula el
+    import.
+    """
+    # Lazy import: firebase_admin solo se necesita en ejecucion real; los
+    # tests unitarios no la tienen instalada en el job `test` del CI.
+    import firebase_admin
+    from firebase_admin import credentials, firestore
+    if not firebase_admin._apps:
+        sa_json = os.environ.get('FIREBASE_SERVICE_ACCOUNT', '').strip()
+        if sa_json:
+            if not sa_json.startswith('{'):
+                import base64
+                sa_json = base64.b64decode(sa_json).decode('utf-8')
+            sa_data = json.loads(sa_json)
+            firebase_admin.initialize_app(credentials.Certificate(sa_data),
+                                          {'projectId': BQ_PROJECT})
+            print('[init] firebase_admin via FIREBASE_SERVICE_ACCOUNT env var')
+        else:
+            firebase_admin.initialize_app(credentials.ApplicationDefault(),
+                                          {'projectId': BQ_PROJECT})
+            print('[init] firebase_admin via ADC local')
+    return firestore.client()
 
 
-def init_bq() -> bigquery.Client:
-    """BigQuery client. Si hay FIREBASE_SERVICE_ACCOUNT, usarlo; sino ADC."""
+def init_bq():
+    """BigQuery client. Si hay FIREBASE_SERVICE_ACCOUNT, usarlo; sino ADC.
+
+    Return type documental: `google.cloud.bigquery.Client`. Hint omitido
+    para no requerir el import en tiempo de modulo (ver cabecera).
+    """
+    # Lazy import: igual que init_firebase_admin.
+    from google.cloud import bigquery
     sa_json = os.environ.get('FIREBASE_SERVICE_ACCOUNT', '').strip()
     if sa_json:
         from google.oauth2 import service_account
@@ -132,7 +168,18 @@ def sl_login(session: requests.Session, url_base: str, company_db: str,
     r = session.post(f'{url_base}/b1s/v1/Login',
                      json={'CompanyDB': company_db, 'UserName': username, 'Password': pwd},
                      timeout=30)
-    r.raise_for_status()
+    if not r.ok:
+        # 2026-12-14: informar codigo y mensaje de SAP. Nunca imprimir el
+        # payload del request (lleva la password).
+        try:
+            err = r.json().get('error', {})
+            msg = err.get('message', '')
+            detalle = f"{err.get('code')}: {msg.get('value') if isinstance(msg, dict) else msg}"
+        except (ValueError, AttributeError):
+            detalle = '(respuesta sin JSON)'
+        print(f'[FATAL] SL /Login devolvio HTTP {r.status_code} - {detalle[:300]}',
+              file=sys.stderr)
+        sys.exit(9)
     print(f'[login] HTTP {r.status_code}')
 
 
@@ -226,7 +273,7 @@ def validate(rows: list[dict]) -> dict:
         print(f'[FATAL] ItemCode duplicados en SL con precios distintos '
               f'({len(dupes)} casos). Primeros 5:', file=sys.stderr)
         for code, p1, p2 in dupes[:5]:
-            print(f'    {code}: {p1} vs {p2}', file=sys.stderr)
+            print(f'    {code}: {priv(p1)} vs {priv(p2)}', file=sys.stderr)
         sys.exit(14)
     return {
         'total': len(rows),
@@ -235,8 +282,14 @@ def validate(rows: list[dict]) -> dict:
     }
 
 
-def build_sql(rows: list[dict], week_start: date, cost_source: str) -> list[str]:
-    """DELETE idempotente limitado a oitm_avg_price_sl% + INSERT batch."""
+def build_sql(rows: list[dict], week_start: date, cost_source: str) -> str:
+    """DELETE idempotente + INSERT batch envueltos en una transaccion BQ.
+
+    2026-12-09: antes eran dos statements sueltos (concatenados con \\n). Si
+    el INSERT fallaba despues del DELETE, la semana quedaba vacia hasta la
+    siguiente corrida. Envolvemos en BEGIN TRANSACTION / COMMIT para que la
+    operacion sea atomica por tabla.
+    """
     sql_delete = (
         f"DELETE FROM `{TABLE}` "
         f"WHERE snapshot_week_start = DATE('{week_start.isoformat()}') "
@@ -250,8 +303,7 @@ def build_sql(rows: list[dict], week_start: date, cost_source: str) -> list[str]
         code = str(r.get('ItemCode') or '').replace("'", "''")
         structs.append(f"STRUCT('{code}' AS item_code, {price} AS cost_avg_ars)")
     values_sql = ', '.join(structs)
-    sql_insert = f"""
-INSERT INTO `{TABLE}`
+    sql_insert = f"""INSERT INTO `{TABLE}`
   (snapshot_week_start, snapshot_at, item_code, cost_avg_ars, cost_source)
 SELECT
   DATE('{week_start.isoformat()}'),
@@ -259,9 +311,73 @@ SELECT
   t.item_code,
   t.cost_avg_ars,
   '{cost_source}'
-FROM UNNEST([{values_sql}]) AS t;
-""".strip()
-    return [sql_delete, sql_insert]
+FROM UNNEST([{values_sql}]) AS t;"""
+    return (
+        "BEGIN TRANSACTION;\n"
+        f"{sql_delete}\n"
+        f"{sql_insert}\n"
+        "COMMIT TRANSACTION;"
+    )
+
+
+def check_coverage_regression(client, nuevos_item_codes: set,
+                              week_start: date) -> tuple[bool, str]:
+    """Compara |nuevos| vs |ultimo oitm_avg_price_sl_* previo|.
+
+    Devuelve (ok, mensaje). ok=False si la cobertura cayo mas del
+    MIN_COBERTURA_VS_ULTIMO configurado. Si no hay snapshot previo, ok=True
+    (primer run; nada contra que comparar).
+
+    2026-12-10: dos arreglos post review:
+      (1) Primero seleccionamos la ultima semana valida en una CTE y
+          despues contamos los SKUs DISTINTOS de esa semana. Antes el
+          QUALIFY sobre un COUNT sin GROUP BY era ambiguo: COUNT agregaba
+          toda la tabla y el filtro de "ultima semana" no se aplicaba a
+          la cuenta.
+      (2) Alias `sku_count` y acceso por `row["sku_count"]`. El alias
+          `items` chocaba con `google.cloud.bigquery.Row.items()` (metodo
+          heredado de collections.abc.Mapping). `row.items` devolvia el
+          metodo, no el valor del campo. Lectura por subscript evita el
+          choque.
+    """
+    q = f"""
+    WITH latest_week AS (
+      SELECT MAX(snapshot_week_start) AS wk
+      FROM `{TABLE}`
+      WHERE cost_source LIKE 'oitm_avg_price_sl%'
+        AND snapshot_week_start < DATE('{week_start.isoformat()}')
+    )
+    SELECT
+      (SELECT wk FROM latest_week) AS previous_week,
+      COUNT(DISTINCT item_code) AS sku_count
+    FROM `{TABLE}`
+    WHERE cost_source LIKE 'oitm_avg_price_sl%'
+      AND snapshot_week_start = (SELECT wk FROM latest_week)
+    """
+    rows = list(client.query(q).result())
+    if not rows:
+        return True, 'sin snapshot previo oitm_avg_price_sl_* (primer run)'
+    row = rows[0]
+    previos = row["sku_count"] or 0
+    previous_week = row["previous_week"]
+    if previos == 0:
+        return True, 'sin snapshot previo oitm_avg_price_sl_* (primer run)'
+    nuevos = len(nuevos_item_codes)
+    ratio = nuevos / previos if previos else 1.0
+    msg = (f'cobertura nueva vs semana {previous_week}: '
+           f'{nuevos}/{previos} = {ratio:.1%}')
+    if ratio < MIN_COBERTURA_VS_ULTIMO:
+        return False, (f'[REGRESSION] {msg} < umbral {MIN_COBERTURA_VS_ULTIMO:.0%}. '
+                       'Abortando sin pisar snapshot anterior.')
+    return True, msg
+
+
+def verify_post_load(filas: int, items: int, filas_esp: int, items_esp: int) -> None:
+    """Aborta (exit 16) si lo que quedo en BQ no es lo que se leyo de SAP."""
+    if filas != filas_esp or items != items_esp:
+        print(f'[FATAL] verificacion post-INSERT: {filas} filas / {items} items en BQ, '
+              f'se esperaban {filas_esp} / {items_esp}.', file=sys.stderr)
+        sys.exit(16)
 
 
 def main():
@@ -293,8 +409,7 @@ def main():
     print()
 
     # Firestore -> SL config.
-    init_firebase_admin()
-    fs = firestore.client()
+    fs = init_firebase_admin()
     sl = (fs.collection('app_config').document('sap_integration').get()
           .to_dict() or {}).get('serviceLayer', {})
     url_base = sl.get('url', '').rstrip('/')
@@ -306,6 +421,18 @@ def main():
     pwd = resolve_sl_password()
 
     session = requests.Session()
+    # 2026-12-09: configurar session.verify ANTES del primer request (incluye
+    # /Login). SL_CA_BUNDLE=functions/certs/godaddy_bundle.pem apunta al mismo
+    # bundle que usan sync-sap-to-bigquery.yml, sync-sap-catalog-stock.yml,
+    # diagnose-sku-prices.yml y export-skus-sin-precio.yml. Fail-closed si
+    # el bundle no existe (no caer al CA store del runner que no reconoce la
+    # cadena self-signed de Seidor).
+    try:
+        configure_session_verify(session)
+    except SlCaBundleError as e:
+        print(f'[FATAL] CA bundle mal configurado: {e}', file=sys.stderr)
+        sys.exit(8)
+
     try:
         # Login.
         sl_login(session, url_base, company_db, username, pwd)
@@ -321,22 +448,28 @@ def main():
         print(f'[check] con AvgPrice > 0: {stats["con_precio"]}')
         print(f'[check] items unicos:     {stats["unicos"]}')
         # Build SQL.
-        stmts = build_sql(rows, week_start, cost_source)
+        full_sql = build_sql(rows, week_start, cost_source)
         if args.dry_run:
             print()
             print('[DRY_RUN] NO ejecuta BQ. SQL que se ejecutaria:')
             print()
-            print('--- DELETE ---')
-            print(stmts[0])
-            print()
-            print('--- INSERT (primeros 500 chars) ---')
-            print(stmts[1][:500] + ('...[truncado]...' if len(stmts[1]) > 500 else ''))
+            print(full_sql[:800] + ('...[truncado]...' if len(full_sql) > 800 else ''))
             return
         # Carga real.
         print()
         print(f'[exec] target = {TABLE}')
         c = init_bq()
-        full_sql = stmts[0] + '\n' + stmts[1]
+        # 2026-12-09: guard de regression ANTES de tocar BQ. Si la lectura
+        # trajo menos SKUs que el ultimo snapshot bueno (p.ej. error silencioso
+        # en SL que devuelve <5000 filas en vez de 6300+), abortar sin pisar.
+        nuevos_items = {str(r.get('ItemCode') or '') for r in rows
+                        if (r.get('AvgPrice') or 0) > 0}
+        ok, cov_msg = check_coverage_regression(c, nuevos_items, week_start)
+        print(f'[cobertura] {cov_msg}')
+        if not ok:
+            print('[FATAL] guard de cobertura abortado: la carga nueva reduce '
+                  'el padron. No se ejecuta DELETE+INSERT.', file=sys.stderr)
+            sys.exit(15)
         job = c.query(full_sql)
         job.result()
         print(f'[exec] OK bytes_processed={job.total_bytes_processed or 0:,}')
@@ -352,7 +485,8 @@ def main():
         """
         rp = list(c.query(q).result())[0]
         print(f'[check] post rows = {rp.n}  items_unique = {rp["items"]}  '
-              f'avg = {rp.avg}  min = {rp.mn}  max = {rp.mx}')
+              f'avg = {priv(rp.avg)}  min = {priv(rp.mn)}  max = {priv(rp.mx)}')
+        verify_post_load(rp['n'], rp['items'], stats['con_precio'], stats['unicos'])
     finally:
         sl_logout(session, url_base)
 

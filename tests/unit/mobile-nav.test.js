@@ -9,15 +9,14 @@ describe('Mobile bottom-nav skeleton', () => {
     expect(HTML).toMatch(/<nav[^>]*id="mobile-bottom-nav"/);
   });
 
-  it('tiene 5 slots con data-mnav-slot correctos', () => {
-    const slots = ['pedido', 'dashboard', 'home', 'cargar', 'productos'];
-    for (const s of slots) {
-      expect(HTML).toMatch(new RegExp(`data-mnav-slot="${s}"`));
+  it('tiene 4 secciones con nombre y el botón Crear (v1660)', () => {
+    const nombres = { inicio: 'Inicio', pedidos: 'Pedidos', stock: 'Stock', clientes: 'Clientes' };
+    for (const [slot, nombre] of Object.entries(nombres)) {
+      expect(HTML).toMatch(
+        new RegExp(`data-mnav-slot="${slot}" onclick="mvIr\\('${slot}'\\)".*${nombre}</button>`)
+      );
     }
-  });
-
-  it('slot home es un FAB (.mnav-fab)', () => {
-    expect(HTML).toMatch(/class="mnav-fab"[^>]*data-mnav-slot="home"/);
+    expect(HTML).toMatch(/mnav-crear" onclick="openCargarSheet\(\)" aria-label="Crear"/);
   });
 
   it('CSS del nav está presente', () => {
@@ -36,29 +35,13 @@ describe('Mobile bottom-nav skeleton', () => {
   });
 });
 
-describe('Bottom-nav handlers simples', () => {
-  it("slot home invoca setTab('locs')", () => {
-    expect(HTML).toMatch(/data-mnav-slot="home"[^>]*onclick="[^"]*setTab\('locs'\)/);
-  });
-  it('slot dashboard invoca openDashboardModal', () => {
-    expect(HTML).toMatch(/data-mnav-slot="dashboard"[^>]*onclick="openDashboardModal\(\)/);
-  });
-  it('slot productos invoca openProductMasterModal', () => {
-    expect(HTML).toMatch(/data-mnav-slot="productos"[^>]*onclick="openProductMasterModal\(\)/);
-  });
-  it('función _updateHomeActiveState existe', () => {
-    expect(HTML).toContain('function _updateHomeActiveState');
-  });
-});
-
 describe('Slot CARGAR + sheet', () => {
-  it('slot cargar invoca openCargarSheet', () => {
-    expect(HTML).toMatch(/data-mnav-slot="cargar"[^>]*onclick="openCargarSheet\(\)"/);
-  });
   it('sheet #cargar-sheet existe', () => {
     expect(HTML).toContain('id="cargar-sheet"');
   });
-  it('sheet tiene 2 acciones (visita, contacto)', () => {
+  it('sheet crea pedido, visita, contacto y gasto', () => {
+    expect(HTML).toMatch(/data-cargar-action="pedido"[^>]*openPedidoClientePicker\(\)/);
+    expect(HTML).toMatch(/data-cargar-action="gasto"[^>]*mvRendirGasto\(\)/);
     expect(HTML).toMatch(/data-cargar-action="visita"/);
     expect(HTML).toMatch(/data-cargar-action="contacto"/);
   });
@@ -69,9 +52,6 @@ describe('Slot CARGAR + sheet', () => {
 });
 
 describe('Slot PEDIDO + cliente picker', () => {
-  it('slot pedido invoca openPedidoClientePicker', () => {
-    expect(HTML).toMatch(/data-mnav-slot="pedido"[^>]*onclick="openPedidoClientePicker\(\)"/);
-  });
   it('picker #pedido-cliente-picker existe', () => {
     expect(HTML).toContain('id="pedido-cliente-picker"');
   });

@@ -482,6 +482,27 @@ describe('movePedidoToWaitlistCore — §40.5 preservación asigRefs/origen', ()
     expect(wl.pedidosOrigenes.length).toBe(1);
   });
 
+  it('un pedido recomendado que vuelve a espera conserva la marca, sola o unida', async () => {
+    for (const abierta of [false, true]) {
+      const db = makeMockDb();
+      seedRole(db, 'uid-admin', 'admin');
+      const recomendados = [{ recId: 'r1', sku: 'A', qty: 1, at: 'x' }];
+      seedPedido(db, 'ped1', { clientCardCode: 'C001', recomendados });
+      if (abierta) {
+        seedWaitlist(db, 'wl-open', { clientCardCode: 'C001', items: [{ code: 'Z', qty: 1 }] });
+      }
+      await movePedidoToWaitlistCore(
+        { fbDb: db, now: () => 1700000000000 },
+        {
+          auth: { uid: 'uid-admin', token: {} },
+          pedidoId: 'ped1',
+        }
+      );
+      const ordenes = [...db._store].filter(([k]) => k.startsWith('revision_waitlist/'));
+      expect(ordenes.map(([, w]) => w.recomendados)).toEqual([recomendados]);
+    }
+  });
+
   it('§40.5-M3: unify preserva asigRefs del target + incoming + dedupe', async () => {
     const db = makeMockDb();
     seedRole(db, 'uid-admin', 'admin');

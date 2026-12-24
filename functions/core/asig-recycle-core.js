@@ -52,6 +52,7 @@ import {
   INTERNO_FUERA_DE_PAREJA_MESSAGE,
   makeGetRoleDoc,
 } from './interno-scope.js';
+import { releaseReservationLedgerInTransaction } from './stock-reservation-ledger-core.js';
 
 const SHIMANO_DOMAINS = ['shimano.com.ar', 'shimano.uy'];
 
@@ -211,6 +212,19 @@ export async function updateAsigLineState(deps, auth, input) {
       update.closedReason = 'all_recycled_or_cancelled_or_invoiced';
       closed = true;
     }
+    await releaseReservationLedgerInTransaction({
+      tx,
+      fbDb: deps.fbDb,
+      deltas: [
+        {
+          sku: String(line.code || '').toUpperCase(),
+          warehouse: line.enTransito === true ? 12 : 11,
+          delta: -qtyNum,
+        },
+      ],
+      nowIso,
+      mutation: 'updateAsigLineStateCore',
+    });
     tx.update(pedidoRef, update);
     return {
       success: true,

@@ -1,0 +1,82 @@
+[
+  {
+    "mode": "NULLABLE",
+    "name": "fecha_contab",
+    "type": "DATETIME"
+  },
+  {
+    "mode": "NULLABLE",
+    "name": "cod_cliente",
+    "type": "STRING"
+  },
+  {
+    "mode": "NULLABLE",
+    "name": "nro_factura",
+    "type": "INTEGER"
+  },
+  {
+    "mode": "NULLABLE",
+    "name": "tipo_doc",
+    "type": "STRING"
+  },
+  {
+    "mode": "NULLABLE",
+    "name": "cantidad",
+    "type": "FLOAT"
+  },
+  {
+    "mode": "NULLABLE",
+    "name": "cod_articulo",
+    "type": "STRING"
+  },
+  {
+    "mode": "NULLABLE",
+    "name": "precio_unit_antes_dcto",
+    "type": "FLOAT"
+  },
+  {
+    "mode": "NULLABLE",
+    "name": "dcto_linea_pct",
+    "type": "FLOAT"
+  },
+  {
+    "mode": "NULLABLE",
+    "name": "dcto_linea_pesos",
+    "type": "FLOAT"
+  },
+  {
+    "mode": "NULLABLE",
+    "name": "dcto_cbte_pct",
+    "type": "FLOAT"
+  },
+  {
+    "mode": "NULLABLE",
+    "name": "dcto_cbte_prorrateado",
+    "type": "FLOAT"
+  },
+  {
+    "mode": "NULLABLE",
+    "name": "venta_unit_neta",
+    "type": "FLOAT"
+  },
+  {
+    "mode": "NULLABLE",
+    "name": "venta_total_neta",
+    "type": "FLOAT"
+  },
+  {
+    "mode": "NULLABLE",
+    "name": "costo_unitario",
+    "type": "FLOAT"
+  },
+  {
+    "mode": "NULLABLE",
+    "name": "costo_total",
+    "type": "FLOAT"
+  },
+  {
+    "mode": "NULLABLE",
+    "name": "ssc",
+    "type": "STRING"
+  }
+]

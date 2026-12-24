@@ -79,17 +79,7 @@ describe('Stack S-6 T2 §wire grep: index.html tiene el helper + wire', () => {
     expect(section).toMatch(/\.slice\(0,\s*50\)/);
   });
 
-  it('_repartoRender dispara schedulePrewarm + _repartoBuildCard usa el cache', () => {
-    const i0 = html.indexOf('function _repartoRender()');
-    expect(i0).toBeGreaterThan(0);
-    const i1 = html.indexOf('function _repartoStockFisico(', i0);
-    const section = html.slice(i0, i1 > 0 ? i1 : i0 + 100_000);
-    // schedulePrewarm con top-N SKUs de matches.
-    expect(section).toMatch(/_schedulePrewarmTopSkusReparto/);
-    expect(section).toMatch(
-      /prewarmStock\s*\n?\s*&&\s*window\.__phase0\.pure\.prewarmStock\.schedulePrewarm/
-    );
-    expect(section).toMatch(/window\.requestAnimationFrame\s*\|\|/);
+  it('_repartoBuildCard usa el cache (v1658: sin prewarm, nadie leía ese cache)', () => {
     // _repartoBuildCard delega al cache.
     const i2 = html.indexOf('function _repartoBuildCard(');
     expect(i2).toBeGreaterThan(0);

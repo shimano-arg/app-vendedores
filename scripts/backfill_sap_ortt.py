@@ -43,6 +43,7 @@ import requests
 
 sys.path.insert(0, 'scripts')
 from _lib.script_guard import guard  # noqa: E402
+from sl_ca_bundle import SlCaBundleError, configure_session_verify  # noqa: E402
 from sync_sap_to_bigquery import (  # noqa: E402
     BQ_DATASET,
     BQ_LOCATION,
@@ -310,6 +311,14 @@ def main(argv=None):
     cfg = get_sl_config(db)
 
     session = requests.Session()
+    # 2026-12-14: Seidor renovo el certificado el 2026-11-17 y el runner no
+    # reconoce la cadena nueva. Sin SL_CA_BUNDLE este job fallo todos los dias
+    # desde entonces y dim_tipo_cambio quedo cortada en 2026-11-16.
+    try:
+        configure_session_verify(session, log=log)
+    except SlCaBundleError as e:
+        log(f'[FATAL] CA bundle mal configurado: {e}')
+        sys.exit(8)
     sl_login(cfg, session)
 
     # 1. Listar monedas internacionales desde SAP.
@@ -322,6 +331,12 @@ def main(argv=None):
     from collections import Counter
     by_currency = Counter(r['moneda'] for r in normalized)
     log(f'Monedas: {dict(by_currency)}')
+
+    # get_rate_one convierte los errores de red en None: sin este corte, un SAP
+    # que no responde terminaba en verde con 0 cotizaciones cargadas.
+    if not by_currency.get('USD'):
+        log('[FATAL] SAP no devolvio ninguna cotizacion USD en la ventana pedida. No se escribe nada.')
+        sys.exit(17)
 
     write_to_bq(bq_client, normalized, dry_run=args.dry_run)
 

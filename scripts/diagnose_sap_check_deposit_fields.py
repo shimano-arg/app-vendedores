@@ -63,6 +63,7 @@ import os
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
+from registro_publico import priv  # noqa: E402
 
 try:
     import requests
@@ -239,7 +240,7 @@ def summarize_keys(d, prefix=''):
             else:
                 type_desc = f'list[{len(v)}] of {type(v[0]).__name__ if v else "?"}'
         else:
-            vs = repr(v)
+            vs = repr(priv(v))
             if len(vs) > 80:
                 vs = vs[:77] + '...'
             type_desc = f'{type(v).__name__} = {vs}'
@@ -285,7 +286,7 @@ def main():
     # sync Python evita via fetch per-doc del nested.
     log('--- Fase 1A: /IncomingPayments({N}) [header, sin expand] ---')
     for payment_doc_entry, check_abs_entry, check_number, hint in TARGET_PAYMENTS:
-        log(f'[target] payment_doc_entry={payment_doc_entry} check_abs_entry={check_abs_entry} check_number={check_number} ({hint})')
+        log(f'[target] payment_doc_entry={payment_doc_entry} check_abs_entry={check_abs_entry} check_number={priv(check_number)} ({priv(hint)})')
         data = fetch_json(session, base_url, f'/b1s/v1/IncomingPayments({payment_doc_entry})')
         dump['incoming_payments'][str(payment_doc_entry)] = data
         if data.get('_error'):
@@ -300,14 +301,14 @@ def main():
         if interesting_header:
             log(f'  [HINT] campos de interés en IncomingPayment header: {interesting_header}')
             for k in interesting_header:
-                log(f'    -> {k} = {data.get(k)!r}')
+                log(f'    -> {k} = {priv(data.get(k))!r}')
 
     # Fase 1B: /IncomingPayments({N})/PaymentChecks (nested per-doc, sin $expand).
     # Este es el endpoint que usa el sync Python para poblar sap_payment_checks_raw.
     log('--- Fase 1B: /IncomingPayments({N})/PaymentChecks [nested per-doc] ---')
     dump['payment_checks_per_doc'] = {}
     for payment_doc_entry, check_abs_entry, check_number, hint in TARGET_PAYMENTS:
-        log(f'[target] payment_doc_entry={payment_doc_entry} check_abs_entry={check_abs_entry} check_number={check_number} ({hint})')
+        log(f'[target] payment_doc_entry={payment_doc_entry} check_abs_entry={check_abs_entry} check_number={priv(check_number)} ({priv(hint)})')
         data = fetch_json(session, base_url, f'/b1s/v1/IncomingPayments({payment_doc_entry})/PaymentChecks')
         dump['payment_checks_per_doc'][str(payment_doc_entry)] = data
         if data.get('_error'):
@@ -326,7 +327,7 @@ def main():
             if interesting:
                 log(f'  [HINT] campos de interés en PaymentCheck: {interesting}')
                 for k in interesting:
-                    log(f'    -> {k} = {first.get(k)!r}')
+                    log(f'    -> {k} = {priv(first.get(k))!r}')
 
     # Fase 2: Deposits/CheckLines.
     log('--- Fase 2: /Deposits({M})/CheckLines ---')
@@ -349,7 +350,7 @@ def main():
             if interesting:
                 log(f'  [HINT] campos de interés en CheckLine: {interesting}')
                 for k in interesting:
-                    log(f'    -> {k} = {first.get(k)!r}')
+                    log(f'    -> {k} = {priv(first.get(k))!r}')
 
     # Fase 3 bonus: metadata declarado del entity. Útil para ver TODAS las
     # properties del entity PaymentCheck / CheckLine, incluso las que no vienen

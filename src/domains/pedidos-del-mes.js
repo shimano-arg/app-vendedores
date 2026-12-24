@@ -17,7 +17,19 @@
  * Informe: docs/auditoria/49_PEDIDOS_DEL_MES.md.
  */
 
-import { filtrarClientes, fmtArs, fmtUds, totalesDe } from '../pure/pedidos-del-mes-view.js';
+import {
+  claveGuardada,
+  etiquetaMes,
+  filtrarClientes,
+  fmtArs,
+  fmtCorto,
+  fmtUds,
+  guardarCarga,
+  leerGuardado,
+  opcionesVendedor,
+  primerMesConDatos,
+  totalesDe,
+} from '../pure/pedidos-del-mes-view.js';
 
 const REGION = 'southamerica-east1';
 const MAX_CLIENTES_RENDER = 300;
@@ -50,7 +62,46 @@ const state = {
   reqSeq: 0,
   abiertos: new Set(),
   uid: null,
+  // Vista Matriz: clientes x meses. `celda` es la celda abierta (cliente + mes).
+  vista: 'mes',
+  matriz: null,
+  matrizLoading: false,
+  matrizError: '',
+  matrizSeq: 0,
+  celda: null,
+  detalleMes: new Map(),
+  // Se muestra la última carga guardada mientras llega la nueva.
+  actMes: false,
+  actMatriz: false,
+  avisoMes: '',
+  avisoMatriz: '',
 };
+
+function _ls() {
+  try {
+    return typeof localStorage !== 'undefined' ? localStorage : null;
+  } catch (_e) {
+    return null;
+  }
+}
+
+function _periodoMes() {
+  return state.anio + '-' + String(state.mes).padStart(2, '0');
+}
+
+function _periodoMatriz() {
+  const a = _mesActual();
+  return 'matriz:' + a.anio + '-' + String(a.mes).padStart(2, '0');
+}
+
+/** Texto chico al lado de los totales: actualizando o sin conexión. */
+function _estadoCargaHtml() {
+  const mx = state.vista === 'matriz';
+  if (mx ? state.actMatriz : state.actMes)
+    return '<span class="pdm-kpi pdm-kpi-act">Actualizando…</span>';
+  const aviso = mx ? state.avisoMatriz : state.avisoMes;
+  return aviso ? '<span class="pdm-kpi pdm-kpi-act">' + esc(aviso) + '</span>' : '';
+}
 
 /** @param {any} s */
 function esc(s) {
@@ -98,14 +149,36 @@ function fmtFecha(iso) {
   return m ? m[3] + '/' + m[2] + '/' + m[1] : String(iso || '');
 }
 
-function _esStaff() {
-  const r = _role();
-  return r === 'admin' || r === 'gerente';
+/** Vendedor del usuario conectado. */
+function _vendedorPropio() {
+  try {
+    return (typeof assignedVendor !== 'undefined' ? assignedVendor : window.assignedVendor) || '';
+  } catch (_e) {
+    return '';
+  }
+}
+
+/** Vendedores que el usuario puede elegir en la vista abierta. */
+function _opcionesVendedor() {
+  const fuente = state.vista === 'matriz' ? state.matriz : state.data;
+  return opcionesVendedor(fuente, _vendedorPropio());
+}
+
+/** Si el vendedor elegido ya no está entre las opciones, se limpia el filtro. */
+function _limpiarVendedor(/** @type {any} */ fuente) {
+  if (state.vendedor && !opcionesVendedor(fuente, _vendedorPropio()).includes(state.vendedor))
+    state.vendedor = '';
 }
 
 // ---------------------------------------------------------------------------
 // Render
 // ---------------------------------------------------------------------------
+
+function _sinResultados() {
+  return state.vendedor && !state.q
+    ? esc(state.vendedor) + ' no tiene facturación en este período.'
+    : 'Ningún cliente coincide con la búsqueda.';
+}
 
 function _renderFiltros() {
   const box = document.getElementById('pdm-filtros');
@@ -130,12 +203,10 @@ function _renderFiltros() {
       '<option value="' + a + '"' + (a === state.anio ? ' selected' : '') + '>' + a + '</option>';
   }
   let vendSel = '';
-  if (_esStaff()) {
-    const vends = new Set();
-    for (const c of (state.data && state.data.clientes) || [])
-      if (c.vendedor) vends.add(c.vendedor);
+  const vends = _opcionesVendedor();
+  if (vends.length) {
     let opts = '<option value="">Todos los vendedores</option>';
-    for (const v of [...vends].sort())
+    for (const v of vends)
       opts +=
         '<option value="' +
         esc(v) +
@@ -147,13 +218,29 @@ function _renderFiltros() {
     vendSel =
       '<select id="pdm-vendedor" class="pdm-input" aria-label="Vendedor">' + opts + '</select>';
   }
+  const tab = (v, t) =>
+    '<button type="button" class="pdm-tab' +
+    (state.vista === v ? ' on' : '') +
+    '" data-pdm-vista="' +
+    v +
+    '" aria-pressed="' +
+    (state.vista === v) +
+    '">' +
+    t +
+    '</button>';
   box.innerHTML =
-    '<select id="pdm-mes" class="pdm-input" aria-label="Mes">' +
-    mesOpts +
-    '</select>' +
-    '<select id="pdm-anio" class="pdm-input" aria-label="Año">' +
-    anioOpts +
-    '</select>' +
+    '<div class="pdm-tabs" role="group" aria-label="Vista">' +
+    tab('mes', 'Por mes') +
+    tab('matriz', 'Matriz') +
+    '</div>' +
+    (state.vista === 'matriz'
+      ? ''
+      : '<select id="pdm-mes" class="pdm-input" aria-label="Mes">' +
+        mesOpts +
+        '</select>' +
+        '<select id="pdm-anio" class="pdm-input" aria-label="Año">' +
+        anioOpts +
+        '</select>') +
     '<input id="pdm-q" class="pdm-input pdm-q" type="search" placeholder="Buscar cliente, código o localidad" value="' +
     esc(state.q) +
     '" aria-label="Buscar cliente" />' +
@@ -181,6 +268,7 @@ function _renderKpis(lista) {
     '<span class="pdm-kpi pdm-kpi-ars"><b>' +
     esc(fmtArs(t.ars)) +
     '</b> facturado</span>' +
+    _estadoCargaHtml() +
     '<span class="pdm-kpi pdm-kpi-scope">' +
     (alc.nacional
       ? 'Vista nacional'
@@ -261,6 +349,10 @@ function _detalleHtml(c) {
 function _renderLista() {
   const body = document.getElementById('pdm-list');
   if (!body) return;
+  if (state.vista === 'matriz') {
+    _renderMatriz(body);
+    return;
+  }
   if (state.loading) {
     body.innerHTML = '<div class="pdm-msg">Cargando facturación…</div>';
     _renderKpis([]);
@@ -281,7 +373,7 @@ function _renderLista() {
     body.innerHTML =
       '<div class="pdm-msg">' +
       ((state.data.clientes || []).length
-        ? 'Ningún cliente coincide con la búsqueda.'
+        ? _sinResultados()
         : 'No hay facturación en ' + MESES[state.mes - 1] + ' ' + state.anio + '.') +
       '</div>';
     return;
@@ -368,6 +460,220 @@ function _toggle(cc) {
 }
 
 // ---------------------------------------------------------------------------
+// Vista Matriz: clientes (filas) x meses (columnas). Celda con monto = compró
+// ese mes; "—" = no compró. Tocar una celda abre lo facturado ese mes.
+// ---------------------------------------------------------------------------
+
+function _renderKpisMatriz(lista, desde) {
+  const k = document.getElementById('pdm-kpis');
+  if (!k) return;
+  const m = state.matriz;
+  if (!m) {
+    k.innerHTML = '';
+    return;
+  }
+  const total = lista.reduce((a, c) => a + (Number(c.totalArs) || 0), 0);
+  const ini = m.meses[desde];
+  const fin = m.meses[m.meses.length - 1];
+  const alc = m.alcance || {};
+  k.innerHTML =
+    '<span class="pdm-kpi"><b>' +
+    lista.length +
+    '</b> cliente' +
+    (lista.length === 1 ? '' : 's') +
+    '</span>' +
+    '<span class="pdm-kpi pdm-kpi-ars"><b>' +
+    esc(fmtArs(total)) +
+    '</b> facturado de ' +
+    esc(etiquetaMes(ini)) +
+    ' a ' +
+    esc(etiquetaMes(fin)) +
+    '</span>' +
+    _estadoCargaHtml() +
+    '<span class="pdm-kpi pdm-kpi-scope">' +
+    (alc.nacional
+      ? 'Vista nacional'
+      : Array.isArray(alc.vendedores) && alc.vendedores.length > 1
+        ? 'Tu zona y tus parejas'
+        : 'Tus clientes') +
+    '</span>';
+}
+
+function _detalleCeldaHtml(cc, i) {
+  const m = state.matriz;
+  const mes = m.meses[i];
+  const titulo =
+    '<div class="pdm-celda-tit">' + esc(MESES[mes.mes - 1] + ' ' + mes.anio) + '</div>';
+  const d = state.detalleMes.get(mes.anio + '-' + mes.mes);
+  if (!d || d.loading) return titulo + '<div class="pdm-msg">Cargando facturas…</div>';
+  if (d.error) return titulo + '<div class="pdm-msg pdm-err">' + esc(d.error) + '</div>';
+  const c = (d.data.clientes || []).find((x) => x.cardCode === cc);
+  if (!c) return titulo + '<div class="pdm-msg">Sin facturas de pesca ese mes.</div>';
+  return titulo + _detalleHtml(c);
+}
+
+function _renderMatriz(body) {
+  if (state.matrizLoading) {
+    body.innerHTML = '<div class="pdm-msg">Cargando la matriz…</div>';
+    _renderKpisMatriz([], 0);
+    return;
+  }
+  if (state.matrizError) {
+    body.innerHTML = '<div class="pdm-msg pdm-err">' + esc(state.matrizError) + '</div>';
+    _renderKpisMatriz([], 0);
+    return;
+  }
+  const m = state.matriz;
+  if (!m) {
+    body.innerHTML = '';
+    return;
+  }
+  const desde = primerMesConDatos(m.totalesMes);
+  const lista = filtrarClientes(m.clientes, state.q, state.vendedor);
+  _renderKpisMatriz(lista, desde);
+  if (!lista.length) {
+    body.innerHTML =
+      '<div class="pdm-msg">' +
+      ((m.clientes || []).length ? _sinResultados() : 'No hay facturación en estos meses.') +
+      '</div>';
+    return;
+  }
+  const idx = [];
+  for (let i = desde; i < m.meses.length; i++) idx.push(i);
+  const cols = idx.length + 2;
+  let h = '<table class="pdm-table pdm-matriz"><thead><tr><th class="pdm-mx-cli">Cliente</th>';
+  for (const i of idx) h += '<th class="num">' + esc(etiquetaMes(m.meses[i])) + '</th>';
+  h += '<th class="num">Total</th></tr></thead><tbody>';
+  const totCol = idx.map(() => 0);
+  let totGen = 0;
+  for (const c of lista.slice(0, MAX_CLIENTES_RENDER)) {
+    h +=
+      '<tr class="pdm-mx-row"><td class="pdm-mx-cli"><div class="pdm-nombre">' +
+      esc(c.nombre) +
+      '</div><div class="pdm-code">' +
+      esc(
+        [c.cardCode, c.localidad, _opcionesVendedor().length > 0 && c.vendedor]
+          .filter(Boolean)
+          .join(' · ')
+      ) +
+      '</div></td>';
+    idx.forEach((i, j) => {
+      const v = Number(c.porMes[i]) || 0;
+      totCol[j] += v;
+      const abierta = state.celda && state.celda.cc === c.cardCode && state.celda.i === i;
+      if (v === 0) {
+        h += '<td class="num pdm-mx-vacia" title="No compró">—</td>';
+      } else {
+        h +=
+          '<td class="num pdm-mx-celda' +
+          (v < 0 ? ' neg' : '') +
+          (abierta ? ' open' : '') +
+          '" data-cc="' +
+          esc(c.cardCode) +
+          '" data-i="' +
+          i +
+          '" tabindex="0" role="button" title="' +
+          esc(MESES[m.meses[i].mes - 1] + ': ' + fmtArs(v) + ' · tocá para ver las facturas') +
+          '">' +
+          esc(fmtCorto(v)) +
+          '</td>';
+      }
+    });
+    totGen += Number(c.totalArs) || 0;
+    h += '<td class="num pdm-ars">' + esc(fmtCorto(c.totalArs)) + '</td></tr>';
+    if (state.celda && state.celda.cc === c.cardCode) {
+      h +=
+        '<tr class="pdm-det-row"><td colspan="' +
+        cols +
+        '">' +
+        _detalleCeldaHtml(c.cardCode, state.celda.i) +
+        '</td></tr>';
+    }
+  }
+  h += '</tbody><tfoot><tr><td class="pdm-mx-cli">Total mes</td>';
+  for (const t of totCol) h += '<td class="num">' + esc(fmtCorto(t)) + '</td>';
+  h += '<td class="num">' + esc(fmtCorto(totGen)) + '</td></tr></tfoot></table>';
+  if (lista.length > MAX_CLIENTES_RENDER)
+    h +=
+      '<div class="pdm-msg">Mostrando ' +
+      MAX_CLIENTES_RENDER +
+      ' de ' +
+      lista.length +
+      ' clientes. Usá el buscador para encontrar el resto.</div>';
+  body.innerHTML = h;
+}
+
+async function cargarMatriz() {
+  const seq = ++state.matrizSeq;
+  const clave = claveGuardada(_uid(), 'matriz');
+  const periodo = _periodoMatriz();
+  const previo = leerGuardado(_ls(), clave, periodo, Date.now());
+  state.matriz = previo || state.matriz;
+  state.matrizLoading = !state.matriz;
+  state.matrizError = '';
+  state.actMatriz = !!state.matriz;
+  state.avisoMatriz = '';
+  state.celda = null;
+  render();
+  try {
+    if (typeof firebase === 'undefined' || !firebase.app) throw new Error('firebase no disponible');
+    const callable = firebase.app().functions(REGION).httpsCallable('pedidosDelMesCF');
+    const res = await callable({ vista: 'matriz' });
+    if (seq !== state.matrizSeq) return;
+    state.matriz = (res && res.data) || null;
+    if (state.matriz) guardarCarga(_ls(), clave, periodo, state.matriz, Date.now());
+    _limpiarVendedor(state.matriz);
+  } catch (e) {
+    if (seq !== state.matrizSeq) return;
+    console.error('[pedidos-del-mes] matriz fallo:', e);
+    if (state.matriz) state.avisoMatriz = 'No se pudo actualizar: es lo de la última vez';
+    else state.matrizError = _errorMsg(e);
+  } finally {
+    if (seq === state.matrizSeq) {
+      state.matrizLoading = false;
+      state.actMatriz = false;
+      render();
+    }
+  }
+}
+
+/** Abre o cierra la celda; trae lo facturado de ese mes (una vez por mes). */
+async function _abrirCelda(cc, i) {
+  if (state.celda && state.celda.cc === cc && state.celda.i === i) {
+    state.celda = null;
+    _renderLista();
+    return;
+  }
+  state.celda = { cc, i };
+  const mes = state.matriz.meses[i];
+  const key = mes.anio + '-' + mes.mes;
+  const prev = state.detalleMes.get(key);
+  if (!prev || prev.error) {
+    state.detalleMes.set(key, { loading: true });
+    _renderLista();
+    try {
+      const callable = firebase.app().functions(REGION).httpsCallable('pedidosDelMesCF');
+      const res = await callable({ anio: mes.anio, mes: mes.mes });
+      state.detalleMes.set(key, { data: (res && res.data) || { clientes: [] } });
+    } catch (e) {
+      console.error('[pedidos-del-mes] detalle de celda fallo:', e);
+      state.detalleMes.set(key, { error: _errorMsg(e) });
+    }
+  }
+  if (state.vista === 'matriz') _renderLista();
+}
+
+function _cambiarVista(v) {
+  if (v === state.vista) return;
+  state.vista = v;
+  if (v === 'matriz' && !state.matriz && !state.matrizLoading) {
+    cargarMatriz();
+    return;
+  }
+  render();
+}
+
+// ---------------------------------------------------------------------------
 // Datos
 // ---------------------------------------------------------------------------
 
@@ -382,9 +688,14 @@ function _errorMsg(e) {
 
 async function cargar() {
   const seq = ++state.reqSeq;
-  state.loading = true;
+  const clave = claveGuardada(_uid(), 'mes');
+  const periodo = _periodoMes();
+  const previo = leerGuardado(_ls(), clave, periodo, Date.now());
+  state.loading = !previo;
   state.error = '';
-  state.data = null;
+  state.data = previo;
+  state.actMes = !!previo;
+  state.avisoMes = '';
   state.abiertos = new Set();
   render();
   try {
@@ -393,19 +704,17 @@ async function cargar() {
     const res = await callable({ anio: state.anio, mes: state.mes });
     if (seq !== state.reqSeq) return;
     state.data = (res && res.data) || null;
-    // Si el vendedor elegido no tiene facturación en el nuevo período, se limpia.
-    if (
-      state.vendedor &&
-      !((state.data && state.data.clientes) || []).some((c) => c.vendedor === state.vendedor)
-    )
-      state.vendedor = '';
+    if (state.data) guardarCarga(_ls(), clave, periodo, state.data, Date.now());
+    _limpiarVendedor(state.data);
   } catch (e) {
     if (seq !== state.reqSeq) return;
     console.error('[pedidos-del-mes] pedidosDelMesCF fallo:', e);
-    state.error = _errorMsg(e);
+    if (previo) state.avisoMes = 'No se pudo actualizar: es lo de la última vez';
+    else state.error = _errorMsg(e);
   } finally {
     if (seq === state.reqSeq) {
       state.loading = false;
+      state.actMes = false;
       render();
     }
   }
@@ -450,8 +759,22 @@ function _wire() {
       }, 200)
     );
   });
+  modal.addEventListener('click', (ev) => {
+    const b = ev.target && ev.target.closest ? ev.target.closest('[data-pdm-vista]') : null;
+    if (b) _cambiarVista(b.dataset.pdmVista);
+  });
   const onRow = (/** @type {Event} */ ev) => {
     const tgt = /** @type {HTMLElement} */ (ev.target);
+    const celda = tgt && tgt.closest ? tgt.closest('td.pdm-mx-celda') : null;
+    if (celda) {
+      if (ev.type === 'keydown') {
+        const k = /** @type {KeyboardEvent} */ (ev).key;
+        if (k !== 'Enter' && k !== ' ') return;
+        ev.preventDefault();
+      }
+      _abrirCelda(celda.dataset.cc || '', Number(celda.dataset.i));
+      return;
+    }
     const row =
       tgt && tgt.closest ? /** @type {HTMLElement|null} */ (tgt.closest('tr.pdm-row')) : null;
     if (!row) return;
@@ -491,7 +814,12 @@ window.openPedidosDelMes = function () {
     state.q = '';
     state.vendedor = '';
     state.anio = 0;
+    state.vista = 'mes';
   }
+  // Datos frescos en cada apertura (el servidor cachea 10 min).
+  state.matriz = null;
+  state.celda = null;
+  state.detalleMes = new Map();
   if (!state.anio) {
     const a = _mesActual();
     state.anio = a.anio;
@@ -500,6 +828,7 @@ window.openPedidosDelMes = function () {
   modal.classList.add('open');
   _wire();
   cargar();
+  if (state.vista === 'matriz') cargarMatriz();
 };
 
 window.closePedidosDelMes = function () {
@@ -508,4 +837,7 @@ window.closePedidosDelMes = function () {
   state.data = null;
   state.loading = false;
   state.reqSeq++;
+  state.matriz = null;
+  state.matrizLoading = false;
+  state.matrizSeq++;
 };

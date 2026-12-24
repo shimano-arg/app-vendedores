@@ -1,0 +1,10 @@
+[
+  {
+    "name": "card_code",
+    "type": "STRING"
+  },
+  {
+    "name": "vendedor_key",
+    "type": "STRING"
+  }
+]

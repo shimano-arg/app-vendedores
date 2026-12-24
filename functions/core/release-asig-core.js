@@ -32,6 +32,7 @@ import {
   INTERNO_FUERA_DE_PAREJA_MESSAGE,
   makeGetRoleDoc,
 } from './interno-scope.js';
+import { releaseReservationLedgerInTransaction } from './stock-reservation-ledger-core.js';
 
 // Código y texto alineados con MENSAJES_VENDEDOR.WAITLIST_BORRAR_SOLO_PROPIA.
 const WAITLIST_BORRAR_SOLO_PROPIA = 'WAITLIST_BORRAR_SOLO_PROPIA';
@@ -339,6 +340,8 @@ export async function releaseAsigCore(/** @type {any} */ deps, /** @type {any} *
       // --- COMPUTE (no tx writes yet) ---
       let unitsCancelled = 0;
       let linesCancelled = 0;
+      /** @type {Array<{sku:string, warehouse:number, delta:number}>} */
+      const ledgerDeltas = [];
       /** @type {Map<string, Array<any>>} */
       const refsByPedido = new Map();
       for (const r of refs) {
@@ -398,6 +401,11 @@ export async function releaseAsigCore(/** @type {any} */ deps, /** @type {any} *
           const prevQo = Number(line.qtyOpen) || 0;
           unitsCancelled += prevQo;
           linesCancelled += 1;
+          ledgerDeltas.push({
+            sku: String(line.code || '').toUpperCase(),
+            warehouse: line.enTransito === true ? 12 : 11,
+            delta: -prevQo,
+          });
           newLines[li] = Object.assign({}, line, {
             state: 'cancelled',
             qtyOpen: 0,
@@ -432,6 +440,14 @@ export async function releaseAsigCore(/** @type {any} */ deps, /** @type {any} *
           { errorCode: 'CLIENT_DATA_MISSING', _problems: clientCheckProblems }
         );
       }
+
+      await releaseReservationLedgerInTransaction({
+        tx,
+        fbDb: deps.fbDb,
+        deltas: ledgerDeltas,
+        nowIso,
+        mutation: 'releaseAsigCore',
+      });
 
       // --- WRITES ---
       // PR G v1579 §Decisión-4 (2026-11-25): cuando reciclar la última reserva

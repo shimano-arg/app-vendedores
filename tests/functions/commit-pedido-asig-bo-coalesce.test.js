@@ -665,3 +665,178 @@ describe('§105 fix doble tx.update — regresión del bug de las 122 ASIG huér
     expect(u.data._backfill).toBeTruthy();
   });
 });
+
+describe('§J no descuenta del backorder lo que sale de Stock Asignado', () => {
+  const SKU = 'SKU_X';
+  const linea = (state, n) => ({
+    code: SKU,
+    state,
+    qty: n,
+    qtyOpen: n,
+    qtyInvoiced: 0,
+    qtyCancelled: 0,
+    ...(state === 'ASIG' && { asigAt: '2026-11-12T02:00:00.000Z', asigReserva: true }),
+  });
+
+  /** La primera lectura transaccional de `path` falla con un error reintentable. */
+  function fallarUnaVez(fbDb, path) {
+    const original = fbDb.runTransaction.bind(fbDb);
+    let pendiente = true;
+    fbDb.runTransaction = (fn) =>
+      original((tx) =>
+        fn({
+          ...tx,
+          async get(ref) {
+            if (pendiente && ref._path === path) {
+              pendiente = false;
+              throw new Error('contention simulada');
+            }
+            return tx.get(ref);
+          },
+        })
+      );
+  }
+
+  /** Confirma `cantidad` unidades con una ref de 10 asignadas a la línea 0. */
+  async function confirmar({
+    origen,
+    otro,
+    cantidad = 10,
+    sueltas = 0,
+    sueltasPrimero = false,
+    stock = { 11: 100 },
+    fallarLectura = null,
+  }) {
+    const state = baseState({ asigCount: 0, boCount: 0 });
+    state.app_config.stock_snapshot.warehouseBreakdown = JSON.stringify({ [SKU]: stock });
+    state.pedidos.origen_pid.lines = origen;
+    if (otro) state.pedidos.otro_pid = { ...state.pedidos.origen_pid, lines: otro };
+    const asignado = {
+      sku: SKU,
+      cantidad,
+      precio: 100,
+      origenLinea: 'stock-asignado',
+      asigRefs: [{ pedidoId: 'origen_pid', lineIndex: 0, sku: SKU, qtyAsignada: 10 }],
+    };
+    const suelto = sueltas ? [{ sku: SKU, cantidad: sueltas, precio: 100 }] : [];
+    const { fbDb, _state } = makeMockDb(state);
+    if (fallarLectura) fallarUnaVez(fbDb, fallarLectura);
+    const r = await commitPedidoCore(
+      { fbDb, now: () => nowRef },
+      {
+        autoAcceptStockChange: true,
+        draftId: 'DRAFT-J-ASIG',
+        cardCode: 'C001',
+        clientName: 'T',
+        origen: 'cpst',
+        lines: sueltasPrimero ? [...suelto, asignado] : [asignado, ...suelto],
+        clientVersion: 'v1600',
+        ownerUid: 'U1',
+        ownerEmail: 'u1@test.com',
+        source: 'stock-asignado-batch',
+        waitlistOrigenId: 'waitlist_pid',
+      }
+    );
+    const boAbierto = Object.values(_state.pedidos)
+      .flatMap((p) => p.lines || [])
+      .filter((l) => l.state === 'BO')
+      .reduce((s, l) => s + l.qtyOpen, 0);
+    return { r, boAbierto, _state };
+  }
+
+  it('10 asignadas + 35 en backorder en el mismo pedido: confirmar 10 deja 35', async () => {
+    const { r, boAbierto } = await confirmar({ origen: [linea('ASIG', 10), linea('BO', 35)] });
+    expect(r.ok).toBe(true);
+    expect(r.boAbsorbedTotal).toBe(0);
+    expect(boAbierto).toBe(35);
+  });
+
+  it('el backorder en otro pedido del cliente tampoco baja', async () => {
+    const { r, boAbierto } = await confirmar({
+      origen: [linea('ASIG', 10)],
+      otro: [linea('BO', 35)],
+    });
+    expect(r.ok).toBe(true);
+    expect(boAbierto).toBe(35);
+  });
+
+  it('10 asignadas + 5 de stock libre: solo las 5 descuentan backorder', async () => {
+    const { r, boAbierto } = await confirmar({
+      origen: [linea('ASIG', 10), linea('BO', 35)],
+      cantidad: 15,
+    });
+    expect(r.ok).toBe(true);
+    expect(r.boAbsorbedTotal).toBe(5);
+    expect(boAbierto).toBe(30);
+  });
+
+  it('8 de las 10 asignadas + 5 sueltas: solo las 5 sueltas descuentan', async () => {
+    const { r, boAbierto } = await confirmar({
+      origen: [linea('ASIG', 10), linea('BO', 35)],
+      cantidad: 8,
+      sueltas: 5,
+    });
+    expect(r.ok).toBe(true);
+    expect(r.boAbsorbedTotal).toBe(5);
+    expect(boAbierto).toBe(30);
+  });
+
+  it('asignación en tránsito con 6 físicas + 5 sueltas: confirma 6 y no descuenta nada', async () => {
+    const { r, boAbierto, _state } = await confirmar({
+      origen: [{ ...linea('ASIG', 10), enTransito: true }, linea('BO', 35)],
+      sueltas: 5,
+      stock: { 11: 6, 12: 10 },
+    });
+    expect(r.ok).toBe(true);
+    // Lo que tomó el primer renglón no está para el segundo (#1755).
+    expect(r.lines.map((l) => [l.qtyConfirmed, l.qtyBO])).toEqual([
+      [6, 4],
+      [0, 5],
+    ]);
+    // Las 6 salen de lo asignado, que ya había dejado el backorder: el viejo no baja.
+    expect(r.boAbsorbedTotal).toBe(0);
+    const [asig, bo] = _state.pedidos.origen_pid.lines;
+    expect([asig.state, asig.qtyOpen, bo.state, bo.qtyOpen]).toEqual(['cancelled', 0, 'BO', 35]);
+    expect(boAbierto).toBe(35 + 9);
+  });
+
+  it('5 sueltas + asignación en tránsito entregada a medias: descuenta las 5 una vez', async () => {
+    const { r, boAbierto, _state } = await confirmar({
+      origen: [{ ...linea('ASIG', 10), enTransito: true }, linea('BO', 35)],
+      sueltas: 5,
+      sueltasPrimero: true,
+      stock: { 11: 11, 12: 10 },
+    });
+    expect(r.ok).toBe(true);
+    expect(r.lines.map((l) => [l.qtyConfirmed, l.qtyBO])).toEqual([
+      [5, 0],
+      [6, 4],
+    ]);
+    expect(r.boAbsorbedTotal).toBe(5);
+    expect(_state.pedidos.origen_pid.lines[1].qtyOpen).toBe(30);
+    expect(boAbierto).toBe(30 + 4);
+  });
+
+  it('el registro de refs corregidas sobrevive a un reintento de la transacción', async () => {
+    const { r, _state } = await confirmar({
+      origen: [{ ...linea('BO', 10), asigRevertidaReason: 'asig_sin_stock_revertida_a_bo' }],
+      otro: [{ ...linea('BO', 35) }],
+      cantidad: 20,
+      fallarLectura: 'pedidos/otro_pid',
+    });
+    expect(r.ok).toBe(true);
+    await new Promise((res) => setTimeout(res, 0));
+    const registros = Object.values(_state.operations_log || {});
+    expect(registros.filter((l) => l.type === 'asig_ref_healed')).toHaveLength(1);
+  });
+
+  it('si la asignación ya volvió a backorder, la entrega sí la descuenta', async () => {
+    const { r, boAbierto } = await confirmar({
+      origen: [{ ...linea('BO', 10), asigRevertidaReason: 'asig_sin_stock_revertida_a_bo' }],
+      otro: [linea('BO', 35)],
+    });
+    expect(r.ok).toBe(true);
+    expect(r.boAbsorbedTotal).toBe(10);
+    expect(boAbierto).toBe(35);
+  });
+});

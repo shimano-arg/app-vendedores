@@ -21,6 +21,7 @@ import {
   setDoc as _setDoc,
   updateDoc as _updateDoc,
   where as _where,
+  writeBatch as _writeBatch,
 } from 'firebase/firestore';
 
 // v1400 §40.8: wrappers que bypassean cuando el emulator no está disponible.
@@ -53,6 +54,10 @@ export const setDoc = (ref, data) => (emulatorUnavailable ? _noopPromise() : _se
 export const updateDoc = (ref, data) =>
   emulatorUnavailable ? _noopPromise() : _updateDoc(ref, data);
 export const deleteDoc = (ref) => (emulatorUnavailable ? _noopPromise() : _deleteDoc(ref));
+export const writeBatch = (db) =>
+  emulatorUnavailable
+    ? { set: () => {}, delete: () => {}, commit: () => _noopPromise() }
+    : _writeBatch(db);
 
 export const assertSucceeds = (p) => (emulatorUnavailable ? Promise.resolve() : _assertSucceeds(p));
 export const assertFails = (p) => (emulatorUnavailable ? Promise.resolve() : _assertFails(p));

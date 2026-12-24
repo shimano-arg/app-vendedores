@@ -5,6 +5,7 @@ import {
   scanCancelledTransito,
   scanDep12ToDep11Transitions,
 } from '../../functions/core/reparto-transito-core.js';
+import { reservationLedgerId } from '../../functions/core/stock-reservation-ledger-core.js';
 
 /**
  * Mock Firestore STRICT (§58):
@@ -312,6 +313,68 @@ describe('scanCancelledTransito — E2 reparto-dep12 §58 strict', () => {
     expect(r.errors).toEqual([]); // si hubiera read-after-write, errors contendría FAILED_PRECONDITION.
     expect(r.revertidas.length).toBe(1);
   });
+
+  it('T5b: con ledger activo, cancelar tránsito libera el mismo saldo atómico', async () => {
+    const before = { warehouseBreakdown: JSON.stringify({ SKU5B: { 11: 0, 12: 2 } }) };
+    const after = { warehouseBreakdown: JSON.stringify({ SKU5B: { 11: 0, 12: 0 } }) };
+    const db = makeStrictMockDb({
+      'app_config/stock_reservation_ledger_control': { enabled: true },
+      [`stock_reservation_ledger/${reservationLedgerId('SKU5B', 12)}`]: {
+        active: true,
+        complete: true,
+        sku: 'SKU5B',
+        warehouse: 12,
+        reservedApp: 2,
+        sapDeductedApp: 0,
+      },
+      'pedidos/P5B': {
+        closedAt: null,
+        clientCardCode: 'C005B',
+        lines: [
+          {
+            code: 'SKU5B',
+            state: 'ASIG',
+            qty: 2,
+            qtyOpen: 2,
+            enTransito: true,
+            asigAtTransito: '2026-11-10T10:00:00Z',
+          },
+        ],
+      },
+    });
+    const r = await scanCancelledTransito({ fbDb: db }, before, after);
+    expect(r.errors).toEqual([]);
+    expect(
+      db._docsByPath.get(`stock_reservation_ledger/${reservationLedgerId('SKU5B', 12)}`).reservedApp
+    ).toBe(0);
+    expect(db._docsByPath.get('pedidos/P5B').lines[0].state).toBe('cancelled');
+  });
+
+  it('T5c: ledger activo sin fila no interpreta tránsito como cero ni muta el pedido', async () => {
+    const before = { warehouseBreakdown: JSON.stringify({ SKU5C: { 11: 0, 12: 2 } }) };
+    const after = { warehouseBreakdown: JSON.stringify({ SKU5C: { 11: 0, 12: 0 } }) };
+    const db = makeStrictMockDb({
+      'app_config/stock_reservation_ledger_control': { enabled: true },
+      'pedidos/P5C': {
+        closedAt: null,
+        clientCardCode: 'C005C',
+        lines: [
+          {
+            code: 'SKU5C',
+            state: 'ASIG',
+            qty: 2,
+            qtyOpen: 2,
+            enTransito: true,
+            asigAtTransito: '2026-11-10T10:00:00Z',
+          },
+        ],
+      },
+    });
+    const r = await scanCancelledTransito({ fbDb: db }, before, after);
+    expect(r.revertidas).toEqual([]);
+    expect(r.errors.join(' ')).toMatch(/No hay saldo inicializado/);
+    expect(db._docsByPath.get('pedidos/P5C').lines[0].state).toBe('ASIG');
+  });
 });
 
 describe('scanDep12ToDep11Transitions — E2 migración flag cuando físico cubre', () => {
@@ -379,6 +442,51 @@ describe('scanDep12ToDep11Transitions — E2 migración flag cuando físico cubr
     });
     const r = await scanDep12ToDep11Transitions({ fbDb: db }, after);
     expect(r.migradas).toEqual([]);
+  });
+
+  it('T8b: el cruce dep12→dep11 mueve ambos buckets en una sola transacción', async () => {
+    const now = new Date().toISOString();
+    const after = {
+      source: 'SAP',
+      stockSnapshotComplete: true,
+      warehouseBreakdownComplete: true,
+      updatedAt: now,
+      warehouseBreakdown: JSON.stringify({ SKUT: { 11: 2, 12: 0 } }),
+    };
+    const db = makeStrictMockDb({
+      'app_config/stock_reservation_ledger_control': { enabled: true },
+      [`stock_reservation_ledger/${reservationLedgerId('SKUT', 11)}`]: {
+        active: true,
+        complete: true,
+        sku: 'SKUT',
+        warehouse: 11,
+        reservedApp: 0,
+        sapDeductedApp: 0,
+      },
+      [`stock_reservation_ledger/${reservationLedgerId('SKUT', 12)}`]: {
+        active: true,
+        complete: true,
+        sku: 'SKUT',
+        warehouse: 12,
+        reservedApp: 2,
+        sapDeductedApp: 0,
+      },
+      'pedidos/PT': {
+        closedAt: null,
+        clientCardCode: 'CT',
+        lines: [{ code: 'SKUT', state: 'ASIG', qty: 2, qtyOpen: 2, enTransito: true }],
+      },
+    });
+    const r = await scanDep12ToDep11Transitions({ fbDb: db }, after);
+    expect(r.errors).toEqual([]);
+    expect(r.migradas).toHaveLength(1);
+    expect(
+      db._docsByPath.get(`stock_reservation_ledger/${reservationLedgerId('SKUT', 12)}`).reservedApp
+    ).toBe(0);
+    expect(
+      db._docsByPath.get(`stock_reservation_ledger/${reservationLedgerId('SKUT', 11)}`).reservedApp
+    ).toBe(2);
+    expect(db._docsByPath.get('pedidos/PT').lines[0].enTransito).toBe(false);
   });
 });
 

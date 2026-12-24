@@ -115,10 +115,7 @@ const LAZY_CHUNKS = {
     // v1112+ F3B: descontinuar / reactivar SKUs.
     'discontinueSku',
     'reactivateSku',
-    'openDiscontinuedModal',
-    // v1114+ F3B multiplicador dinámico editable.
-    'editMultiplier',
-    'resetMultiplier',
+    'onRecoTarjeta',
   ],
   // v810 (2026-09-04) Loop iter 7: PANEL DE CONTROL Mariano-only (v611+).
   // 939 LOC de metricas/health/KPIs que solo abre 1 usuario, on-demand.
@@ -132,6 +129,11 @@ const LAZY_CHUNKS = {
   // v1540 (2026-11-02) APP-06: PEDIDOS DEL MES (facturación por cliente/SKU).
   // Lee la callable pedidosDelMesCF (BigQuery v_ventas_lineas). Solo desktop.
   'pedidos-del-mes': ['openPedidosDelMes', 'closePedidosDelMes'],
+  // Un pedido sugerido por cliente. Lee la callable pedidosRecomendadosCF.
+  'pedidos-recomendados': ['openPedidosRecomendados', 'closePedidosRecomendados'],
+  'plan-demanda': ['openPlanDemanda', 'closePlanDemanda'],
+  // El permiso del botón va en un chunk chico: el paquete principal casi no tiene lugar (ADR-0011).
+  'plan-demanda-boton': ['mostrarBotonPlanDemanda'],
   // v1283 (2026-10-20): reemplazo de 'seguimiento' por 'cartera-vendor'.
   // El modal viejo (6 tabs visitas/pedidos/pendientes/oportunidades/duplas) fue
   // tirado completo. El nuevo chunk es un dashboard de analisis de cartera por

@@ -66,6 +66,8 @@ import {
  * @property {() => string} [genSessionId]     Session id unico (default: crypto.randomUUID).
  * @property {Map<string, string>} [sapClients]  clientName_normalized -> CardCode
  * @property {Map<string, string>} [sapProducts] appCode -> sapItemCode (mapeo manual)
+ * @property {Map<string, string>} [sapItemCodes] MAYÚSCULAS -> código con minúsculas como está en SAP
+ * @property {() => Promise<Map<string, string>>} [loadSapItemCodes] carga `sapItemCodes` recién al armar el envío
  * @property {Map<string, number>} [sapVendors]  vendorKey -> slpCode
  * @property {(uid: string) => Promise<string|null>} [getUserVendor] v991: lookup fresh de `roles/{uid}.vendor` para evitar ownerVendor spoof en el pedido. Si no se pasa, el core cae al `pedido.ownerVendor` (retrocompat con tests core).
  * @property {number|null} [appSeriesId] v1004: DocSeries "APP" configurada en app_config/sap_integration.appSeriesId (103 PROD / 104 TEST). Si viene, se setea como payload.Series para clasificar el SQ en la BU correcta. Sin esto, SAP aplica DocSeries default del user SL -> cross-BU (bug 2026-09-22).
@@ -131,7 +133,8 @@ export function resolveCardCode(pedido, deps) {
  * Resuelve ItemCode SAP para una linea del pedido. Prioridad:
  * 1. sapProducts mapping manual (window.sapProductsMap client-side).
  * 2. Auto: si es codigo numerico con ceros a la izquierda, parseInt.
- * 3. Fallback: mismo codigo del app.
+ * 3. Código con minúsculas tal como está en SAP (SAP distingue mayúsculas).
+ * 4. Fallback: mismo codigo del app.
  *
  * @param {string} appCode
  * @param {CoreDeps} deps
@@ -150,7 +153,7 @@ export function resolveItemCode(appCode, deps) {
     const parsed = parseInt(code, 10);
     if (Number.isFinite(parsed) && parsed > 0) return String(parsed);
   }
-  return code;
+  return deps.sapItemCodes?.get(code.toUpperCase()) || code;
 }
 
 /**
@@ -614,7 +617,19 @@ export async function handleAutoSendSap(pedidoId, beforeData, afterData, deps) {
   }
 
   // === BUILD PAYLOAD ===
-  const built = buildQuotationPayload(afterData, pedidoId, deps, trueVendor);
+  /** @type {Map<string, string> | undefined} */
+  let sapItemCodes = deps.sapItemCodes;
+  if (!sapItemCodes && deps.loadSapItemCodes) {
+    try {
+      sapItemCodes = await deps.loadSapItemCodes();
+    } catch (e) {
+      log('[auto-send] no pude leer los códigos de SAP (non-blocking)', {
+        pedidoId,
+        err: (e && e.message) || String(e),
+      });
+    }
+  }
+  const built = buildQuotationPayload(afterData, pedidoId, { ...deps, sapItemCodes }, trueVendor);
   if (!built.ok) {
     log('[auto-send] build failed', { pedidoId, reason: built.reason });
     // Liberar lock para reintento manual.
@@ -960,7 +975,9 @@ export async function handleAutoSendSap(pedidoId, beforeData, afterData, deps) {
       // Marcar las líneas degradadas en el pedido como `_degradedReason` para
       // auditoría. El resto del flow continúa con sapPost normal.
       try {
-        const degradedSkusSet = new Set(sapNotFoundDegraded.map((d) => d.itemCode));
+        const degradedSkusSet = new Set(
+          sapNotFoundDegraded.map((d) => String(d.itemCode).toUpperCase())
+        );
         const updatedLines = (afterData.lines || []).map((/** @type {any} */ l) => {
           const code = String((l && l.code) || '').toUpperCase();
           if (degradedSkusSet.has(code)) {
@@ -1061,7 +1078,9 @@ export async function handleAutoSendSap(pedidoId, beforeData, afterData, deps) {
           prevT && typeof prevT.reconcileAttempts === 'number' ? prevT.reconcileAttempts : null;
         const prevMaxRetriesAt =
           prevT && prevT.reconcileMaxRetriesAt ? prevT.reconcileMaxRetriesAt : null;
-        const degradedSkusSet = new Set(sapNotFoundDegraded.map((d) => d.itemCode));
+        const degradedSkusSet = new Set(
+          sapNotFoundDegraded.map((d) => String(d.itemCode).toUpperCase())
+        );
         const updatedLines = (afterData.lines || []).map((/** @type {any} */ l) => {
           const code = String((l && l.code) || '').toUpperCase();
           if (degradedSkusSet.has(code)) {

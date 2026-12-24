@@ -485,7 +485,7 @@ WHERE inv.cancelled = 'tNO';
 --
 -- El gap huerfano (1454 SKUs BIKE con backorder invisible) queda
 -- pendiente. Cuando el user tenga mas RAM o migre a Power BI Service,
--- se puede reintroducir el fix (ver PLAN_POWERBI.md o el commit e5cef77
+-- se puede reintroducir el fix (ver el commit e5cef77
 -- para la version amplia).
 --
 -- FIX 2026-07-13: sync_sap_to_bigquery.py filtra Items por
@@ -805,8 +805,10 @@ UNNEST(JSON_KEYS(ip.whs_json, 1)) AS whs_code;
 -- (sin tildes) y unificando 'CABA' (CIUDAD AUTONOMA DE BUENOS AIRES /
 -- CAPITAL FEDERAL / CIUDAD DE BUENOS AIRES).
 -- ============================================================
+-- Etapa 0 (21/12/2026): definicion alineada con bigquery/etapa0/nueva/v_ventas_lineas.sql.
+-- Un test exige que sean iguales. Cambiar las dos juntas.
 CREATE OR REPLACE VIEW `app-vendedores-shimano.shimano_app.v_ventas_lineas` AS
-WITH prov_lookup AS (
+SELECT src.*,   COALESCE(vo.vendedor_key_destino, va.vendedor_key, 'SIN_ASIGNAR') AS vendedor_key,   src.card_code AS cliente_key,   tc.tasa_usd_ars AS tc_usd,   SAFE_DIVIDE(src.importe_linea_ars, tc.tasa_usd_ars) AS importe_linea_usd,   SAFE_DIVIDE(src.cobrado_prorrateado_ars, tc.tasa_usd_ars) AS cobrado_prorrateado_usd,   SAFE_DIVIDE(src.deuda_prorrateada_ars, tc.tasa_usd_ars) AS deuda_prorrateada_usd FROM (WITH prov_lookup AS (
   SELECT card_code, provincia AS provincia_raw
   FROM (
     SELECT card_code, provincia, priority,
@@ -816,7 +818,7 @@ WITH prov_lookup AS (
         JSON_VALUE(data, '$.cardCodeSap') AS card_code,
         UPPER(TRIM(JSON_VALUE(data, '$.provincia'))) AS provincia,
         1 AS priority
-      FROM `app-vendedores-shimano.shimano_app.client_applications_raw_raw_latest`
+      FROM `app-vendedores-shimano.shimano_app.client_applications_vigente`
       WHERE JSON_VALUE(data, '$.cardCodeSap') IS NOT NULL
         AND JSON_VALUE(data, '$.provincia') IS NOT NULL
         AND JSON_VALUE(data, '$.provincia') NOT IN ('(sin provincia)', '')
@@ -827,7 +829,8 @@ WITH prov_lookup AS (
         2 AS priority
       FROM `app-vendedores-shimano.shimano_app.client_master_raw_raw_latest`
       WHERE JSON_VALUE(data, '$.sapCardCode') IS NOT NULL
-        AND JSON_VALUE(data, '$.provincia') NOT IN ('(sin provincia)', '', NULL)
+        AND JSON_VALUE(data, '$.provincia') IS NOT NULL
+        AND JSON_VALUE(data, '$.provincia') NOT IN ('(sin provincia)', '')
     )
     WHERE card_code IS NOT NULL
   )
@@ -845,7 +848,7 @@ cliente_app AS (
       ORDER BY document_id
       LIMIT 1
     )[SAFE_OFFSET(0)] AS assigned_vendor_app
-  FROM `app-vendedores-shimano.shimano_app.client_applications_raw_raw_latest`
+  FROM `app-vendedores-shimano.shimano_app.client_applications_vigente`
   WHERE JSON_VALUE(data, '$.cardCodeSap') IS NOT NULL
     AND JSON_VALUE(data, '$.cardCodeSap') != ''
   GROUP BY card_code
@@ -1039,7 +1042,7 @@ LEFT JOIN nc_base_dates ncb
 -- del bug: Anglers (CardCode C33651833669) agosto 2026 sumaba $16.562.000 con
 -- 5 docs cuando la unica valida es DocNum 18840 = $3.312.400. Los DocNum
 -- 18824/26/28/39 tienen CANCELED='' y deben excluirse igual que las tYES.
-WHERE inv.cancelled = 'tNO';
+WHERE inv.cancelled = 'tNO') src LEFT JOIN `app-vendedores-shimano.shimano_app.vendedor_aliases` va ON va.alias = UPPER(TRIM(src.assigned_vendor)) LEFT JOIN `app-vendedores-shimano.shimano_app.vendedor_overrides` vo ON vo.alias_origen = UPPER(TRIM(src.assigned_vendor)) AND src.doc_date BETWEEN vo.fecha_desde AND vo.fecha_hasta LEFT JOIN `app-vendedores-shimano.shimano_app.v_dim_tipo_cambio_ffill` tc ON tc.fecha = src.doc_date;
 
 
 -- ============================================================
@@ -1192,6 +1195,8 @@ WHERE o.document_status = 'bost_Open'
 --   Santiago Esteban      -> 53
 --   Federico Castelanelli -> 54
 --   Martin Boiero         -> 55
+--   Pachi                 -> 99 (sintetico, sin codigo propio en SAP)
+--   Jonathan              -> 98 (sintetico, sin codigo propio en SAP)
 --
 -- HISTORIA / ADVERTENCIA (2026-07-14):
 --   * Firestore sap_vendors tiene el mapeo corrido en -1 (49-54 en vez
@@ -1210,25 +1215,29 @@ WHERE o.document_status = 'bost_Open'
 -- entonces la vista no puede tener duplicados por construccion.
 -- ============================================================
 CREATE OR REPLACE VIEW `app-vendedores-shimano.shimano_app.v_targets` AS
-SELECT
+SELECT src.*,   COALESCE(va.vendedor_key, 'SIN_ASIGNAR') AS vendedor_key,   tc.tasa_usd_ars AS tc_usd,   SAFE_DIVIDE(src.target_ars,          tc.tasa_usd_ars) AS target_usd,   SAFE_DIVIDE(src.target_reel_ars,     tc.tasa_usd_ars) AS target_reel_usd,   SAFE_DIVIDE(src.target_canas_ars,    tc.tasa_usd_ars) AS target_canas_usd,   SAFE_DIVIDE(src.target_lineas_ars,   tc.tasa_usd_ars) AS target_lineas_usd FROM (SELECT
   -- Mapeo canonico app -> SAP. Si SAP asigna otros SlpCodes al crear
   -- los usuarios en PROD, actualizar este CASE (unica fuente de verdad
   -- del mapeo).
-  CASE seller_id
+  CASE UPPER(seller_id)
     WHEN 'GONZALO DE LA ROSA'    THEN 50
     WHEN 'MAURICIO GIL'          THEN 51
     WHEN 'IOANNIS PALKOUDAKIS'   THEN 52
     WHEN 'SANTIAGO ESTEBAN'      THEN 53
     WHEN 'FEDERICO CASTELANELLI' THEN 54
     WHEN 'MARTIN BOIERO'         THEN 55
+    WHEN 'PACHI'                 THEN 99
+    WHEN 'JONATHAN'              THEN 98
   END                                                     AS slp_code,
-  CASE seller_id
+  CASE UPPER(seller_id)
     WHEN 'GONZALO DE LA ROSA'    THEN 'Gonzalo de la Rosa'
     WHEN 'MAURICIO GIL'          THEN 'Mauricio Gil'
     WHEN 'IOANNIS PALKOUDAKIS'   THEN 'Ioannis Palkoudakis'
     WHEN 'SANTIAGO ESTEBAN'      THEN 'Santiago Esteban'
     WHEN 'FEDERICO CASTELANELLI' THEN 'Federico Castelanelli'
     WHEN 'MARTIN BOIERO'         THEN 'Martin Boiero'
+    WHEN 'PACHI'                 THEN 'Pachi'
+    WHEN 'JONATHAN'              THEN 'Jonathan'
   END                                                     AS vendedor,
   year                                                    AS anio,
   month + 1                                               AS mes,   -- 0-11 -> 1-12
@@ -1246,118 +1255,28 @@ SELECT
   target_visitas,
   _sync_timestamp
 FROM `app-vendedores-shimano.shimano_app.targets_raw`
-WHERE seller_id IN (
+WHERE UPPER(seller_id) IN (
   -- 2026-09-09: agregado PACHI (nuevo distribuidor). MARTIN BOIERO se mantiene
   -- para facturas/targets historicos (no borrarlo hasta que se sanee la
   -- serie temporal en Power BI).
+  -- 2026-11-04: PACHI re-agregado con slp_code=99 sintetico (no tiene SAP).
+  -- Match contra Vendedores[SlpCode]=99 del modelo PBI. Destraba targets
+  -- Oct $65,1M + Nov $100,75M que no bajaban por falta de slp_code.
+  -- 2026-12-22: agregado JONATHAN con slp_code=98 sintetico, mismo criterio que
+  -- PACHI: todavia no tiene codigo propio en SAP. Reemplazarlo cuando lo tenga.
   'GONZALO DE LA ROSA','MAURICIO GIL','IOANNIS PALKOUDAKIS',
-  'SANTIAGO ESTEBAN','FEDERICO CASTELANELLI','MARTIN BOIERO'  -- PACHI removido 2026-09-11 (Diego: no es empleado Shimano; cartera va a SANTI, se mide coverage aparte)
+  'SANTIAGO ESTEBAN','FEDERICO CASTELANELLI','MARTIN BOIERO','PACHI',
+  'JONATHAN'
 )
-  AND target_ars > 0;
+  AND target_ars > 0) src LEFT JOIN `app-vendedores-shimano.shimano_app.vendedor_aliases` va ON va.alias = UPPER(TRIM(src.vendedor)) LEFT JOIN `app-vendedores-shimano.shimano_app.v_dim_tipo_cambio_ffill` tc ON tc.fecha = LAST_DAY(DATE(src.anio, src.mes, 1));
 
 
 -- ============================================================
--- View 10: v_deuda_por_vendedor (2026-07-20)
+-- v_deuda_por_vendedor: dada de baja en la etapa 1 de la normalización (sin uso real).
+-- La definición de producción está en bigquery/etapa1/respaldo/shimano_app.v_deuda_por_vendedor.sql
+-- y se vuelve a crear con bigquery/etapa1/baja.py volver. No volver a agregarla acá:
+-- tests/unit/etapa1-baja.test.js lo impide.
 -- ============================================================
--- Facturas SAP abiertas con saldo pendiente, agrupadas por vendedor de la
--- APP (no por SalesPersonCode del BP, que hoy tiene codigos historicos
--- Baraldo).
---
--- Contexto (pedido de Pablo por Teams 2026-07-20):
---   "quiero ver cuanto lleva facturado cada vendedor, por el tema del
---   target tambien, y si tiene pedidos pendientes de pagar por ejemplo"
---
--- Estrategia:
---   1. Filtrar sap_invoices_raw: bost_Open + tNO + saldo>0 (usando
---      paid_to_date que se agrego en v302).
---   2. LEFT JOIN client_applications_raw_latest por card_code para
---      obtener el assignedVendor de la app.
---   3. Solo mostrar facturas de clientes pesca (asignados a algun
---      vendedor pesca de la app). Los clientes BIKE se descartan.
---
--- Nota SlpCode: NO usamos sap_invoices_raw.sales_person_code para
--- agrupar. Motivo: SAP prod hoy tiene codigos historicos (1,2,9,11,12,
--- 14,19,23,34) que corresponden a vendedores era Baraldo. Los codigos
--- 50-55 de nuestros vendedores app recien empezaron a usarse (SlpCode
--- 53 y 54 aparecen en pocas facturas 2026-07). Agrupar por assignedVendor
--- de la app es mas util operativamente: muestra la deuda "de mis
--- clientes" independiente de quien facturo historicamente.
---
--- Schema de salida:
---   assigned_vendor  STRING    vendorKey app ("GONZALO DE LA ROSA", etc)
---   facturas_pendientes    INT64     cantidad de facturas abiertas
---   clientes_con_deuda     INT64     cantidad de card_codes distintos
---   deuda_total_ars        FLOAT64   suma de saldos pendientes
---   deuda_vencida_ars      FLOAT64   suma solo de facturas con due_date < hoy
---   deuda_al_dia_ars       FLOAT64   suma de facturas con due_date >= hoy
---   proxima_vencimiento    DATE      MIN(doc_due_date) del vendedor
---   _sync_timestamp        TIMESTAMP
--- ============================================================
-CREATE OR REPLACE VIEW `app-vendedores-shimano.shimano_app.v_deuda_por_vendedor` AS
-WITH facturas_abiertas AS (
-  SELECT
-    inv.card_code,
-    inv.doc_entry,
-    inv.doc_num,
-    inv.doc_date,
-    inv.doc_due_date,
-    SAFE_CAST(inv.doc_total AS FLOAT64) - COALESCE(SAFE_CAST(inv.paid_to_date AS FLOAT64), 0) AS saldo_ars,
-    inv._sync_timestamp
-  FROM `app-vendedores-shimano.shimano_app.sap_invoices_raw` inv
-  WHERE inv.document_status = 'bost_Open'
-    AND inv.cancelled = 'tNO'
-    AND SAFE_CAST(inv.doc_total AS FLOAT64) - COALESCE(SAFE_CAST(inv.paid_to_date AS FLOAT64), 0) > 0.01
-),
-clientes_app AS (
-  -- Mapeo cardCode -> assignedVendor desde client_applications.
-  -- Un mismo cardCode puede existir en varios docs (raro pero puede pasar).
-  -- ARRAY_AGG + LIMIT 1 para deduplicar tomando el primero.
-  SELECT
-    JSON_VALUE(data, '$.cardCodeSap') AS card_code,
-    ARRAY_AGG(
-      JSON_VALUE(data, '$.assignedVendor')
-      IGNORE NULLS
-      ORDER BY document_id
-      LIMIT 1
-    )[SAFE_OFFSET(0)] AS assigned_vendor
-  FROM `app-vendedores-shimano.shimano_app.client_applications_raw_raw_latest`
-  WHERE JSON_VALUE(data, '$.cardCodeSap') IS NOT NULL
-    AND JSON_VALUE(data, '$.cardCodeSap') != ''
-  GROUP BY card_code
-),
-enriquecido AS (
-  SELECT
-    fa.card_code,
-    fa.doc_entry,
-    fa.doc_num,
-    fa.doc_date,
-    fa.doc_due_date,
-    fa.saldo_ars,
-    fa._sync_timestamp,
-    ca.assigned_vendor
-  FROM facturas_abiertas fa
-  INNER JOIN clientes_app ca USING (card_code)
-  WHERE ca.assigned_vendor IS NOT NULL
-    AND ca.assigned_vendor != ''
-    AND ca.assigned_vendor IN (
-      -- 2026-09-09: agregado PACHI. MARTIN se mantiene para historico.
-      'GONZALO DE LA ROSA', 'MAURICIO GIL', 'IOANNIS PALKOUDAKIS',
-      'SANTIAGO ESTEBAN', 'FEDERICO CASTELANELLI', 'MARTIN BOIERO'  -- PACHI removido 2026-09-11 (Diego)
-    )
-)
-SELECT
-  assigned_vendor,
-  COUNT(*) AS facturas_pendientes,
-  COUNT(DISTINCT card_code) AS clientes_con_deuda,
-  ROUND(SUM(saldo_ars), 2) AS deuda_total_ars,
-  -- 2026-09-09 v2 (BI feedback): timezone AR (refresh de noche AR con UTC quedaba +1d).
-  ROUND(SUM(CASE WHEN doc_due_date < CURRENT_DATE('America/Argentina/Buenos_Aires') THEN saldo_ars ELSE 0 END), 2) AS deuda_vencida_ars,
-  ROUND(SUM(CASE WHEN doc_due_date >= CURRENT_DATE('America/Argentina/Buenos_Aires') THEN saldo_ars ELSE 0 END), 2) AS deuda_al_dia_ars,
-  MIN(doc_due_date) AS proxima_vencimiento,
-  MAX(_sync_timestamp) AS _sync_timestamp
-FROM enriquecido
-GROUP BY assigned_vendor;
-
 
 -- ============================================================
 -- View 10-bis: v_deuda_facturas_detalle (2026-07-20, patched 2026-09-07)
@@ -1365,13 +1284,14 @@ GROUP BY assigned_vendor;
 -- Drill-down de v_deuda_por_vendedor: 1 fila por factura abierta.
 -- Permite tabla detalle en Power BI mostrando cada factura por vendedor.
 --
--- v2 (2026-09-07): bug fix + agregados de cobranzas Bike.
--- Ver bigquery/cobranzas_bike.sql para el SQL definitivo. Este archivo
--- queda con la definicion vieja para no romper deploys que corran views.sql
--- entero. El deploy real es via cobranzas_bike.sql que hace CREATE OR REPLACE.
+-- v2 (2026-09-07): bug fix + agregados de cobranzas Bike, en cobranzas_bike.sql.
+-- Desde el error 8 de la etapa 0 las dos copias son iguales (ver la nota de abajo).
 -- ============================================================
+-- Etapa 0, error 8 (22/12): esta sentencia es igual a bigquery/etapa0/nueva/v_deuda_facturas_detalle.sql
+-- (lo exige tests/unit/etapa0-copias-alineadas.test.js). Las columnas es_bike y es_intercompany
+-- de la version de septiembre ya no estan en produccion: las empresas del grupo se excluyen adentro.
 CREATE OR REPLACE VIEW `app-vendedores-shimano.shimano_app.v_deuda_facturas_detalle` AS
-WITH facturas_abiertas AS (
+WITH tc_last AS (SELECT tasa_usd_ars FROM `app-vendedores-shimano.shimano_app.v_dim_tipo_cambio_ffill` WHERE fecha = CURRENT_DATE()) SELECT src.*,   COALESCE(vo.vendedor_key_destino, va.vendedor_key, 'SIN_ASIGNAR') AS vendedor_key,   src.card_code AS cliente_key,   tc.tasa_usd_ars AS tc_usd,   SAFE_DIVIDE(src.doc_total_ars,     tc.tasa_usd_ars) AS doc_total_usd,   SAFE_DIVIDE(src.paid_to_date_ars,  tc.tasa_usd_ars) AS paid_to_date_usd,   SAFE_DIVIDE(src.saldo_ars,         tc.tasa_usd_ars) AS saldo_usd FROM (WITH facturas_abiertas AS (
   SELECT
     inv.card_code,
     inv.card_name AS card_name_sap,
@@ -1383,11 +1303,38 @@ WITH facturas_abiertas AS (
     COALESCE(SAFE_CAST(inv.paid_to_date AS FLOAT64), 0) AS paid_to_date_ars,
     SAFE_CAST(inv.doc_total AS FLOAT64) - COALESCE(SAFE_CAST(inv.paid_to_date AS FLOAT64), 0) AS saldo_ars,
     inv.sales_person_code AS sap_sales_person_code,
-    inv._sync_timestamp
+    inv._sync_timestamp,
+    FALSE AS es_nota_credito
   FROM `app-vendedores-shimano.shimano_app.sap_invoices_raw` inv
   WHERE inv.document_status = 'bost_Open'
     AND inv.cancelled = 'tNO'
     AND SAFE_CAST(inv.doc_total AS FLOAT64) - COALESCE(SAFE_CAST(inv.paid_to_date AS FLOAT64), 0) > 0.01
+),
+-- Etapa 0, error 8: las notas de credito abiertas restan deuda. Van como filas
+-- con montos negativos y estado 'NOTA DE CREDITO' (no cuentan como vencidas).
+notas_credito_abiertas AS (
+  SELECT
+    nc.card_code,
+    nc.card_name AS card_name_sap,
+    nc.doc_entry,
+    nc.doc_num,
+    nc.doc_date,
+    nc.doc_due_date,
+    -SAFE_CAST(nc.doc_total AS FLOAT64) AS doc_total_ars,
+    -COALESCE(SAFE_CAST(nc.paid_to_date AS FLOAT64), 0) AS paid_to_date_ars,
+    -(SAFE_CAST(nc.doc_total AS FLOAT64) - COALESCE(SAFE_CAST(nc.paid_to_date AS FLOAT64), 0)) AS saldo_ars,
+    nc.sales_person_code AS sap_sales_person_code,
+    nc._sync_timestamp,
+    TRUE AS es_nota_credito
+  FROM `app-vendedores-shimano.shimano_app.sap_credit_notes_raw` nc
+  WHERE nc.document_status = 'bost_Open'
+    AND nc.cancelled = 'tNO'
+    AND SAFE_CAST(nc.doc_total AS FLOAT64) - COALESCE(SAFE_CAST(nc.paid_to_date AS FLOAT64), 0) > 0.01
+),
+documentos AS (
+  SELECT * FROM facturas_abiertas
+  UNION ALL
+  SELECT * FROM notas_credito_abiertas
 ),
 clientes_app AS (
   SELECT
@@ -1408,33 +1355,34 @@ clientes_app AS (
 )
 SELECT
   ca.info.assigned_vendor AS assigned_vendor,
-  fa.card_code,
-  COALESCE(NULLIF(ca.info.fantasia, ''), ca.info.comercio, fa.card_name_sap) AS cliente_display,
+  d.card_code,
+  COALESCE(NULLIF(ca.info.fantasia, ''), ca.info.comercio, d.card_name_sap) AS cliente_display,
   ca.info.comercio AS cliente_titular,
   ca.info.fantasia AS cliente_fantasia,
-  fa.doc_num,
-  fa.doc_entry,
-  fa.doc_date,
-  fa.doc_due_date,
+  d.doc_num,
+  d.doc_entry,
+  d.doc_date,
+  d.doc_due_date,
   -- 2026-09-09 v2 (BI feedback): timezone AR.
-  DATE_DIFF(CURRENT_DATE('America/Argentina/Buenos_Aires'), fa.doc_due_date, DAY) AS dias_vencido,
-  fa.doc_total_ars,
-  fa.paid_to_date_ars,
-  ROUND(fa.saldo_ars, 2) AS saldo_ars,
+  DATE_DIFF(CURRENT_DATE('America/Argentina/Buenos_Aires'), d.doc_due_date, DAY) AS dias_vencido,
+  d.doc_total_ars,
+  d.paid_to_date_ars,
+  ROUND(d.saldo_ars, 2) AS saldo_ars,
   CASE
-    WHEN fa.doc_due_date < CURRENT_DATE('America/Argentina/Buenos_Aires') THEN 'VENCIDA'
+    WHEN d.es_nota_credito THEN 'NOTA DE CREDITO'
+    WHEN d.doc_due_date < CURRENT_DATE('America/Argentina/Buenos_Aires') THEN 'VENCIDA'
     ELSE 'AL DIA'
   END AS estado,
-  fa.sap_sales_person_code,
-  fa._sync_timestamp
-FROM facturas_abiertas fa
-INNER JOIN clientes_app ca USING (card_code)
-WHERE ca.info.assigned_vendor IN (
-  -- 2026-09-11: PACHI removido (Diego: no es empleado Shimano). MARTIN se
-  -- mantiene para historico.
-  'GONZALO DE LA ROSA', 'MAURICIO GIL', 'IOANNIS PALKOUDAKIS',
-  'SANTIAGO ESTEBAN', 'FEDERICO CASTELANELLI', 'MARTIN BOIERO'
-);
+  d.sap_sales_person_code,
+  d._sync_timestamp
+FROM documentos d
+-- Etapa 0, error 8: antes INNER JOIN y una lista fija de vendedores (sin PACHI
+-- ni DIEGO); ahora toda la deuda abierta, menos las empresas del grupo.
+LEFT JOIN clientes_app ca USING (card_code)
+WHERE NOT EXISTS (
+  SELECT 1 FROM `app-vendedores-shimano.shimano_app.dim_intercompany` ic
+  WHERE ic.card_code = d.card_code
+)) src LEFT JOIN `app-vendedores-shimano.shimano_app.vendedor_aliases` va ON va.alias = UPPER(TRIM(src.assigned_vendor)) LEFT JOIN `app-vendedores-shimano.shimano_app.vendedor_overrides` vo ON vo.alias_origen = UPPER(TRIM(src.assigned_vendor)) AND src.doc_date BETWEEN vo.fecha_desde AND vo.fecha_hasta CROSS JOIN tc_last tc;
 
 
 -- ============================================================
@@ -1502,7 +1450,8 @@ enriquecido AS (
   WHERE ca.assigned_vendor IN (
     -- 2026-09-09: agregado PACHI. MARTIN se mantiene para historico.
     'GONZALO DE LA ROSA', 'MAURICIO GIL', 'IOANNIS PALKOUDAKIS',
-    'SANTIAGO ESTEBAN', 'FEDERICO CASTELANELLI', 'MARTIN BOIERO', 'PACHI'
+    'SANTIAGO ESTEBAN', 'FEDERICO CASTELANELLI', 'MARTIN BOIERO', 'PACHI',
+    'JONATHAN'  -- 2026-12-22
   )
 )
 SELECT
@@ -1947,8 +1896,8 @@ ORDER BY total_universo DESC;
 -- ============================================================
 -- Serie mensual de conversion LEAD -> CLIENTE EN SAP por vendedor.
 -- Reconstruye la historia usando client_applications_raw_raw_changelog:
--- cada vez que cardCodeSap paso de vacio -> con valor cuenta 1 conversion,
--- y el timestamp del evento define en que mes cae.
+-- cada cliente cuenta 1 sola vez, en el mes del primer evento con cardCodeSap
+-- (error 5 del plan de normalizacion, corregido el 2026-12-23).
 --
 -- Definicion "% conversion" (acordada con Mariano 2026-08-04):
 --   pct_conversion_mes = conversiones_mes / stock_leads_inicio_mes
@@ -1979,7 +1928,6 @@ WITH events AS (
     document_id,
     timestamp,
     JSON_VALUE(data,     '$.cardCodeSap')       AS card_new,
-    JSON_VALUE(old_data, '$.cardCodeSap')       AS card_old,
     JSON_VALUE(data,     '$.manualSapPending')  AS pending_new,
     JSON_VALUE(data,     '$.status')            AS status_new
   FROM `app-vendedores-shimano.shimano_app.client_applications_raw_raw_changelog`
@@ -1993,18 +1941,30 @@ vendor_actual AS (
     AND (JSON_VALUE(data, '$.assignedVendor') IS NULL
          OR NOT STARTS_WITH(JSON_VALUE(data, '$.assignedVendor'), 'ADMIN_'))
 ),
+-- Error 5 (2026-12-23): cada cliente cuenta una sola vez, en el mes en que
+-- recibió su código SAP por primera vez. Antes contaba cada evento sin código
+-- en old_data, y la extensión dejó de guardar old_data en septiembre: cada
+-- edición de un cliente sumaba una conversión.
+primer_codigo AS (
+  SELECT
+    document_id,
+    DATE_TRUNC(DATE(MIN(timestamp)), MONTH) AS mes
+  FROM events
+  WHERE card_new IS NOT NULL AND card_new != ''
+  GROUP BY document_id
+),
 conversiones AS (
   SELECT
-    DATE_TRUNC(DATE(e.timestamp), MONTH) AS mes,
+    p.mes,
     v.assigned_vendor,
     COUNT(*) AS conversiones_mes
-  FROM events e
+  FROM primer_codigo p
   INNER JOIN vendor_actual v USING(document_id)
-  WHERE (e.card_old IS NULL OR e.card_old = '')
-    AND e.card_new IS NOT NULL AND e.card_new != ''
-  GROUP BY mes, v.assigned_vendor
+  GROUP BY p.mes, v.assigned_vendor
 ),
-meses AS (SELECT DISTINCT mes FROM conversiones),
+-- Todos los meses con historia, para que un mes sin conversiones siga
+-- mostrando sus altas pendientes.
+meses AS (SELECT DISTINCT DATE_TRUNC(DATE(timestamp), MONTH) AS mes FROM events),
 vendor_x_mes AS (
   SELECT DISTINCT v.assigned_vendor, m.mes
   FROM vendor_actual v CROSS JOIN meses m
@@ -2036,7 +1996,20 @@ SELECT
   vxm.assigned_vendor,
   IFNULL(si.stock_leads_inicio, 0) AS stock_leads_inicio_mes,
   IFNULL(cv.conversiones_mes, 0)   AS conversiones_mes,
-  SAFE_DIVIDE(cv.conversiones_mes, si.stock_leads_inicio) AS pct_conversion_mes
+  SAFE_DIVIDE(cv.conversiones_mes, si.stock_leads_inicio) AS pct_conversion_mes,
+  -- slp_asignado (2026-09-29 v2): mapeo canonico SOLO por texto de
+  -- assigned_vendor. Congruente con la atribucion del modelo PBI.
+  CASE UPPER(TRIM(vxm.assigned_vendor))
+      WHEN 'GONZALO DE LA ROSA'    THEN 50
+      WHEN 'MAURICIO GIL'          THEN 51
+      WHEN 'IOANNIS PALKOUDAKIS'   THEN 52
+      WHEN 'SANTIAGO ESTEBAN'      THEN 53
+      WHEN 'PACHI'                 THEN 53
+      WHEN 'FEDERICO CASTELANELLI' THEN 54
+      WHEN 'MARTIN BOIERO'         THEN 55
+      WHEN 'DIEGO VALSI'           THEN 56
+      ELSE NULL
+    END AS slp_asignado
 FROM vendor_x_mes vxm
 LEFT JOIN stock_inicio si USING(mes, assigned_vendor)
 LEFT JOIN conversiones cv USING(mes, assigned_vendor)
@@ -2045,102 +2018,11 @@ ORDER BY vxm.mes DESC, cv.conversiones_mes DESC;
 
 
 -- ============================================================
--- V_LEADS_CONTACTOS_MENSUAL (2026-08-04)
+-- v_leads_contactos_mensual: dada de baja en la etapa 1 de la normalización (sin uso real).
+-- La definición de producción está en bigquery/etapa1/respaldo/shimano_app.v_leads_contactos_mensual.sql
+-- y se vuelve a crear con bigquery/etapa1/baja.py volver. No volver a agregarla acá:
+-- tests/unit/etapa1-baja.test.js lo impide.
 -- ============================================================
--- Seguimiento mes a mes de contactos a LEADs (feature v396 - 3 botones
--- ESTADO en el modal Alta SAP). Reconstruye la historia usando
--- client_applications_raw_raw_changelog: cada vez que un vendedor marca
--- un LEAD como "contactado_con_doc" o "contactado_sin_doc" queda un
--- evento con timestamp que define el mes.
---
--- Metricas por (mes, vendedor):
---   * leads_contactados_con_doc_mes = LEADs distintos marcados "envio doc" en M
---   * leads_contactados_sin_doc_mes = LEADs distintos marcados "sin doc" en M
---   * leads_contactados_total_mes   = LEADs distintos con al menos un contacto en M
---     (sin doble conteo si el vendedor toco ambos botones en el mismo lead)
---   * leads_convertidos_ever        = de los contactados en M, cuantos son
---     CLIENTE EN SAP hoy (acumulativo: aunque converten meses despues)
---   * pct_conversion_ever           = leads_convertidos_ever / leads_contactados_total_mes
---
--- Definicion "convertido ever" (acordada con Mariano 2026-08-04): mide el
--- rendimiento real de los contactos hechos en M, sin importar en que mes
--- terminaron convirtiendo. Sube con el tiempo. La alternativa "convertido
--- mismo mes" seria mas estricta pero mas volatil.
---
--- Los datos NO se pierden aunque el vendedor cambie de estado en meses
--- futuros: el changelog conserva TODOS los eventos historicamente. Si un
--- lead marcado "contactado_con_doc" en agosto luego cambia a
--- "contactado_sin_doc" en septiembre, se contabiliza en agosto Y en
--- septiembre (una vez por mes en el que hubo un contacto).
---
--- Vendor: se atribuye al assigned_vendor actual (del latest), mismo criterio
--- que v_conversion_leads_mensual. Cambios de vendor son raros.
---
--- Nota importante - retroactividad: v396 introdujo el campo leadEstado el
--- 2026-08-04. Antes de esa fecha no habia eventos en el changelog, la
--- vista arranca vacia. Los meses siguientes tienen datos completos a
--- medida que los vendedores marquen sus leads.
---
--- Uso Power BI (TABLERO SAR): tabla + line chart en la hoja Desempeno-Pesca:
---   * Eje X: mes
---   * Series: assigned_vendor
---   * Valor 1 (barras apiladas): con_doc + sin_doc
---   * Valor 2 (linea): pct_conversion_ever
--- ============================================================
-CREATE OR REPLACE VIEW `app-vendedores-shimano.shimano_app.v_leads_contactos_mensual` AS
-WITH events AS (
-  SELECT
-    document_id,
-    timestamp,
-    JSON_VALUE(data, '$.leadEstado') AS estado_new
-  FROM `app-vendedores-shimano.shimano_app.client_applications_raw_raw_changelog`
-),
-vendor_actual AS (
-  SELECT
-    document_id,
-    IFNULL(NULLIF(JSON_VALUE(data, '$.assignedVendor'), ''), '(SIN ASIGNAR)') AS assigned_vendor,
-    JSON_VALUE(data, '$.cardCodeSap') AS card_actual
-  FROM `app-vendedores-shimano.shimano_app.client_applications_raw_raw_latest`
-  WHERE JSON_VALUE(data, '$.status') = 'approved'
-    AND (JSON_VALUE(data, '$.assignedVendor') IS NULL
-         OR NOT STARTS_WITH(JSON_VALUE(data, '$.assignedVendor'), 'ADMIN_'))
-),
-contactos AS (
-  SELECT DISTINCT
-    DATE_TRUNC(DATE(e.timestamp), MONTH) AS mes,
-    e.document_id,
-    e.estado_new AS tipo_contacto
-  FROM events e
-  WHERE e.estado_new IN ('contactado_con_doc', 'contactado_sin_doc')
-),
-contactos_con_vendor AS (
-  SELECT c.mes, c.document_id, c.tipo_contacto, v.assigned_vendor,
-    (v.card_actual IS NOT NULL AND v.card_actual != '') AS es_sap_hoy
-  FROM contactos c
-  INNER JOIN vendor_actual v USING(document_id)
-),
-por_mes_vendor AS (
-  SELECT
-    mes,
-    assigned_vendor,
-    COUNT(DISTINCT IF(tipo_contacto='contactado_con_doc', document_id, NULL)) AS leads_contactados_con_doc_mes,
-    COUNT(DISTINCT IF(tipo_contacto='contactado_sin_doc', document_id, NULL)) AS leads_contactados_sin_doc_mes,
-    COUNT(DISTINCT document_id) AS leads_contactados_total_mes,
-    COUNT(DISTINCT IF(es_sap_hoy, document_id, NULL)) AS leads_convertidos_ever
-  FROM contactos_con_vendor
-  GROUP BY mes, assigned_vendor
-)
-SELECT
-  mes,
-  assigned_vendor,
-  leads_contactados_con_doc_mes,
-  leads_contactados_sin_doc_mes,
-  leads_contactados_total_mes,
-  leads_convertidos_ever,
-  SAFE_DIVIDE(leads_convertidos_ever, leads_contactados_total_mes) AS pct_conversion_ever
-FROM por_mes_vendor
-ORDER BY mes DESC, leads_contactados_total_mes DESC;
-
 
 -- ============================================================
 -- V_LEADS_SNAPSHOT_FIN_MES (2026-08-04)
@@ -2880,7 +2762,15 @@ WITH sync_ts_per_table AS (
   UNION ALL
   SELECT 'sap_items_raw',                     MAX(_sync_timestamp) FROM `app-vendedores-shimano.shimano_app.sap_items_raw`
   UNION ALL
-  SELECT 'sap_bp_raw',                        MAX(_sync_timestamp) FROM `app-vendedores-shimano.shimano_app.sap_bp_raw`
+  -- 2026-12-14: en sap_bp_raw esta columna es STRING; sin el cast la vista no compila.
+  SELECT 'sap_bp_raw',                        MAX(SAFE_CAST(_sync_timestamp AS TIMESTAMP)) FROM `app-vendedores-shimano.shimano_app.sap_bp_raw`
+),
+-- 2026-12-14: frescura del snapshot semanal de costos (snapshot-avgprice-sl.yml).
+-- Solo el job automatico: las cargas manuales o reconstruidas no cuentan.
+costo_snapshot AS (
+  SELECT MAX(snapshot_at) AS last_costo_snapshot_utc
+  FROM `app-vendedores-shimano.shimano_app.costo_snapshot_semanal`
+  WHERE STARTS_WITH(cost_source, 'oitm_avg_price_sl_')
 ),
 agg AS (
   SELECT
@@ -2913,8 +2803,14 @@ SELECT
     ELSE 'STALE'
   END                                                                AS status,
   inv_stats.max_doc_num_invoice,
-  inv_stats.max_doc_date_invoice
-FROM agg, inv_stats;
+  inv_stats.max_doc_date_invoice,
+  -- Semaforo propio: NO modifica `status`, que mide el sync cada 30 minutos.
+  -- STALE (rojo) = mas de 8 dias (192 horas) sin snapshot automatico, o ninguno.
+  DATETIME(costo_snapshot.last_costo_snapshot_utc, 'America/Argentina/Buenos_Aires') AS last_costo_snapshot_local,
+  ROUND(TIMESTAMP_DIFF(CURRENT_TIMESTAMP(), costo_snapshot.last_costo_snapshot_utc, MINUTE) / 1440, 2) AS days_since_costo_snapshot,
+  IF(TIMESTAMP_DIFF(CURRENT_TIMESTAMP(), costo_snapshot.last_costo_snapshot_utc, MINUTE) <= 8 * 1440,
+     'OK', 'STALE')                                                  AS costo_snapshot_status
+FROM agg, inv_stats, costo_snapshot;
 
 -- ============================================================
 -- v_waitlist_disponible_ars — v997 (2026-09-18)
@@ -3251,7 +3147,7 @@ WITH cartera AS (
     -- Fuente PRIMARIA: client_applications (fuente real del negocio, misma
     -- que usa PBI via assigned_vendor_app). Cubre clientes con alta app +
     -- cardCodeSap asignado + assignedVendor seteado.
-    -- v1383 (2026-10-21): el nombre del cliente en client_applications vive en
+    -- v1382 (2026-10-21): el nombre del cliente en client_applications vive en
     --   `comercio` (razon social) o `fantasia`, NO en clientName. v1381 uso
     --   clientName -> todos los nombres NULL. COALESCE para fallback.
     --   Tambien localidadFinal como fallback de localidad (varias altas antiguas
@@ -3335,8 +3231,10 @@ deuda_agg AS (
   SELECT
     card_code,
     SUM(saldo_ars) AS deuda_abierta
+  -- 2026-12-22: neto. Las notas de credito vienen con saldo negativo y restan
+  -- (antes `WHERE saldo_ars > 0` las dejaba afuera). Puede dar negativo: saldo
+  -- a favor del cliente.
   FROM `app-vendedores-shimano.shimano_app.v_deuda_facturas_detalle`
-  WHERE saldo_ars > 0
   GROUP BY card_code
 )
 SELECT
@@ -3373,6 +3271,8 @@ LEFT JOIN deuda_agg   d  ON d.card_code  = c.card_code
 -- cambiar aca tambien.
 -- Columnas: item_code, card_code, assigned_vendor, provincia_cliente,
 --           familia, pendiente_uds, precio_unitario, pendiente_ars.
+-- Etapa 0 (21/12/2026): definicion alineada con bigquery/etapa0/nueva/v_backorder_dashboard.sql.
+-- Un test exige que sean iguales. Cambiar las dos juntas.
 CREATE OR REPLACE VIEW `app-vendedores-shimano.shimano_app.v_backorder_dashboard` AS
 WITH prov_lookup AS (
   SELECT card_code, provincia AS provincia_raw
@@ -3395,7 +3295,8 @@ WITH prov_lookup AS (
         2 AS priority
       FROM `app-vendedores-shimano.shimano_app.client_master_raw_raw_latest`
       WHERE JSON_VALUE(data, '$.sapCardCode') IS NOT NULL
-        AND JSON_VALUE(data, '$.provincia') NOT IN ('(sin provincia)', '', NULL)
+        AND JSON_VALUE(data, '$.provincia') IS NOT NULL
+        AND JSON_VALUE(data, '$.provincia') NOT IN ('(sin provincia)', '')
     )
     WHERE card_code IS NOT NULL
   )
@@ -3508,6 +3409,8 @@ PARTITION BY snapshot_date;
 -- Grano: 1 fila por (mes_fin, item_code, card_code, assigned_vendor,
 --        provincia_cliente, familia). Pensada para UNION con
 --        backorder_daily_snapshot (mes_fin <-> snapshot_date).
+-- Etapa 0 (21/12/2026): definicion alineada con bigquery/etapa0/nueva/v_backorder_reconstruido_mensual.sql.
+-- Un test exige que sean iguales. Cambiar las dos juntas.
 CREATE OR REPLACE VIEW `app-vendedores-shimano.shimano_app.v_backorder_reconstruido_mensual` AS
 WITH meses AS (
   -- 12 fines de mes estrictamente anteriores al mes de la primera foto.
@@ -3531,6 +3434,9 @@ sq_lineas AS (
     COALESCE(SAFE_CAST(JSON_VALUE(line, '$.LineNum') AS INT64), off)   AS sq_line_num,
     JSON_VALUE(line, '$.ItemCode')                                     AS item_code,
     SAFE_CAST(JSON_VALUE(line, '$.Quantity') AS FLOAT64)               AS qty,
+    -- Etapa 0, error 7 (fecha_cierre): oferta o linea cerrada = ultima modificacion;
+    -- SAP no guarda la fecha de cierre. Antes quedaba pendiente para siempre (fecha_cierre).
+    IF(q.document_status = 'bost_Close' OR JSON_VALUE(line, '$.LineStatus') = 'bost_Close', q.update_date, NULL) AS fecha_cierre,
     SAFE_CAST(JSON_VALUE(line, '$.Price') AS FLOAT64)                  AS precio_unitario
   FROM `app-vendedores-shimano.shimano_app.sap_quotations_raw` q,
   UNNEST(JSON_EXTRACT_ARRAY(q.lines_json)) AS line WITH OFFSET off
@@ -3599,6 +3505,7 @@ pendiente_linea AS (
   FROM sq_lineas s
   JOIN meses m
     ON s.sq_doc_date <= m.mes_fin
+   AND (s.fecha_cierre IS NULL OR s.fecha_cierre > m.mes_fin)  -- error 7: fecha_cierre
   LEFT JOIN pasado_a_so ps
     ON ps.sq_doc_entry = s.sq_doc_entry
     AND ps.sq_line_num = s.sq_line_num
@@ -3627,7 +3534,8 @@ prov_lookup AS (
         2 AS priority
       FROM `app-vendedores-shimano.shimano_app.client_master_raw_raw_latest`
       WHERE JSON_VALUE(data, '$.sapCardCode') IS NOT NULL
-        AND JSON_VALUE(data, '$.provincia') NOT IN ('(sin provincia)', '', NULL)
+        AND JSON_VALUE(data, '$.provincia') IS NOT NULL
+        AND JSON_VALUE(data, '$.provincia') NOT IN ('(sin provincia)', '')
     )
     WHERE card_code IS NOT NULL
   )

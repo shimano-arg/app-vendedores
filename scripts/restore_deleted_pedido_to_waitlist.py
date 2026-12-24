@@ -25,6 +25,7 @@ import json
 import os
 import sys
 from datetime import datetime
+from registro_publico import priv  # noqa: E402
 
 try:
     import firebase_admin
@@ -176,13 +177,13 @@ def main():
     lines = data.get('lines') or []
 
     log(f'\n[SNAPSHOT recuperado] (source={source}, timestamp={snapshot_ts})')
-    log(f'  clientName:     {client_name}')
-    log(f'  clientCardCode: {client_card_code or "(vacio)"}')
-    log(f'  provincia/loc:  {client_province} / {client_locality}')
+    log(f'  clientName:     {priv(client_name)}')
+    log(f'  clientCardCode: {priv(client_card_code or "(vacio)")}')
+    log(f'  provincia/loc:  {client_province} / {priv(client_locality)}')
     log(f'  stage:          {stage}')
     log(f'  month:          {month}')
     log(f'  orderNumber:    {order_number}')
-    log(f'  owner:          {owner_email} (vendor={owner_vendor})')
+    log(f'  owner:          {priv(owner_email)} (vendor={priv(owner_vendor)})')
     log(f'  lines count:    {len(lines)}')
 
     # 3) Mapear lines → items.
@@ -212,10 +213,10 @@ def main():
     if not items:
         raise SystemExit(f'[ERROR] El snapshot no tiene lines validas (qty > 0). Nada para restaurar.')
 
-    log(f'  items validos:  {len(items)} ({total_qty:,.0f} unidades, ${total_ars:,.0f})')
+    log(f'  items validos:  {len(items)} ({total_qty:,.0f} unidades, ${priv(format(total_ars, ",.0f"))})')
     log(f'\n[SAMPLE items] (hasta 5):')
     for it in items[:5]:
-        log(f'  {it["code"]:16s} x {it["qty"]:>6.0f} @ ${it["_originalPrecio"]:>10,.0f}  {it["desc"][:40]}')
+        log(f'  {it["code"]:16s} x {it["qty"]:>6.0f} @ ${priv(format(it["_originalPrecio"], ",.0f")):>10}  {it["desc"][:40]}')
 
     # 4) Payload waitlist.
     payload = {

@@ -1,0 +1,34 @@
+[
+  {
+    "id": "TSK-SIM-0001",
+    "vendorKey": "VEND-SIM-01",
+    "clienteId": "CLI-SIM-0001",
+    "visitId": "VIS-SIM-0001",
+    "title": "Seguir pedido sintetico",
+    "notes": "Llamar manana",
+    "state": "pending",
+    "priority": "high",
+    "dueDate": "2026-12-05",
+    "createdByUid": "uid-sim-01",
+    "updatedAt": "2026-11-22T10:00:00Z"
+  },
+  {
+    "id": "TSK-SIM-0002",
+    "vendorKey": "VEND-SIM-02",
+    "title": "Preparar oferta sintetica",
+    "state": "done",
+    "priority": "normal",
+    "completedAt": "2026-11-25T18:00:00Z",
+    "createdByUid": "uid-sim-02",
+    "updatedAt": "2026-11-25T18:00:00Z"
+  },
+  {
+    "id": "TSK-SIM-0003-ORPHAN",
+    "vendorKey": "VEND-SIM-99",
+    "title": "Huerfano",
+    "state": "pending",
+    "priority": "low",
+    "createdByUid": "uid-sim-99",
+    "updatedAt": "2026-11-27T10:00:00Z"
+  }
+]

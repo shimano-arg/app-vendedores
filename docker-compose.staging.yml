@@ -1,0 +1,124 @@
+version: '3.9'
+
+# R18 §18 — Staging local reproducible (NO deploy productivo)
+# Levanta stack moderno en Docker: PostgreSQL + Migraciones + API + Web
+# Uso: docker-compose -f docker-compose.staging.yml up --build
+
+services:
+  # ============ PostgreSQL 16 Alpine ============
+  postgres:
+    image: postgres:16-alpine
+    container_name: app-staging-postgres
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: change_me_local_only  # Placeholder SOLO local
+      POSTGRES_DB: app_db
+      POSTGRES_INITDB_ARGS: >
+        -c max_connections=100
+        -c shared_buffers=256MB
+        -c effective_cache_size=512MB
+    ports:
+      - "5432:5432"
+    volumes:
+      # Persist datos entre runs (opcional, remover para limpiar)
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U postgres -h localhost']
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    networks:
+      - app-staging-net
+
+  # ============ Migraciones ============
+  migrations:
+    build:
+      context: .
+      dockerfile: modern/packages/db/Dockerfile.migrations
+    container_name: app-staging-migrations
+    environment:
+      DATABASE_URL: postgresql://postgres:change_me_local_only@postgres:5432/app_db
+      NODE_ENV: production
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - app-staging-net
+    # One-shot: corre migraciones y termina
+    restart: 'no'
+
+  # ============ API Hono ============
+  api:
+    build:
+      context: .
+      dockerfile: modern/apps/api/Dockerfile
+    container_name: app-staging-api
+    environment:
+      NODE_ENV: production
+      PORT: 3001
+      DATABASE_URL: postgresql://postgres:change_me_local_only@postgres:5432/app_db
+      # Placeholders para env vars que requieren override en produção:
+      # FIREBASE_PROJECT_ID: ${FIREBASE_PROJECT_ID:-placeholder}
+      # FIREBASE_PRIVATE_KEY: ${FIREBASE_PRIVATE_KEY:-placeholder}
+      # API_SECRET: ${API_SECRET:-change_me_local_only}
+    ports:
+      - "3001:3001"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      migrations:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ['CMD', 'curl', '-f', 'http://localhost:3001/-/health']
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    networks:
+      - app-staging-net
+    # Logs disponibles: docker logs app-staging-api
+
+  # ============ Web Next.js ============
+  web:
+    build:
+      context: .
+      dockerfile: modern/apps/web/Dockerfile
+    container_name: app-staging-web
+    environment:
+      NODE_ENV: production
+      PORT: 3000
+      NEXT_TELEMETRY_DISABLED: 1
+      # Next.js env vars (ej conexión a API):
+      # NEXT_PUBLIC_API_BASE: ${NEXT_PUBLIC_API_BASE:-http://api:3001}
+    ports:
+      - "3000:3000"
+    depends_on:
+      api:
+        condition: service_healthy
+    healthcheck:
+      test: ['CMD', 'curl', '-f', 'http://localhost:3000/api/health']
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+    networks:
+      - app-staging-net
+
+  # ============ Observabilidad (Opcional) ============
+  # prometheus:
+  #   image: prom/prometheus:latest
+  #   ports:
+  #     - "9090:9090"
+  #   volumes:
+  #     - ./prometheus.yml:/etc/prometheus/prometheus.yml
+  #   networks:
+  #     - app-staging-net
+
+volumes:
+  postgres_data:
+    driver: local
+
+networks:
+  app-staging-net:
+    driver: bridge

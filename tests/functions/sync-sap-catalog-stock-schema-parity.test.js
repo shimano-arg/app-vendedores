@@ -465,4 +465,57 @@ describe('§63 Fase 3 Capa 1 — schema parity CF vs Python', () => {
     expect(cfSnap.withStock).toBe(py.withStock);
     expect(cfSnap.warehouse).toBe(py.warehouse);
   });
+
+  // v1592 (2026-12-02) — bug reportado por Mariano: SKUs con precio real en
+  // SAP aparecen "(sin precio)" en la app porque el cron GHA que escribía
+  // app_config/price_list fue removido en v1456 §60 y el CF nunca lo
+  // reemplazó (sólo escribía price dentro de stock_snapshot, que el
+  // cliente no lee). Este test garantiza paridad con Python write_price_list.
+  it('T11 (v1592) — escribe app_config/price_list con shape Python', async () => {
+    _resetPool();
+    const { fbDb, _state, _written } = makeFirestore();
+    await syncSapCatalogStockCore({
+      fbDb,
+      sapConfig: { ...SAP_CFG, fetch: makeFetchMock(CANONICAL_ITEMS) },
+      log: () => {},
+      source: 'cf-scheduled',
+      now: () => 1_700_000_000_000,
+    });
+    const priceList = _state.app_config.price_list;
+    expect(priceList, 'app_config/price_list no fue escrito').toBeTruthy();
+    // Shape alineado byte-a-byte con scripts/sync_sap_to_firestore.py:642-652.
+    expect(priceList.prices).toEqual({ CLC70MHAAR: 34000, CLS70XH2CH: 30000 });
+    expect(priceList.currency).toBe('ARS');
+    expect(priceList.priceListName).toBe('PESCA');
+    expect(priceList.priceListNum).toBe(12);
+    expect(priceList.totalSkus).toBe(2);
+    expect(priceList.source).toBe('cf-scheduled');
+    expect(priceList.updatedBy).toBe('cloud-function/syncSapCatalogStockCF');
+    expect(priceList.syncBatchId).toMatch(/^batch_/);
+    expect(priceList.updatedAt).toBeInstanceOf(Date);
+    // Set sin merge (replica Python): el write reemplaza el doc entero.
+    const setCall = _written.find((w) => w.path === 'app_config/price_list');
+    expect(setCall.op).toBe('set');
+  });
+
+  it('T11b (v1592) — set sin merge pisa SKUs eliminados de SAP', async () => {
+    _resetPool();
+    const { fbDb, _state } = makeFirestore();
+    // Previous run dejó un SKU viejo que ya no viene de SAP.
+    _state.app_config.price_list = {
+      prices: { OLD_SKU: 999, CLC70MHAAR: 11111 },
+      currency: 'ARS',
+    };
+    await syncSapCatalogStockCore({
+      fbDb,
+      sapConfig: { ...SAP_CFG, fetch: makeFetchMock(CANONICAL_ITEMS) },
+      log: () => {},
+      source: 'cf-scheduled',
+    });
+    const priceList = _state.app_config.price_list;
+    // OLD_SKU desapareció (replica Python: set sin merge).
+    expect(priceList.prices.OLD_SKU).toBeUndefined();
+    // CLC70MHAAR actualizado al precio nuevo de SAP (no al viejo).
+    expect(priceList.prices.CLC70MHAAR).toBe(34000);
+  });
 });

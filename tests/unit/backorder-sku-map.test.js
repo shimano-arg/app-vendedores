@@ -94,7 +94,7 @@ describe('computeBackorderSkuMap — mode urgente (Backorder)', () => {
     expect(r.skus).toHaveLength(0);
   });
 
-  it('v1388 §37: línea BO con pedido >90d atrás → excluida (red seguridad)', () => {
+  it('el BO no vence: un pedido de más de 90 días sigue en la lista', () => {
     const pedidos = [
       pedido({
         createdAt: daysAgo(95),
@@ -102,7 +102,7 @@ describe('computeBackorderSkuMap — mode urgente (Backorder)', () => {
       }),
     ];
     const r = computeBackorderSkuMap(pedidos, 'urgente', {}, baseDeps());
-    expect(r.skus).toHaveLength(0);
+    expect(r.skus).toHaveLength(1);
   });
 
   it('pedido con stage != confirmed → excluido', () => {
@@ -785,7 +785,7 @@ describe('computeBackorderSkuMap — v1137: strict incluye migrados SAP + sin TT
     expect(r.totalUnidades).toBe(10);
   });
 
-  it('v1388 §37: fifo (default) + BO línea >90d → se EXCLUYE por red seguridad', () => {
+  it('el BO no vence: fifo (default) cuenta la línea de más de 90 días', () => {
     const pedidos = [
       pedido({
         stage: 'confirmed',
@@ -799,7 +799,7 @@ describe('computeBackorderSkuMap — v1137: strict incluye migrados SAP + sin TT
       {},
       baseDeps({ getStockDisponibleVenta: () => 0 })
     );
-    expect(r.totalUnidades).toBe(0);
+    expect(r.totalUnidades).toBe(10);
   });
 });
 

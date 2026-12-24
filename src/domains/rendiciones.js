@@ -13,6 +13,11 @@ import {
   getServerErrorCode,
   isRoleRequiredError,
 } from '../pure/mensajes-vendedor.js';
+import {
+  datosComprobante,
+  esComprobantePdf,
+  MAX_PDF_BYTES,
+} from '../pure/rendicion-comprobante.js';
 import { chequearMatchDuplicado, normalizarTicket } from '../pure/rendicion-duplicate.js';
 
 // Módulo extraído verbatim: tipado real fuera de scope E2.e.
@@ -45,11 +50,10 @@ import { chequearMatchDuplicado, normalizarTicket } from '../pure/rendicion-dupl
 // invoca geminiOcrProxy (functions/index.js) que la usa server-side.
 // GEMINI_MODEL + prompt viven en functions/core/gemini-ocr-core.js.
 async function extractTicketDataWithGemini(dataUrl) {
-  // dataUrl: 'data:image/jpeg;base64,...'
-  const m = /^data:(image\/\w+);base64,(.+)$/.exec(dataUrl || '');
-  if (!m) throw new Error('Formato de imagen invalido');
-  const mimeType = m[1];
-  const imageBase64 = m[2];
+  // dataUrl: 'data:image/jpeg;base64,...' o 'data:application/pdf;base64,...'
+  const d = datosComprobante(dataUrl);
+  if (!d) throw new Error('Formato de archivo invalido');
+  const { mimeType, base64: imageBase64 } = d;
 
   // Region matchea el deploy del CF (southamerica-east1). Sin region
   // firebase.functions() default us-central1 y da 404. Ver
@@ -218,7 +222,8 @@ function fillRendGastoFormFromOcr(d) {
 }
 
 let rdSolicitudAdj = null; // base64 del adjunto Excel/PDF/imagen
-let rdGastoFoto = null; // base64 del ticket
+let rdGastoFoto = null; // base64 del ticket (foto o, desde 2026-12-22, PDF)
+let rdGastoFotoNombre = ''; // nombre del PDF, para mostrarlo
 let misRendiciones = [];
 if (typeof window.unsubMisRendiciones === 'undefined') window.unsubMisRendiciones = null;
 
@@ -327,6 +332,35 @@ function refreshRendAdjGrid() {
 window.onRendFotoTicket = async function (input) {
   const f = input.files && input.files[0];
   if (!f) return;
+  // Factura en PDF: va tal cual (sin compresión) y se lee con IA igual que
+  // las fotos (2026-12-23).
+  const esPdf = f.type === 'application/pdf' || /\.pdf$/i.test(f.name || '');
+  if (esPdf) {
+    input.value = '';
+    if (f.size > MAX_PDF_BYTES) {
+      alert('El PDF pesa más de 8 MB. Probá con uno más chico o sacale una foto.');
+      return;
+    }
+    try {
+      const dataUrl = await new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = (e) => resolve(String(e.target?.result || ''));
+        reader.onerror = reject;
+        reader.readAsDataURL(f);
+      });
+      // Algunos celulares mandan el PDF sin tipo: se lo ponemos.
+      rdGastoFoto = String(dataUrl).replace(/^data:[^;]*;base64,/, 'data:application/pdf;base64,');
+      rdGastoFotoNombre = f.name || 'factura.pdf';
+    } catch (e) {
+      console.warn('pdf ticket', e);
+      alert('No se pudo leer el PDF. Probá de nuevo o sacale una foto.');
+      return;
+    }
+    refreshRendFotoGrid();
+    runRendGastoOcr(false);
+    return;
+  }
+  rdGastoFotoNombre = '';
   // v562 (2026-08-20): baja compresion 1400/0.78 -> 1000/0.7 (~200 KB) para
   // evitar OOM en dispositivos modestos (Federico reporto tab crash + "espacio
   // insuficiente" del sistema al enviar rendicion — kill del proceso web
@@ -358,7 +392,7 @@ window.reRunRendGastoOcr = function () {
 
 async function runRendGastoOcr(isManualRetry) {
   if (!rdGastoFoto) {
-    alert('Primero subi una foto del ticket.');
+    alert('Primero subi una foto o PDF del ticket.');
     return;
   }
   const statusEl = document.getElementById('rd-ocr-status');
@@ -368,7 +402,10 @@ async function runRendGastoOcr(isManualRetry) {
     statusEl.style.display = '';
   }
   try {
-    const data = await extractTicketDataWithGemini(rdGastoFoto);
+    const leido = rdGastoFoto;
+    const data = await extractTicketDataWithGemini(leido);
+    // Si mientras tanto sacó o cambió el archivo, no pisar los campos.
+    if (rdGastoFoto !== leido) return;
     fillRendGastoFormFromOcr(data);
     if (statusEl) {
       statusEl.innerHTML =
@@ -451,6 +488,7 @@ async function runRendGastoOcr(isManualRetry) {
 }
 window.removeRendFotoTicket = function () {
   rdGastoFoto = null;
+  rdGastoFotoNombre = '';
   refreshRendFotoGrid();
   const statusEl = document.getElementById('rd-ocr-status');
   if (statusEl) {
@@ -461,7 +499,12 @@ window.removeRendFotoTicket = function () {
 function refreshRendFotoGrid() {
   const grid = document.getElementById('rd-foto-grid');
   if (!grid) return;
-  if (rdGastoFoto) {
+  if (rdGastoFoto && datosComprobante(rdGastoFoto)?.tipo === 'pdf') {
+    grid.innerHTML =
+      '<div class="photo-cell"><div style="font-size:9px;text-align:center;padding:10px 4px;color:var(--text-secondary);word-break:break-all"><b style="display:block;font-size:13px;color:#b91c1c">PDF</b>' +
+      escapeHtml(rdGastoFotoNombre || 'factura.pdf') +
+      '</div><button type="button" class="rm" onclick="removeRendFotoTicket()">&times;</button></div>';
+  } else if (rdGastoFoto) {
     grid.innerHTML =
       '<div class="photo-cell"><img src="' +
       safeImgSrc(rdGastoFoto) +
@@ -469,7 +512,7 @@ function refreshRendFotoGrid() {
   } else {
     grid.innerHTML =
       '<label class="photo-cell add" style="background:#fce7f3;border-color:#f9a8d4;color:#9d174d;font-size:10px;font-weight:800;letter-spacing:.3px"><input type="file" accept="image/*" capture="environment" style="display:none" onchange="onRendFotoTicket(this)"/>SACAR<br>FOTO</label>' +
-      '<label class="photo-cell add" style="background:#dbeafe;border-color:#93c5fd;color:#1e40af;font-size:10px;font-weight:800;letter-spacing:.3px"><input type="file" accept="image/*" style="display:none" onchange="onRendFotoTicket(this)"/>ELEGIR<br>DE GALERÍA</label>';
+      '<label class="photo-cell add" style="background:#dbeafe;border-color:#93c5fd;color:#1e40af;font-size:10px;font-weight:800;letter-spacing:.3px"><input type="file" accept="image/*,application/pdf,.pdf" style="display:none" onchange="onRendFotoTicket(this)"/>ELEGIR FOTO<br>O PDF</label>';
   }
 }
 
@@ -757,17 +800,19 @@ function _storageErrorMessageEs(err) {
 
 async function uploadRendicionFotoToStorage(dataUrl, ownerUid) {
   if (!dataUrl || typeof dataUrl !== 'string') return '';
-  const m = /^data:image\/(\w+);base64,(.+)$/i.exec(dataUrl);
-  if (!m) throw new Error('Formato de imagen invalido (esperado data:image/*;base64,...)');
-  let ext = (m[1] || 'jpg').toLowerCase().replace('jpeg', 'jpg');
-  const b64 = m[2];
+  // 2026-12-22: foto o factura PDF.
+  const comp = datosComprobante(dataUrl);
+  if (!comp) throw new Error('Formato invalido (esperado foto o PDF)');
+  let ext = comp.ext;
+  const b64 = comp.base64;
   // Convertir base64 a Blob (mas eficiente que putString para archivos grandes)
   const bin = atob(b64);
   const bytes = new Uint8Array(bin.length);
   for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-  let blob = new Blob([bytes], { type: 'image/' + ext });
+  let blob = new Blob([bytes], { type: comp.mimeType });
   // v1008 defensa #1: comprimir si supera 5 MB (rule limite 10 MB con margen).
-  if (blob.size > RENDICION_MAX_UPLOAD_BYTES) {
+  // El PDF no se comprime: ya se limitó a 8 MB al elegirlo.
+  if (comp.tipo === 'imagen' && blob.size > RENDICION_MAX_UPLOAD_BYTES) {
     const compressed = await _compressImageBlobIfNeeded(blob);
     if (compressed && compressed !== blob) {
       blob = compressed;
@@ -791,7 +836,7 @@ async function uploadRendicionFotoToStorage(dataUrl, ownerUid) {
   // soporta AbortController directo pero Promise.race con setTimeout resuelve
   // el bloqueo. Sin timeout el boton "Subiendo foto..." quedaba pegado
   // infinito si Storage colgaba (red rota / rules deny / foto muy grande).
-  const putPromise = ref.put(blob, { contentType: blob.type || 'image/' + ext });
+  const putPromise = ref.put(blob, { contentType: blob.type || comp.mimeType });
   const timeoutPromise = new Promise((_resolve, reject) => {
     setTimeout(() => {
       try {
@@ -953,7 +998,8 @@ window.submitRendGasto = async function () {
     btn.textContent = 'Subiendo foto...';
   }
   let fotoTicketUrl = '';
-  if (rdGastoFoto && typeof rdGastoFoto === 'string' && rdGastoFoto.startsWith('data:image/')) {
+  const _comp = datosComprobante(rdGastoFoto);
+  if (_comp) {
     try {
       fotoTicketUrl = await uploadRendicionFotoToStorage(rdGastoFoto, currentUser.uid);
     } catch (e) {
@@ -982,6 +1028,7 @@ window.submitRendGasto = async function () {
     divisionGasto: read('rg-divGasto'), // dropdown: GASTO LOCAL / GASTO REGIONAL
     observaciones: read('rg-obs'),
     fotoTicketUrl: fotoTicketUrl, // v308+: URL de Storage, no base64
+    fotoTicketTipo: fotoTicketUrl && _comp ? _comp.tipo : '', // 2026-12-22: 'pdf' o 'imagen'
     ownerUid: currentUser.uid,
     ownerEmail: currentUser.email || '',
     ownerName: currentUser.displayName || currentUser.email || '',
@@ -1110,6 +1157,7 @@ window.submitRendGasto = async function () {
     );
     document.getElementById('rd-gasto-form').reset();
     rdGastoFoto = null;
+    rdGastoFotoNombre = '';
     refreshRendFotoGrid();
     setRendSubtab('mias');
   } catch (e) {
@@ -1145,8 +1193,8 @@ function renderMisRendiciones() {
     const tipoTag = r.tipo === 'gasto' ? 'GASTO' : 'SOLICITUD';
     const ttl =
       r.tipo === 'gasto'
-        ? (r.descripcion || '-') + ' &middot; ' + (r.tipoGasto || '')
-        : (r.tipoOperacion || '-') + ' &middot; ' + (r.motivo || '');
+        ? (r.descripcion || '-') + ' · ' + (r.tipoGasto || '')
+        : (r.tipoOperacion || '-') + ' · ' + (r.motivo || '');
     const rId = r._fsId || r._id || r.id || '';
     // Card clickeable -> abre modal con detalle completo (incluye foto del
     // ticket / adjunto). Reutiliza openRendicionDetail que ya usa el admin
@@ -1318,8 +1366,8 @@ function renderTodasRendiciones() {
     const tipoTag = r.tipo === 'gasto' ? 'GASTO' : 'SOLICITUD';
     const ttl =
       r.tipo === 'gasto'
-        ? (r.descripcion || '-') + ' &middot; ' + (r.tipoGasto || '')
-        : (r.tipoOperacion || '-') + ' &middot; ' + (r.motivo || '');
+        ? (r.descripcion || '-') + ' · ' + (r.tipoGasto || '')
+        : (r.tipoOperacion || '-') + ' · ' + (r.motivo || '');
     const rId = r._fsId || r._id || r.id || '';
     const vendorLbl = r.ownerName || r.ownerEmail || '(sin owner)';
     html +=
@@ -1346,7 +1394,7 @@ function renderTodasRendiciones() {
       }
       if (r.duplicateReason) {
         html +=
-          '<div style="font-size:10px;color:#7f1d1d;margin-bottom:6px;font-family:monospace"><b>Match:</b> ' +
+          '<div style="font-size:10px;color:#7f1d1d;margin-bottom:6px;font-family:var(--font-app)"><b>Match:</b> ' +
           escapeHtml(r.duplicateReason) +
           '</div>';
       }
@@ -1584,6 +1632,9 @@ window.openRendicionDetail = async function (rendId, notifId) {
     }
     const r = Object.assign({ _id: rendId }, snap.data());
     const c = document.getElementById('ca-detail-content');
+    // La ventana se comparte con el alta de clientes: cada uno pone su título.
+    const titulo = document.querySelector('#ca-detail-modal h2');
+    if (titulo) titulo.textContent = 'Detalle de rendición';
     let h =
       '<div style="padding:18px 20px;font-size:12px;color:var(--text-primary);line-height:1.6">';
     h +=
@@ -1623,7 +1674,13 @@ window.openRendicionDetail = async function (rendId, notifId) {
       // v308+: preferir fotoTicketUrl (Firebase Storage) sobre fotoTicket
       // (base64 legacy). Docs viejos siguen funcionando via fallback.
       // sec 2026-11-24: src saneado (solo data:image/* o https:).
-      const _tSrc = safeImgSrc(r.fotoTicketUrl || r.fotoTicket || '');
+      const _pdfHref = esComprobantePdf(r) ? safeDownloadHref(r.fotoTicketUrl) : '';
+      const _tSrc = _pdfHref ? '' : safeImgSrc(r.fotoTicketUrl || r.fotoTicket || '');
+      if (_pdfHref)
+        h +=
+          '<div style="margin-top:10px"><b>Factura:</b> <a href="' +
+          _pdfHref +
+          '" target="_blank" rel="noopener" style="font-weight:700">Abrir PDF</a></div>';
       if (_tSrc)
         h +=
           '<div style="margin-top:10px"><b>Ticket:</b><br><img src="' +

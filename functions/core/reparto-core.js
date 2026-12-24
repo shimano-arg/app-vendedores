@@ -42,6 +42,12 @@ import { findZombieAsigLines } from './asig-invariant.js';
 import { detectStockIncreases } from './detect-stock-increases.js';
 import { isDep12RepartoEnabled } from './feature-flags.js';
 import { getStockBreakdown } from './pedido-snapshot-core.js';
+import {
+  applyReservationLedgerDeltas,
+  isSapDerivedSnapshotSource,
+  readReservationLedgerInTransaction,
+} from './stock-reservation-ledger-core.js';
+import { whsDeSku } from './stock-sku-lookup.js';
 
 const INGRESOS_REPARTO_COLLECTION = 'ingresos_reparto';
 const REPARTO_LOG_COLLECTION = 'reparto_log';
@@ -51,6 +57,7 @@ const REPARTO_LOG_COLLECTION = 'reparto_log';
  * @property {any} fbDb Firestore Admin instance.
  * @property {(msg: string, extra?: Record<string, unknown>) => void} [log]
  * @property {() => Date} [now] Inyectable para tests.
+ * @property {() => Promise<any[]>} [pedidosAbiertos] Lectura compartida entre pasos.
  *
  * @typedef {Object} ClienteBO
  * @property {string} pedidoId
@@ -128,6 +135,7 @@ export function detectDep11Increases(beforeSnap, afterSnap) {
  * @returns {Promise<Array<{id: string, data: () => any}>>}
  */
 async function loadOpenPedidos(deps) {
+  if (deps.pedidosAbiertos) return deps.pedidosAbiertos();
   const snap = await deps.fbDb.collection('pedidos').where('closedAt', '==', null).get();
   /** @type {Array<{id: string, data: () => any}>} */
   const docs = [];
@@ -215,6 +223,16 @@ export function extractClientesBOForSku(openPedidos, sku) {
 }
 
 /**
+ * Ingreso de mercadería en tránsito (dep 12). Tránsito y depósito son stocks
+ * distintos: un ingreso de uno no reemplaza ni tapa al del otro.
+ * @param {any} ing
+ * @returns {boolean}
+ */
+export function esIngresoTransito(ing) {
+  return !!ing && (Number(ing.warehouse) === 12 || ing.source === 'dep12');
+}
+
+/**
  * Orchestrador: dispara on-write a `app_config/stock_snapshot`. Para cada
  * SKU con delta positivo en dep 11, crea un doc en `ingresos_reparto/`.
  * Lineas sin clientes BO se skippean (no tiene sentido crear un reparto sin
@@ -280,9 +298,10 @@ export async function createIngresosRepartoFromDelta(deps, beforeSnap, afterSnap
           .collection(INGRESOS_REPARTO_COLLECTION)
           .where('sku', '==', sku)
           .where('status', 'in', ['pending', 'in_progress'])
-          .limit(1)
           .get();
-        if (!existingQ.empty) existingSameSku = existingQ.docs[0];
+        // Lo que entra a dep 11 no se suma a un ingreso de tránsito.
+        existingSameSku =
+          existingQ.docs.find((/** @type {any} */ d) => !esIngresoTransito(d.data())) || null;
       } catch (_e) {
         log('reparto consolidate query failed', { sku, err: String(_e) });
       }
@@ -508,6 +527,9 @@ export async function reconcileRepartosFaltantes(deps, snapshot) {
   // en `_autoClose.previousValues`.
   /** @type {Map<string, {id:string, qtyIng:number, assignmentsSum:number, status:string, data:any}>} */
   const repartosActivos = new Map();
+  // Los de tránsito van aparte: no cuentan como reparto del depósito.
+  /** @type {Map<string, Array<{id:string, status:string, data:any}>>} */
+  const transitoPorSku = new Map();
   try {
     const activosSnap = await deps.fbDb
       .collection(INGRESOS_REPARTO_COLLECTION)
@@ -517,6 +539,12 @@ export async function reconcileRepartosFaltantes(deps, snapshot) {
       const data = d.data() || {};
       if (!data.sku) return;
       const sku = String(data.sku).toUpperCase();
+      if (esIngresoTransito(data)) {
+        const arr = transitoPorSku.get(sku) || [];
+        arr.push({ id: d.id, status: String(data.status || 'pending'), data });
+        transitoPorSku.set(sku, arr);
+        return;
+      }
       const assignments = /** @type {any[]} */ (
         Array.isArray(data.assignments) ? data.assignments : []
       );
@@ -555,8 +583,40 @@ export async function reconcileRepartosFaltantes(deps, snapshot) {
   const pedidosData = openPedidos.map((d) => Object.assign({ _fsId: d.id }, d.data() || {}));
   // v1519: colección de auto-close para flushear en batch(es) después del loop
   // (patrón acumulativo, hasta 500 writes por batch — límite Firestore).
-  /** @type {Array<{id:string, sku:string, previousStatus:string, previousClientesBO:any[]}>} */
+  /** @type {Array<{id:string, sku:string, previousStatus:string, previousClientesBO:any[], reason:string}>} */
   const autoCloseOps = [];
+  /** @type {Set<string>} */
+  const porCerrar = new Set();
+  /** @param {string} sku @param {{id:string, status:string, data:any}} ing @param {string} reason */
+  const cerrarAuto = (sku, ing, reason) => {
+    if (porCerrar.has(ing.id)) return;
+    porCerrar.add(ing.id);
+    autoCloseOps.push({
+      id: ing.id,
+      sku,
+      previousStatus: ing.status,
+      previousClientesBO: Array.isArray(ing.data && ing.data.clientesBO) ? ing.data.clientesBO : [],
+      reason,
+    });
+  };
+  // Tránsito: cerrar los agotados (la mercadería ya llegó o se canceló) y los
+  // repetidos. Sin dato de dep 12 en el snapshot no se cierra ninguno.
+  const hayDatoTransito = Object.values(whsBreakdown).some((w) => Number(w && w['12']) > 0);
+  for (const [sku, lista] of transitoPorSku) {
+    const whs = whsDeSku(whsBreakdown, sku) || {};
+    if (!hayDatoTransito && !('12' in whs)) continue;
+    if (!(Number(whs['12']) > 0)) {
+      for (const ing of lista) cerrarAuto(sku, ing, 'transito_agotado_auto');
+      continue;
+    }
+    lista
+      .slice()
+      .sort((a, b) =>
+        String(b.data.detectedAt || '').localeCompare(String(a.data.detectedAt || ''))
+      )
+      .slice(1)
+      .forEach((ing) => cerrarAuto(sku, ing, 'transito_repetido_auto'));
+  }
   for (const [skuRaw, whs] of Object.entries(whsBreakdown)) {
     const sku = String(skuRaw).toUpperCase();
     try {
@@ -570,6 +630,9 @@ export async function reconcileRepartosFaltantes(deps, snapshot) {
       );
       const boVig = breakdown.backorderApp.total;
       if (boVig <= 0) {
+        for (const ing of transitoPorSku.get(sku) || []) {
+          cerrarAuto(sku, ing, 'bo_vigente_cero_auto');
+        }
         if (skusConReparto.has(sku)) {
           // v1519 §64.3: hay reparto abierto PERO sin BO vigente → auto-close.
           // Antes (<=v1518) solo skipeaba con reason='reparto_activo_sin_bo_vigente'
@@ -583,14 +646,7 @@ export async function reconcileRepartosFaltantes(deps, snapshot) {
             if (activo.status === 'done') {
               skipped.push({ sku, reason: 'ya_cerrado' });
             } else {
-              autoCloseOps.push({
-                id: activo.id,
-                sku,
-                previousStatus: activo.status,
-                previousClientesBO: Array.isArray(activo.data && activo.data.clientesBO)
-                  ? activo.data.clientesBO
-                  : [],
-              });
+              cerrarAuto(sku, activo, 'bo_vigente_cero_auto');
             }
           } else {
             // Edge case: skusConReparto decía true pero el map no tiene entry
@@ -672,19 +728,6 @@ export async function reconcileRepartosFaltantes(deps, snapshot) {
           if (l.state !== 'BO') continue;
           const qo = Number(l.qtyOpen) || 0;
           if (qo <= 0) continue;
-          // v1392 §40: lineReservesStock('BO') ahora es false. Usamos filtro
-          // TTL 90d directo para considerar la cola vigente (misma lógica
-          // que breakdown.backorderApp).
-          if (data.createdAt) {
-            const createdMsCheck =
-              typeof data.createdAt === 'string'
-                ? Date.parse(data.createdAt)
-                : data.createdAt && typeof data.createdAt.toMillis === 'function'
-                  ? data.createdAt.toMillis()
-                  : null;
-            if (createdMsCheck !== null && (nowMs - createdMsCheck) / (24 * 60 * 60 * 1000) > 90)
-              continue;
-          }
           let createdMs = 0;
           let createdIso = null;
           if (data.createdAt) {
@@ -756,10 +799,13 @@ export async function reconcileRepartosFaltantes(deps, snapshot) {
             status: 'done',
             appliedAt: nowIso,
             appliedBy: 'system:reconcileRepartosFaltantes',
-            closureReason: 'bo_vigente_cero_auto',
+            closureReason: op.reason,
             _autoClose: {
               at: nowIso,
-              reason: 'bo_vigente_cero_detected_in_reconcile',
+              reason:
+                op.reason === 'bo_vigente_cero_auto'
+                  ? 'bo_vigente_cero_detected_in_reconcile'
+                  : op.reason,
               previousValues: {
                 status: op.previousStatus,
                 clientesBO: op.previousClientesBO,
@@ -774,7 +820,7 @@ export async function reconcileRepartosFaltantes(deps, snapshot) {
             sku: op.sku,
             id: op.id,
             previousStatus: op.previousStatus,
-            reason: 'bo_vigente_cero_auto',
+            reason: op.reason,
           });
         }
       } catch (e) {
@@ -930,42 +976,76 @@ export async function applyRepartoManualCore(deps, opts) {
   if (!validation.valid) {
     return { ok: false, errors: validation.errors, applied: [] };
   }
+  // The ledger control is read again inside the transaction.  This pre-read
+  // only avoids the legacy full scan when the atomic guard is active; it never
+  // grants permission to reserve stock by itself.
+  let ledgerEnabledPreflight = false;
+  try {
+    const ledgerControl = await deps.fbDb
+      .collection('app_config')
+      .doc('stock_reservation_ledger_control')
+      .get();
+    ledgerEnabledPreflight = !!(
+      ledgerControl.exists &&
+      ledgerControl.data() &&
+      ledgerControl.data().enabled === true
+    );
+  } catch (controlErr) {
+    return {
+      ok: false,
+      errors: [
+        'no se pudo verificar el control de reservas: ' +
+          (controlErr && controlErr.message ? controlErr.message : String(controlErr)),
+      ],
+      applied: [],
+    };
+  }
   // v1309 (2026-10-15): cap contra STOCK FISICO ACTUAL dep 11, no qtyIngresada
   // (delta del ingreso). Pedido Mariano: UI muestra stock real (ej. 64u) en vez
   // del delta (ej. 13u), por lo que el cap tambien debe reflejar stock fisico.
   let stockFisicoDep11 = 0;
   // v1576 (2026-11-25): lee también dep 12 para el cap tránsito.
   let stockTransitoDep12 = 0;
-  try {
-    const stockSnap = await deps.fbDb.collection('app_config').doc('stock_snapshot').get();
-    const stockData = stockSnap.exists ? stockSnap.data() : null;
-    const wbs = _parseWarehouseBreakdown(stockData);
-    const skuKey = String(ingresoDoc.sku || '')
-      .toUpperCase()
-      .trim();
-    const whs = (wbs && wbs[skuKey]) || null;
-    stockFisicoDep11 = whs ? Number(whs['11'] || 0) : 0;
-    stockTransitoDep12 = whs ? Number(whs['12'] || 0) : 0;
-  } catch (stockErr) {
-    log('stock_snapshot read fail', { err: stockErr && stockErr.message });
-    return {
-      ok: false,
-      errors: [
-        'no se pudo leer stock_snapshot para validar cap: ' +
-          (stockErr && stockErr.message ? stockErr.message : String(stockErr)),
-      ],
-      applied: [],
-    };
+  if (!ledgerEnabledPreflight) {
+    try {
+      const stockSnap = await deps.fbDb.collection('app_config').doc('stock_snapshot').get();
+      const stockData = stockSnap.exists ? stockSnap.data() : null;
+      const wbs = _parseWarehouseBreakdown(stockData);
+      const whs = whsDeSku(wbs, ingresoDoc.sku);
+      stockFisicoDep11 = whs ? Number(whs['11'] || 0) : 0;
+      stockTransitoDep12 = whs ? Number(whs['12'] || 0) : 0;
+    } catch (stockErr) {
+      log('stock_snapshot read fail', { err: stockErr && stockErr.message });
+      return {
+        ok: false,
+        errors: [
+          'no se pudo leer stock_snapshot para validar cap: ' +
+            (stockErr && stockErr.message ? stockErr.message : String(stockErr)),
+        ],
+        applied: [],
+      };
+    }
   }
   // v1312: cap global de ASIG (eliminations NO cuentan — no reservan stock).
   // v1576 (2026-11-25): si el ingreso es de tránsito (warehouse=12 o source='dep12'),
   // skip este cap — es sobre dep 11 bruto y no aplica. El cap v1576 abajo cubre
   // tránsito contra breakdown.libreTransito.
+  // v1649 (2026-12-13): source='manual-sin-fisico' también skippea — es un
+  // reparto manual sobre mercadería off-system que todavía NO está en el
+  // snapshot (Pablo la tiene físicamente pero SAP no sincronizó aún). El
+  // flow lo crea applyRepartoManualCF al recibir virtual=true desde la UI.
   const sumAsigValid = Number(validation.sumAsignada) || 0;
   const _isTransitoIngresoCap =
     Number(/** @type {any} */ (ingresoDoc).warehouse) === 12 ||
     /** @type {any} */ (ingresoDoc).source === 'dep12';
-  if (!_isTransitoIngresoCap && sumAsigValid > stockFisicoDep11) {
+  // Solo con físico 0: si dep 11 tiene stock, rigen los topes v1575 normales.
+  const _isVirtualIngresoCap = esRepartoSinFisico(ingresoDoc, stockFisicoDep11);
+  if (
+    !ledgerEnabledPreflight &&
+    !_isTransitoIngresoCap &&
+    !_isVirtualIngresoCap &&
+    sumAsigValid > stockFisicoDep11
+  ) {
     return {
       ok: false,
       errors: [
@@ -998,70 +1078,76 @@ export async function applyRepartoManualCore(deps, opts) {
   //   - Si ingreso es dep 11: sum(new assignments) <= breakdown.libre.
   //   - Si breakdown.libre === 0 (en el bucket que corresponda), no se puede
   //     asignar nada sobre ese SKU hasta que llegue mas stock.
-  try {
-    const pedidosOpenSnap = await deps.fbDb
-      .collection('pedidos')
-      .where('closedAt', '==', null)
-      .get();
-    /** @type {any[]} */
-    const pedidosOpen = [];
-    pedidosOpenSnap.forEach((/** @type {any} */ d) => {
-      pedidosOpen.push(Object.assign({ _id: d.id }, d.data() || {}));
-    });
-    // v1576: resolver tipo de ingreso (dep 11 vs dep 12 tránsito).
-    const _isTransitoIngreso =
-      Number(/** @type {any} */ (ingresoDoc).warehouse) === 12 ||
-      /** @type {any} */ (ingresoDoc).source === 'dep12';
-    const breakdown = getStockBreakdown(ingresoDoc.sku, {
-      getStockFisico: () => stockFisicoDep11,
-      getStockTransito: () => stockTransitoDep12, // v1576: dep 12 para cap tránsito
-      pedidos: pedidosOpen,
-    });
-    // v1576: elegir bucket segun tipo del ingreso.
-    const libreParaReparto = _isTransitoIngreso
-      ? Number(breakdown && breakdown.libreTransito) || 0
-      : Number(breakdown && breakdown.libre) || 0;
-    const bucketLabel = _isTransitoIngreso ? 'tránsito dep 12' : 'físico dep 11';
-    if (sumAsigValid > libreParaReparto) {
-      // v1576: mostrar los valores del bucket correcto en el mensaje.
-      const bucketTotal = _isTransitoIngreso
-        ? Number(breakdown && breakdown.transitoDep12) || 0
-        : stockFisicoDep11;
-      const bucketReservado = _isTransitoIngreso
-        ? Math.max(0, bucketTotal - libreParaReparto)
-        : Number(breakdown && breakdown.reservadasTotal) || 0;
+  if (!ledgerEnabledPreflight) {
+    try {
+      const pedidosOpenSnap = await deps.fbDb
+        .collection('pedidos')
+        .where('closedAt', '==', null)
+        .get();
+      /** @type {any[]} */
+      const pedidosOpen = [];
+      pedidosOpenSnap.forEach((/** @type {any} */ d) => {
+        pedidosOpen.push(Object.assign({ _id: d.id }, d.data() || {}));
+      });
+      // v1576: resolver tipo de ingreso (dep 11 vs dep 12 tránsito).
+      // v1649 (2026-12-13): source='manual-sin-fisico' skippea el cap libre —
+      // Pablo garantiza la mercadería off-system; el snapshot aún no la refleja.
+      const _isTransitoIngreso =
+        Number(/** @type {any} */ (ingresoDoc).warehouse) === 12 ||
+        /** @type {any} */ (ingresoDoc).source === 'dep12';
+      if (!_isVirtualIngresoCap) {
+        const breakdown = getStockBreakdown(ingresoDoc.sku, {
+          getStockFisico: () => stockFisicoDep11,
+          getStockTransito: () => stockTransitoDep12, // v1576: dep 12 para cap tránsito
+          pedidos: pedidosOpen,
+        });
+        // v1576: elegir bucket segun tipo del ingreso.
+        const libreParaReparto = _isTransitoIngreso
+          ? Number(breakdown && breakdown.libreTransito) || 0
+          : Number(breakdown && breakdown.libre) || 0;
+        const bucketLabel = _isTransitoIngreso ? 'tránsito dep 12' : 'físico dep 11';
+        if (sumAsigValid > libreParaReparto) {
+          // v1576: mostrar los valores del bucket correcto en el mensaje.
+          const bucketTotal = _isTransitoIngreso
+            ? Number(breakdown && breakdown.transitoDep12) || 0
+            : stockFisicoDep11;
+          const bucketReservado = _isTransitoIngreso
+            ? Math.max(0, bucketTotal - libreParaReparto)
+            : Number(breakdown && breakdown.reservadasTotal) || 0;
+          return {
+            ok: false,
+            errors: [
+              'sum assignments=' +
+                sumAsigValid +
+                ' > stock ' +
+                bucketLabel +
+                ' LIBRE=' +
+                libreParaReparto +
+                ' (' +
+                bucketLabel +
+                '=' +
+                bucketTotal +
+                ', ya reservado=' +
+                bucketReservado +
+                '). Reduci las unidades o espera a que llegue mas stock.',
+            ],
+            applied: [],
+          };
+        }
+      }
+    } catch (bdErr) {
+      log('v1575 breakdown fail', { err: bdErr && bdErr.message });
+      // Fail-close: si no pude calcular el breakdown, prefiero rechazar que
+      // permitir reparto ciego. El cap v1312 arriba ya aplico como minimo.
       return {
         ok: false,
         errors: [
-          'sum assignments=' +
-            sumAsigValid +
-            ' > stock ' +
-            bucketLabel +
-            ' LIBRE=' +
-            libreParaReparto +
-            ' (' +
-            bucketLabel +
-            '=' +
-            bucketTotal +
-            ', ya reservado=' +
-            bucketReservado +
-            '). Reduci las unidades o espera a que llegue mas stock.',
+          'no se pudo calcular stock libre para validar cap (fail-close): ' +
+            (bdErr && bdErr.message ? bdErr.message : String(bdErr)),
         ],
         applied: [],
       };
     }
-  } catch (bdErr) {
-    log('v1575 breakdown fail', { err: bdErr && bdErr.message });
-    // Fail-close: si no pude calcular el breakdown, prefiero rechazar que
-    // permitir reparto ciego. El cap v1312 arriba ya aplico como minimo.
-    return {
-      ok: false,
-      errors: [
-        'no se pudo calcular stock libre para validar cap (fail-close): ' +
-          (bdErr && bdErr.message ? bdErr.message : String(bdErr)),
-      ],
-      applied: [],
-    };
   }
 
   // v1312: combinar assignments + eliminations por (pedidoId, lineIndex).
@@ -1134,9 +1220,9 @@ export async function applyRepartoManualCore(deps, opts) {
       const stockSnapInTx = await tx.get(deps.fbDb.collection('app_config').doc('stock_snapshot'));
       const stockDataInTx = stockSnapInTx.exists ? stockSnapInTx.data() : null;
       const wbsInTx = _parseWarehouseBreakdown(stockDataInTx);
-      const whsInTx = (wbsInTx && wbsInTx[skuUp]) || null;
+      const whsInTx = whsDeSku(wbsInTx, skuUp);
       const fisicoInTx = whsInTx ? Number(whsInTx['11'] || 0) : 0;
-      if (fisicoInTx < stockFisicoDep11) {
+      if (!ledgerEnabledPreflight && fisicoInTx < stockFisicoDep11) {
         throw Object.assign(
           new Error(
             'E5 stock físico bajó durante aplicación (' +
@@ -1172,6 +1258,35 @@ export async function applyRepartoManualCore(deps, opts) {
         }
         currentAsig = 0;
       }
+      const _isTransitoIngresoLedger =
+        Number(/** @type {any} */ (ingresoDoc).warehouse) === 12 ||
+        /** @type {any} */ (ingresoDoc).source === 'dep12';
+      const ledgerWarehouse = _isTransitoIngresoLedger ? 12 : 11;
+      const sourceByKey = new Map();
+      const hasWarehouseValue = !!(
+        whsInTx && Object.keys(whsInTx).includes(String(ledgerWarehouse))
+      );
+      sourceByKey.set(`${skuUp}|${ledgerWarehouse}`, {
+        sapNetAvailable: hasWarehouseValue ? whsInTx[String(ledgerWarehouse)] : NaN,
+        snapshotUpdatedAt: stockDataInTx && stockDataInTx.updatedAt,
+        source: stockDataInTx && stockDataInTx.source,
+        complete:
+          hasWarehouseValue &&
+          stockDataInTx &&
+          stockDataInTx.stockSnapshotComplete === true &&
+          stockDataInTx.warehouseBreakdownComplete === true,
+      });
+      // The aggregate in stock_snapshot_app is intentionally not consulted:
+      // it is written asynchronously after pedidos and cannot serialize two
+      // concurrent reservations.  This read locks the ledger document instead.
+      const ledgerContext = await readReservationLedgerInTransaction({
+        tx,
+        fbDb: deps.fbDb,
+        deltas: [{ sku: skuUp, warehouse: ledgerWarehouse, delta: sumAsigValid }],
+        sourceByKey,
+        nowMs: now.getTime(),
+      });
+
       /** @type {Map<string, {ref: any, exists: boolean, data: any}>} */
       const pedidos = new Map();
       for (const action of actionsByLine.values()) {
@@ -1244,7 +1359,13 @@ export async function applyRepartoManualCore(deps, opts) {
         const _isTransitoE5 =
           Number(/** @type {any} */ (ingresoDoc).warehouse) === 12 ||
           /** @type {any} */ (ingresoDoc).source === 'dep12';
-        if (!_isTransitoE5 && currentAsig !== null && currentAsig + asig > fisicoInTx) {
+        if (
+          !ledgerContext.enabled &&
+          !_isTransitoE5 &&
+          !esRepartoSinFisico(ingresoDoc, fisicoInTx) &&
+          currentAsig !== null &&
+          currentAsig + asig > fisicoInTx
+        ) {
           errors.push(
             'E5 reparto excedería físico actual: asigActual=' +
               currentAsig +
@@ -1372,6 +1493,22 @@ export async function applyRepartoManualCore(deps, opts) {
       }
 
       // === FASE WRITE ===
+      // `applied` contains only lines that were still BO in this transaction,
+      // so retries/skips do not consume ledger capacity twice.
+      applyReservationLedgerDeltas({
+        tx,
+        context: ledgerContext,
+        deltas: [
+          {
+            sku: skuUp,
+            warehouse: ledgerWarehouse,
+            delta: applied.reduce((sum, item) => sum + (Number(item.qtyAsignada) || 0), 0),
+          },
+        ],
+        sourceByKey,
+        nowIso,
+        mutation: 'applyRepartoManualCore',
+      });
       for (const [pedidoId, lines] of workLines) {
         tx.update(/** @type {any} */ (pedidos.get(pedidoId)).ref, { lines, updatedAt: nowIso });
       }
@@ -1423,6 +1560,29 @@ export async function applyRepartoManualCore(deps, opts) {
     );
   }
   return { ok: errors.length === 0, errors, applied, eliminated, skipped };
+}
+
+/**
+ * v1649: reparto manual de mercadería que todavía no figura en dep 11. Es el
+ * único caso que puede asignar sin stock, y solo mientras el físico sea 0.
+ * @param {any} ingresoDoc
+ * @param {number} fisicoDep11
+ */
+function esRepartoSinFisico(ingresoDoc, fisicoDep11) {
+  return !!ingresoDoc && ingresoDoc.source === 'manual-sin-fisico' && !(fisicoDep11 > 0);
+}
+
+/**
+ * v1649: tras un reparto virtual fallido, el ingreso creado on-demand se borra
+ * solo si no se tocó ningún pedido. `ok:false` también puede venir de un
+ * reparto parcial (o de un fallo del audit log) con los pedidos ya escritos:
+ * ahí el doc es el único registro y las líneas ASIG lo referencian.
+ * @param {any} r resultado de applyRepartoManualCore
+ * @returns {boolean}
+ */
+export function debeBorrarIngresoVirtual(r) {
+  if (!r || r.ok !== false) return false;
+  return !(r.applied && r.applied.length > 0) && !(r.eliminated && r.eliminated.length > 0);
 }
 
 /**
@@ -1545,11 +1705,16 @@ function _buildAsigLine(origLine, qty, nowIso, ingresoId, splitFromIdx, opts) {
  *
  * @param {RepartoDeps} deps
  * @param {any} snapshot - stock_snapshot.warehouseBreakdown
- * @param {{dryRun?: boolean}} [opts] - dryRun=true no escribe en Firestore.
- * @returns {Promise<{revertidas: Array<{sku:string, pedidoId:string, lineIndex:number, cardCode:string, clientName:string, qtyEntregable:number, qtyRevertida:number}>, errors: string[], skipped?: Array<{pedidoId:string, motivo:string}>}>}
+ * @param {{dryRun?: boolean, apply?: boolean}} [opts] - Solo `apply:true`
+ * habilita escrituras. El modo por defecto y el uso productivo actual son
+ * estrictamente de solo lectura.
+ * @returns {Promise<{revertidas: Array<{sku:string, pedidoId:string, lineIndex:number, cardCode:string, clientName:string, qtyEntregable:number, qtyRevertida:number}>, errors: string[], skipped?: Array<{pedidoId:string, motivo:string}>, readOnly?: boolean}>}
  */
 export async function revertSobreAsignadas(deps, snapshot, opts) {
-  const dryRun = !!(opts && opts.dryRun);
+  // P0: una conciliación sin evidencia no es una autorización de baja.  El
+  // apply es deliberadamente opt-in para impedir que un trigger convierta un
+  // snapshot ausente en físico=0 y libere reservas válidas.
+  const dryRun = !(opts && opts.apply === true && opts.dryRun !== true);
   const log = deps.log || (() => {});
   const now = (deps.now || (() => new Date()))();
   const nowMs = now.getTime();
@@ -1559,6 +1724,31 @@ export async function revertSobreAsignadas(deps, snapshot, opts) {
   const revertidas = [];
   /** @type {string[]} */
   const errors = [];
+
+  const source = String(
+    (snapshot && (snapshot.source || snapshot.stockSource || snapshot.sourceSystem)) || ''
+  ).toUpperCase();
+  const snapshotAt = snapshot && (snapshot.updatedAt || snapshot.sourceUpdatedAt);
+  const snapshotAtMs = toMillisSafeReparto(snapshotAt);
+  const sourceComplete = !!(
+    snapshot &&
+    snapshot.stockSnapshotComplete === true &&
+    snapshot.warehouseBreakdownComplete === true
+  );
+  const validSource = isSapDerivedSnapshotSource(source);
+  const freshEnough = snapshotAtMs !== null && nowMs - snapshotAtMs <= 30 * 60 * 1000;
+  if (
+    !validSource ||
+    !sourceComplete ||
+    !freshEnough ||
+    !whsBreakdown ||
+    !Object.keys(whsBreakdown).length
+  ) {
+    errors.push(
+      'revertSobreAsignadas bloqueado: snapshot sin evidencia verificable (requiere fuente SAP derivada, stockSnapshotComplete=true, warehouseBreakdownComplete=true y updatedAt <= 30 min).'
+    );
+    return { revertidas, errors, skipped: [], readOnly: true };
+  }
 
   let openPedidos;
   try {
@@ -1583,13 +1773,45 @@ export async function revertSobreAsignadas(deps, snapshot, opts) {
     }
   }
 
+  // A zero explicitly supplied by SAP is evidence.  An absent/non-numeric
+  // field is not.  Do not turn the latter into a proposed reversal.  Tránsito
+  // is also a different bucket: this reconciler only has proof for depósito
+  // 11 and must never net it against physical 11.
+  for (const sku of skuSet) {
+    const whs = whsDeSku(whsBreakdown, sku);
+    if (!whs || !Object.keys(whs).includes('11')) {
+      errors.push(`revertSobreAsignadas bloqueado: falta depósito 11 verificable para SKU=${sku}.`);
+      return { revertidas, errors, skipped: [], readOnly: true };
+    }
+    const physical = Number(whs['11']);
+    if (!Number.isFinite(physical) || physical < 0) {
+      errors.push(`revertSobreAsignadas bloqueado: depósito 11 inválido para SKU=${sku}.`);
+      return { revertidas, errors, skipped: [], readOnly: true };
+    }
+  }
+
   // Agrupar updates por pedidoId para hacer 1 update por doc.
   /** @type {Map<string, any[]>} */
   const modifiedLines = new Map();
 
   for (const sku of skuSet) {
     try {
-      const fisico = Number((whsBreakdown[sku] && whsBreakdown[sku]['11']) || 0);
+      const hasTransitAsig = pedidosData.some((p) =>
+        (Array.isArray(p.lines) ? p.lines : []).some(
+          (/** @type {any} */ l) =>
+            l &&
+            l.state === 'ASIG' &&
+            l.enTransito === true &&
+            String(l.code || '').toUpperCase() === sku
+        )
+      );
+      if (hasTransitAsig) {
+        errors.push(
+          `revertSobreAsignadas omitido: SKU=${sku} tiene reservas en tránsito (depósito 12) sin evidencia separada.`
+        );
+        continue;
+      }
+      const fisico = Number((whsDeSku(whsBreakdown, sku) || {})['11']) || 0;
       const breakdown = getStockBreakdown(
         sku,
         { getStockFisico: () => fisico, pedidos: pedidosData },
@@ -1703,6 +1925,43 @@ export async function revertSobreAsignadas(deps, snapshot, opts) {
           if (fresh.closedAt) return 'pedido_cerrado';
           if (JSON.stringify(Array.isArray(fresh.lines) ? fresh.lines : []) !== _leidas) {
             return 'pedido_cambio_durante_reconcile';
+          }
+          // Releasing an over-assigned line must update the same per-SKU/
+          // warehouse ledger atomically with the pedido.  Do not use the
+          // async stock_snapshot_app aggregate here: an enabled ledger row is
+          // the concurrency guard and a missing row fails closed.
+          /** @type {Array<{sku:string, warehouse:number, delta:number}>} */
+          const ledgerDeltas = [];
+          const freshLines = Array.isArray(fresh.lines) ? fresh.lines : [];
+          for (let i = 0; i < freshLines.length; i++) {
+            const oldLine = freshLines[i];
+            if (!oldLine || oldLine.state !== 'ASIG') continue;
+            const oldQty = Number(oldLine.qtyOpen) || 0;
+            if (oldQty <= 0) continue;
+            const newLine = newLines[i];
+            const newQty = newLine && newLine.state === 'ASIG' ? Number(newLine.qtyOpen) || 0 : 0;
+            const released = Math.max(0, oldQty - newQty);
+            if (released <= 0) continue;
+            ledgerDeltas.push({
+              sku: String(oldLine.code || '').toUpperCase(),
+              warehouse: oldLine.enTransito === true ? 12 : 11,
+              delta: -released,
+            });
+          }
+          if (ledgerDeltas.length > 0) {
+            const ledgerContext = await readReservationLedgerInTransaction({
+              tx,
+              fbDb: deps.fbDb,
+              deltas: ledgerDeltas,
+              nowMs,
+            });
+            applyReservationLedgerDeltas({
+              tx,
+              context: ledgerContext,
+              deltas: ledgerDeltas,
+              nowIso,
+              mutation: 'revertSobreAsignadas',
+            });
           }
           tx.update(pedidoRef, { lines: newLines, updatedAt: nowIso });
           return null;

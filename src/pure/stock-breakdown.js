@@ -19,7 +19,7 @@
  * v1391 base: una sola fuente de verdad (§39).
  *
  * TTL centralizado — reusa lineReservesStock():
- *   - BO: §37 red seguridad 90d — PARA FILTRADO DEL BUCKET (cola + forecast).
+ *   - BO: no vence.
  *   - confirmed: §38 soft 7d + hard cap 60d.
  *   - ASIG: 7d.
  *   - ASIG + enTransito: ignora soft 7d, hard cap 30d (§E1).
@@ -119,7 +119,7 @@ import { lineReservesStock } from './stock-realmente-disponible.js';
  * @property {number} fisicoDep11
  * @property {number} transitoDep12
  * @property {number} libreTransito  v8 §E1: max(0, transitoDep12 - asigTransito - confTransito).
- * @property {BucketTotal} backorderApp  Cola BO con TTL §37 90d. NO reserva (v1392).
+ * @property {BucketTotal} backorderApp  Cola BO completa: no vence y NO reserva (v1392).
  * @property {ConfirmadasBucket} confirmadasSinFacturar  Reserva (TTL §38). v8 §E1: sub-totales físico/tránsito.
  * @property {AsignadasBucket} asignadas  Reserva (TTL 7d) + FIFO entregable (§40.3 v1395). v8 §E1: sub-totales físico/tránsito.
  * @property {BucketTotal} waitlistCpst  Reserva (sin TTL).
@@ -276,25 +276,8 @@ function _computeStockBreakdown(sku, deps, opts) {
       if (qo <= 0) continue;
       const st = l.state;
       if (st === 'BO' || st === 'confirmed' || st === 'ASIG') {
-        // v1392 §40: BO va al bucket backorderApp filtrado por TTL §37 90d
-        //            (para cola + forecast), pero lineReservesStock('BO')=false.
-        // Confirmed/ASIG usan lineReservesStock como filtro de reserva real.
-        let incluir = false;
-        if (st === 'BO') {
-          // TTL §37 90d sobre createdAt — para el bucket, no para reserva.
-          if (p.createdAt) {
-            const createdMs = typeof p.createdAt === 'string' ? Date.parse(p.createdAt) : null;
-            if (createdMs !== null && (now - createdMs) / (24 * 60 * 60 * 1000) <= 90) {
-              incluir = true;
-            } else if (createdMs === null) {
-              incluir = true; // edge compat
-            }
-          } else {
-            incluir = true;
-          }
-        } else {
-          incluir = lineReservesStock(l, now, p);
-        }
+        // El BO no vence ni reserva: toda línea abierta está en la cola.
+        const incluir = st === 'BO' || lineReservesStock(l, now, p);
         if (incluir) {
           const _map = /** @type {Map<string, PorClienteItem>} */ (
             buckets[/** @type {'BO'|'confirmed'|'ASIG'} */ (st)]
@@ -475,8 +458,10 @@ function _computeStockBreakdown(sku, deps, opts) {
   ) {
     const _a = Number(deps.getAsignadaBySku(skuUp)) || 0;
     const _c = Number(deps.getConfirmadaBySku(skuUp)) || 0;
-    _asigFisicoFinal = _a;
-    _confFisicoFinal = _c;
+    // El total puede tener unos minutos: un pedido propio recién confirmado ya
+    // está en `deps.pedidos` y todavía no en el total. Gana el mayor.
+    _asigFisicoFinal = Math.max(_a, asignadas.totalFisico);
+    _confFisicoFinal = Math.max(_c, confirmadasSinFacturar.totalFisico);
     _breakdownSource = 'snapshot-agregados-v9';
   }
   const reservasNominales = _confFisicoFinal + _asigFisicoFinal;

@@ -168,6 +168,7 @@ function getClientCategoryBadgeHtml(province, locName, name, opts) {
       A: { bg: '#059669', title: 'A - 3% fijo + 3% CONTADO' },
       B: { bg: '#0284c7', title: 'B - sin descuento' },
       C: { bg: '#64748b', title: 'C - sin descuento' },
+      D: { bg: '#64748b', title: 'D - sin descuento' },
     };
     const s = styles[tipo];
     if (!s) return '';
@@ -196,7 +197,7 @@ function getClientCategoryBadgeHtml(province, locName, name, opts) {
       escapeAttr(s.title) +
       '" style="display:inline-block;font-size:10px;color:#fff;font-weight:600;margin-left:6px;background:' +
       s.bg +
-      ";padding:4px 11px;border-radius:999px;letter-spacing:-.005em;line-height:1.3;box-shadow:0 1px 2px rgba(0,0,0,.08),inset 0 0 0 .5px rgba(255,255,255,.22);font-family:-apple-system,BlinkMacSystemFont,'SF Pro Text','Segoe UI',system-ui,sans-serif\">Cat " +
+      ';padding:4px 11px;border-radius:999px;letter-spacing:-.005em;line-height:1.3;box-shadow:0 1px 2px rgba(0,0,0,.08),inset 0 0 0 .5px rgba(255,255,255,.22);font-family:var(--font-app)">Cat ' +
       tipo +
       '</span>'
     );
@@ -392,7 +393,9 @@ window.openVisitaModal = function (mode) {
   applyVisitModeUI(mode);
   document.getElementById('visita-modal').classList.add('open');
   visitViewMode = 'new';
-  setVisitaView('form');
+  // Decisión de Mariano (2026-12-22): sin Visita Clásica. La pantalla abre en
+  // "Mis visitas"; se carga desde la versión rápida.
+  setVisitaView('list');
   resetVisitaForm();
   setVisitFormReadonly(false);
   // Renderiza el selector "Crear en nombre de" si soy VDI con parejas.

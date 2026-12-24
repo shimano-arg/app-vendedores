@@ -1,0 +1,5 @@
+[
+  { "id": "VEND-SIM-01", "nombre": "VENDEDOR-SIM-01", "email": "sim+01@example.invalid", "zona": "ZONA-A", "activo": true },
+  { "id": "VEND-SIM-02", "nombre": "VENDEDOR-SIM-02", "email": "sim+02@example.invalid", "zona": "ZONA-B", "activo": true },
+  { "id": "VEND-SIM-03", "nombre": "VENDEDOR-SIM-03", "email": null,                       "zona": "ZONA-C", "activo": true }
+]

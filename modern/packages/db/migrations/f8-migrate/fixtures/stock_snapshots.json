@@ -1,0 +1,12 @@
+[
+  { "sku": "SIM-PRD-001", "deposito": "DEP11", "libre": 10, "reservado": 0,  "libreTransito": 0,  "asOf": "2026-11-29T10:00:00Z" },
+  { "sku": "SIM-PRD-001", "deposito": "DEP12", "libre": 0,  "reservado": 0,  "libreTransito": 5,  "asOf": "2026-11-29T10:00:00Z" },
+  { "sku": "SIM-PRD-001", "deposito": "DEP11", "libre": 8,  "reservado": 0,  "libreTransito": 0,  "asOf": "2026-11-28T10:00:00Z" },
+  { "sku": "SIM-PRD-002", "deposito": "DEP11", "libre": 25, "reservado": 3,  "libreTransito": 0,  "asOf": "2026-11-29T10:00:00Z" },
+  { "sku": "SIM-PRD-003", "deposito": "DEP11", "libre": 0,  "reservado": 0,  "libreTransito": 0,  "asOf": "2026-11-29T10:00:00Z" },
+  { "sku": "SIM-PRD-005", "deposito": "DEP11", "libre": 100,"reservado": 20, "libreTransito": 0,  "asOf": "2026-11-29T10:00:00Z" },
+  { "sku": "SIM-PRD-005", "deposito": "DEP12", "libre": 0,  "reservado": 0,  "libreTransito": 15, "asOf": "2026-11-29T10:00:00Z" },
+  { "sku": "SIM-PRD-006", "deposito": "DEP11", "libre": 50, "reservado": 10, "libreTransito": 0,  "asOf": "2026-11-29T10:00:00Z" },
+  { "sku": "SIM-PRD-007", "deposito": "DEP11", "libre": 40, "reservado": 0,  "libreTransito": 0,  "asOf": "2026-11-29T10:00:00Z" },
+  { "sku": "SIM-PRD-010", "deposito": "DEP11", "libre": 2,  "reservado": 0,  "libreTransito": 0,  "asOf": "2026-11-29T10:00:00Z" }
+]

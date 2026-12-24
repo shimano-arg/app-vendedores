@@ -56,11 +56,10 @@ jobs:
           DRY_RUN: ${{ inputs.apply == true && 'false' || 'true' }}
         run: python scripts/backfill_pedido_cardcode.py
 
-      - name: Upload unresolved CSV
+      - name: Mandar los archivos por mail
         if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: backfill-unresolved
-          path: backfill_pedido_cardcode_unresolved.csv
-          retention-days: 30
-          if-no-files-found: ignore
+        env:
+          GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
+          MAIL_FROM: bot.shimano.pesca@gmail.com
+          MAIL_TO: mariano.erbino@shimano.com.ar
+        run: python scripts/mandar_archivos.py "Pedidos sin código de cliente" "backfill_pedido_cardcode_unresolved.csv"
