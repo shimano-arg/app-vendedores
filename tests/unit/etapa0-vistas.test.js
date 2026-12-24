@@ -408,3 +408,21 @@ describe('cartera: v_cartera_vendor resta las notas de crédito', () => {
     expect(resto(cartera)).toBe(resto(vieja));
   });
 });
+
+describe('error 5: v_conversion_leads_mensual cuenta cada cliente una sola vez', () => {
+  const vista = 'v_conversion_leads_mensual';
+  const sinComentarios = (/** @type {string} */ sql) => sql.replace(/--[^\n]*/g, '');
+  const cuentaPorPrimerCodigo = (/** @type {string} */ sql) =>
+    /DATE_TRUNC\(DATE\(MIN\(timestamp\)\), MONTH\)[\s\S]*?GROUP BY document_id\s*\)/.test(sql) &&
+    !/old_data/.test(sinComentarios(sql));
+  const selectFinal = (/** @type {string} */ sql) => sql.slice(sql.lastIndexOf('\nSELECT\n'));
+
+  it('usa el primer evento con código y no depende de old_data', () => {
+    expect(cuentaPorPrimerCodigo(nueva(vista))).toBe(true);
+    expect(cuentaPorPrimerCodigo(respaldo(vista))).toBe(false);
+  });
+
+  it('no cambia las columnas, sus nombres ni su orden', () => {
+    expect(selectFinal(nueva(vista))).toBe(selectFinal(respaldo(vista)));
+  });
+});
