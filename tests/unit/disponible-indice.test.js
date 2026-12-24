@@ -3,6 +3,7 @@
 import { readFileSync } from 'node:fs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as agregados from '../../src/pure/stock-agregados-deps.js';
+import * as indice from '../../src/pure/stock-indice-sku.js';
 import * as stock from '../../src/pure/stock-realmente-disponible.js';
 import * as resumen from '../../src/pure/waitlist-sidebar-summary.js';
 
@@ -17,7 +18,7 @@ const CODIGO = [
   tramo('function _getWaitlistCpstEntries()', 'function _stockReservasDesactualizadas()'),
   tramo('window.getStockRealmenteDisponible = function', 'window.getStockDesglose = function'),
   tramo('window.getStockPorCliente = function', '// v1380 (2026-10-20, fix H1)'),
-  tramo('function _revisionStockFor(sku){', 'async function parseRevisionExcelFile'),
+  tramo('function _stockTotalDeSku(sku){', 'async function parseRevisionExcelFile'),
   tramo('var _slftWlDisponibleList = [];', 'function _renderWaitlistSidebar(){'),
   tramo('function _renderWaitlistDisponibleCard(list){', '// =========='),
 ].join('\n');
@@ -34,11 +35,13 @@ function armar(datos = {}) {
     getElementById: (id) => (els[id] ??= { style: {}, textContent: '', title: '' }),
   };
   const suma = vi.fn(resumen.computeDisponibleConStockTotal);
+  const indexar = vi.fn(indice.indexarPorSku);
   const window = {
     __phase0: {
       pure: {
         ...stock,
         stockAgregados: agregados,
+        stockIndiceSku: { ...indice, indexarPorSku: indexar },
         waitlistSidebarSummary: { ...resumen, computeDisponibleConStockTotal: suma },
       },
     },
@@ -97,6 +100,7 @@ function armar(datos = {}) {
   return {
     ...api,
     suma,
+    indexar,
     libres,
     ver: (visible) => vista.cambiar?.(visible),
     /** Deja correr la espera corta y después el "navegador libre". */
@@ -233,5 +237,177 @@ describe('Importe de "Disponible"', () => {
     }
     expect(new Set(salida).size).toBeGreaterThan(30);
     expect(salida).toMatchSnapshot();
+  });
+});
+
+describe('Índice por artículo', () => {
+  const opts = { now: AHORA };
+  const depsDe = (d, pedidos) => ({
+    getStockFisico: (k) => Number(d.stock[k]?.['11'] || 0),
+    pedidos,
+    waitlistEntries: d.espera,
+  });
+
+  it('da el mismo desglose que recorrer todo, artículo por artículo', () => {
+    for (let i = 1; i <= 150; i++) {
+      const d = alAzar(i);
+      const parcial = conTotalesDelServidor(d).window;
+      const totales = agregados.buildAgregadosDeps({
+        vistaParcial: true,
+        active: true,
+        asignadasBySku: parcial._stockAgregadosAsignadasBySku,
+        confirmadasBySku: parcial._stockAgregadosConfirmadasBySku,
+      });
+      for (const extra of [{}, totales]) {
+        const deps = { ...depsDe(d, d.pedidos), ...extra };
+        const reducir = indice.indexarPorSku(d.pedidos, d.espera);
+        for (const sku of ['AB-1', 'ab-1', 'AB-2', 'X 3', '004', 'Z5', 'Z7', 'NO-ESTA', '']) {
+          for (const cc of ['C1', 'C2', '__TOTAL__']) {
+            const conIndice = stock.getStockPorCliente(sku, cc, { ...deps, ...reducir(sku) }, opts);
+            expect(conIndice).toEqual(stock.getStockPorCliente(sku, cc, deps, opts));
+          }
+        }
+      }
+    }
+  });
+
+  it('tolera datos vacíos o incompletos', () => {
+    const reducir = indice.indexarPorSku(
+      [null, {}, { lines: 'x' }, { lines: [null, {}] }],
+      [null, {}]
+    );
+    expect(reducir('A')).toEqual({ pedidos: [], waitlistEntries: [] });
+    expect(indice.indexarPorSku(null, undefined)('A').pedidos).toEqual([]);
+  });
+
+  it('no modifica los pedidos', () => {
+    const d = alAzar(3);
+    const copia = JSON.stringify(d);
+    indice.indexarPorSku(d.pedidos, d.espera)('AB-1');
+    expect(JSON.stringify(d)).toBe(copia);
+  });
+});
+
+describe('Cuándo se calcula "Disponible"', () => {
+  const datos = () => alAzar(5);
+
+  it('varios avisos juntos hacen un solo cálculo, con lo último', () => {
+    const p = armar(datos());
+    p.listo();
+    p.suma.mockClear();
+    p.avisar('pedidos');
+    vi.advanceTimersByTime(60);
+    p.avisar('stock');
+    p.pedidos([]);
+    p.avisar('prices');
+    expect(p.suma).not.toHaveBeenCalled();
+    p.correr();
+    p.correr();
+    expect(p.suma).toHaveBeenCalledTimes(1);
+    expect(p.indexar.mock.lastCall[0]).toEqual([]);
+  });
+
+  it('espera al navegador libre, un segundo como máximo', () => {
+    const p = armar(datos());
+    p.listo();
+    p.avisar('stock');
+    vi.advanceTimersByTime(60);
+    expect(p.libres.at(-1).opts).toEqual({ timeout: 1000 });
+  });
+
+  it('sin requestIdleCallback (Safari) calcula igual', () => {
+    const p = armar({ ...datos(), sinIdle: true });
+    p.listo();
+    expect(p.suma).toHaveBeenCalled();
+  });
+
+  it('buscar o cambiar de vendedor muestra el importe en el momento', () => {
+    const p = armar(datos());
+    p.listo();
+    p.avisar('stock');
+    p.suma.mockClear();
+    p.dibujar([datos().espera[0]]);
+    expect(p.suma).toHaveBeenCalledTimes(1);
+    // El aviso que esperaba ya quedó incluido.
+    p.correr();
+    expect(p.suma).toHaveBeenCalledTimes(1);
+  });
+
+  it('con el panel oculto no calcula, y al aparecer muestra lo último', () => {
+    const p = armar(datos());
+    p.listo();
+    p.ver(false);
+    p.suma.mockClear();
+    p.avisar('stock');
+    p.correr();
+    p.dibujar(datos().espera);
+    expect(p.suma).not.toHaveBeenCalled();
+    p.ver(true);
+    expect(p.suma).toHaveBeenCalledTimes(1);
+    p.ver(true);
+    expect(p.suma).toHaveBeenCalledTimes(1);
+  });
+
+  it('sin IntersectionObserver calcula siempre', () => {
+    const p = armar({ ...datos(), sinObservador: true });
+    p.listo();
+    expect(p.suma).toHaveBeenCalled();
+  });
+
+  it('si cambia el usuario mientras espera, no calcula', () => {
+    for (const cambio of [(p) => p.usuario({ uid: 'u2' }), (p) => p.limpiar()]) {
+      const p = armar(datos());
+      p.listo();
+      p.suma.mockClear();
+      p.avisar('stock');
+      vi.advanceTimersByTime(60);
+      cambio(p);
+      p.correr();
+      expect(p.suma).not.toHaveBeenCalled();
+    }
+  });
+});
+
+describe('Interruptor stock_indice_por_sku_disabled', () => {
+  const base = (get) => {
+    const leer = vi.fn(get);
+    return { leer, fbDb: { collection: () => ({ doc: () => ({ get: leer }) }) } };
+  };
+  const conFlags = (flags) => base(async () => ({ data: () => flags }));
+
+  it('prendido usa el cálculo anterior, con el mismo importe', async () => {
+    const d = alAzar(8);
+    const normal = armar(d);
+    normal.listo();
+    const { fbDb, leer } = conFlags({ stock_indice_por_sku_disabled: true });
+    const p = armar({ ...d, fbDb });
+    p.listo();
+    await vi.advanceTimersByTimeAsync(0);
+    p.indexar.mockClear();
+    p.suma.mockClear();
+    p.correr();
+    expect(p.suma).toHaveBeenCalledTimes(1);
+    expect(p.indexar).not.toHaveBeenCalled();
+    expect(p.importe()).toBe(normal.importe());
+    expect(leer).toHaveBeenCalledTimes(1);
+  });
+
+  it('apagado, ausente o si falla la lectura, usa el índice', async () => {
+    const casos = [
+      conFlags({ stock_indice_por_sku_disabled: false }),
+      conFlags(undefined),
+      base(async () => {
+        throw new Error('sin permiso');
+      }),
+    ];
+    for (const { fbDb } of casos) {
+      const p = armar({ ...alAzar(8), fbDb });
+      p.listo();
+      await vi.advanceTimersByTimeAsync(0);
+      p.indexar.mockClear();
+      p.avisar('stock');
+      p.correr();
+      expect(p.indexar).toHaveBeenCalledTimes(1);
+    }
   });
 });
