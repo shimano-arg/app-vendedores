@@ -102,7 +102,7 @@ Rollback parcial no aplica: los 3 setters se cambiaron en bloque. Si hay que rea
 
 ```powershell
 firebase deploy --only functions:authSetPasswordCF,functions:authSetTotpCF,functions:authDisableTotpCF `
-  --project app-vendedores-shimano
+  --project <PROYECTO>
 ```
 
 Post-deploy verificar en `operations_log` del ambiente real que:
