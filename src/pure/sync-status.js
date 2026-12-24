@@ -58,6 +58,12 @@ export const SINCRONIZACIONES = /* @__PURE__ */ Object.freeze([
     cadaMin: 60,
   },
   {
+    clave: 'stagingAppBq',
+    nombre: 'Pedidos para reportes',
+    ruta: 'App → BigQuery',
+    cadaMin: 5,
+  },
+  {
     clave: 'resumenVentas',
     nombre: 'Ventas del mes en el Dashboard',
     ruta: 'BigQuery → App',

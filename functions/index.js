@@ -165,6 +165,7 @@ import { runSapSlHealthCheck } from './core/sap-sl-health-core.js';
 import { acquireSession, releaseSession } from './core/sap-sl-session.js';
 // v964 (2026-09-17): auto-cancel SQ expiradas (Fase B shadow + Fase C active).
 import { runSqCancelExpired, runSqCancelManualBulk } from './core/sq-cancel-core.js';
+import { refrescarStaging } from './core/staging-app-core.js';
 import { codigosConMinusculas } from './core/stock-sku-lookup.js';
 import { checkStockSyncStale } from './core/stock-sync-alert-core.js';
 // §63 Fase 3 Capa 1 (2026-10-23 v1444): sync stock scheduled nativo
@@ -376,6 +377,41 @@ export const refrescarVigentesBqCF = onSchedule(
       nowMs: t0,
     });
     console.log('refrescarVigentesBqCF', { ...r, durMs: Date.now() - t0 });
+    return r;
+  })
+);
+
+/**
+ * Etapa 2 de la normalización de BigQuery: última versión de cada documento de
+ * la app en shimano_stg, leyendo solo lo nuevo del historial.
+ * Ver functions/core/staging-app-core.js.
+ * Interruptor: app_config/feature_flags.staging_app_disabled.
+ */
+export const stagingAppBqCF = onSchedule(
+  {
+    region: REGION,
+    schedule: 'every 5 minutes',
+    timeZone: 'America/Argentina/Buenos_Aires',
+    retryCount: 0,
+    maxInstances: 1,
+    memory: '256MiB',
+    timeoutSeconds: 240,
+  },
+  conEstado('stagingAppBq', async () => {
+    const db = getFirestore();
+    const estadoRef = db.doc('app_config/staging_app_bq');
+    const flagsSnap = await db.doc('app_config/feature_flags').get();
+    const { BigQuery } = await import('@google-cloud/bigquery');
+    const bq = new BigQuery({ projectId: 'app-vendedores-shimano' });
+    const t0 = Date.now();
+    const r = await refrescarStaging({
+      consultar: async (sql) => (await bq.query({ query: sql, location: 'southamerica-east1' }))[0],
+      leerEstado: async () => (await estadoRef.get()).data(),
+      guardarEstado: (e) => estadoRef.set(e, { merge: true }).then(() => undefined),
+      flags: flagsSnap.data() || {},
+      nowMs: t0,
+    });
+    console.log('stagingAppBqCF', { ...r, durMs: Date.now() - t0 });
     return r;
   })
 );
