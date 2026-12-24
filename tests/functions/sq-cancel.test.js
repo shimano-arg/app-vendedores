@@ -222,7 +222,9 @@ describe('verifySqCanBeCancelled', () => {
       .mockResolvedValueOnce({
         value: [{ DocEntry: 100, DocNum: 2000100, DocumentStatus: 'bost_Open', Cancelled: 'tNO' }],
       })
-      .mockResolvedValueOnce({ DocumentLines: [{ TargetType: -1 }] });
+      .mockResolvedValueOnce({
+        DocumentLines: [{ LineStatus: 'bost_Open', Quantity: 5, RemainingOpenQuantity: 5 }],
+      });
     const r = await verifySqCanBeCancelled({ fbDb: null, slFetch }, '2000100');
     expect(r.canCancel).toBe(true);
   });
@@ -409,7 +411,9 @@ describe('runSqCancelExpired — active mode', () => {
         value: [{ DocEntry: 555, DocumentStatus: 'bost_Open', Cancelled: 'tNO' }],
       })
       // verifySqCanBeCancelled: lines inline (sin Delivery)
-      .mockResolvedValueOnce({ DocumentLines: [{ TargetType: -1 }] })
+      .mockResolvedValueOnce({
+        DocumentLines: [{ LineStatus: 'bost_Open', Quantity: 5, RemainingOpenQuantity: 5 }],
+      })
       // cancelSqInSap: GET DocEntry
       .mockResolvedValueOnce({ value: [{ DocEntry: 555 }] })
       // cancelSqInSap: POST Cancel
