@@ -18,7 +18,7 @@ const tramo = (desde, hasta) => {
 const CODIGO = [
   tramo('const LEGACY_VENDOR_ALIAS', 'window._canonVendor'),
   tramo('function computeColumn(pedido)', '// v1005: Planner sub-tab toggle'),
-  tramo('const PLANNER_COLUMNS = [', '\n];') + '\n];',
+  tramo('const PLANNER_COLUMNS = [', '// v1006 Planner: drag-drop handlers'),
   tramo('function _plannerJuntas(id)', '// Única escritura manual del tablero'),
   tramo("const PLANNER_LISTO = 'listo_facturar'", 'const PLANNER_EVENTOS'),
   tramo('function _plannerFacturacionHtml', '// Detalle de la tarjeta: una sección'),
