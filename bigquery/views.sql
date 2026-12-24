@@ -1896,8 +1896,8 @@ ORDER BY total_universo DESC;
 -- ============================================================
 -- Serie mensual de conversion LEAD -> CLIENTE EN SAP por vendedor.
 -- Reconstruye la historia usando client_applications_raw_raw_changelog:
--- cada vez que cardCodeSap paso de vacio -> con valor cuenta 1 conversion,
--- y el timestamp del evento define en que mes cae.
+-- cada cliente cuenta 1 sola vez, en el mes del primer evento con cardCodeSap
+-- (error 5 del plan de normalizacion, corregido el 2026-12-23).
 --
 -- Definicion "% conversion" (acordada con Mariano 2026-08-04):
 --   pct_conversion_mes = conversiones_mes / stock_leads_inicio_mes
@@ -1928,7 +1928,6 @@ WITH events AS (
     document_id,
     timestamp,
     JSON_VALUE(data,     '$.cardCodeSap')       AS card_new,
-    JSON_VALUE(old_data, '$.cardCodeSap')       AS card_old,
     JSON_VALUE(data,     '$.manualSapPending')  AS pending_new,
     JSON_VALUE(data,     '$.status')            AS status_new
   FROM `app-vendedores-shimano.shimano_app.client_applications_raw_raw_changelog`
@@ -1942,18 +1941,30 @@ vendor_actual AS (
     AND (JSON_VALUE(data, '$.assignedVendor') IS NULL
          OR NOT STARTS_WITH(JSON_VALUE(data, '$.assignedVendor'), 'ADMIN_'))
 ),
+-- Error 5 (2026-12-23): cada cliente cuenta una sola vez, en el mes en que
+-- recibió su código SAP por primera vez. Antes contaba cada evento sin código
+-- en old_data, y la extensión dejó de guardar old_data en septiembre: cada
+-- edición de un cliente sumaba una conversión.
+primer_codigo AS (
+  SELECT
+    document_id,
+    DATE_TRUNC(DATE(MIN(timestamp)), MONTH) AS mes
+  FROM events
+  WHERE card_new IS NOT NULL AND card_new != ''
+  GROUP BY document_id
+),
 conversiones AS (
   SELECT
-    DATE_TRUNC(DATE(e.timestamp), MONTH) AS mes,
+    p.mes,
     v.assigned_vendor,
     COUNT(*) AS conversiones_mes
-  FROM events e
+  FROM primer_codigo p
   INNER JOIN vendor_actual v USING(document_id)
-  WHERE (e.card_old IS NULL OR e.card_old = '')
-    AND e.card_new IS NOT NULL AND e.card_new != ''
-  GROUP BY mes, v.assigned_vendor
+  GROUP BY p.mes, v.assigned_vendor
 ),
-meses AS (SELECT DISTINCT mes FROM conversiones),
+-- Todos los meses con historia, para que un mes sin conversiones siga
+-- mostrando sus altas pendientes.
+meses AS (SELECT DISTINCT DATE_TRUNC(DATE(timestamp), MONTH) AS mes FROM events),
 vendor_x_mes AS (
   SELECT DISTINCT v.assigned_vendor, m.mes
   FROM vendor_actual v CROSS JOIN meses m
@@ -1985,7 +1996,20 @@ SELECT
   vxm.assigned_vendor,
   IFNULL(si.stock_leads_inicio, 0) AS stock_leads_inicio_mes,
   IFNULL(cv.conversiones_mes, 0)   AS conversiones_mes,
-  SAFE_DIVIDE(cv.conversiones_mes, si.stock_leads_inicio) AS pct_conversion_mes
+  SAFE_DIVIDE(cv.conversiones_mes, si.stock_leads_inicio) AS pct_conversion_mes,
+  -- slp_asignado (2026-09-29 v2): mapeo canonico SOLO por texto de
+  -- assigned_vendor. Congruente con la atribucion del modelo PBI.
+  CASE UPPER(TRIM(vxm.assigned_vendor))
+      WHEN 'GONZALO DE LA ROSA'    THEN 50
+      WHEN 'MAURICIO GIL'          THEN 51
+      WHEN 'IOANNIS PALKOUDAKIS'   THEN 52
+      WHEN 'SANTIAGO ESTEBAN'      THEN 53
+      WHEN 'PACHI'                 THEN 53
+      WHEN 'FEDERICO CASTELANELLI' THEN 54
+      WHEN 'MARTIN BOIERO'         THEN 55
+      WHEN 'DIEGO VALSI'           THEN 56
+      ELSE NULL
+    END AS slp_asignado
 FROM vendor_x_mes vxm
 LEFT JOIN stock_inicio si USING(mes, assigned_vendor)
 LEFT JOIN conversiones cv USING(mes, assigned_vendor)

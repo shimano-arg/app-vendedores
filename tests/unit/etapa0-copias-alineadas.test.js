@@ -63,6 +63,7 @@ const SENTENCIAS = {
     'v_cartera_vendor',
     'v_targets',
     'v_facturado_cobrado_deuda_por_vendedor',
+    'v_conversion_leads_mensual',
   ],
   // Lo despliega deploy_cobranzas.py entero: con la versión vieja deshace el error 8.
   'bigquery/cobranzas_bike.sql': ['v_deuda_facturas_detalle'],
@@ -70,6 +71,9 @@ const SENTENCIAS = {
   // producción. Si al regenerarla este test falla, la vista de producción ya no
   // es la de etapa0/nueva: revisar la diferencia antes de actualizar una u otra.
   'bigquery/slp_asignado/generated/01_v_ventas_lineas.sql': ['v_ventas_lineas'],
+  'bigquery/slp_asignado/generated/10_v_conversion_leads_mensual.sql': [
+    'v_conversion_leads_mensual',
+  ],
   'bigquery/views/v_ventas_lineas_pre_es_bike.sql': ['v_ventas_lineas'],
 };
 // Archivos que tienen solo el cuerpo; el script que los despliega agrega el encabezado.

@@ -4,7 +4,6 @@ WITH events AS (
     document_id,
     timestamp,
     JSON_VALUE(data,     '$.cardCodeSap')       AS card_new,
-    JSON_VALUE(old_data, '$.cardCodeSap')       AS card_old,
     JSON_VALUE(data,     '$.manualSapPending')  AS pending_new,
     JSON_VALUE(data,     '$.status')            AS status_new
   FROM `app-vendedores-shimano.shimano_app.client_applications_raw_raw_changelog`
@@ -18,18 +17,30 @@ vendor_actual AS (
     AND (JSON_VALUE(data, '$.assignedVendor') IS NULL
          OR NOT STARTS_WITH(JSON_VALUE(data, '$.assignedVendor'), 'ADMIN_'))
 ),
+-- Error 5 (2026-12-23): cada cliente cuenta una sola vez, en el mes en que
+-- recibió su código SAP por primera vez. Antes contaba cada evento sin código
+-- en old_data, y la extensión dejó de guardar old_data en septiembre: cada
+-- edición de un cliente sumaba una conversión.
+primer_codigo AS (
+  SELECT
+    document_id,
+    DATE_TRUNC(DATE(MIN(timestamp)), MONTH) AS mes
+  FROM events
+  WHERE card_new IS NOT NULL AND card_new != ''
+  GROUP BY document_id
+),
 conversiones AS (
   SELECT
-    DATE_TRUNC(DATE(e.timestamp), MONTH) AS mes,
+    p.mes,
     v.assigned_vendor,
     COUNT(*) AS conversiones_mes
-  FROM events e
+  FROM primer_codigo p
   INNER JOIN vendor_actual v USING(document_id)
-  WHERE (e.card_old IS NULL OR e.card_old = '')
-    AND e.card_new IS NOT NULL AND e.card_new != ''
-  GROUP BY mes, v.assigned_vendor
+  GROUP BY p.mes, v.assigned_vendor
 ),
-meses AS (SELECT DISTINCT mes FROM conversiones),
+-- Todos los meses con historia, para que un mes sin conversiones siga
+-- mostrando sus altas pendientes.
+meses AS (SELECT DISTINCT DATE_TRUNC(DATE(timestamp), MONTH) AS mes FROM events),
 vendor_x_mes AS (
   SELECT DISTINCT v.assigned_vendor, m.mes
   FROM vendor_actual v CROSS JOIN meses m
