@@ -1,12 +1,10 @@
-// AU — READ-ONLY prod: APP-05, por qué FOLCA S.R.L. aparece "Pendiente".
-//
-// Informe: docs/auditoria/48_FOLCA_ESTADO_PENDIENTE.md.
+// AU — READ-ONLY prod: APP-05, por qué un cliente aparece "Pendiente".
 //
 // Este script NO escribe nada (no hay --apply). Solo lee:
 //   client_applications, client_master, userData, sap_clients.
 //
 // Muestra:
-//   1. Todos los docs de client_applications de FOLCA (por CardCode o nombre),
+//   1. Todos los docs de client_applications del cliente (por CardCode o nombre),
 //      con los campos que deciden cada "pendiente" de la app.
 //   2. Docs de client_master y sap_clients que lo mencionan.
 //   3. Si algún usuario lo marcó Habilitado/Cancelado (userData.contacted /
@@ -17,8 +15,8 @@
 //      motivo de "pendiente".
 //
 // Uso:
-//   node scripts/audit/AU_folca_estado_pendiente.cjs
-//   node scripts/audit/AU_folca_estado_pendiente.cjs --cardcode=C30710893981 --nombre=FOLCA
+//   node scripts/audit/AU_motivos_estado_pendiente.cjs --cardcode=CARDCODE --nombre=NOMBRE
+// Los dos datos son obligatorios; no dejarlos escritos en el repo.
 
 const PROJECT = 'app-vendedores-shimano';
 
@@ -26,8 +24,13 @@ function arg(name, def) {
   const a = process.argv.find((x) => x.startsWith('--' + name + '='));
   return a ? a.slice(name.length + 3) : def;
 }
-const CARD = String(arg('cardcode', 'C30710893981')).trim().toUpperCase();
-const NAME = String(arg('nombre', 'FOLCA')).trim().toUpperCase();
+const CARD = String(arg('cardcode', '')).trim().toUpperCase();
+const NAME = String(arg('nombre', '')).trim().toUpperCase();
+
+if (!CARD || !NAME) {
+  console.error('Faltan datos: --cardcode=CARDCODE --nombre=NOMBRE');
+  process.exit(1);
+}
 
 const HEAVY = new Set(['constanciaArca', 'constanciaIIBB', 'fotosLocal']);
 
@@ -78,7 +81,7 @@ function pendingReasons(a) {
   return r;
 }
 
-function isFolca(a, id) {
+function esCliente(a, id) {
   const cc = String(a.cardCodeSap || '').toUpperCase();
   if (cc && cc === CARD) return true;
   const hay = [a.comercio, a.fantasia, a.titular].map((x) => String(x || '').toUpperCase()).join(' | ');
@@ -90,15 +93,15 @@ async function main() {
   if (!admin.apps.length) admin.initializeApp({ projectId: PROJECT });
   const db = admin.firestore();
 
-  console.log('=== AU — FOLCA (' + CARD + ' / "' + NAME + '") — solo lectura ===\n');
+  console.log('=== AU — cliente (' + CARD + ' / "' + NAME + '") — solo lectura ===\n');
 
   // 1. client_applications
   const caSnap = await db.collection('client_applications').get();
   const all = [];
   caSnap.forEach((d) => all.push(Object.assign({ _id: d.id }, d.data())));
-  const folca = all.filter((a) => isFolca(a, a._id));
-  console.log('## 1. client_applications de FOLCA: ' + folca.length + ' doc(s)\n');
-  for (const a of folca) {
+  const propios = all.filter((a) => esCliente(a, a._id));
+  console.log('## 1. client_applications del cliente: ' + propios.length + ' doc(s)\n');
+  for (const a of propios) {
     console.log('--- doc ' + a._id);
     console.log(JSON.stringify(cleanDoc(a), null, 2));
     console.log('Motivos de "pendiente": ' + (pendingReasons(a).join(', ') || 'ninguno'));
@@ -176,12 +179,12 @@ async function main() {
     console.log('    ' + cc + ' → ' + l.map((a) => a._id + ' (' + (a.comercio || a.fantasia || '?') + ', vend=' + (a.assignedVendor || '-') + ', div=' + (a.sapDivision || '-') + ', status=' + (a.status || '-') + ')').join(' | '));
 
   // 5. Ejemplos sanos de la misma división y provincia
-  const ref = folca.find((a) => a.cardCodeSap) || folca[0];
+  const ref = propios.find((a) => a.cardCodeSap) || propios[0];
   if (ref) {
     const div = String(ref.sapDivision || '').trim();
     const prov = String(ref.provincia || '').toUpperCase().trim();
     const ok = sap
-      .filter((a) => String(a.sapDivision || '').trim() === div && String(a.provincia || '').toUpperCase().trim() === prov && !isFolca(a, a._id) && !pendingReasons(a).length)
+      .filter((a) => String(a.sapDivision || '').trim() === div && String(a.provincia || '').toUpperCase().trim() === prov && !esCliente(a, a._id) && !pendingReasons(a).length)
       .slice(0, 5);
     console.log('\n## 5. Clientes División ' + (div || '(vacía)') + ' en ' + (prov || '(sin provincia)') + ' sin ningún motivo de "pendiente" (hasta 5)');
     for (const a of ok)

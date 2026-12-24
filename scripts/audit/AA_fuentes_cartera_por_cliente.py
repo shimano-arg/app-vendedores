@@ -1,4 +1,4 @@
-"""AA — Baralis Isidoro Joaquin (C20402598515) — valores lado a lado por fuente.
+"""AA — Valores de cartera de un cliente, lado a lado por fuente.
 
 Read-only prod audit (§31 CLAUDE.md). NO modifica nada. Solo informa.
 
@@ -7,17 +7,20 @@ Fuentes consultadas:
   2. BQ v_ventas_lineas (facturas SAP, origen de ULT.COMPRA + FACT12M)
   3. Firestore cartera_vendor/{vendorKey} (snapshot nightly 04:00 ART)
   4. Firestore client_master/{docId} (lo que escribe la Ficha Cliente)
-  5. Firestore client_applications where cardCodeSap == C20402598515
-  6. Firestore pedidos where clientCardCode == C20402598515
+  5. Firestore client_applications where cardCodeSap == CARDCODE
+  6. Firestore pedidos where clientCardCode == CARDCODE
 
-Output:
+Uso (los tres datos son obligatorios; no dejarlos escritos en el repo):
+  python scripts/audit/AA_fuentes_cartera_por_cliente.py \\
+    --cardcode CARDCODE --nombre "COMIENZO DEL NOMBRE" --vendedor "VENDOR KEY"
+
+Output (fuera del repo):
   - stdout tabla
-  - Desktop\\BARALIS_INCONSISTENCIAS\\baralis_fuentes_lado_a_lado.md
-
-Autorizado por Mariano 2026-10-26: "antes de cambiar nada, mostrame los valores
-de cada fuente lado a lado".
+  - Desktop\\INCONSISTENCIAS_CLIENTES\\CARDCODE_fuentes_lado_a_lado.md
 """
 
+import argparse
+import re
 import json
 import sys
 from pathlib import Path
@@ -29,13 +32,24 @@ from firebase_admin import firestore
 
 BQ_PROJECT = 'app-vendedores-shimano'
 BQ_LOCATION = 'southamerica-east1'
-CARD_CODE = 'C20402598515'
-CLIENT_NAME_HINT = 'BARALIS'
-VENDOR_KEY = 'GONZALO DE LA ROSA'
 
-OUT_DIR = Path.home() / 'Desktop' / 'BARALIS_INCONSISTENCIAS'
+parser = argparse.ArgumentParser(description='Valores de cartera de un cliente por fuente (solo lectura).')
+parser.add_argument('--cardcode', required=True, help='CardCode SAP del cliente')
+parser.add_argument('--nombre', required=True, help='Comienzo del nombre del cliente')
+parser.add_argument('--vendedor', required=True, help='vendorKey esperado')
+args = parser.parse_args()
+
+CARD_CODE = args.cardcode.strip().upper()
+CLIENT_NAME_HINT = args.nombre.strip().upper()
+VENDOR_KEY = args.vendedor.strip().upper()
+if not re.fullmatch(r'[A-Z0-9_-]+', CARD_CODE):
+    parser.error('--cardcode inválido')
+if not CLIENT_NAME_HINT or not VENDOR_KEY:
+    parser.error('--nombre y --vendedor no pueden estar vacíos')
+
+OUT_DIR = Path.home() / 'Desktop' / 'INCONSISTENCIAS_CLIENTES'
 OUT_DIR.mkdir(parents=True, exist_ok=True)
-OUT_MD = OUT_DIR / 'baralis_fuentes_lado_a_lado.md'
+OUT_MD = OUT_DIR / f'{CARD_CODE}_fuentes_lado_a_lado.md'
 
 bq = bigquery.Client(project=BQ_PROJECT, location=BQ_LOCATION)
 
@@ -51,7 +65,7 @@ def log(s=''):
     report_lines.append(s)
 
 
-log('# Baralis Isidoro Joaquin — Valores por fuente — ' + datetime.now().isoformat())
+log(f'# {CLIENT_NAME_HINT} — Valores por fuente — ' + datetime.now().isoformat())
 log('')
 log(f'CardCode: {CARD_CODE}  ·  VendorKey esperado: {VENDOR_KEY}')
 log('')
@@ -146,10 +160,10 @@ else:
             hit = c
             break
     if hit is None:
-        log(f'_(Baralis NO está en el array clientes del vendor {VENDOR_KEY})_')
+        log(f'_(El cliente NO está en el array clientes del vendor {VENDOR_KEY})_')
     else:
         log('')
-        log('Entry Baralis:')
+        log('Entry del cliente:')
         log('```')
         for k, v in hit.items():
             log(f'  {k:28s}: {v}')
@@ -181,7 +195,7 @@ for h in hits:
     log('')
 
 # También buscar por clientName (por si tiene docID por name sin sapCardCode)
-log('_También probar por clientName LIKE BARALIS:_')
+log(f'_También probar por clientName LIKE {CLIENT_NAME_HINT}:_')
 q2 = db.collection('client_master').where('clientName', '>=', CLIENT_NAME_HINT).where('clientName', '<', CLIENT_NAME_HINT + '').get()
 for h in q2:
     if h.id in [x.id for x in hits]:
