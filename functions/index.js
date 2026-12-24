@@ -165,6 +165,7 @@ import { runSapSlHealthCheck } from './core/sap-sl-health-core.js';
 import { acquireSession, releaseSession } from './core/sap-sl-session.js';
 // v964 (2026-09-17): auto-cancel SQ expiradas (Fase B shadow + Fase C active).
 import { runSqCancelExpired, runSqCancelManualBulk } from './core/sq-cancel-core.js';
+import { refrescarStaging } from './core/staging-app-core.js';
 import { codigosConMinusculas } from './core/stock-sku-lookup.js';
 import { checkStockSyncStale } from './core/stock-sync-alert-core.js';
 // §63 Fase 3 Capa 1 (2026-10-23 v1444): sync stock scheduled nativo
@@ -190,7 +191,6 @@ import { unifyWaitlistsCore } from './core/unify-waitlists-core.js';
 // E10 §stock-servidor-atomico (2026-10-23)
 import { updatePedidoLinesCore } from './core/update-pedido-lines-core.js';
 import { refrescarVigentes } from './core/vigentes-bq-core.js';
-import { refrescarStaging } from './core/staging-app-core.js';
 // v1280 (2026-10-14): TTL 7d waitlists stock-asignado-batch.
 import { expireStockAsignadoWaitlists } from './core/waitlist-ttl-core.js';
 import { handleWaitlistValidate } from './core/waitlist-validate-core.js';
@@ -405,8 +405,7 @@ export const stagingAppBqCF = onSchedule(
     const bq = new BigQuery({ projectId: 'app-vendedores-shimano' });
     const t0 = Date.now();
     const r = await refrescarStaging({
-      consultar: async (sql) =>
-        (await bq.query({ query: sql, location: 'southamerica-east1' }))[0],
+      consultar: async (sql) => (await bq.query({ query: sql, location: 'southamerica-east1' }))[0],
       leerEstado: async () => (await estadoRef.get()).data(),
       guardarEstado: (e) => estadoRef.set(e, { merge: true }).then(() => undefined),
       flags: flagsSnap.data() || {},
