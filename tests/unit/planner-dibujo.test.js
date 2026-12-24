@@ -442,3 +442,54 @@ describe('cuándo se dibuja', () => {
     expect(p.dibujos()).toBe(antes + 1);
   });
 });
+
+// Un aviso sin cambios ya no redibuja, así que estos datos tienen que avisar solos.
+describe('datos de otras consultas que cambian el tablero', () => {
+  /** Corre la función real que escucha la consulta y devuelve lo que llamó. */
+  function recibir(funcion, snap, userRole = 'vendedor') {
+    const llamadas = [];
+    let aviso;
+    const q = { doc: () => q, onSnapshot: (f) => (aviso = f) };
+    const nada = () => {};
+    const entorno = {
+      fbDb: { collection: () => q },
+      currentUser: { uid: 'u1' },
+      userRole,
+      document: { getElementById: () => null },
+      console: { log: nada, warn: nada },
+      window: { _refilterPlannerWaitlist: () => llamadas.push('refiltrar') },
+      _plannerPedirDibujo: () => llamadas.push('dibujar'),
+      _normalizePriceMap: (x) => x || {},
+      _scheduleWaitlistDisponibleRefresh: nada,
+      _savePriceCache: nada,
+      applyVendorOverridesToPoints: () => llamadas.push('aplicar'),
+    };
+    const fuente = tramo(`function ${funcion}(`, '\n}\n');
+    new Function(
+      ...Object.keys(entorno),
+      `let unsubPriceList, unsubTemporalPriceList, unsubVendorOverrides;
+       let PRICE_LIST_MAP, PRICE_LIST_CURRENCY, PRICE_LIST_UPDATED_AT;
+       let TEMPORAL_PRICE_LIST_MAP, TEMPORAL_PRICE_LIST_UPDATED_AT;
+       let vendorOverrides, vendorOverridesHistory;
+       ${fuente}\n}\n${funcion}();`
+    )(...Object.values(entorno));
+    aviso(snap);
+    return llamadas;
+  }
+
+  it.each(['ensurePriceListListener', 'ensureTemporalPriceListListener'])(
+    '%s: al llegar precios pide un dibujo',
+    (f) => {
+      expect(recibir(f, { exists: true, data: () => ({ prices: { SKU1: 10 } }) })).toEqual([
+        'dibujar',
+      ]);
+      expect(recibir(f, { exists: false })).toEqual(['dibujar']);
+    }
+  );
+
+  it('al reasignar clientes, el vendedor vuelve a filtrar su lista de espera', () => {
+    const snap = { forEach: () => {} };
+    expect(recibir('ensureVendorOverridesListener', snap)).toEqual(['aplicar', 'refiltrar']);
+    expect(recibir('ensureVendorOverridesListener', snap, 'admin')).toEqual(['aplicar']);
+  });
+});
