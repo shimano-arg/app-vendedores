@@ -190,6 +190,7 @@ import { unifyWaitlistsCore } from './core/unify-waitlists-core.js';
 // E10 §stock-servidor-atomico (2026-10-23)
 import { updatePedidoLinesCore } from './core/update-pedido-lines-core.js';
 import { refrescarVigentes } from './core/vigentes-bq-core.js';
+import { refrescarStaging } from './core/staging-app-core.js';
 // v1280 (2026-10-14): TTL 7d waitlists stock-asignado-batch.
 import { expireStockAsignadoWaitlists } from './core/waitlist-ttl-core.js';
 import { handleWaitlistValidate } from './core/waitlist-validate-core.js';
@@ -376,6 +377,42 @@ export const refrescarVigentesBqCF = onSchedule(
       nowMs: t0,
     });
     console.log('refrescarVigentesBqCF', { ...r, durMs: Date.now() - t0 });
+    return r;
+  })
+);
+
+/**
+ * Etapa 2 de la normalización de BigQuery: última versión de cada documento de
+ * la app en shimano_stg, leyendo solo lo nuevo del historial.
+ * Ver functions/core/staging-app-core.js.
+ * Interruptor: app_config/feature_flags.staging_app_disabled.
+ */
+export const stagingAppBqCF = onSchedule(
+  {
+    region: REGION,
+    schedule: 'every 5 minutes',
+    timeZone: 'America/Argentina/Buenos_Aires',
+    retryCount: 0,
+    maxInstances: 1,
+    memory: '256MiB',
+    timeoutSeconds: 240,
+  },
+  conEstado('stagingAppBq', async () => {
+    const db = getFirestore();
+    const estadoRef = db.doc('app_config/staging_app_bq');
+    const flagsSnap = await db.doc('app_config/feature_flags').get();
+    const { BigQuery } = await import('@google-cloud/bigquery');
+    const bq = new BigQuery({ projectId: 'app-vendedores-shimano' });
+    const t0 = Date.now();
+    const r = await refrescarStaging({
+      consultar: async (sql) =>
+        (await bq.query({ query: sql, location: 'southamerica-east1' }))[0],
+      leerEstado: async () => (await estadoRef.get()).data(),
+      guardarEstado: (e) => estadoRef.set(e, { merge: true }).then(() => undefined),
+      flags: flagsSnap.data() || {},
+      nowMs: t0,
+    });
+    console.log('stagingAppBqCF', { ...r, durMs: Date.now() - t0 });
     return r;
   })
 );
