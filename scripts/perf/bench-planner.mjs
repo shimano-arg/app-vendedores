@@ -23,7 +23,8 @@ const TIPOS = {
   '.json': 'application/json',
 };
 
-export async function servir(raiz) {
+export async function servir(carpeta) {
+  const raiz = resolve(carpeta);
   const servidor = createServer(async (req, res) => {
     const ruta = decodeURIComponent(new URL(req.url, 'http://x').pathname);
     if (ruta === '/firebase-config-active.js') {
@@ -96,6 +97,8 @@ export async function abrirPlanner(navegador, servidor, { ancho, alto, tarjetas 
         ...(i % 6 === 0 && { observaciones: 'Entregar por la mañana y avisar antes de salir.' }),
       });
     }
+    // Sin sesión quedan encima y taparían el tablero.
+    for (const id of ['splash', 'auth-overlay']) document.getElementById(id).style.display = 'none';
     document.getElementById('planner-board-modal').style.display = 'flex';
   }, tarjetas);
   return pagina;

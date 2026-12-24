@@ -2746,7 +2746,10 @@ body.can-revision .pm-back-to-waitlist{display:inline-flex}
   box-shadow: 0 1px 3px rgba(0,0,0,0.08), 0 0 0 0.5px rgba(0,0,0,0.05);
   cursor: grab; user-select: none;
   transition: transform 0.32s cubic-bezier(0.32,0.72,0,1), box-shadow 0.2s ease;
+  /* Las tarjetas fuera de la vista no se calculan ni se pintan. */
+  content-visibility: auto; contain-intrinsic-size: auto 120px;
 }
+@media print { .planner-card { content-visibility: visible; } }
 .planner-card:hover { transform: translateY(-1px); box-shadow: 0 4px 12px rgba(0,0,0,0.1); }
 .planner-card.dragging { opacity: 0.7; cursor: grabbing; transform: scale(1.02) rotate(1deg); }
 .planner-card-cliente { font-size: 14px; font-weight: 600; letter-spacing: -0.01em; }
@@ -38389,11 +38392,25 @@ function renderPlannerKanban() {
     );
   }).join('');
 
+  // Las tarjetas nuevas que quedan fuera de la vista reservan el alto que tenían:
+  // con el estimado del CSS, la lista se correría en cada dibujo.
+  const altos = new Map();
+  root.querySelectorAll('.planner-card').forEach(el => altos.set(el.dataset.pedidoId, el.offsetHeight));
+
   // All user data goes through escapeHtml — repo-wide innerHTML pattern (rendiciones, dashboard).
   root.innerHTML = html;
 
   // v1006 Planner: wire drag-drop handlers after DOM is set.
+  let relleno = null; // el alto reservado no incluye el relleno de la tarjeta
   root.querySelectorAll('.planner-card').forEach(el => {
+    const alto = altos.get(el.dataset.pedidoId);
+    if (alto) {
+      if (relleno === null) {
+        const st = getComputedStyle(el);
+        relleno = parseFloat(st.paddingTop) + parseFloat(st.paddingBottom);
+      }
+      el.style.containIntrinsicSize = 'auto ' + (alto - relleno) + 'px';
+    }
     el.addEventListener('dragstart', onPlannerCardDragStart);
     el.addEventListener('dragend', onPlannerCardDragEnd);
   });
