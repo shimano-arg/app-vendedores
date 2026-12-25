@@ -147,6 +147,7 @@ BQ_TABLE_PAYMENT_INVOICES  = f'{BQ_PROJECT}.{BQ_DATASET}.sap_incoming_payment_in
 BQ_TABLE_DEPOSITS          = f'{BQ_PROJECT}.{BQ_DATASET}.sap_deposits_raw'
 BQ_TABLE_DEPOSIT_CHECKS    = f'{BQ_PROJECT}.{BQ_DATASET}.sap_deposit_checks_raw'
 BQ_TABLE_BANKS             = f'{BQ_PROJECT}.{BQ_DATASET}.sap_banks_raw'
+BQ_TABLE_SALES_PERSONS     = f'{BQ_PROJECT}.{BQ_DATASET}.sap_sales_persons_raw'
 BQ_TABLE_TARGETS         = f'{BQ_PROJECT}.{BQ_DATASET}.targets_raw'
 # v1557 (2026-11-18): coleccion `vdi_target_altas` — altas marcadas por
 # VDI/VDE por mes (modal "Target Altas" en app). Un doc por (vendor+YYYYMM)
@@ -1455,6 +1456,16 @@ def flatten_bank(bank: dict, sync_ts: str) -> dict:
         'branch_for_outgoing_checks': bank.get('BranchforOutgoingChecks'),
         'next_check_number': bank.get('NextCheckNumber'),
         'default_bank_account_key': bank.get('DefaultBankAccountKey'),
+        '_sync_timestamp': sync_ts,
+    }
+
+
+def flatten_sales_person(p: dict, sync_ts: str) -> dict:
+    """Vendedor de SAP (OSLP). En BigQuery los documentos y clientes solo traen el código."""
+    return {
+        'sales_person_code': p.get('SalesEmployeeCode'),
+        'sales_person_name': (p.get('SalesEmployeeName') or '').strip() or None,
+        'active': p.get('Active'),
         '_sync_timestamp': sync_ts,
     }
 
@@ -2897,6 +2908,33 @@ def _load_to_bq_with_schema(bq_client: bigquery.Client, table_id: str, rows: lis
     log(f'[BQ/{entity_name}] OK: {dest.num_rows} rows en la tabla despues del truncate+load')
 
 
+def sync_vendedores_sap(cfg, session, bq_client: bigquery.Client, sync_ts: str, dry_run: bool = False) -> None:
+    """Etapa 3 de la normalización: código, nombre y activo de los vendedores de SAP.
+
+    Catálogo chico, copia completa. Va al final y no bloquea: sl_fetch_all y la
+    carga cortan el proceso con sys.exit, por eso también se captura SystemExit.
+    Con 0 filas queda la copia anterior.
+    """
+    try:
+        filas = sl_fetch_all(
+            cfg, session, '/b1s/v1/SalesPersons', 'SALES_PERSONS',
+            select_fields=['SalesEmployeeCode', 'SalesEmployeeName', 'Active'],
+        )
+        _load_to_bq_with_schema(
+            bq_client, BQ_TABLE_SALES_PERSONS,
+            [flatten_sales_person(p, sync_ts) for p in filas], 'SALES_PERSONS',
+            schema=[
+                bigquery.SchemaField('sales_person_code', 'INT64'),
+                bigquery.SchemaField('sales_person_name', 'STRING'),
+                bigquery.SchemaField('active', 'STRING'),
+                bigquery.SchemaField('_sync_timestamp', 'TIMESTAMP'),
+            ],
+            dry_run=dry_run,
+        )
+    except (Exception, SystemExit) as e:
+        log(f'[SALES_PERSONS] fallo (no bloqueante): {e}')
+
+
 def sync_facturacion_snapshot_to_firestore(bq_client: bigquery.Client,
                                              db: firestore.Client,
                                              dry_run: bool = False) -> int:
@@ -3973,6 +4011,9 @@ def main():
         sync_dashboard_visuales_to_firestore(bq_client, db, dry_run=dry_run)
     except Exception as e:
         log(f'[DASHBOARD_VIS] fallo (no bloqueante): {e}')
+
+    # === 16. Vendedores de SAP (nombres). Al final: si falla, el resto ya quedó cargado.
+    sync_vendedores_sap(cfg, session, bq_client, sync_ts, dry_run=dry_run)
 
     log('=== sync_sap_to_bigquery END OK ===')
 

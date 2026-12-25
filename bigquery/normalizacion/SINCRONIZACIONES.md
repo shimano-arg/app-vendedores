@@ -56,6 +56,7 @@ en una transacción, borra e inserta por clave en la tabla de destino
 | sap_items_raw | todo | también todo | – | ⚠ dim_producto y fct_stock_diario |
 | sap_items_bike_raw | todo | también todo | – | ⚠ dim_producto |
 | sap_banks_raw | todo | también todo | – | ⚠ dim_banco |
+| sap_sales_persons_raw (**preparada, sin aplicar**) | todo | también todo | – | dim_vendedor. Código, nombre y activo de los vendedores de SAP. Va al final del sync y si falla no lo corta |
 | targets_raw (de Firestore) | todo | también todo | – | ⚠ fct_objetivo_vendedor_mes |
 | vdi_target_altas_raw (de Firestore) | todo | también todo | – | ⚠ fct_objetivo_vendedor_mes |
 | campaigns_raw (de Firestore) | todo | también todo | – | ⚠ dim_campania |
