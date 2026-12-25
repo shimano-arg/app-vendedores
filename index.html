@@ -6588,7 +6588,7 @@ _logT('script start');
 // Se loguea apenas arranca el script asi en F12 -> Console se ve clarito
 // que version esta corriendo. Tambien chequeamos contra la version del SW
 // para detectar desync (HTML nuevo + SW viejo o viceversa).
-const APP_VERSION = 'v1735';
+const APP_VERSION = 'v1738';
 window.APP_VERSION = APP_VERSION;
 
 // v1581 (2026-11-25): helper debounce global para buscadores pesados.
@@ -31979,6 +31979,12 @@ function isStandalonePWA(){
   return false;
 }
 
+// Doble verificación: si la cuenta la tiene activada, pide el código del celular
+// (src/totp-firebase.js). Para las demás no cambia nada.
+function _conCodigo(ingresar){
+  return window.totp2fa ? window.totp2fa.conCodigo(ingresar) : ingresar();
+}
+
 // Estrategia de OAuth (popup vs redirect vs PWA-popup) - usada por Google.
 // La extraemos a un helper para mantener un solo punto donde se decide
 // el flow segun device. providerName es solo para mensajes al usuario.
@@ -31990,10 +31996,11 @@ async function _runOAuthFlow(provider, providerName){
   if (isStandalonePWA()) {
     if (statusEl) statusEl.textContent = 'Abriendo ' + providerName + '...';
     try {
-      await fbAuth.signInWithPopup(provider);
+      await _conCodigo(() => fbAuth.signInWithPopup(provider));
     } catch(err) {
       console.error('PWA standalone popup error', err);
-      if (statusEl) statusEl.innerHTML = 'No se pudo abrir el popup de ' + providerName + '.<br>'
+      if (statusEl && String(err && err.code).startsWith('app/')) statusEl.textContent = err.message;
+      else if (statusEl) statusEl.innerHTML = 'No se pudo abrir el popup de ' + providerName + '.<br>'
         + '<span style="font-size:11px">Probá abrir la app desde el navegador (Chrome/Safari) para el primer login. Después podés volver a usarla desde el ícono instalado.</span>';
     }
     return;
@@ -32006,7 +32013,7 @@ async function _runOAuthFlow(provider, providerName){
   }
   // Desktop: popup primero, fallback a redirect.
   try {
-    await fbAuth.signInWithPopup(provider);
+    await _conCodigo(() => fbAuth.signInWithPopup(provider));
   } catch(err) {
     console.error('signin error', err);
     const code = err && err.code;
@@ -32142,7 +32149,7 @@ window.doInlineLogin = async function(){
     console.log('[auth-inline] signing in', email);
     let didCreate = false;
     try {
-      await fbAuth.signInWithEmailAndPassword(email, password);
+      await _conCodigo(() => fbAuth.signInWithEmailAndPassword(email, password));
     } catch(e) {
       if (e && e.code === 'auth/user-not-found') {
         await fbAuth.createUserWithEmailAndPassword(email, password);
@@ -32246,7 +32253,7 @@ window.signInWithEmailPassword = async function(){
     console.log('[auth] step 1: signing in', email);
     let didCreate = false;
     try {
-      await fbAuth.signInWithEmailAndPassword(email, password);
+      await _conCodigo(() => fbAuth.signInWithEmailAndPassword(email, password));
       console.log('[auth] step 2: signin OK, uid=', fbAuth.currentUser && fbAuth.currentUser.uid);
     } catch(e) {
       console.log('[auth] signin error code=', e && e.code);
@@ -32421,7 +32428,7 @@ window.sendEmailSignInLink = async function(){
       btn.textContent = 'Iniciando sesion...';
       errEl.style.display = 'none';
       try {
-        const result = await fbAuth.signInWithEmailLink(email, fullLink);
+        const result = await _conCodigo(() => fbAuth.signInWithEmailLink(email, fullLink));
         console.log('[Auth] Email link sign-in OK:', result.user && result.user.email);
         window.localStorage.removeItem(EMAIL_LINK_STORAGE_KEY);
         clearUrlParams();
@@ -32439,6 +32446,8 @@ window.sendEmailSignInLink = async function(){
               + '<b>Solucion:</b> cancela y vuelve a pedir un nuevo link de inicio de sesion.';
         } else if (code === 'auth/invalid-email') {
           msg = 'El email no coincide con el que se uso para enviar el link.';
+        } else if (String(code).startsWith('app/')) {
+          msg = escapeHtml(err.message) + ' Si el link ya no sirve, pedí uno nuevo.';
         } else if (code === 'auth/user-disabled') {
           msg = 'Tu cuenta esta deshabilitada. Pedile al admin que te re-habilite.';
         } else {
@@ -32492,7 +32501,7 @@ document.addEventListener('click', function(ev){
 // Capturar el resultado del redirect cuando el usuario vuelve desde Google.
 // onAuthStateChanged ya lo procesa internamente, pero llamar getRedirectResult
 // explicitamente nos permite exponer errores que de otra forma se perderian.
-fbAuth.getRedirectResult().then(result => {
+_conCodigo(() => fbAuth.getRedirectResult()).then(result => {
   if (result && result.user) {
     console.log('[Auth] Redirect login OK:', result.user.email);
   }
@@ -33229,6 +33238,8 @@ async function fetchAndApplyRole(){
   // uso saveUserRole (per-row) puede estar vacio - se resuelve via directorio.
   myRendicionesApproverEmail = data.rendicionesApproverEmail || null;
   applyRolePermissions();
+  // Doble verificación: recordársela al administrador que no la activó.
+  if (userRole === 'admin' && window.avisarDobleVerificacion) window.avisarDobleVerificacion().catch(() => {});
 }
 
 // v559+ (bugfix bootstrap): idempotente + defensivo. Cada ensureXxxListener

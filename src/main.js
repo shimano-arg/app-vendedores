@@ -406,6 +406,7 @@ import { normalizeWarehouseBreakdown } from './pure/warehouse-breakdown-normaliz
 import { computeWaitlistCardClasses, isWaitlistCpst } from './pure/wl-sidebar-classes.js';
 import { createSapClient } from './sap-client.js';
 import { applySentryUserContext } from './sentry.js';
+import { instalarTotp } from './totp-firebase.js';
 // Dominios que quedan en el shell (side-effect imports, cada uno registra window.foo).
 // Estos DEBEN estar en el shell porque el inline los llama al login vía
 // attachFirebaseListeners() o durante init.
@@ -482,6 +483,10 @@ installChunkStubs('exports-reparto', [
   'handleRepartoImportFileChange',
   'confirmRepartoImportApply',
 ]);
+// Doble verificación de los administradores: el pedido de código va en el
+// arranque (se usa al iniciar sesión); la pantalla para activarla, aparte.
+instalarTotp();
+installChunkStubs('doble-verificacion', ['abrirDobleVerificacion', 'avisarDobleVerificacion']);
 installChunkStubs('admin-users', [
   'addAllowedEmail',
   'bulkAssignApprover',

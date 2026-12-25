@@ -77,6 +77,8 @@ const LAZY_CHUNKS = {
     'handleRepartoImportFileChange',
     'confirmRepartoImportApply',
   ],
+  // Pantalla para que un administrador active la doble verificación.
+  'doble-verificacion': ['abrirDobleVerificacion', 'avisarDobleVerificacion'],
   'admin-users': [
     'addAllowedEmail',
     'bulkAssignApprover',
