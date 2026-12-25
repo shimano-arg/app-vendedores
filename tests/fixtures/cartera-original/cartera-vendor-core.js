@@ -1,3 +1,5 @@
+// @ts-nocheck
+// COPIA CONGELADA de functions/core/cartera-vendor-core.js (commit 0cd4272a). No editar: es la referencia de paridad de la migración.
 // @ts-check
 /**
  * cartera-vendor-core.js (v1283, 2026-10-20)

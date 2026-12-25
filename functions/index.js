@@ -28,6 +28,7 @@ import { onDocumentCreated, onDocumentWritten } from 'firebase-functions/v2/fire
 import { HttpsError, onCall } from 'firebase-functions/v2/https';
 import { onSchedule } from 'firebase-functions/v2/scheduler';
 import nodemailer from 'nodemailer';
+import { handleSyncCarteraVendor } from './compilado/cartera-sync.js';
 import { adjustBackorderCore } from './core/adjust-backorder-core.js';
 import { updateAsigLineState } from './core/asig-recycle-core.js';
 // v750 (2026-08-31): tracking de transiciones ASIG para analytics mes-a-mes.
@@ -63,7 +64,6 @@ import { runDailyBackup } from './core/backup-core.js';
 import { createBoundedCache } from './core/bounded-cache.js';
 // SEC F1A (2026-11-24): gate por rol aprobado (H1, H7, H9).
 import { authorizeCaller, PACHI_UIDS } from './core/caller-role-gate.js';
-import { handleSyncCarteraVendor } from './core/cartera-vendor-core.js';
 // E2 §stock-servidor-atomico (2026-10-23)
 import { commitPedidoCore } from './core/commit-pedido-core.js';
 import { dashboardVentasCore } from './core/dashboard-ventas-core.js';

@@ -1,6 +1,6 @@
 // @ts-check
 import { describe, expect, it, vi } from 'vitest';
-import { handleSyncCarteraVendor } from '../../functions/core/cartera-vendor-core.js';
+import { handleSyncCarteraVendor } from '../../functions/compilado/cartera-sync.js';
 
 function makeFakeFbDb(existingDocs = {}) {
   const store = new Map(Object.entries(existingDocs));

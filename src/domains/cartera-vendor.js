@@ -1,8 +1,8 @@
 // @ts-nocheck
 // NOTA: @ts-nocheck intencional. El chunk es heavy DOM + window.* handlers +
 // Firestore SDK compat v8. Anotar strictamente cada handler sería ruido sin
-// valor — los helpers puros que importamos (../pure/cartera-vendor-filter.js)
-// y el core (functions/core/cartera-vendor-core.js) sí tienen @ts-check.
+// valor — los helpers puros que importamos (../shared/cartera)
+// y el proceso nocturno (functions/src/cartera-sync.ts) sí son TypeScript.
 /**
  * cartera-vendor.js (v1283, 2026-10-20) — bundle chunk lazy.
  *
@@ -15,13 +15,13 @@
  * Plan: docs/superpowers/plans/2026-10-20-cartera-vendor-analisis.md
  */
 
-import { fmtMoney } from '../pure/cartera-money.js';
-import { applyChipFilter, sortClientes } from '../pure/cartera-vendor-filter.js';
 // v1482 §82 (2026-10-27): fuente única de labels Ficha Cliente. La columna
 // TIPO antes mostraba el código ("B") en vez del label legible ("B - sin
 // descuento") — pendiente conocido pre-v1482. Reusamos la pure fn que ya
 // consume Masterfile export para no duplicar el mapeo.
 import { labelForFichaField } from '../pure/ficha-cliente-labels.js';
+import { applyChipFilter, sortClientes } from '../shared/cartera/filtros';
+import { fmtMoney } from '../shared/cartera/importes';
 
 /** @type {Map<string, any>} */
 const carteraDocCache = new Map();

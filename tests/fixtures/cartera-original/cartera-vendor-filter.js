@@ -1,3 +1,5 @@
+// @ts-nocheck
+// COPIA CONGELADA de src/pure/cartera-vendor-filter.js (commit 0cd4272a). No editar: es la referencia de paridad de la migración.
 // @ts-check
 /**
  * cartera-vendor-filter.js (v1283, 2026-10-20)
