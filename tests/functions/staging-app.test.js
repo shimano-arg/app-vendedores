@@ -12,7 +12,7 @@ import {
   sqlRearmar,
 } from '../../functions/core/staging-app-core.js';
 
-const [PEDIDOS, VISITAS] = COLECCIONES;
+const [PEDIDOS, VISITAS, CLIENTES, RENDICIONES, CAMPANIAS] = COLECCIONES;
 // 15:10 en Argentina (UTC-3).
 const TARDE = Date.parse('2026-12-28T18:10:00Z');
 const hace = (/** @type {number} */ min, desde = TARDE) =>
@@ -93,12 +93,22 @@ describe('refrescarStaging', () => {
     expect(guardarEstado).toHaveBeenCalledWith({ visitas: { hasta: hace(0) } });
   });
 
-  it('al sumar visitas, la primera corrida arma su tabla y no toca pedidos', async () => {
+  it('al sumar colecciones, la primera corrida arma sus tablas y no toca pedidos', async () => {
     const { deps, consultas, guardarEstado } = armar();
+    const nuevas = [VISITAS, CLIENTES, RENDICIONES, CAMPANIAS];
     const r = await refrescarStaging({ ...deps, colecciones: undefined });
-    expect(r).toEqual({ ok: true, detalle: 'pedidos: sin cambios; visitas: rearmada' });
-    expect(consultas).toEqual([sqlHayNovedades(PEDIDOS, desde(hace(5))), sqlRearmar(VISITAS)]);
-    expect(guardarEstado).toHaveBeenCalledWith({ visitas: { hasta: hace(0) } });
+    expect(r).toEqual({
+      ok: true,
+      detalle:
+        'pedidos: sin cambios; visitas: rearmada; clientes: rearmada; rendiciones: rearmada; campanias: rearmada',
+    });
+    expect(consultas).toEqual([
+      sqlHayNovedades(PEDIDOS, desde(hace(5))),
+      ...nuevas.map((c) => sqlRearmar(c)),
+    ]);
+    for (const { nombre } of nuevas) {
+      expect(guardarEstado).toHaveBeenCalledWith({ [nombre]: { hasta: hace(0) } });
+    }
   });
 
   it('con el interruptor apagado no consulta nada', async () => {
@@ -124,9 +134,25 @@ describe('consultas', () => {
     }
   });
 
+  it('clientes se identifica por document_id; las demás, por document_name', () => {
+    for (const c of COLECCIONES) {
+      const [k, otra] =
+        c === CLIENTES ? ['document_id', 'document_name'] : ['document_name', 'document_id'];
+      expect(sqlRearmar(c)).toContain(`PARTITION BY ${k} ORDER BY`);
+      expect(sqlControl(c, TARDE)).toContain(`USING (${k})`);
+      const merge = sqlNovedades(c, TARDE);
+      expect(merge).toContain(`PARTITION BY ${k} ORDER BY`);
+      expect(merge).toContain(`ON t.${k} = s.${k}`);
+      expect(merge).toContain(`${otra} = s.${otra}, timestamp`);
+    }
+  });
+
   it.each([
     ['01_app_pedidos.sql', PEDIDOS],
     ['02_app_visitas.sql', VISITAS],
+    ['03_app_clientes.sql', CLIENTES],
+    ['04_app_rendiciones.sql', RENDICIONES],
+    ['05_app_campanias.sql', CAMPANIAS],
   ])('el script %s es el mismo SQL que usa la función', (archivo, coleccion) => {
     const script = readFileSync(
       new URL(`../../bigquery/etapa2/${archivo}`, import.meta.url),
