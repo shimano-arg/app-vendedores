@@ -21,15 +21,22 @@ const CHROME = [
 ].find((p) => p && existsSync(p));
 if (!CHROME) throw new Error('No encontré Chrome: indicá su ruta en CHROME_PATH.');
 
-const { outputFiles } = await build({
-  stdin: {
-    contents: "import { instalarTotp } from './src/totp-firebase.js'; import './src/domains/doble-verificacion.js'; instalarTotp();",
-    resolveDir: fileURLToPath(new URL('../../', import.meta.url)),
-  },
-  bundle: true,
-  format: 'iife',
-  write: false,
-});
+const RAIZ = fileURLToPath(new URL('../../', import.meta.url));
+const armar = async (contents) =>
+  (
+    await build({
+      stdin: { contents, resolveDir: RAIZ },
+      bundle: true,
+      format: 'iife',
+      write: false,
+    })
+  ).outputFiles[0].text;
+// Igual que la app: el arranque por un lado y las pantallas en su chunk.
+const arranque = await armar(
+  "import { conCodigo } from './src/con-codigo.js'; import { loadChunk } from './src/loader.js'; Object.assign(window, { conCodigo, loadChunk });"
+);
+const chunk = await armar("import './src/domains/doble-verificacion.js';");
+let chunkCaido = false;
 
 const CLAVE = 'JBSWY3DPEHPK3PXP';
 function codigo(desfase = 0) {
@@ -48,6 +55,7 @@ const malo = () => ['000000', '111111', '222222', '333333'].find((c) => !vale(c)
 
 let celular = null;
 let vencida = false;
+let sinEncabezados = 0;
 const b64 = (o) => Buffer.from(JSON.stringify(o)).toString('base64url');
 function sesion(con2) {
   const n = Math.floor(Date.now() / 1000);
@@ -100,7 +108,7 @@ function google(ruta, b, crudo) {
   }
   return 'RUTA_DESCONOCIDA';
 }
-const pagina = `<!doctype html><meta charset="utf-8"><body><script src="${SDK}firebase-app-compat.js"></script><script src="${SDK}firebase-auth-compat.js"></script><script>${outputFiles[0].text}</script></body>`;
+const pagina = `<!doctype html><meta charset="utf-8"><body><script src="${SDK}firebase-app-compat.js"></script><script src="${SDK}firebase-auth-compat.js"></script><script>${arranque}</script></body>`;
 const srv = http.createServer((q, r) => {
   let crudo = '';
   q.on('data', (x) => {
@@ -112,12 +120,18 @@ const srv = http.createServer((q, r) => {
       r.end(pagina);
       return;
     }
+    if (q.url === '/chunks/doble-verificacion.js') {
+      r.writeHead(chunkCaido ? 503 : 200, { 'content-type': 'text/javascript' });
+      r.end(chunkCaido ? '' : chunk);
+      return;
+    }
     let b = {};
     try {
       b = JSON.parse(crudo);
     } catch {
       // securetoken manda un formulario, no JSON
     }
+    if (q.url.includes('/v2/accounts/mfa') && !q.headers['x-client-version']) sinEncabezados++;
     const resp = google(new URL(q.url, 'http://x').pathname, b, crudo);
     const mal = typeof resp === 'string';
     r.writeHead(mal ? 400 : 200, { 'content-type': 'application/json' });
@@ -141,18 +155,20 @@ try {
   await p.setViewport({ width: 390, height: 760 });
   const consola = [];
   p.on('console', (m) => consola.push(m.text()));
+  const abrir = async () => {
   await p.goto(`http://127.0.0.1:${srv.address().port}/`);
   await p.evaluate(() => {
     firebase.initializeApp({ apiKey: 'fake', projectId: 'demo-x' });
     firebase.auth().useEmulator(location.origin, { disableWarnings: true });
     window.entrar = (clave) =>
-      totp2fa
-        .conCodigo(() => firebase.auth().signInWithEmailAndPassword('a@test.invalid', clave))
+      conCodigo(() => firebase.auth().signInWithEmailAndPassword('a@test.invalid', clave))
         .then(
           () => 'adentro',
           (e) => `${e.code}|${e.message}`
         );
   });
+  };
+  await abrir();
   const adentro = () => p.evaluate(() => !!firebase.auth().currentUser);
   const marca = () =>
     p.evaluate(
@@ -181,6 +197,7 @@ try {
   await intentar('clave-1');
   ok('sin activarla, entra como hoy', (await resultado()) === 'adentro');
 
+  await p.evaluate(() => window.loadChunk('doble-verificacion'));
   const activar = (c) =>
     p.evaluate(async (cod) => {
       const u = firebase.auth().currentUser;
@@ -195,10 +212,15 @@ try {
   ok('la sesión donde se activó ya queda marcada', (await marca()) === 'totp');
   await salir();
 
+  await abrir(); // desde cero: las pantallas todavía no están cargadas
   await intentar('mala');
   ok('contraseña mala', (await resultado()).startsWith('auth/invalid-credential'));
   ok('con contraseña mala no se pide código', !(await p.$('#totp-codigo')));
 
+  chunkCaido = true;
+  await intentar('clave-1');
+  ok('si no puede abrir la ventana, lo explica', /^app\/codigo-sin-cargar\|No se pudo abrir/.test(await resultado()));
+  chunkCaido = false;
   await intentar('clave-1');
   await p.waitForSelector('#totp-codigo');
   ok('con la contraseña buena pide el código, sin sesión', !(await adentro()));
@@ -259,6 +281,33 @@ try {
   await p.waitForSelector('#doble-verificacion-corto');
   ok('activa desde la pantalla y muestra el código corto', !!celular);
   if (process.env.CAPTURAS) await p.screenshot({ path: `${process.env.CAPTURAS}/codigo.png` });
+  await p.click('#doble-verificacion > div > button');
+  await p.evaluate(() => {
+    window.estado = { estado: 'falta' };
+    return window.avisarDobleVerificacion();
+  });
+  ok('el cartel vuelve a estar', !!(await p.$('#doble-verificacion-cartel')));
+  await salir();
+  await new Promise((r) => setTimeout(r, 200));
+  ok('al cerrar sesión se va el cartel', !(await p.$('#doble-verificacion-cartel')));
+  celular = null;
+  await intentar('clave-1');
+  await resultado();
+  await p.evaluate(async () => {
+    let responder;
+    firebase.app().functions = () => ({
+      httpsCallable: () => () =>
+        new Promise((r) => {
+          responder = r;
+        }),
+    });
+    const espera = window.avisarDobleVerificacion();
+    await firebase.auth().signOut();
+    responder({ data: { estado: 'falta' } });
+    await espera;
+  });
+  ok('si cambió la sesión mientras consultaba, no aparece', !(await p.$('#doble-verificacion-cartel')));
+  ok('manda los mismos encabezados que Firebase (App Check)', sinEncabezados === 0);
   ok('la clave del QR no sale en la consola', !consola.join('\n').includes(CLAVE));
 } catch (e) {
   ok('la prueba terminó', false, String(e?.stack || e));

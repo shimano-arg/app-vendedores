@@ -21,9 +21,6 @@ function limpiarCodigo(texto) {
   return /^\d{6}$/.test(c) ? c : null;
 }
 
-/** @param {any} err */
-const esPedidoDeCodigo = (err) => !!err && err.code === 'auth/multi-factor-auth-required';
-
 /**
  * @param {any} auth instancia interna de Firebase Auth
  * @param {string} ruta
@@ -41,7 +38,8 @@ async function pedir(auth, ruta, cuerpo) {
   try {
     r = await fetch(`${base}/v2/accounts/${ruta}?key=${clave}`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      // Los mismos encabezados que manda la librería (incluye App Check).
+      headers: { ...(await auth._getAdditionalHeaders()), 'Content-Type': 'application/json' },
       body: JSON.stringify(cuerpo),
     });
   } catch {
@@ -190,30 +188,16 @@ function pedirCodigoEnPantalla(resolver) {
 export function crearTotp({ pedirCodigo = pedirCodigoEnPantalla } = {}) {
   return {
     limpiarCodigo,
-    esPedidoDeCodigo,
     empezar,
     activar,
-    /**
-     * Rodea cualquier forma de ingreso. Si Google pide el código, lo pide en
-     * pantalla; si no, no cambia nada.
-     * @param {() => Promise<any>} ingresar
-     */
-    async conCodigo(ingresar) {
-      try {
-        return await ingresar();
-      } catch (e) {
-        if (!esPedidoDeCodigo(e)) throw e;
-        const sesion = await pedirCodigo(/** @type {any} */ (e).resolver);
-        if (sesion) return sesion;
-        throw error(
-          'app/codigo-cancelado',
-          'No entraste: falta el código de tu celular. Probá de nuevo.'
-        );
-      }
+    /** Termina un ingreso al que Google le pidió el código. @param {any} resolver */
+    async completar(resolver) {
+      const sesion = await pedirCodigo(resolver);
+      if (sesion) return sesion;
+      throw error(
+        'app/codigo-cancelado',
+        'No entraste: falta el código de tu celular. Probá de nuevo.'
+      );
     },
   };
-}
-
-export function instalarTotp() {
-  /** @type {any} */ (globalThis).totp2fa = crearTotp();
 }

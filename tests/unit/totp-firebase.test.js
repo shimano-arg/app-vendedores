@@ -1,6 +1,7 @@
 // @ts-nocheck
 import { readFileSync } from 'node:fs';
 import { describe, expect, it, vi } from 'vitest';
+import { conCodigo } from '../../src/con-codigo.js';
 import { crearTotp } from '../../src/totp-firebase.js';
 
 const INDEX = readFileSync(new URL('../../index.html', import.meta.url), 'utf8');
@@ -23,42 +24,52 @@ describe('código de 6 números', () => {
 });
 
 describe('conCodigo', () => {
+  const falla = (e) => async () => {
+    throw e;
+  };
+
   it('sin doble verificación, el ingreso queda igual', async () => {
-    const pedirCodigo = vi.fn();
-    expect(await totp({ pedirCodigo }).conCodigo(async () => 'adentro')).toBe('adentro');
-    expect(pedirCodigo).not.toHaveBeenCalled();
+    const completar = vi.fn();
+    expect(await conCodigo(async () => 'adentro', completar)).toBe('adentro');
+    expect(completar).not.toHaveBeenCalled();
   });
 
   it('los demás errores salen tal cual', async () => {
-    const pedirCodigo = vi.fn();
+    const completar = vi.fn();
     const mala = Object.assign(new Error('x'), { code: 'auth/invalid-credential' });
-    await expect(
-      totp({ pedirCodigo }).conCodigo(async () => {
-        throw mala;
-      })
-    ).rejects.toBe(mala);
-    expect(pedirCodigo).not.toHaveBeenCalled();
+    await expect(conCodigo(falla(mala), completar)).rejects.toBe(mala);
+    expect(completar).not.toHaveBeenCalled();
   });
 
   it('cuando Google pide el código, lo pide y entra', async () => {
     const pedirCodigo = vi.fn(async () => 'credencial');
     const e = pedido();
-    const r = await totp({ pedirCodigo }).conCodigo(async () => {
-      throw e;
-    });
-    expect(r).toBe('credencial');
+    expect(await conCodigo(falla(e), totp({ pedirCodigo }).completar)).toBe('credencial');
     expect(pedirCodigo).toHaveBeenCalledWith(e.resolver);
   });
 
   it('si cancela, lo dice en claro', async () => {
     await expect(
-      totp({ pedirCodigo: async () => null }).conCodigo(async () => {
-        throw pedido();
-      })
+      conCodigo(falla(pedido()), totp({ pedirCodigo: async () => null }).completar)
     ).rejects.toMatchObject({
       code: 'app/codigo-cancelado',
       message: 'No entraste: falta el código de tu celular. Probá de nuevo.',
     });
+  });
+
+  it('si la ventana no se pudo cargar, pide reintentar', async () => {
+    await expect(
+      conCodigo(falla(pedido()), falla(new Error('loadChunk: failed')))
+    ).rejects.toMatchObject({
+      code: 'app/codigo-sin-cargar',
+      message: 'No se pudo abrir el pedido de código. Revisá tu conexión y probá de nuevo.',
+    });
+  });
+
+  it('en el arranque va solo lo mínimo: la ventana se carga aparte', () => {
+    const main = readFileSync(new URL('../../src/main.js', import.meta.url), 'utf8');
+    expect(main).toContain("from './con-codigo.js'");
+    expect(main).not.toContain('totp-firebase');
   });
 });
 

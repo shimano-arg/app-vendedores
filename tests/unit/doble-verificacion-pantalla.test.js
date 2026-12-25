@@ -187,6 +187,7 @@ describe('aviso para activarla', () => {
   });
 
   it('la pantalla se carga aparte, no en el arranque', () => {
+    expect(leer('sw.js')).toContain("'./chunks/doble-verificacion.js'");
     expect(leer('src/main.js')).toMatch(
       /installChunkStubs\('doble-verificacion', \[\s*'abrirDobleVerificacion',\s*'avisarDobleVerificacion',?\s*\]\)/
     );

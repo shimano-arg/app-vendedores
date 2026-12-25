@@ -9,6 +9,7 @@
  *   llamado a cualquier de sus window.foo (que en el shell son stubs proxy).
  */
 
+import { conCodigo } from './con-codigo.js';
 // Stack S-6 T2 (2026-11-25): capacidades de cache estable + pre-warming
 // expuestas al inline para wire en modales Pedido en Espera + Reparto.
 // Fuentes: PR #1440 (schedulePrewarm + friends) + PR #1441 (getStockBreakdownCached).
@@ -406,7 +407,6 @@ import { normalizeWarehouseBreakdown } from './pure/warehouse-breakdown-normaliz
 import { computeWaitlistCardClasses, isWaitlistCpst } from './pure/wl-sidebar-classes.js';
 import { createSapClient } from './sap-client.js';
 import { applySentryUserContext } from './sentry.js';
-import { instalarTotp } from './totp-firebase.js';
 // Dominios que quedan en el shell (side-effect imports, cada uno registra window.foo).
 // Estos DEBEN estar en el shell porque el inline los llama al login vía
 // attachFirebaseListeners() o durante init.
@@ -483,9 +483,8 @@ installChunkStubs('exports-reparto', [
   'handleRepartoImportFileChange',
   'confirmRepartoImportApply',
 ]);
-// Doble verificación de los administradores: el pedido de código va en el
-// arranque (se usa al iniciar sesión); la pantalla para activarla, aparte.
-instalarTotp();
+// Doble verificación de los administradores: las pantallas se cargan aparte.
+/** @type {any} */ (window).conCodigo = conCodigo;
 installChunkStubs('doble-verificacion', ['abrirDobleVerificacion', 'avisarDobleVerificacion']);
 installChunkStubs('admin-users', [
   'addAllowedEmail',

@@ -6,6 +6,8 @@
  * se registra.
  */
 
+import { crearTotp } from '../totp-firebase.js';
+
 export const TEXTO_CODIGO_CORTO =
   'Decíselo en persona o por teléfono a otro administrador. No lo mandes por mail ni por la app.';
 const POSPUESTO = 'doble_verificacion_pospuesta';
@@ -143,7 +145,19 @@ export const hayQueAvisar = (estado, pospuesto, hoy) => estado !== 'aprobado' &&
 
 // ─── Dibujo ─────────────────────────────────────────────────────────────────
 
+const totp2fa = crearTotp();
+w.totp2fa = totp2fa; // lo usa src/con-codigo.js
+
 const usuario = () => w.firebase.auth().currentUser;
+
+/** Que nada de esto quede a la vista de quien entre después. @param {string} uid @param {() => void} hacer */
+function alCambiarDeUsuario(uid, hacer) {
+  const dejar = w.firebase.auth().onAuthStateChanged((/** @type {any} */ u) => {
+    if (u?.uid === uid) return;
+    hacer();
+    dejar();
+  });
+}
 const pedirEstado = async () =>
   (await w.firebase.app().functions('southamerica-east1').httpsCallable('miEstado2faCF')({})).data;
 
@@ -252,6 +266,7 @@ w.abrirDobleVerificacion = async function abrirDobleVerificacion() {
   if (!user) return;
   document.getElementById('doble-verificacion-cartel')?.remove();
   const { cuerpo, aviso, cerrar } = crearVentana();
+  alCambiarDeUsuario(user.uid, cerrar);
   const salir = () =>
     boton('Salir y volver a entrar', async () => {
       cerrar();
@@ -312,7 +327,7 @@ w.abrirDobleVerificacion = async function abrirDobleVerificacion() {
   const pasos = crearActivacion({
     user,
     auth: w.firebase.auth(),
-    totp: w.totp2fa,
+    totp: totp2fa,
     miEstado: pedirEstado,
     vista: {
       mostrar(paso, datos) {
@@ -330,6 +345,7 @@ w.abrirDobleVerificacion = async function abrirDobleVerificacion() {
 
 /** Cartel para el administrador que todavía no la tiene. Se puede posponer por el día. */
 w.avisarDobleVerificacion = async function avisarDobleVerificacion() {
+  const uid = usuario()?.uid;
   const hoy = new Date().toLocaleDateString('en-CA');
   let pospuesto = null;
   try {
@@ -344,7 +360,7 @@ w.avisarDobleVerificacion = async function avisarDobleVerificacion() {
   } catch {
     return; // sin conexión o función todavía no publicada: no molesta
   }
-  if (!hayQueAvisar(estado, pospuesto, hoy)) return;
+  if (usuario()?.uid !== uid || !hayQueAvisar(estado, pospuesto, hoy)) return;
   const cartel = el(
     'div',
     '',
@@ -377,4 +393,5 @@ w.avisarDobleVerificacion = async function avisarDobleVerificacion() {
     botones
   );
   document.body.append(cartel);
+  alCambiarDeUsuario(uid, () => cartel.remove());
 };

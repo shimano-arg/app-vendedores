@@ -223,6 +223,17 @@ describe('estado', () => {
       ana: 'aprobado',
       beto: 'falta_aprobar',
     });
+    // Un rol que quedó sin cuenta no puede dejar al Panel sin los demás.
+    const sinCuenta = mundo({ docs: { 'roles/caro': { role: 'admin' } } });
+    const { getUser } = sinCuenta.deps.authAdmin;
+    sinCuenta.deps.authAdmin.getUser = async (uid) => {
+      if (uid === 'caro') throw Object.assign(new Error('x'), { code: 'auth/user-not-found' });
+      return getUser(uid);
+    };
+    expect(await estadosDeAdmins(sinCuenta.deps, { auth: { uid: 'beto', token: {} } })).toEqual({
+      ana: 'aprobado',
+      beto: 'falta_aprobar',
+    });
     await expect(
       estadosDeAdmins(m.deps, { auth: { uid: 'vera', token: {} } })
     ).rejects.toMatchObject({ code: 'permission-denied' });

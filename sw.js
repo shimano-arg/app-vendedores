@@ -54,6 +54,7 @@ const STATIC_ASSETS = [
   // v1505 (2026-10-28): Reparto Excel export + import (admin/gerente).
   './chunks/exports-reparto.js',
   './chunks/admin-users.js',
+  './chunks/doble-verificacion.js',
   './chunks/meli.js',
   // v422+ (2026-08-06): modal FORECAST admin-only (Mariano). Snapshot BQ
   // sku_ventas_snapshot + Sales Plan uploaded + politica inventario.

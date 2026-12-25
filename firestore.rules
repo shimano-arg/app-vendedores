@@ -242,16 +242,16 @@ service cloud.firestore {
       allow delete: if isAdmin();
     }
 
-    // D2 (2026-10-29): secretos del gate de contraseña y del TOTP. Solo Admin
-    // SDK (Cloud Functions de verificación y del Panel Usuarios). Ningún
-    // cliente lee ni escribe, ni siquiera el dueño o un admin: la verificación
-    // ocurre en el servidor. Colección nueva, todavía sin datos (la migración
-    // desde roles/{uid} requiere aprobación).
     // Celular aprobado de cada administrador. Lo lee y escribe solo el servidor.
     match /admin_2fa/{uid} {
       allow read, write: if false;
     }
 
+    // D2 (2026-10-29): secretos del gate de contraseña y del TOTP. Solo Admin
+    // SDK (Cloud Functions de verificación y del Panel Usuarios). Ningún
+    // cliente lee ni escribe, ni siquiera el dueño o un admin: la verificación
+    // ocurre en el servidor. Colección nueva, todavía sin datos (la migración
+    // desde roles/{uid} requiere aprobación).
     match /auth_secrets/{uid} {
       allow read, write: if false;
     }

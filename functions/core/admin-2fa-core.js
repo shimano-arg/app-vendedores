@@ -193,12 +193,18 @@ export async function estadosDeAdmins(deps, { auth }) {
   const { docs } = await deps.db.collection('roles').where('role', '==', 'admin').get();
   const pares = await Promise.all(
     docs.map(async (/** @type {any} */ d) => {
-      const [celulares, doc] = await Promise.all([
-        celularesDe(deps, d.id),
-        leer(deps, 'admin_2fa', d.id),
-      ]);
-      return [d.id, estadoDe(celulares, doc)];
+      try {
+        const [celulares, doc] = await Promise.all([
+          celularesDe(deps, d.id),
+          leer(deps, 'admin_2fa', d.id),
+        ]);
+        return [[d.id, estadoDe(celulares, doc)]];
+      } catch (e) {
+        // Por ejemplo, un rol sin cuenta: esa fila sale "Sin datos" y las demás siguen.
+        console.warn('[admin-2fa] estado', /** @type {any} */ (e)?.code);
+        return [];
+      }
     })
   );
-  return Object.fromEntries(pares);
+  return Object.fromEntries(pares.flat());
 }

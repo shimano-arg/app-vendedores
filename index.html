@@ -31980,9 +31980,9 @@ function isStandalonePWA(){
 }
 
 // Doble verificación: si la cuenta la tiene activada, pide el código del celular
-// (src/totp-firebase.js). Para las demás no cambia nada.
+// (src/con-codigo.js). Para las demás no cambia nada.
 function _conCodigo(ingresar){
-  return window.totp2fa ? window.totp2fa.conCodigo(ingresar) : ingresar();
+  return window.conCodigo ? window.conCodigo(ingresar) : ingresar();
 }
 
 // Estrategia de OAuth (popup vs redirect vs PWA-popup) - usada por Google.
