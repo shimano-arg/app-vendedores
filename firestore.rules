@@ -247,6 +247,11 @@ service cloud.firestore {
     // cliente lee ni escribe, ni siquiera el dueño o un admin: la verificación
     // ocurre en el servidor. Colección nueva, todavía sin datos (la migración
     // desde roles/{uid} requiere aprobación).
+    // Celular aprobado de cada administrador. Lo lee y escribe solo el servidor.
+    match /admin_2fa/{uid} {
+      allow read, write: if false;
+    }
+
     match /auth_secrets/{uid} {
       allow read, write: if false;
     }

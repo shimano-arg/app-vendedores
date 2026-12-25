@@ -29,6 +29,13 @@ import { HttpsError, onCall } from 'firebase-functions/v2/https';
 import { onSchedule } from 'firebase-functions/v2/scheduler';
 import nodemailer from 'nodemailer';
 import { adjustBackorderCore } from './core/adjust-backorder-core.js';
+// SEC F1A (2026-11-24): gate por rol aprobado (H1, H7, H9).
+import {
+  aprobarCelular,
+  estadosDeAdmins,
+  miEstado,
+  reiniciarCelular,
+} from './core/admin-2fa-core.js';
 import { updateAsigLineState } from './core/asig-recycle-core.js';
 // v750 (2026-08-31): tracking de transiciones ASIG para analytics mes-a-mes.
 import { detectAsigTransitions, writeTransitionsBatch } from './core/asig-transitions-core.js';
@@ -61,7 +68,6 @@ import { AUTO_SEND_RESULT, handleAutoSendSap } from './core/auto-send-sap-core.j
 import { runDailyBackup } from './core/backup-core.js';
 // Cache en memoria acotada (Dashboard de Ventas, v1529).
 import { createBoundedCache } from './core/bounded-cache.js';
-// SEC F1A (2026-11-24): gate por rol aprobado (H1, H7, H9).
 import { authorizeCaller, PACHI_UIDS } from './core/caller-role-gate.js';
 import { handleSyncCarteraVendor } from './core/cartera-vendor-core.js';
 // E2 §stock-servidor-atomico (2026-10-23)
@@ -6159,3 +6165,47 @@ export const unifyWaitlistsCF = onCall(
     }
   }
 );
+
+/**
+ * Doble verificación de los administradores. Las cuatro comparten el envoltorio:
+ * login, límite de uso y errores con un aviso claro.
+ * @param {string} nombre
+ * @param {(deps: any, p: any) => Promise<any>} core
+ */
+const _funcionAdmin2fa = (nombre, core) =>
+  onCall({ region: REGION, cors: true, memory: '256MiB', timeoutSeconds: 30 }, async (request) => {
+    const auth = request.auth;
+    if (!auth?.uid) throw new HttpsError('unauthenticated', 'login requerido');
+    const db = getFirestore();
+    const rl = await checkAndIncrementRateLimit(
+      { fbDb: db, log: (m, e) => console.log(m, e || {}) },
+      auth.uid,
+      'authSecretAdminOp',
+      RATE_LIMITS.authSecretAdminOp.threshold,
+      RATE_LIMITS.authSecretAdminOp.windowMs
+    );
+    if (!rl.allowed) {
+      throw new HttpsError(
+        'resource-exhausted',
+        'Demasiados intentos. Probá de nuevo en una hora.'
+      );
+    }
+    try {
+      const { targetUid, codigo } = request.data || {};
+      return await core(
+        { db, authAdmin: getAuth(), ahora: () => FieldValue.serverTimestamp() },
+        { auth, targetUid, codigo }
+      );
+    } catch (e) {
+      const x = /** @type {any} */ (e);
+      const avisos = ['permission-denied', 'invalid-argument', 'failed-precondition'];
+      if (avisos.includes(x?.code)) throw new HttpsError(x.code, x.message, x.details);
+      console.error(`[${nombre}]`, x?.code || '', x?.message || x);
+      throw new HttpsError('internal', 'No se pudo completar. Probá de nuevo en un minuto.');
+    }
+  });
+
+export const miEstado2faCF = _funcionAdmin2fa('miEstado2faCF', miEstado);
+export const estados2faCF = _funcionAdmin2fa('estados2faCF', estadosDeAdmins);
+export const aprobar2faDeCF = _funcionAdmin2fa('aprobar2faDeCF', aprobarCelular);
+export const reiniciar2faCF = _funcionAdmin2fa('reiniciar2faCF', reiniciarCelular);
