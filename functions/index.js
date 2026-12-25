@@ -422,6 +422,7 @@ export const stagingAppBqCF = onSchedule(
  * (shimano_model). Rearma solo las que tienen una fuente nueva.
  * Ver functions/core/modelo-core.js y functions/modelo/.
  * Interruptor: app_config/feature_flags.modelo_bq_disabled.
+ * Sin conEstado: su fila en el Panel es un cambio de la app y va en otra versión.
  */
 export const modeloBqCF = onSchedule(
   {
@@ -433,7 +434,7 @@ export const modeloBqCF = onSchedule(
     memory: '256MiB',
     timeoutSeconds: 300,
   },
-  conEstado('modeloBq', async () => {
+  async () => {
     const db = getFirestore();
     const estadoRef = db.doc('app_config/modelo_bq');
     const flagsSnap = await db.doc('app_config/feature_flags').get();
@@ -447,9 +448,9 @@ export const modeloBqCF = onSchedule(
       flags: flagsSnap.data() || {},
       nowMs: t0,
     });
-    console.log('modeloBqCF', { ...r, durMs: Date.now() - t0 });
-    return r;
-  })
+    const log = r.ok ? console.log : console.error;
+    log('modeloBqCF', { ...r, durMs: Date.now() - t0 });
+  }
 );
 
 /**

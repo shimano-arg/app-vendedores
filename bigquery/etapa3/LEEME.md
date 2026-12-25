@@ -18,3 +18,7 @@
 - **Una tabla:** sacarla de `MODELOS`, desplegar y correr su `<tabla>_vuelta_atras.sql`.
 - **Todo:** `app_config/feature_flags.modelo_bq_disabled = true` y correr todas. En esta etapa nadie lee `shimano_model`.
 - **Si el freno del 5 % corta una baja real:** borrar la tabla con su vuelta atrás; la corrida siguiente la crea con las filas nuevas.
+
+## Pendiente antes de que alguien la lea
+- La función escribe su resultado solo en el registro. La fila en el Panel de Control (`src/pure/sync-status.js`) cambia la app: va con una versión.
+- El nombre de los depósitos no está en BigQuery y `es_habil` no descuenta feriados.
