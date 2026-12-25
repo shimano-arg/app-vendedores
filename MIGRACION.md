@@ -24,6 +24,8 @@ con el mismo formato.
 
 ## Decisiones
 
+Las decisiones 4 a 7 son de los pasos 2 y 3: valen cuando se unan esos PR.
+
 ### 1. El resultado compilado de `functions/` se guarda en el repo
 - **Motivo:** el despliegue instala solo las dependencias de `functions/` y publica lo que hay en el
   repo; no compila. Es la misma regla que ya siguen `app.bundle.js` y `chunks/`. Una prueba compila
@@ -92,7 +94,7 @@ No hay cambio de formato ni de lugar de los datos: volver atrás no requiere mig
 | Medida | Antes | Después | Cómo |
 |---|---|---|---|
 | Lectura de BigQuery por corrida | 1.005,6 MiB | 1.005,6 MiB | Simulación de la misma consulta |
-| Cálculo de la foto (384 clientes) | 19,1 ms | 1,5 ms | Mismas filas; la primera incluye el calentamiento |
+| Cálculo de la foto | Menos de 20 ms | Menos de 20 ms | Mismas filas reales |
 | Escrituras por corrida | 1 por vendedor | 1 por vendedor | Operaciones comparadas una por una |
 | Lecturas por corrida | 1 por vendedor | 1 por vendedor | Ídem |
 | Duración del proceso de las 4 AM | 9,5 s | Pendiente de la primera corrida real | Registro de la función |
