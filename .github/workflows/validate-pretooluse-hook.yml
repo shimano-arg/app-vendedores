@@ -25,7 +25,7 @@ jobs:
     # Add-Content/Out-File difieren levemente; mantenemos ambos para cobertura.
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Show PowerShell version
         shell: powershell
         run: $PSVersionTable | Format-List
@@ -42,7 +42,7 @@ jobs:
     name: Static parse of hook script
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Install PowerShell
         run: |
           # pwsh ya viene preinstalado en ubuntu-latest (runners github).

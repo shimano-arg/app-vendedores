@@ -94,12 +94,12 @@ jobs:
     timeout-minutes: 5
     steps:
       - name: Checkout repo (shallow)
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           fetch-depth: 1
 
       - name: Setup Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7
         with:
           python-version: '3.11'
 
@@ -197,7 +197,7 @@ jobs:
       # en $RUNNER_TEMP/milestone-marker.json).
       - name: Restore idempotency marker from cache
         id: cache-restore
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v6
         with:
           path: ${{ steps.idkey.outputs.marker_path }}
           key: ${{ steps.idkey.outputs.key }}
@@ -271,7 +271,7 @@ jobs:
       # si la key ya existe).
       - name: Save idempotency marker to cache
         if: steps.send.outcome == 'success'
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@v6
         with:
           path: ${{ steps.idkey.outputs.marker_path }}
           key: ${{ steps.idkey.outputs.key }}
