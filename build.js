@@ -222,7 +222,9 @@ export async function compilarFunctions() {
     platform: 'node',
     target: 'node22',
     charset: 'utf8',
-    banner: { js: '// @ts-nocheck\n// GENERADO por `npm run build` desde functions/src. No editar a mano.' },
+    banner: {
+      js: '// @ts-nocheck\n// GENERADO por `npm run build` desde functions/src. No editar a mano.',
+    },
     write: false,
     logLevel: 'error',
   });
