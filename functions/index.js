@@ -29,6 +29,13 @@ import { HttpsError, onCall } from 'firebase-functions/v2/https';
 import { onSchedule } from 'firebase-functions/v2/scheduler';
 import nodemailer from 'nodemailer';
 import { adjustBackorderCore } from './core/adjust-backorder-core.js';
+// SEC F1A (2026-11-24): gate por rol aprobado (H1, H7, H9).
+import {
+  aprobarCelular,
+  estadosDeAdmins,
+  miEstado,
+  reiniciarCelular,
+} from './core/admin-2fa-core.js';
 import { updateAsigLineState } from './core/asig-recycle-core.js';
 // v750 (2026-08-31): tracking de transiciones ASIG para analytics mes-a-mes.
 import { detectAsigTransitions, writeTransitionsBatch } from './core/asig-transitions-core.js';
@@ -61,7 +68,6 @@ import { AUTO_SEND_RESULT, handleAutoSendSap } from './core/auto-send-sap-core.j
 import { runDailyBackup } from './core/backup-core.js';
 // Cache en memoria acotada (Dashboard de Ventas, v1529).
 import { createBoundedCache } from './core/bounded-cache.js';
-// SEC F1A (2026-11-24): gate por rol aprobado (H1, H7, H9).
 import { authorizeCaller, PACHI_UIDS } from './core/caller-role-gate.js';
 import { handleSyncCarteraVendor } from './core/cartera-vendor-core.js';
 // E2 §stock-servidor-atomico (2026-10-23)
@@ -158,6 +164,7 @@ import {
 // cowork — ~1570 lineas sin cliente_code en v_pedidos_lines).
 import { handleResolvePedidoCardCode } from './core/resolve-pedido-cardcode-core.js';
 import { actualizarResumenVentas, RESUMEN_DOC } from './core/resumen-ventas-core.js';
+import { exigirRolDelQueLlama } from './core/rol-efectivo.js';
 import { handleSapProxy } from './core/sap-proxy-core.js';
 import { sesionReusada } from './core/sap-sesion-reusada.js';
 import { sapGet, sapLogin, sapLogout, sapPost } from './core/sap-sl-client.js';
@@ -289,7 +296,7 @@ export const sapProxy = onCall(
     const [sapCfgSnap, flagsSnap, rolSnap] = await Promise.all([
       db.doc('app_config/sap_integration').get(),
       db.doc('app_config/feature_flags').get(),
-      request.auth ? db.doc(`roles/${request.auth.uid}`).get() : Promise.resolve(null),
+      request.auth ? _rolDelQueLlama(db, request.auth) : Promise.resolve(null),
     ]);
     const sapCfg = sapCfgSnap.data() || {};
     const sl = sapCfg.serviceLayer || {};
@@ -300,7 +307,7 @@ export const sapProxy = onCall(
 
     try {
       return await handleSapProxy(request.data, request.auth ? { uid: request.auth.uid } : null, {
-        getUserRole: async () => ((rolSnap && rolSnap.data()) || {}).role || null,
+        getUserRole: async () => (rolSnap && rolSnap.role) || null,
         sesionLectura,
         fetch: globalThis.fetch,
         sapConfig: {
@@ -1073,11 +1080,7 @@ export const syncClientesSapCF = onCall(
         {
           fbDb: db,
           FieldValue,
-          getUserRole: async (/** @type {string} */ uid) => {
-            const snap = await db.collection('roles').doc(uid).get();
-            const d = snap.exists ? snap.data() || {} : {};
-            return { role: d.role };
-          },
+          getUserRole: async () => ({ role: (await _rolDelQueLlama(db, auth)).role || '' }),
           loadSapConfig: async () => {
             const snap = await db.doc('app_config/sap_integration').get();
             const sl = (snap.data() || {}).serviceLayer || {};
@@ -1890,8 +1893,7 @@ export const applyRepartoManualCF = onCall(
       // v1342 (2026-10-15) FIX: antes leia `users/{uid}` pero la coleccion fuente
       // de verdad es `roles/{uid}` (firestore.rules linea 23). Admin/gerente sin
       // doc en `users/*` recibia 'permission-denied' por error.
-      const roleDoc = await db.collection('roles').doc(auth.uid).get();
-      const role = String((roleDoc.data() || {}).role || '').toLowerCase();
+      const { role } = await _rolDelQueLlama(db, auth);
       const isAllowed = role === 'admin' || role === 'gerente' || email === PABLO_EMAIL;
       if (!isAllowed) {
         throw new HttpsError(
@@ -2180,10 +2182,7 @@ export const getUsersDirectoryCF = onCall(
     // tras #1445; el caller siempre puede leer su propio doc (self-read).
     let callerRole = null;
     try {
-      const callerRoleSnap = await db.collection('roles').doc(auth.uid).get();
-      callerRole = callerRoleSnap.exists
-        ? String((callerRoleSnap.data() || {}).role || '').toLowerCase()
-        : null;
+      callerRole = (await _rolDelQueLlama(db, auth)).role;
     } catch (e) {
       // SEC-M5: path contiene UID; log full al servidor, mensaje genérico ES.
       if (e instanceof HttpsError) throw e;
@@ -2258,8 +2257,7 @@ export const getTotpStatusCF = onCall(
     // Verificar rol del caller: solo admin o gerente pueden consultar estado TOTP.
     let callerRole = null;
     try {
-      const snap = await db.collection('roles').doc(auth.uid).get();
-      callerRole = snap.exists ? String((snap.data() || {}).role || '').toLowerCase() : null;
+      callerRole = (await _rolDelQueLlama(db, auth)).role;
     } catch (e) {
       if (e instanceof HttpsError) throw e;
       console.error('[getTotpStatusCF:roleCheck]', e);
@@ -2362,9 +2360,8 @@ export const dashboardVentasCF = onCall(
             });
             return rows;
           },
-          getUserRole: async (/** @type {string} */ uid) => {
-            const snap = await db.collection('roles').doc(uid).get();
-            const d = snap.exists ? snap.data() || {} : {};
+          getUserRole: async () => {
+            const d = (await _rolDelQueLlama(db, auth)).data || {};
             return { role: d.role, vendor: d.vendor };
           },
           getConfig: async () => {
@@ -2466,8 +2463,7 @@ export const pedidosDelMesCF = onCall(
             return rows;
           },
           getUserRole: async (/** @type {string} */ uid) => {
-            const snap = await db.collection('roles').doc(uid).get();
-            const d = snap.exists ? snap.data() || {} : {};
+            const d = (await _rolDelQueLlama(db, auth)).data || {};
             /** @type {string[]} */
             const partnerVendors = [];
             // v1552: interno → vendedores pareja (VDE con internalPartnerUid = uid).
@@ -2790,10 +2786,8 @@ export const updateAsigLineStateCF = onCall(
         {
           fbDb: db,
           log: (msg, extra) => console.log(msg, extra || {}),
-          getUserRole: async (uid) => {
-            const snap = await db.doc(`roles/${uid}`).get();
-            return (snap.data() || {}).role || null;
-          },
+          getUserRole: async () =>
+            request.auth ? (await _rolDelQueLlama(db, request.auth)).role : null,
         },
         request.auth ? { uid: request.auth.uid, email: request.auth.token?.email || '' } : null,
         request.data
@@ -3047,8 +3041,7 @@ export const closeSqsManuallyCF = onCall(
     }
     const email = (auth.token && auth.token.email) || '';
     const db = getFirestore();
-    const roleSnap = await db.doc('roles/' + auth.uid).get();
-    const role = roleSnap.exists ? (roleSnap.data() || {}).role : '';
+    const { role } = await _rolDelQueLlama(db, auth);
     if (role !== 'admin') {
       throw new HttpsError('permission-denied', 'solo admin');
     }
@@ -3487,11 +3480,10 @@ export const setupGetMovimientos = onCall(
     if (!(_email.endsWith('@shimano.com.ar') || _email.endsWith('@shimano.uy'))) {
       throw new HttpsError('permission-denied', 'Solo @shimano.com.ar o @shimano.uy');
     }
-    const _roleSnap = await _db.doc(`roles/${request.auth.uid}`).get();
-    const _roleData = _roleSnap.data() || {};
-    const _role = _roleData.role || null;
+    const { role: _role, data } = await _rolDelQueLlama(_db, request.auth);
+    const _roleData = data || {};
     const _callerVendor = _roleData.vendor || null;
-    if (!['admin', 'gerente', 'vendedor', 'interno'].includes(_role)) {
+    if (!['admin', 'gerente', 'vendedor', 'interno'].includes(_role || '')) {
       throw new HttpsError(
         'permission-denied',
         `Rol ${_role} no autorizado para setupGetMovimientos`
@@ -4118,6 +4110,7 @@ export const resendPlannerEmail = onCall(
     });
     const db = getFirestore();
     try {
+      if (request.auth) await _rolDelQueLlama(db, request.auth);
       return await handleResendPlannerEmail(request.data, request.auth ?? null, {
         db,
         stageHandler: (event) =>
@@ -4177,9 +4170,8 @@ export const triggerPlannerSync = onCall(
       throw new HttpsError('unauthenticated', 'Login requerido');
     }
     const db = getFirestore();
-    const roleSnap = await db.doc(`roles/${request.auth.uid}`).get();
-    const role = (roleSnap.data() || {}).role || null;
-    if (!['admin', 'gerente', 'interno'].includes(role)) {
+    const { role } = await _rolDelQueLlama(db, request.auth);
+    if (!['admin', 'gerente', 'interno'].includes(role || '')) {
       throw new HttpsError('permission-denied', `Rol ${role || 'sin rol'} no puede forzar sync`);
     }
     // v1174 (audit 2026-10-07, Security H-03): rate limit por caller. 20/hr
@@ -4477,10 +4469,8 @@ export const triggerRendicionesEmailManual = onCall(
   },
   async (request) => {
     const db = getFirestore();
-    const getUserRole = async (/** @type {string} */ uid) => {
-      const doc = await db.collection('roles').doc(uid).get();
-      return doc.exists ? doc.data()?.role || '' : '';
-    };
+    const getUserRole = async () =>
+      request.auth ? (await _rolDelQueLlama(db, request.auth)).role || '' : '';
     // v1174 (audit 2026-10-07, Security H-03): rate limit por caller.
     // 5/hr es suficiente para uso real (max 1-2 veces por semana) y corta
     // spam de GitHub Actions dispatch + email send a equipo.
@@ -4559,8 +4549,7 @@ export const generateVentasReportCF = onCall(
       throw new HttpsError('unauthenticated', 'login requerido');
     }
     const db = getFirestore();
-    const roleSnap = await db.doc('roles/' + auth.uid).get();
-    const role = roleSnap.exists ? (roleSnap.data() || {}).role : '';
+    const { role } = await _rolDelQueLlama(db, auth);
     if (role !== 'admin' && role !== 'gerente') {
       throw new HttpsError('permission-denied', 'solo admin/gerente');
     }
@@ -5048,8 +5037,7 @@ export const planDemandaCF = onCall(
     const auth = req.auth;
     if (!auth?.uid) throw new HttpsError('unauthenticated', 'login requerido');
     const db = getFirestore();
-    const getUserRole = async (/** @type {string} */ uid) =>
-      (await db.collection('roles').doc(uid).get()).data() || {};
+    const getUserRole = async () => (await _rolDelQueLlama(db, auth)).data || {};
     const rl = await checkAndIncrementRateLimit(
       { fbDb: db, log: (m, extra) => console.log(m, extra || {}) },
       auth.uid,
@@ -5112,7 +5100,7 @@ export const pedidosRecomendadosCF = onCall(
     if (!auth?.uid) throw new HttpsError('unauthenticated', 'login requerido');
     const db = getFirestore();
     const getUserRole = async (/** @type {string} */ uid) => {
-      const d = (await db.collection('roles').doc(uid).get()).data() || {};
+      const d = (await _rolDelQueLlama(db, auth)).data || {};
       if (String(d.role || '').toLowerCase() !== 'interno') return d;
       const parejas = await db.collection('roles').where('internalPartnerUid', '==', uid).get();
       return {
@@ -5624,6 +5612,7 @@ async function _requireApprovedRole(db, auth, via, opts = {}) {
     fbDb: db,
     uid: auth.uid,
     email: String(auth.token?.email || '').toLowerCase(),
+    token: auth.token,
     via,
     extraAllowedUids: opts.extraAllowedUids,
     log: (msg, extra) => console.warn(msg, extra || {}),
@@ -5639,16 +5628,32 @@ async function _requireApprovedRole(db, auth, via, opts = {}) {
 }
 
 /**
- * Lee el rol de un uid server-side (fuente de verdad roles/{uid}).
+ * Rol de quien llama (fuente de verdad roles/{uid}). Al administrador sin la
+ * doble verificación lo rechaza con un aviso claro, cuando se exige.
  * @param {any} db
- * @param {string} uid
+ * @param {{uid: string, token?: any}} auth
+ */
+async function _rolDelQueLlama(db, auth) {
+  try {
+    return await exigirRolDelQueLlama(db, auth);
+  } catch (e) {
+    const x = /** @type {any} */ (e);
+    if (x?.details?.errorCode !== 'ADMIN_2FA_REQUIRED') throw e;
+    throw new HttpsError('permission-denied', x.message, x.details);
+  }
+}
+
+/**
+ * Como `_rolDelQueLlama`, pero si la lectura falla devuelve null (no concede).
+ * @param {any} db
+ * @param {{uid: string, token?: any}} auth
  * @returns {Promise<string|null>}
  */
-async function _readRole(db, uid) {
+async function _readRole(db, auth) {
   try {
-    const snap = await db.collection('roles').doc(uid).get();
-    return String((snap.data() || {}).role || '').toLowerCase() || null;
-  } catch (_e) {
+    return (await _rolDelQueLlama(db, auth)).role;
+  } catch (e) {
+    if (e instanceof HttpsError) throw e;
     return null;
   }
 }
@@ -5888,7 +5893,7 @@ export const setPasswordGate = onCall(
     const data = req.data || {};
     const targetUid = String(data.targetUid || callerUid);
     const db = getFirestore();
-    const callerRole = await _readRole(db, callerUid);
+    const callerRole = await _readRole(db, auth);
     const authz = authorizeSecretOp({ callerUid, callerRole, targetUid });
     if (!authz.allowed) throw new HttpsError('permission-denied', 'no autorizado');
     // H1 (S04b): el cambio de la PROPIA contraseña exige reauth Google reciente
@@ -5945,7 +5950,7 @@ export const setTotpGate = onCall(
     const auth = req.auth;
     if (!auth || !auth.uid) throw new HttpsError('unauthenticated', 'login requerido');
     const db = getFirestore();
-    const callerRole = await _readRole(db, auth.uid);
+    const callerRole = await _readRole(db, auth);
     if (callerRole !== 'admin') throw new HttpsError('permission-denied', 'solo admin');
     const data = req.data || {};
     const targetUid = String(data.targetUid || '');
@@ -5999,7 +6004,7 @@ export const disableTotpGate = onCall(
     const auth = req.auth;
     if (!auth || !auth.uid) throw new HttpsError('unauthenticated', 'login requerido');
     const db = getFirestore();
-    const callerRole = await _readRole(db, auth.uid);
+    const callerRole = await _readRole(db, auth);
     if (callerRole !== 'admin') throw new HttpsError('permission-denied', 'solo admin');
     const data = req.data || {};
     const targetUid = String(data.targetUid || '');
@@ -6160,3 +6165,47 @@ export const unifyWaitlistsCF = onCall(
     }
   }
 );
+
+/**
+ * Doble verificación de los administradores. Las cuatro comparten el envoltorio:
+ * login, límite de uso y errores con un aviso claro.
+ * @param {string} nombre
+ * @param {(deps: any, p: any) => Promise<any>} core
+ */
+const _funcionAdmin2fa = (nombre, core) =>
+  onCall({ region: REGION, cors: true, memory: '256MiB', timeoutSeconds: 30 }, async (request) => {
+    const auth = request.auth;
+    if (!auth?.uid) throw new HttpsError('unauthenticated', 'login requerido');
+    const db = getFirestore();
+    const rl = await checkAndIncrementRateLimit(
+      { fbDb: db, log: (m, e) => console.log(m, e || {}) },
+      auth.uid,
+      'authSecretAdminOp',
+      RATE_LIMITS.authSecretAdminOp.threshold,
+      RATE_LIMITS.authSecretAdminOp.windowMs
+    );
+    if (!rl.allowed) {
+      throw new HttpsError(
+        'resource-exhausted',
+        'Demasiados intentos. Probá de nuevo en una hora.'
+      );
+    }
+    try {
+      const { targetUid, codigo } = request.data || {};
+      return await core(
+        { db, authAdmin: getAuth(), ahora: () => FieldValue.serverTimestamp() },
+        { auth, targetUid, codigo }
+      );
+    } catch (e) {
+      const x = /** @type {any} */ (e);
+      const avisos = ['permission-denied', 'invalid-argument', 'failed-precondition'];
+      if (avisos.includes(x?.code)) throw new HttpsError(x.code, x.message, x.details);
+      console.error(`[${nombre}]`, x?.code || '', x?.message || x);
+      throw new HttpsError('internal', 'No se pudo completar. Probá de nuevo en un minuto.');
+    }
+  });
+
+export const miEstado2faCF = _funcionAdmin2fa('miEstado2faCF', miEstado);
+export const estados2faCF = _funcionAdmin2fa('estados2faCF', estadosDeAdmins);
+export const aprobar2faDeCF = _funcionAdmin2fa('aprobar2faDeCF', aprobarCelular);
+export const reiniciar2faCF = _funcionAdmin2fa('reiniciar2faCF', reiniciarCelular);

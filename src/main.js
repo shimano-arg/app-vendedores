@@ -9,6 +9,7 @@
  *   llamado a cualquier de sus window.foo (que en el shell son stubs proxy).
  */
 
+import { conCodigo } from './con-codigo.js';
 // Stack S-6 T2 (2026-11-25): capacidades de cache estable + pre-warming
 // expuestas al inline para wire en modales Pedido en Espera + Reparto.
 // Fuentes: PR #1440 (schedulePrewarm + friends) + PR #1441 (getStockBreakdownCached).
@@ -482,6 +483,9 @@ installChunkStubs('exports-reparto', [
   'handleRepartoImportFileChange',
   'confirmRepartoImportApply',
 ]);
+// Doble verificación de los administradores: las pantallas se cargan aparte.
+/** @type {any} */ (window).conCodigo = conCodigo;
+installChunkStubs('doble-verificacion', ['abrirDobleVerificacion', 'avisarDobleVerificacion']);
 installChunkStubs('admin-users', [
   'addAllowedEmail',
   'bulkAssignApprover',

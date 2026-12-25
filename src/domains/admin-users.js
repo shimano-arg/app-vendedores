@@ -12,6 +12,8 @@
 // Cross-scope state: usersCache, gmapsApiKeyCache, totpSetupState (let local al bundle,
 // compartidos intra-bundle). PROTECTED_ADMIN_EMAILS (const dentro de openAdminPanel).
 
+import { celdaDobleVerificacion, pintarDobleVerificacion } from './doble-verificacion-panel.js';
+
 // =====================================================================
 // SECCIÓN: F1: usersCache + allowed-emails + gemini + gmaps + bulk-approver + openAdminPanel + closeAdminPanel (inline L11619-12131)
 // =====================================================================
@@ -698,6 +700,9 @@ window.openAdminPanel = async function () {
           '\')">2FA' +
           totpStatusTag +
           '</button>';
+        // Administradores: la doble verificación de Google reemplaza al 2FA viejo.
+        const celda2faHtml =
+          d.role === 'admin' ? celdaDobleVerificacion(docId, d.email) : totpBtnHtml;
         // Desktop row
         tableHtml += '<tr data-uid="' + escapeHtml(docId) + '">';
         tableHtml += '<td>' + escapeHtml(d.email || '') + youTag + protectedTag + '</td>';
@@ -708,7 +713,7 @@ window.openAdminPanel = async function () {
         tableHtml += '<td class="wa-col">' + waInputHtml + '</td>';
         tableHtml += '<td>' + rendApproverHtml + '</td>';
         tableHtml += '<td>' + pwdBtnHtml + '</td>';
-        tableHtml += '<td>' + totpBtnHtml + '</td>';
+        tableHtml += '<td>' + celda2faHtml + '</td>';
         const showDelete = !isSelf && !isProtected;
         const delBtn = showDelete
           ? '<button class="rm-user-btn" onclick="deleteUserRole(\'' +
@@ -763,7 +768,7 @@ window.openAdminPanel = async function () {
         cardsHtml +=
           '<div class="uc-row" style="text-align:center;display:flex;gap:6px;justify-content:center;flex-wrap:wrap">' +
           pwdBtnHtml +
-          totpBtnHtml +
+          celda2faHtml +
           '</div>';
         const delBtnC = showDelete
           ? '<button class="rm-user-btn" onclick="deleteUserRole(\'' +
@@ -781,6 +786,8 @@ window.openAdminPanel = async function () {
     }
     tbody.innerHTML = tableHtml;
     cardsEl.innerHTML = cardsHtml;
+    // Se completa después: si falla, el resto del Panel sigue.
+    pintarDobleVerificacion(currentUser.uid);
     // Actualiza header de tabla con la columna nueva
     const thead = document.querySelector('#users-table thead tr');
     if (thead)

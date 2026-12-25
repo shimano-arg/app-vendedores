@@ -59,7 +59,7 @@ describe('v1540 APP-06 — fuente de datos y seguridad', () => {
   it('el wrapper lee el rol de roles/{uid} en el servidor y usa el core', () => {
     const i = FN.indexOf('export const pedidosDelMesCF');
     const bloque = FN.slice(i, FN.indexOf('\n);\n', i));
-    expect(bloque).toContain("db.collection('roles').doc(uid).get()");
+    expect(bloque).toContain('_rolDelQueLlama(db, auth)');
     expect(bloque).toContain('pedidosDelMesCore(');
     expect(bloque).toContain('region: REGION');
   });

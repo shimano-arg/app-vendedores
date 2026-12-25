@@ -17,7 +17,7 @@
 // Cuando se cambie la version, bumpear CACHE_VERSION para invalidar cache viejo.
 // El activate event borra caches con nombres distintos al vigente.
 
-const CACHE_VERSION = 'v1735';
+const CACHE_VERSION = 'v1738';
 const STATIC_CACHE = 'shimano-static-' + CACHE_VERSION;
 const HTML_CACHE = 'shimano-html-' + CACHE_VERSION;
 
@@ -54,6 +54,7 @@ const STATIC_ASSETS = [
   // v1505 (2026-10-28): Reparto Excel export + import (admin/gerente).
   './chunks/exports-reparto.js',
   './chunks/admin-users.js',
+  './chunks/doble-verificacion.js',
   './chunks/meli.js',
   // v422+ (2026-08-06): modal FORECAST admin-only (Mariano). Snapshot BQ
   // sku_ventas_snapshot + Sales Plan uploaded + politica inventario.

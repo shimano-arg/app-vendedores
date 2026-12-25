@@ -24,7 +24,7 @@
  * archivos y prompt son inyectables para tests.
  */
 
-const DEFAULT_ALLOWED_PROJECTS = Object.freeze(['app-vendedores-shimano', 'app-vendedores-shimano-stg']);
+const DEFAULT_ALLOWED_PROJECTS = Object.freeze(['app-vendedores-shimano', 'app-vendedores-shimano-stg', 'app-vendedores-staging']);
 const DEFAULT_PRODUCTION_PROJECTS = Object.freeze(['app-vendedores-shimano']);
 
 class SafeTargetError extends Error {

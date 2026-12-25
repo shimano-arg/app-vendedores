@@ -18,6 +18,8 @@
  * traduce el resultado a `HttpsError`.
  */
 
+import { leerRolDelQueLlama, MENSAJE_FALTA_2FA, normalizeRole } from './rol-efectivo.js';
+
 /** Roles que pueden operar pedidos, stock en vivo y OCR. */
 export const APPROVED_ROLES = Object.freeze(new Set(['vendedor', 'interno', 'gerente', 'admin']));
 
@@ -46,17 +48,7 @@ export const ROLE_CHECK_UNAVAILABLE_MESSAGE =
 export const USER_DISABLED_MESSAGE =
   'Tu usuario está deshabilitado. Si creés que es un error, avisale a Mariano.';
 
-/**
- * Normaliza un rol crudo (trim + minúsculas). Solo acepta string: cualquier
- * otro tipo (array, objeto, número, booleano) devuelve '' y nunca coincide
- * con un rol aprobado. Evita que `['admin']` pase por `String(['admin'])`.
- * @param {unknown} role
- * @returns {string}
- */
-export function normalizeRole(role) {
-  if (typeof role !== 'string') return '';
-  return role.trim().toLowerCase();
-}
+export { normalizeRole };
 
 /**
  * Deduplicación del registro de rechazos en `operations_log`.
@@ -172,6 +164,8 @@ export function evaluateCallerRole(roleDoc, uid, opts = {}) {
  *   email?: string,
  *   via: string,
  *   extraAllowedUids?: ReadonlyArray<string>,
+ *   token?: any,
+ *   exigir2fa?: boolean,
  *   log?: (msg: string, extra?: any) => void,
  *   now?: number,
  * }} params
@@ -188,10 +182,16 @@ export async function authorizeCaller(params) {
   let roleDoc = null;
   /** @type {string|null} */
   let roleReadError = null;
+  let faltaCelular = false;
   if (uid) {
     try {
-      const snap = await fbDb.collection('roles').doc(uid).get();
-      roleDoc = snap && snap.exists ? snap.data() || {} : null;
+      const r = await leerRolDelQueLlama(
+        fbDb,
+        { uid, token: params.token },
+        { exigir: params.exigir2fa }
+      );
+      roleDoc = r.data;
+      faltaCelular = r.faltaCelular;
     } catch (e) {
       roleReadError = String((e && /** @type {any} */ (e).message) || e);
       log(`${via} roles/{uid} read failed`, { uid, err: roleReadError });
@@ -208,6 +208,15 @@ export async function authorizeCaller(params) {
       role: '',
       reason: 'error_lectura_rol',
       errorCode: 'ROLE_CHECK_UNAVAILABLE',
+    };
+  } else if (faltaCelular) {
+    result = {
+      ok: false,
+      code: 'permission-denied',
+      message: MENSAJE_FALTA_2FA,
+      role: 'admin',
+      reason: 'admin_sin_celular_aprobado',
+      errorCode: 'ADMIN_2FA_REQUIRED',
     };
   } else {
     result = evaluateCallerRole(roleDoc, uid, { extraAllowedUids });
