@@ -47,7 +47,7 @@ const unicoTotp = (celulares) =>
   celulares.length === 1 && celulares[0].factorId === 'totp' ? celulares[0].uid : null;
 
 /** @param {any[]} celulares @param {any} doc @returns {Estado} */
-function estadoDe(celulares, doc) {
+export function estadoDe(celulares, doc) {
   if (!celulares.length) return 'falta';
   const id = unicoTotp(celulares);
   return id && doc && doc.factorId === id ? 'aprobado' : 'falta_aprobar';
@@ -70,11 +70,16 @@ async function validarOperacion(deps, auth, targetUid) {
   if (targetUid === auth.uid) {
     throw error('permission-denied', 'Esto lo tiene que hacer otro administrador, no vos.');
   }
-  const doc = await leer(deps, 'roles', targetUid);
+  await validarQueEsAdmin(deps, targetUid);
+  return targetUid;
+}
+
+/** @param {Deps} deps @param {string} uid */
+export async function validarQueEsAdmin(deps, uid) {
+  const doc = await leer(deps, 'roles', uid);
   if (normalizeRole(doc && doc.role) !== 'admin') {
     throw error('failed-precondition', 'Esa persona no es administradora.');
   }
-  return targetUid;
 }
 
 /** @param {Deps} deps @param {string} op @param {string} uid @param {string} targetUid */
@@ -84,11 +89,10 @@ const registrar = (deps, op, uid, targetUid) =>
     .add({ type: 'admin_2fa', op, uid, targetUid, at: new Date().toISOString() });
 
 /**
- * @param {Deps} deps
- * @param {{ auth: any, targetUid: unknown, codigo: unknown }} p
+ * Comprueba el código contra el celular real y devuelve cuál es.
+ * @param {Deps} deps @param {string} uid @param {unknown} codigo @returns {Promise<string>}
  */
-export async function aprobarCelular(deps, { auth, targetUid, codigo }) {
-  const uid = await validarOperacion(deps, auth, targetUid);
+export async function celularDelCodigo(deps, uid, codigo) {
   const factorId = unicoTotp(await celularesDe(deps, uid));
   if (!factorId) {
     throw error(
@@ -103,30 +107,56 @@ export async function aprobarCelular(deps, { auth, targetUid, codigo }) {
       'Ese código no corresponde al celular de esa persona. Pedíselo de nuevo, en persona o por teléfono.'
     );
   }
+  return factorId;
+}
+
+/**
+ * Sin control de permisos: lo hace quien llama.
+ * @param {Deps} deps @param {string} uid @param {unknown} codigo @param {string} por
+ */
+export async function guardarAprobacion(deps, uid, codigo, por) {
+  const factorId = await celularDelCodigo(deps, uid, codigo);
   await deps.db
     .collection('admin_2fa')
     .doc(uid)
     .set({
       factorId,
-      aprobadoPor: auth.uid,
+      aprobadoPor: por,
       aprobadoEn: deps.ahora ? deps.ahora() : new Date(),
     });
-  await registrar(deps, 'aprobar', auth.uid, uid);
+  await registrar(deps, 'aprobar', por, uid);
+}
+
+/**
+ * @param {Deps} deps
+ * @param {{ auth: any, targetUid: unknown, codigo: unknown }} p
+ */
+export async function aprobarCelular(deps, { auth, targetUid, codigo }) {
+  const uid = await validarOperacion(deps, auth, targetUid);
+  await guardarAprobacion(deps, uid, codigo, auth.uid);
   return { ok: true };
 }
 
 /**
  * Celular perdido. La aprobación se borra primero: si algo falla después, la
- * cuenta queda sin permisos y no al revés.
+ * cuenta queda sin permisos y no al revés. Sin control de permisos: lo hace
+ * quien llama.
+ * @param {Deps} deps @param {string} uid @param {string} por
+ */
+export async function quitarCelular(deps, uid, por) {
+  await deps.db.collection('admin_2fa').doc(uid).delete();
+  await deps.authAdmin.updateUser(uid, { multiFactor: { enrolledFactors: null } });
+  await deps.authAdmin.revokeRefreshTokens(uid);
+  await registrar(deps, 'reiniciar', por, uid);
+}
+
+/**
  * @param {Deps} deps
  * @param {{ auth: any, targetUid: unknown }} p
  */
 export async function reiniciarCelular(deps, { auth, targetUid }) {
   const uid = await validarOperacion(deps, auth, targetUid);
-  await deps.db.collection('admin_2fa').doc(uid).delete();
-  await deps.authAdmin.updateUser(uid, { multiFactor: { enrolledFactors: null } });
-  await deps.authAdmin.revokeRefreshTokens(uid);
-  await registrar(deps, 'reiniciar', auth.uid, uid);
+  await quitarCelular(deps, uid, auth.uid);
   return { ok: true };
 }
 
