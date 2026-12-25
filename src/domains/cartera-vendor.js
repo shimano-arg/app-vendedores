@@ -36,7 +36,7 @@ let sortDir = 'desc';
 const CHIPS = [
   { id: 'todos', label: 'TOTAL CARTERA' },
   { id: 'baseActiva90d', label: 'BASE ACTIVA' },
-  { id: 'dormidosVisita30d', label: 'SIN COMPRA HACE 30 DIAS' },
+  { id: 'dormidosVisita30d', label: 'SIN VISITA HACE 30 DIAS' },
   { id: 'dormidosCompra90d', label: 'SIN COMPRA HACE 90 DIAS' },
   { id: 'nuncaVisitados', label: 'NUNCA VISITO/CONTACTO' },
   { id: 'nuncaCompraron', label: 'NUNCA COMPRO' },
@@ -45,7 +45,7 @@ const CHIPS = [
 const KPI_CARDS = [
   { chip: 'todos', label: 'TOTAL CARTERA', color: '#64748b' },
   { chip: 'baseActiva90d', label: 'BASE ACTIVA', color: '#16a34a' },
-  { chip: 'dormidosVisita30d', label: 'SIN COMPRA HACE 30 DIAS', color: '#ea580c' },
+  { chip: 'dormidosVisita30d', label: 'SIN VISITA HACE 30 DIAS', color: '#ea580c' },
   { chip: 'dormidosCompra90d', label: 'SIN COMPRA HACE 90 DIAS', color: '#dc2626' },
   { chip: 'nuncaVisitados', label: 'NUNCA VISITO/CONTACTO', color: '#7c3aed' },
   { chip: 'nuncaCompraron', label: 'NUNCA COMPRO', color: '#be185d' },
