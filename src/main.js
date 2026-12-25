@@ -322,6 +322,7 @@ import {
   shouldApplyStockUpdate,
   toMsEpoch as toMsEpochStock,
 } from './pure/stock-freshness.js';
+import { indexarPorSku } from './pure/stock-indice-sku.js';
 import {
   getStockDesglose,
   getStockPorCliente,
@@ -631,6 +632,7 @@ const phase0 = {
       filterWaitlistsForVendor,
     },
     // Panel Pedidos en espera: filtro de vendedor + card Disponible (Con Stock).
+    stockIndiceSku: { indexarPorSku },
     waitlistSidebarSummary: {
       buildFirmesPropiasIndex,
       buildVendorFilterOptions,
