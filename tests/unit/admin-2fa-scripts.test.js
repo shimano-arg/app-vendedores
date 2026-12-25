@@ -200,6 +200,16 @@ describe('emergencia', () => {
   });
 });
 
+it('el control de proyecto acepta el proyecto de prueba real', () => {
+  const { resolveTarget } = require('../../scripts/_lib/safe-target.cjs');
+  const { projects } = JSON.parse(
+    readFileSync(new URL('../../.firebaserc', import.meta.url), 'utf8')
+  );
+  const t = resolveTarget({ argv: ['--project', projects.staging] });
+  expect(t.isProduction).toBe(false);
+  expect(resolveTarget({ argv: ['--project', projects.default] }).isProduction).toBe(true);
+});
+
 it('los dos scripts pasan por el control de proyecto y no traen datos propios', () => {
   for (const f of ['emergencia', 'control-previo']) {
     const src = readFileSync(new URL(`../../scripts/admin-2fa/${f}.cjs`, import.meta.url), 'utf8');
