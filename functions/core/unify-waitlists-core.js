@@ -46,6 +46,7 @@ import {
   makeGetRoleDoc,
 } from './interno-scope.js';
 import { unirRecomendados } from './recomendados-marca.js';
+import { exigirRolDelQueLlama, MENSAJE_FALTA_2FA } from './rol-efectivo.js';
 import { mergeLinesFromOrders } from './unificar-ordenes.js';
 
 /**
@@ -197,7 +198,7 @@ async function logUnifySuccess(deps, logEntry) {
 }
 
 /**
- * @param {{ fbDb: any, now?: Function, getRoleDoc?: (uid: string) => Promise<any> }} deps
+ * @param {{ fbDb: any, now?: Function, exigir2fa?: boolean, getRoleDoc?: (uid: string) => Promise<any> }} deps
  * @param {{ auth: any, targetWaitlistId: string, absorbedWaitlistIds: string[] }} params
  */
 export async function unifyWaitlistsCore(deps, params) {
@@ -242,9 +243,12 @@ export async function unifyWaitlistsCore(deps, params) {
 
     // Role lookup.
     try {
-      const roleSnap = await deps.fbDb.collection('roles').doc(auth.uid).get();
-      role = String((roleSnap.data() || {}).role || '').toLowerCase();
+      const r = await exigirRolDelQueLlama(deps.fbDb, auth, { exigir: deps.exigir2fa });
+      role = r.role || '';
     } catch (e) {
+      if (/** @type {any} */ (e)?.details?.errorCode === 'ADMIN_2FA_REQUIRED') {
+        throw mkErr('permission-denied', MENSAJE_FALTA_2FA);
+      }
       throw mkErr(
         'internal',
         'no se pudo resolver rol: ' + ((e && /** @type {any} */ (e).message) || String(e))

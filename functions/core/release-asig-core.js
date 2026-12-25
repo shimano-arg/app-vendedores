@@ -32,6 +32,7 @@ import {
   INTERNO_FUERA_DE_PAREJA_MESSAGE,
   makeGetRoleDoc,
 } from './interno-scope.js';
+import { exigirRolDelQueLlama, MENSAJE_FALTA_2FA } from './rol-efectivo.js';
 import { releaseReservationLedgerInTransaction } from './stock-reservation-ledger-core.js';
 
 // Código y texto alineados con MENSAJES_VENDEDOR.WAITLIST_BORRAR_SOLO_PROPIA.
@@ -101,10 +102,13 @@ export async function releaseAsigCore(/** @type {any} */ deps, /** @type {any} *
   /** @type {any} */
   let roleData = null;
   try {
-    const roleSnap = await deps.fbDb.collection('roles').doc(auth.uid).get();
-    roleData = roleSnap && roleSnap.exists !== false ? roleSnap.data() || null : null;
-    role = String((roleData || {}).role || '').toLowerCase();
+    const r = await exigirRolDelQueLlama(deps.fbDb, auth, { exigir: deps.exigir2fa });
+    roleData = r.data;
+    role = r.role || '';
   } catch (e) {
+    if (/** @type {any} */ (e)?.details?.errorCode === 'ADMIN_2FA_REQUIRED') {
+      throw mkErr('permission-denied', MENSAJE_FALTA_2FA, { errorCode: 'ADMIN_2FA_REQUIRED' });
+    }
     // Lectura de rol fallida: rechazo reintentable (falla cerrada). El
     // detalle queda en el log del servidor, no en el mensaje al cliente.
     if (deps.log) {
