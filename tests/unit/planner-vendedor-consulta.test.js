@@ -34,7 +34,7 @@ function suscribir(userRole, docs) {
     'currentUser',
     'plannerPedidosCache',
     'window',
-    `let unsubPlannerPedidos = null; const plannerShowClosed = false; const renderPlannerKanban = () => {};
+    `let unsubPlannerPedidos = null; const plannerShowClosed = false; const _plannerPedirDibujo = () => {};
      ${FUENTE} _subscribePlannerPedidos();`
   )({ collection: () => consulta }, userRole, { uid: 'u1' }, cache, {
     __phase0: { pure: { parseDateFlexible } },

@@ -89,3 +89,28 @@ describe('getTotpStatusCore', () => {
     );
   });
 });
+
+// 2026-12-24: setTotpCore nunca escribió totpEnabled/totpSetAt en auth_secrets,
+// así que la ventana de 2FA mostraba siempre "inactivo".
+describe('getTotpStatusCore con lo que escribe setTotpCore', () => {
+  it('T6 — activado: enabled + fecha; el estado sale del secreto', async () => {
+    const db = {
+      collection: () => ({
+        doc: () => ({
+          get: async () => ({
+            exists: true,
+            data: () => ({
+              totpSecret: 'JBSWY3DPEHPK3PXP',
+              totpUpdatedAt: '2026-12-24T10:00:00.000Z',
+            }),
+          }),
+        }),
+      }),
+    };
+    expect(await getTotpStatusCore({ ...baseDeps, fbDb: db }, 'u1')).toEqual({
+      enabled: true,
+      hasSecret: true,
+      setAt: '2026-12-24T10:00:00.000Z',
+    });
+  });
+});
