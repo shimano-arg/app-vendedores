@@ -1051,31 +1051,27 @@ window.changeUserPassword = async function (uid, email) {
     return;
   }
   const choice = prompt(
-    'Resetear contraseña de ' +
+    'Cambiar la contraseña de ' +
       email +
       '\n\n' +
-      'Elegi una opcion (1 / 2):\n\n' +
-      '1) ENVIAR MAIL DE RESETEO (recomendado)\n' +
-      ' Le llega a ' +
-      email +
-      ' un mail de Firebase con un link.\n' +
-      ' El usuario clickea, setea su nueva password y vuelve a la app.\n' +
-      ' Es lo estandar y funciona seguro.\n\n' +
-      '2) Resetear SOLO el password-gate (segunda capa).\n' +
-      ' No cambia la password real de Firebase. Sirve si el usuario\n' +
-      ' entra por Google y olvido la password-gate de la app, NO si\n' +
-      ' olvido la password del login con email.\n\n' +
-      'Escribi 1 o 2:',
+      '1) Mandarle un mail para que cree una nueva (lo normal).\n' +
+      ' Cambia la contraseña con la que entra a la app.\n\n' +
+      '2) Cambiar la segunda clave, solo si entra con Google.\n' +
+      ' NO cambia la contraseña de quien entra con su email.\n\n' +
+      'Escribí 1 o 2:',
     '1'
   );
   if (choice === null) return;
   if (choice.trim() === '1') {
     try {
+      fbAuth.languageCode = 'es'; // sin esto Firebase manda el mail en inglés
       await fbAuth.sendPasswordResetEmail(email);
       alert(
-        'OK - le envie un mail de reseteo a ' +
+        'Listo: le mandamos un mail a ' +
           email +
-          '. Decile que revise inbox y spam. El link expira en 1 hora.'
+          ' con un enlace para crear su contraseña nueva.\n\n' +
+          'Pedile que revise también el correo no deseado. El enlace vence en 1 hora. ' +
+          'Hasta que la cambie, sigue valiendo la actual.'
       );
       try {
         await fbDb
@@ -1086,18 +1082,22 @@ window.changeUserPassword = async function (uid, email) {
             passwordChangedAt: firebase.firestore.FieldValue.serverTimestamp(),
             passwordResetMethod: 'firebase_email',
           });
-      } catch (_e) {}
+      } catch (e) {
+        console.warn('changeUserPassword: no se registró quién pidió el cambio', e);
+      }
     } catch (e) {
       console.error('sendPasswordResetEmail', e);
-      alert('Error enviando el mail: ' + (e.message || e));
+      alert(
+        'No se pudo mandar el mail. Reintentá en unos minutos; si sigue, avisá a Mariano.\n\n' +
+          'Código técnico: ' +
+          ((e && (e.code || e.message)) || 'desconocido')
+      );
     }
     return;
   }
   if (choice.trim() === '2') {
     const newPwd = prompt(
-      'Nueva password-gate para ' +
-        email +
-        ':\n\n(Solo afecta la segunda capa de la app, NO el login con email)',
+      'Segunda clave nueva para ' + email + ':\n\n(Solo se le pide a quien entra con Google)',
       ''
     );
     if (newPwd === null) return;
@@ -1108,7 +1108,7 @@ window.changeUserPassword = async function (uid, email) {
     }
     try {
       // D8 (2026-11-06): el reset usa la CF setPasswordGate (admin-op, scrypt-v2
-      // dual-write auth_secrets+roles via Admin SDK). El write client-side de
+      // en auth_secrets via Admin SDK). El write client-side de
       // passwordHash/passwordSalt a /roles quedo bloqueado por el freeze S04b
       // PR-B; setPasswordGate es el mecanismo vigente. No se expone el hash ni
       // el salt al cliente: el CF devuelve solo { ok }.
@@ -1118,19 +1118,19 @@ window.changeUserPassword = async function (uid, email) {
         .httpsCallable('setPasswordGate');
       const res = await callable({ targetUid: uid, password: pwd });
       if (res && res.data && res.data.ok) {
-        showSyncTag('Password-gate actualizada para ' + email);
+        showSyncTag('Segunda clave actualizada para ' + email);
       } else {
-        alert('No se pudo actualizar la contraseña. Reintentá; si sigue, avisá a Mariano.');
+        alert('No se pudo cambiar la segunda clave. Reintentá; si sigue, avisá a Mariano.');
       }
     } catch (e) {
       console.error('changeUserPassword gate (setPasswordGate CF)', e);
       alert(
-        'No se pudo actualizar la contraseña. Reintentá en un momento; si sigue, avisá a Mariano.'
+        'No se pudo cambiar la segunda clave. Reintentá en un momento; si sigue, avisá a Mariano.'
       );
     }
     return;
   }
-  alert('Opcion no valida. Cancelado.');
+  alert('Tenés que escribir 1 o 2. No se cambió nada.');
 };
 
 window.saveUserRole = async function (uid, btn) {
