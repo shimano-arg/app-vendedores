@@ -6588,7 +6588,7 @@ _logT('script start');
 // Se loguea apenas arranca el script asi en F12 -> Console se ve clarito
 // que version esta corriendo. Tambien chequeamos contra la version del SW
 // para detectar desync (HTML nuevo + SW viejo o viceversa).
-const APP_VERSION = 'v1735';
+const APP_VERSION = 'v1737';
 window.APP_VERSION = APP_VERSION;
 
 // v1581 (2026-11-25): helper debounce global para buscadores pesados.
@@ -21328,10 +21328,19 @@ window.onRevisionFileSelected = function(ev){
   if (!file) return;
   parseRevisionExcelFile(file);
 };
-function _revisionStockFor(sku){
+// Stock total del SKU (dep 11 + 12), o null si no hay dato.
+function _stockTotalDeSku(sku){
   const k = String(sku || '').toUpperCase().trim();
   const whs = (typeof STOCK_WAREHOUSE_BREAKDOWN === 'object' && STOCK_WAREHOUSE_BREAKDOWN)
     ? STOCK_WAREHOUSE_BREAKDOWN[k] || null : null;
+  if (whs && (whs['11'] != null || whs['12'] != null)) {
+    return Number(whs['11'] || 0) + Number(whs['12'] || 0);
+  }
+  const q = (typeof getStockQty === 'function') ? getStockQty(sku) : null;
+  return q != null ? Number(q) : null;
+}
+function _revisionStockFor(sku){
+  const k = String(sku || '').toUpperCase().trim();
   const backorder = (typeof STOCK_BACKORDER === 'object' && STOCK_BACKORDER)
     ? Number(STOCK_BACKORDER[k] || 0) : 0;
   // v548+ E5 UI merge: app-source BO/ASIG (disjuntos con SAP por E4C filter).
@@ -21339,13 +21348,7 @@ function _revisionStockFor(sku){
     ? Number(STOCK_BACKORDER_APP[k] || 0) : 0;
   const asigApp = (typeof STOCK_ASIG_APP === 'object' && STOCK_ASIG_APP)
     ? Number(STOCK_ASIG_APP[k] || 0) : 0;
-  let stockTotal = null;
-  if (whs && (whs['11'] != null || whs['12'] != null)) {
-    stockTotal = Number(whs['11'] || 0) + Number(whs['12'] || 0);
-  } else if (typeof getStockQty === 'function') {
-    const q = getStockQty(sku);
-    if (q != null) stockTotal = Number(q);
-  }
+  const stockTotal = _stockTotalDeSku(sku);
   const hasData = stockTotal != null;
   // v701 (2026-08-28): `disponible` ahora ES el stock realmente disponible
   // (resta compromisos-app: confirmed+BO+ASIG). Fuente de verdad post-migracion
@@ -21698,6 +21701,12 @@ var _slftWlVendor = '__ALL__';
 var _slftWlDisponibleList = [];
 var _slftWlDisponibleRefreshTimer = null;
 var _slftWlDisponibleSession = 0;
+var _slftWlDisponibleIdle = null;
+// Con el panel oculto (celular) no se calcula: queda pendiente hasta que se vea.
+var _slftWlDisponibleVisible = null; // null = todavía sin observador
+var _slftWlDisponiblePendiente = false;
+// feature_flags.stock_indice_por_sku_disabled; null = todavía sin leer.
+var _stockIndiceApagado = null;
 var _slftWlDisponibleInputs = {
   waitlist: false,
   pedidos: false,
@@ -21710,10 +21719,39 @@ function _slftWlDisponibleInputsReady(){
   const s = _slftWlDisponibleInputs;
   return s.waitlist && s.pedidos && s.stock && s.stockApp && s.prices && s.temporalPrices;
 }
+function _cancelarDisponibleEnEspera(){
+  if (_slftWlDisponibleRefreshTimer) clearTimeout(_slftWlDisponibleRefreshTimer);
+  if (_slftWlDisponibleIdle != null) cancelIdleCallback(_slftWlDisponibleIdle);
+  _slftWlDisponibleRefreshTimer = null;
+  _slftWlDisponibleIdle = null;
+}
+function _observarDisponible(){
+  if (_slftWlDisponibleVisible !== null) return;
+  _slftWlDisponibleVisible = typeof IntersectionObserver !== 'function';
+  if (_slftWlDisponibleVisible) return;
+  new IntersectionObserver(function(cambios){
+    _slftWlDisponibleVisible = cambios[cambios.length - 1].isIntersecting;
+    if (_slftWlDisponibleVisible && _slftWlDisponiblePendiente) {
+      _renderWaitlistDisponibleCard(_slftWlDisponibleList);
+    }
+  }).observe(document.getElementById('sidebar-left-waitlist'));
+}
+// Una lectura por sesión. Si falla, queda el índice.
+function _leerInterruptorStockIndice(){
+  if (_stockIndiceApagado !== null || !currentUser || !fbDb) return;
+  _stockIndiceApagado = false;
+  const session = _slftWlDisponibleSession;
+  fbDb.collection('app_config').doc('feature_flags').get().then(function(snap){
+    if (session !== _slftWlDisponibleSession) return;
+    _stockIndiceApagado = (snap.data() || {}).stock_indice_por_sku_disabled === true;
+    if (_stockIndiceApagado) _scheduleWaitlistDisponibleRefresh();
+  }).catch(function(e){ console.warn('[slft-wl-disp] interruptor', e); });
+}
 function _clearWaitlistDisponibleRefresh(){
   _slftWlDisponibleSession += 1;
-  if (_slftWlDisponibleRefreshTimer) clearTimeout(_slftWlDisponibleRefreshTimer);
-  _slftWlDisponibleRefreshTimer = null;
+  _cancelarDisponibleEnEspera();
+  _slftWlDisponiblePendiente = false;
+  _stockIndiceApagado = null;
   _slftWlDisponibleList = [];
   _slftWlDisponibleInputs = {
     waitlist: false,
@@ -21728,16 +21766,24 @@ function _scheduleWaitlistDisponibleRefresh(source){
   if (source && Object.prototype.hasOwnProperty.call(_slftWlDisponibleInputs, source)) {
     _slftWlDisponibleInputs[source] = true;
   }
+  _leerInterruptorStockIndice();
   if (_slftWlDisponibleRefreshTimer) return;
   const session = _slftWlDisponibleSession;
   const uid = (typeof currentUser !== 'undefined' && currentUser && currentUser.uid) || null;
-  _slftWlDisponibleRefreshTimer = setTimeout(function(){
+  const calcular = function(){
     _slftWlDisponibleRefreshTimer = null;
+    _slftWlDisponibleIdle = null;
     const activeUid = (typeof currentUser !== 'undefined' && currentUser && currentUser.uid) || null;
     if (session !== _slftWlDisponibleSession || uid !== activeUid) return;
     // Deliberadamente no llama _renderWaitlistSidebar(): stock/precio puede
     // emitir varios snapshots cercanos y las filas no dependen de esos maps.
     _renderWaitlistDisponibleCard(_slftWlDisponibleList);
+  };
+  // El timer queda puesto hasta calcular: los avisos que llegan antes se juntan.
+  _slftWlDisponibleRefreshTimer = setTimeout(function(){
+    if (typeof requestIdleCallback === 'function') {
+      _slftWlDisponibleIdle = requestIdleCallback(calcular, { timeout: 1000 });
+    } else calcular();
   }, 50);
 }
 function _renderWaitlistSidebar(){
@@ -22044,9 +22090,25 @@ function _renderWaitlistDisponibleCard(list){
     return;
   }
   card.style.display = '';
+  _observarDisponible();
+  _slftWlDisponiblePendiente = !_slftWlDisponibleVisible;
+  if (_slftWlDisponiblePendiente) return;
+  _cancelarDisponibleEnEspera(); // este cálculo ya incluye los avisos en espera
   const _pedidos = (typeof globalPedidos !== 'undefined' && Array.isArray(globalPedidos)) ? globalPedidos : [];
-  const firmesIndex = _sum.buildFirmesPropiasIndex(_pedidos, _p.lineReservesStock || null, Date.now());
-  const getSkuStock = (code) => {
+  const ahora = Date.now();
+  const firmesIndex = _sum.buildFirmesPropiasIndex(_pedidos, _p.lineReservesStock || null, ahora);
+  const _conIndice = !_stockIndiceApagado && _p.stockIndiceSku && _p.getStockPorCliente;
+  // El índice se arma en cada cálculo: así no queda viva una reserva vencida.
+  const _reducir = _conIndice ? _p.stockIndiceSku.indexarPorSku(_pedidos, _getWaitlistCpstEntries()) : null;
+  const _totales = _conIndice ? _stockAgregadosDepsVistaParcial() : null;
+  const _stockPorIndice = (code) => {
+    if (_stockTotalDeSku(code) == null) return { hasData: false, fisico: 0, sobrante: 0 };
+    const pc = _p.getStockPorCliente(code, '__TOTAL__', {
+      getStockFisico: getStockDisponibleVenta, ..._reducir(code), ..._totales,
+    }, { now: ahora });
+    return { hasData: true, fisico: pc.fisico, sobrante: pc.disponibleReal };
+  };
+  const _stockRecorriendo = (code) => {
     const stk = (typeof _revisionStockFor === 'function') ? _revisionStockFor(code) : { hasData: false };
     if (!stk.hasData || typeof window.getStockPorCliente !== 'function') {
       return { hasData: !!stk.hasData, fisico: 0, sobrante: Math.max(Number(stk.disponible) || 0, 0) };
@@ -22061,7 +22123,9 @@ function _renderWaitlistDisponibleCard(list){
   const getPrice = (code) => (typeof getDefaultPrice === 'function') ? (getDefaultPrice(code) || 0) : 0;
   let r;
   try {
-    r = _sum.computeDisponibleConStockTotal(list, { getSkuStock, firmesIndex, getPrice });
+    r = _sum.computeDisponibleConStockTotal(list, {
+      getSkuStock: _conIndice ? _stockPorIndice : _stockRecorriendo, firmesIndex, getPrice,
+    });
   } catch (e) {
     console.warn('[slft-wl-disp] calculo fallo', e);
     card.style.display = 'none';
