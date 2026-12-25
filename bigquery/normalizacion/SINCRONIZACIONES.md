@@ -79,7 +79,10 @@ historial, la carga de facturas cada 5 minutos aparece como "Cloud Run".
 | sap_invoices_raw, sap_credit_notes_raw | `syncInvoicesBqIncrementalCF` (`functions/index.js`, `functions/core/sync-invoices-bq-incremental-core.js`) | cada 5 minutos | solo novedades: `UpdateDate` desde ayer; borra e inserta por `doc_entry` y rango de `doc_date` en una transacción; solo los documentos cuya huella cambió, con repaso completo cada 6 h | sap_invoices_delta_stage y sap_credit_notes_delta_stage (no se borran) | ⚠ staging → fct_venta_linea y fct_documento_venta. Es la demora máxima que hoy ve la app (5 min): el modelo tiene que igualarla |
 | shimano_stg.sap_facturas_lineas, sap_notas_credito_lineas (**preparadas, sin crear**) | `stagingAppBqCF` (`functions/core/staging-sap-core.js`) | cada 5 minutos, solo si cambió la tabla cruda; a las 23, control de todas | solo novedades: compara `_sync_timestamp` y cantidad de líneas por `doc_entry`; borra e inserta en una transacción los documentos distintos; con más de 1.000 distintos (carga completa de la noche) se rearma | – | staging de fct_venta_linea y fct_documento_venta. Suma hasta 5 minutos a la demora de la tabla cruda: antes de que la app la lea (etapa 5) hay que encadenarla a la carga |
 | client_applications_vigente | `refrescarVigentesBqCF` (`functions/core/vigentes-bq-core.js`) | cada 60 minutos, solo si cambió el historial de Firestore; a las 23 siempre | todo (se recrea desde client_applications_raw_raw_latest) | – | ⚠ staging de la app (etapa 2), para no armarla dos veces |
-| shimano_stg.app_pedidos (**preparada, sin desplegar**) | `stagingAppBqCF` (`functions/core/staging-app-core.js`) | cada 5 minutos; a las 23, control contra el historial | solo novedades: `APPENDS` sobre pedidos_raw_raw_changelog y MERGE por `document_name`; se rearma completa si el control da diferencias o si pasaron 6 días sin correr | – | staging de fct_pedido_app_linea y fct_backorder_diario. pedidos_raw_raw_changelog sigue como crudo |
+| shimano_stg.app_pedidos | `stagingAppBqCF` (`functions/core/staging-app-core.js`) | cada 5 minutos; a las 23, control contra el historial | solo novedades: `APPENDS` sobre pedidos_raw_raw_changelog y MERGE por `document_name`; se rearma completa si el control da diferencias o si pasaron 6 días sin correr | – | staging de fct_pedido_app_linea y fct_backorder_diario. pedidos_raw_raw_changelog sigue como crudo |
+| shimano_stg.app_visitas | `stagingAppBqCF` (`functions/core/staging-app-core.js`) | cada 5 minutos; a las 23, control contra el historial | igual que app_pedidos, sobre visits_raw_raw_changelog | – | staging de las visitas. visits_raw_raw_changelog sigue como crudo |
+| shimano_stg.app_clientes, app_rendiciones, app_campanias (**preparadas, sin desplegar**) | `stagingAppBqCF` (`functions/core/staging-app-core.js`) | cada 5 minutos; a las 23, control contra el historial | igual que app_pedidos, sobre client_master, rendiciones y campaigns_raw_raw_changelog. En clientes la clave es `document_id`: 2 clientes con acentos tienen dos `document_name` | – | staging de dim_cliente y map_cliente_vendedor, fct_rendicion y dim_campania. Los historiales siguen como crudo |
+| shimano_stg.app_altas (**vista preparada, sin crear**) | la mantiene `refrescarVigentesBqCF`, a través de client_applications_vigente | la de client_applications_vigente | vista, no copia datos. No trae las altas borradas | – | staging de dim_lead. fct_lead_evento sale del historial, que sí tiene los borrados |
 | recomendados_historial | `calcularRecomendadosCF` | todos los días a las 05:00 | reemplaza la partición del día | – | **El plan no la menciona**: es de la app, quedaría fuera del modelo |
 
 ## 3. Otros procesos automáticos
@@ -117,3 +120,15 @@ Hay que tener en cuenta lo siguiente:
 - `shimano_app.sap_clients_raw_raw_changelog` y `sap_clients_raw_raw_latest` los escribía la instancia `sap-clients-bq` de la extensión. Se desinstaló el 23/12/2026, antes de dar de baja los dos objetos.
 - `shimano_app.campaigns_raw_raw_latest` la mantiene la instancia `campaigns-bq`, que sigue en uso. Por eso salió de la lista de la etapa 1.
 - `firestore_export.*` no lo escribe ninguna instancia: las 6 instancias activas exportan a `shimano_app`. La de `sap_clients` y las 4 viejas con error se desinstalaron el 23/12/2026.
+
+## 6. Qué no lleva tabla de staging (24/12/2026)
+
+Estas tablas crudas ya vienen con una fila por línea y sin claves repetidas (medido el 24/12/2026:
+0 repetidos en todas), y la carga las reemplaza por clave. Una copia en `shimano_stg` no agregaría
+nada: las etapas 3 y 4 las leen directo.
+
+- Cobros: sap_incoming_payments_raw, sap_incoming_payment_invoices_raw, sap_payment_checks_raw, sap_deposits_raw y sap_deposit_checks_raw.
+- Copias completas de la app, sin historial de cambios: waitlist_raw, targets_raw y vdi_target_altas_raw. No tienen marca de borrado: lo borrado deja de figurar.
+- Maestros de SAP: sap_bp_raw, sap_items_raw, sap_items_bike_raw, sap_banks_raw y sap_tipo_cambio_raw.
+
+Las ofertas (sap_quotations_raw) tampoco llevan staging, por la regla 9. Su carga sigue como hoy.
