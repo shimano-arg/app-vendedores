@@ -146,6 +146,8 @@ describe('tablas del modelo', () => {
       const leidas = new Set(
         [...leerSelect(m.tabla).matchAll(/`app-vendedores-shimano\.(\w+\.\w+)`/g)].map((x) => x[1])
       );
+      // Vista con la lista escrita adentro: no tiene tabla de origen.
+      leidas.delete('shimano_app.dim_intercompany');
       // app_altas es una vista: su fecha es la de la tabla que lee.
       if (leidas.delete('shimano_stg.app_altas'))
         leidas.add('shimano_app.client_applications_vigente');

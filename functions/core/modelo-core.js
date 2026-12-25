@@ -62,6 +62,36 @@ export const MODELOS = [
       'Depósitos de SAP: una fila por código. vendible = TRUE solo en el 11 (Pesca) y el 10 (Bike), regla 8 de REGLAS.md (22/12/2026).',
     fuentes: ['shimano_app.sap_items_raw'],
   },
+  {
+    tabla: 'dim_geografia',
+    clave: ['provincia_codigo'],
+    descripcion: 'Provincias: código INDEC, nombre único sin acentos y región.',
+    fuentes: [],
+  },
+  {
+    tabla: 'map_cliente_vendedor',
+    clave: ['card_code'],
+    descripcion:
+      'Vendedor actual de cada cliente y de dónde sale: la app en Pesca, SAP en Bike. Es la única respuesta a quién es el vendedor de un cliente. A_DEFINIR = lo tiene que decidir una persona. Reglas 4, 6, 10 y 11 de REGLAS.md (22/12/2026).',
+    fuentes: [
+      'shimano_app.client_applications_vigente',
+      'shimano_app.sap_bp_raw',
+      'shimano_model.map_cliente_vendedor_decision',
+      'shimano_model.map_vendedor_alias',
+      'shimano_stg.app_clientes',
+    ],
+  },
+  {
+    tabla: 'dim_vendedor',
+    clave: ['vendedor_key'],
+    descripcion:
+      'Vendedores: una fila por persona (de la app o solo de SAP) y los grupos Sin asignar, A definir, Empleado y Empresa del grupo. Reglas 10 y 11 de REGLAS.md (22/12/2026).',
+    fuentes: [
+      'shimano_app.sap_sales_persons_raw',
+      'shimano_app.vendedores_dim',
+      'shimano_model.map_vendedor_alias',
+    ],
+  },
 ];
 
 /** @param {string} tabla */
