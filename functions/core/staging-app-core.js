@@ -20,10 +20,24 @@ import { horaArgentina } from './vigentes-bq-core.js';
 
 const PROYECTO = 'app-vendedores-shimano';
 
-/** Colecciones con staging. Se suman de a una, después del control de cada una. */
+/**
+ * Colecciones con staging. Se suman de a una, después del control de cada una.
+ * Las altas no van acá: su staging es la vista app_altas sobre
+ * client_applications_vigente, que mantiene refrescarVigentesBqCF.
+ */
 export const COLECCIONES = [
   { nombre: 'pedidos', historial: 'pedidos_raw_raw_changelog', tabla: 'app_pedidos' },
   { nombre: 'visitas', historial: 'visits_raw_raw_changelog', tabla: 'app_visitas' },
+  {
+    nombre: 'clientes',
+    historial: 'client_master_raw_raw_changelog',
+    tabla: 'app_clientes',
+    // La extensión escribió mal el document_name de 2 clientes con acentos: por
+    // nombre figuran dos veces. El document_id está bien.
+    clave: 'document_id',
+  },
+  { nombre: 'rendiciones', historial: 'rendiciones_raw_raw_changelog', tabla: 'app_rendiciones' },
+  { nombre: 'campanias', historial: 'campaigns_raw_raw_changelog', tabla: 'app_campanias' },
 ];
 
 /** Se vuelve a leer este tramo ya leído: el MERGE no repite ni pisa lo más nuevo. */
@@ -32,10 +46,14 @@ export const MARGEN_MS = 10 * 60 * 1000;
 export const MAX_ATRASO_MS = 6 * 24 * 60 * 60 * 1000;
 const HORA_CONTROL = 23;
 
-/** @typedef {{nombre: string, historial: string, tabla: string}} Coleccion */
+/**
+ * `clave`: columna que identifica al documento; si falta, document_name.
+ * @typedef {{nombre: string, historial: string, tabla: string, clave?: string}} Coleccion
+ */
 
 const historial = (/** @type {Coleccion} */ c) => `\`${PROYECTO}.shimano_app.${c.historial}\``;
 const tabla = (/** @type {Coleccion} */ c) => `\`${PROYECTO}.shimano_stg.${c.tabla}\``;
+const clave = (/** @type {Coleccion} */ c) => c.clave || 'document_name';
 
 /** @param {Coleccion} c */
 export function sqlRearmar(c) {
@@ -48,7 +66,7 @@ AS SELECT
   CURRENT_TIMESTAMP() AS _loaded_at
 FROM ${historial(c)}
 WHERE TRUE
-QUALIFY ROW_NUMBER() OVER (PARTITION BY document_name ORDER BY timestamp DESC, event_id DESC) = 1`;
+QUALIFY ROW_NUMBER() OVER (PARTITION BY ${clave(c)} ORDER BY timestamp DESC, event_id DESC) = 1`;
 }
 
 /** @param {Coleccion} c @param {number} desdeMs */
@@ -62,16 +80,18 @@ export function sqlHayNovedades(c, desdeMs) {
 
 /** @param {Coleccion} c @param {number} desdeMs */
 export function sqlNovedades(c, desdeMs) {
+  const k = clave(c);
+  const otra = k === 'document_id' ? 'document_name' : 'document_id';
   return `MERGE ${tabla(c)} t
 USING (
   SELECT document_name, document_id, timestamp, event_id, operation, data, old_data
   FROM ${agregado(c, desdeMs)}
   WHERE TRUE
-  QUALIFY ROW_NUMBER() OVER (PARTITION BY document_name ORDER BY timestamp DESC, event_id DESC) = 1
+  QUALIFY ROW_NUMBER() OVER (PARTITION BY ${k} ORDER BY timestamp DESC, event_id DESC) = 1
 ) s
-ON t.document_name = s.document_name
+ON t.${k} = s.${k}
 WHEN MATCHED AND s.timestamp > t.timestamp THEN UPDATE SET
-  document_id = s.document_id, timestamp = s.timestamp, event_id = s.event_id,
+  ${otra} = s.${otra}, timestamp = s.timestamp, event_id = s.event_id,
   operation = s.operation, data = s.data, old_data = s.old_data,
   borrado = s.operation = 'DELETE', _loaded_at = CURRENT_TIMESTAMP()
 WHEN NOT MATCHED THEN INSERT
@@ -89,11 +109,11 @@ VALUES
 export function sqlControl(c, hastaMs) {
   return `SELECT COUNT(*) AS n
 FROM (
-  SELECT document_name, MAX(timestamp) AS ultimo
+  SELECT ${clave(c)}, MAX(timestamp) AS ultimo
   FROM ${historial(c)}
-  GROUP BY document_name
+  GROUP BY ${clave(c)}
 ) h
-FULL OUTER JOIN ${tabla(c)} t USING (document_name)
+FULL OUTER JOIN ${tabla(c)} t USING (${clave(c)})
 WHERE h.ultimo IS DISTINCT FROM t.timestamp
   AND IFNULL(h.ultimo < TIMESTAMP '${new Date(hastaMs).toISOString()}', TRUE)`;
 }
