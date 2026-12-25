@@ -18,6 +18,8 @@
  * traduce el resultado a `HttpsError`.
  */
 
+import { normalizeRole } from './rol-efectivo.js';
+
 /** Roles que pueden operar pedidos, stock en vivo y OCR. */
 export const APPROVED_ROLES = Object.freeze(new Set(['vendedor', 'interno', 'gerente', 'admin']));
 
@@ -46,17 +48,7 @@ export const ROLE_CHECK_UNAVAILABLE_MESSAGE =
 export const USER_DISABLED_MESSAGE =
   'Tu usuario está deshabilitado. Si creés que es un error, avisale a Mariano.';
 
-/**
- * Normaliza un rol crudo (trim + minúsculas). Solo acepta string: cualquier
- * otro tipo (array, objeto, número, booleano) devuelve '' y nunca coincide
- * con un rol aprobado. Evita que `['admin']` pase por `String(['admin'])`.
- * @param {unknown} role
- * @returns {string}
- */
-export function normalizeRole(role) {
-  if (typeof role !== 'string') return '';
-  return role.trim().toLowerCase();
-}
+export { normalizeRole };
 
 /**
  * Deduplicación del registro de rechazos en `operations_log`.
