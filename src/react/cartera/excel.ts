@@ -35,7 +35,6 @@ const fila = (c: ClienteCartera) => [
   c.cardCode || '',
 ];
 
-// biome-ignore lint/suspicious/noExplicitAny: ExcelJS se carga del CDN, sin tipos.
 export function armarLibro(ExcelJS: any, vendedor: string, doc: DocCartera, vista: Vista) {
   const filtro = TARJETAS.find((t) => t.filtro === vista.filtro)?.nombre ?? 'Todos';
   const libro = new ExcelJS.Workbook();

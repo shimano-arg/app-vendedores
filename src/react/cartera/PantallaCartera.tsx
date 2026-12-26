@@ -234,7 +234,6 @@ export function PantallaCartera({ datos, propio, apertura, onCerrar, onFalla }: 
               <thead>
                 <tr>
                   {COLUMNAS.map(({ nombre, orden, alineado }) => (
-                    // biome-ignore lint/a11y/useKeyWithClickEvents: igual que la pantalla vieja.
                     <th
                       key={nombre}
                       style={{ textAlign: alineado, cursor: orden ? 'pointer' : undefined }}
@@ -270,7 +269,6 @@ const NUMERO: CSSProperties = {
 
 function Fila({ c }: { c: ClienteCartera }) {
   return (
-    // biome-ignore lint/a11y/useKeyWithClickEvents: igual que la pantalla vieja.
     <tr
       style={{ cursor: 'pointer', borderBottom: '1px solid var(--border-light)' }}
       onMouseEnter={fondo('var(--bg-hover)')}
