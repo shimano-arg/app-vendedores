@@ -145,6 +145,9 @@ Las escrituras del proceso no se pueden reducir: los "días sin compra" cambian 
 - Tiene de dónde ahorrar: hoy baja las cinco colecciones completas en cada carga, aunque se mire una sola
   pestaña.
 
+**En contra:** la ve muy poca gente, así que mejora poco el día a día de los vendedores. Sirve para dejar
+probado el camino con riesgo mínimo antes de una pantalla que escriba datos.
+
 **Descartadas:** los tableros de ventas y Forecast (esperan tablas de BigQuery); Rendiciones, Visitas y
 Rutas (escriben datos y usan fotos o trabajo sin señal: conviene llegar con más práctica); Campañas (chica,
 pero escribe); Master Clientes (no se toca).
