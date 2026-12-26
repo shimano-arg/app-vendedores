@@ -167,6 +167,7 @@ import { acquireSession, releaseSession } from './core/sap-sl-session.js';
 // v964 (2026-09-17): auto-cancel SQ expiradas (Fase B shadow + Fase C active).
 import { runSqCancelExpired, runSqCancelManualBulk } from './core/sq-cancel-core.js';
 import { refrescarStaging } from './core/staging-app-core.js';
+import { refrescarStagingSap, unirResultados } from './core/staging-sap-core.js';
 import { codigosConMinusculas } from './core/stock-sku-lookup.js';
 import { checkStockSyncStale } from './core/stock-sync-alert-core.js';
 // §63 Fase 3 Capa 1 (2026-10-23 v1444): sync stock scheduled nativo
@@ -384,9 +385,10 @@ export const refrescarVigentesBqCF = onSchedule(
 
 /**
  * Etapa 2 de la normalización de BigQuery: última versión de cada documento de
- * la app en shimano_stg, leyendo solo lo nuevo del historial.
- * Ver functions/core/staging-app-core.js.
- * Interruptor: app_config/feature_flags.staging_app_disabled.
+ * la app en shimano_stg, leyendo solo lo nuevo del historial, y las líneas de
+ * los documentos de SAP que cambiaron.
+ * Ver functions/core/staging-app-core.js y functions/core/staging-sap-core.js.
+ * Interruptores: app_config/feature_flags.staging_app_disabled y staging_sap_disabled.
  */
 export const stagingAppBqCF = onSchedule(
   {
@@ -400,18 +402,26 @@ export const stagingAppBqCF = onSchedule(
   },
   conEstado('stagingAppBq', async () => {
     const db = getFirestore();
-    const estadoRef = db.doc('app_config/staging_app_bq');
     const flagsSnap = await db.doc('app_config/feature_flags').get();
     const { BigQuery } = await import('@google-cloud/bigquery');
     const bq = new BigQuery({ projectId: 'app-vendedores-shimano' });
     const t0 = Date.now();
-    const r = await refrescarStaging({
-      consultar: async (sql) => (await bq.query({ query: sql, location: 'southamerica-east1' }))[0],
-      leerEstado: async () => (await estadoRef.get()).data(),
-      guardarEstado: (e) => estadoRef.set(e, { merge: true }).then(() => undefined),
-      flags: flagsSnap.data() || {},
-      nowMs: t0,
-    });
+    const deps = (/** @type {string} */ docEstado) => {
+      const estadoRef = db.doc(docEstado);
+      return {
+        consultar: async (/** @type {string} */ sql) =>
+          (await bq.query({ query: sql, location: 'southamerica-east1' }))[0],
+        leerEstado: async () => (await estadoRef.get()).data(),
+        guardarEstado: (/** @type {any} */ e) =>
+          estadoRef.set(e, { merge: true }).then(() => undefined),
+        flags: flagsSnap.data() || {},
+        nowMs: t0,
+      };
+    };
+    const r = unirResultados([
+      await refrescarStaging(deps('app_config/staging_app_bq')),
+      await refrescarStagingSap(deps('app_config/staging_sap_bq')),
+    ]);
     console.log('stagingAppBqCF', { ...r, durMs: Date.now() - t0 });
     return r;
   })
