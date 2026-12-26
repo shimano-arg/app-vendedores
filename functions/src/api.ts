@@ -19,7 +19,7 @@ interface Base {
   };
 }
 export interface DepsManejador {
-  auth: { verifyIdToken(token: string): Promise<{ uid: string }> };
+  auth: { verifyIdToken(token: string, revisarRevocada: boolean): Promise<{ uid: string }> };
   db: Base;
   origenes: string[];
 }
@@ -36,7 +36,7 @@ export function crearManejador({ auth, db, origenes }: DepsManejador) {
 
   const app = crearApi({
     origenes,
-    verificarToken: async (token) => (await auth.verifyIdToken(token)).uid,
+    verificarToken: async (token) => (await auth.verifyIdToken(token, true)).uid,
     leerRol: (uid) => datos(db.collection('roles').doc(uid).get()),
     leerInterruptores: async () => {
       if (!guardado || guardado.hasta < Date.now()) {

@@ -40,7 +40,11 @@ const db = {
   }),
 };
 const auth = {
-  verifyIdToken: async (t) => {
+  verifyIdToken: async (t, revisarRevocada) => {
+    if (t.startsWith('revocada-')) {
+      if (revisarRevocada) throw Object.assign(new Error('x'), { code: 'auth/id-token-revoked' });
+      return { uid: t.slice(9) };
+    }
     if (!t.startsWith('ok-'))
       throw Object.assign(new Error('x'), { code: 'auth/id-token-expired' });
     return { uid: t.slice(3) };
@@ -184,4 +188,9 @@ describe('sesión, interruptor y errores', () => {
       null
     );
   });
+});
+
+it('una sesión revocada o de una cuenta deshabilitada no entra', async () => {
+  const r = await pedir('/v1/cartera', 'revocada-admin');
+  expect(r.status).toBe(401);
 });
