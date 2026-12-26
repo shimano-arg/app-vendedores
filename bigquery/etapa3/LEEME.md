@@ -7,6 +7,18 @@
 - Antes de reemplazar una tabla controla la nueva: clave única, sin claves vacías y sin perder más del 5 % de las filas. Si falla, queda la anterior y la corrida figura con error. Las tablas con `puedeAchicarse` no llevan freno de filas: ahí la gente borra desde la app.
 - **Se rearman enteras a propósito:** son catálogos chicos cuya fuente en SAP también se recarga entera. Comparar fila por fila leería lo mismo.
 
+## Tablas que se editan a mano
+`map_vendedor_alias`, `map_provincia_alias`, `map_cliente_vendedor_decision` y `map_zona_regla`. Se siembran una vez desde los objetos de hoy y la función solo las lee. **El repo es público:** los clientes asignados a mano se leen de la vista actual y nunca se escriben acá.
+
+## Vendedor, provincia y zona de un cliente
+- **Vendedor** (`map_cliente_vendedor`), primera condición que se cumple: decisión a mano, empresa del grupo, cuenta EMPL, la app en Pesca (alta aprobada y después maestro), SAP en Bike. Tiene una fila por cliente y división (`PESCA` o `BIKE`): los de división 3 tienen dos (decidido el 25/12/2026). Si una de las dos no da un vendedor, queda `A_DEFINIR`.
+- En `dim_cliente`, `vendedor_pesca_key` y `vendedor_bike_key` son para las ventas, según el artículo. `vendedor_key` es el de la cartera: el único que tiene o, en división 3, el de Pesca (decidido el 25/12/2026).
+- Una persona, una clave: la de la app o, si no la usa, `SAP_<código>`. Los códigos 19 y -1 son `SIN_ASIGNAR`.
+- **Provincia:** alta de la app, maestro de la app, SAP.
+- **Zona:** reglas de `v_dim_zona_cliente`, sin cambios (decidido el 25/12/2026). Usa el vendedor de Pesca.
+
+Para listar los clientes a definir: `SELECT card_code FROM shimano_model.map_cliente_vendedor WHERE vendedor_key = 'A_DEFINIR'`. Se resuelven con una fila en `map_cliente_vendedor_decision`.
+
 ## Orden para crearlas (cada paso con su OK)
 0. Tener la etapa 2 completa en producción: varias tablas leen `shimano_stg`.
 1. `00_dataset.sql`.
@@ -23,3 +35,8 @@
 ## Pendiente antes de que alguien la lea
 - La función escribe su resultado solo en el registro. La fila en el Panel de Control (`src/pure/sync-status.js`) cambia la app: va con una versión.
 - El nombre de los depósitos no está en BigQuery y `es_habil` no descuenta feriados.
+- `dim_vendedor` necesita `sap_sales_persons_raw`, que crea otro PR.
+- `vendor_overrides` (reasignar por zona en la app) gana sobre el alta en el servidor, pero vive solo en Firestore: el modelo no la ve.
+- `app_altas` se actualiza cada 60 minutos: una reasignación de vendedor tarda eso en llegar.
+- `dim_cliente` no agrega los clientes que solo están en documentos; hoy es uno, solo en cobros. Se resuelve en la etapa 4.
+- Las empresas del grupo se leen de la vista `dim_intercompany`. Antes de darla de baja (etapa 6) hay que pasar esa lista a una tabla.
