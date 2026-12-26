@@ -63,14 +63,16 @@ Las decisiones 4 a 8 son de los pasos 2 y 3: valen cuando se unan esos PR.
 
 ### 6. Interruptor para un solo usuario
 - `cartera_react_enabled` acepta `true`, `false` o una lista de uid. Cualquier otro valor es apagado.
-- Se lee la copia local que la app ya pidió al entrar: no demora ni suma lecturas. Con la app abierta
-  más de 10 minutos se relee al reabrir Cartera y, si está apagado, vuelve a la vieja en ese momento.
-- **Consecuencia al apagarlo:** pasados 10 minutos, la próxima vez que alguien abre Cartera ya ve la vieja.
-  Si la tiene en pantalla, la sigue viendo hasta que la cierre.
+- La decisión queda anotada en el equipo, por usuario. Al abrir se usa la anotada, sin esperar, y los
+  interruptores se releen cuando ya llegaron los datos: Firestore atiende de a una lectura y esperarlos
+  demoraba la lista.
+- **Consecuencia:** al prenderlo, cada uno ve la nueva desde su segunda visita. Al apagarlo, la próxima
+  apertura muestra la nueva un momento y vuelve sola a la vieja; con la app abierta tarda hasta 10 minutos
+  en enterarse.
 - Al cambiar la sesión se empieza de cero, con las dos pantallas.
 
 ### 7. React se guarda una vez y la primera apertura usa la pantalla vieja
-- **Motivo:** bajar React al abrir hacía esperar 0,9 s en vez de 0,3 s la primera vez. Como las dos
+- **Motivo:** bajar React al abrir hacía esperar más del doble la primera vez. Como las dos
   pantallas son iguales, si React todavía no está guardado se abre la vieja y se baja de fondo.
 - React va en un cache propio, con la versión en el nombre del archivo: no se vuelve a bajar con cada
   versión de la app. La pantalla (5 KB) va con el resto de los archivos.
@@ -111,20 +113,30 @@ No hay cambio de formato ni de lugar de los datos: volver atrás no requiere mig
 | Duración del proceso de las 4 AM | 9,5 s | Pendiente de la primera corrida real | Registro de la función |
 
 ### Pantalla
-Red de celular (80 ms, 5 Mbps), procesador 4 veces más lento, datos inventados en el emulador, mediana
-de 3 (`scripts/migracion/medir-cartera.mjs`). La base es la app anterior a la migración.
+Red de celular (80 ms, 5 Mbps), datos inventados en el emulador, desde que se toca el botón hasta que la
+lista queda dibujada (`scripts/migracion/medir-cartera.mjs`). Formato: hoy → React.
 
-| Caso | Tiempo hasta ver la lista | KB de código | Carteras leídas |
-|---|---|---|---|
-| Vendedor, primera vez | 270 → 199 ms | 0 → 67 (de fondo, una sola vez) | 1 → 1 |
-| Vendedor, primera del día | 270 → 360 ms | 0 → 0 | 1 → 1 |
-| Vendedor, otra visita del día | 238 → 271 ms | 3,4 → 3,6 | 1 → 0 |
-| Administrador, primera vez | 576 → 413 ms | 0 → 67 (de fondo, una sola vez) | 8 → 8 |
-| Administrador, primera del día | 576 → 470 ms | 0 → 0 | 8 → 7 |
-| Administrador, otra visita del día | 493 → 457 ms | 3,4 → 3,6 | 8 → 7, y 0 desde la siguiente |
+| Caso | Velocidad de PC | Celular lento (procesador 4 veces más lento) |
+|---|---|---|
+| Vendedor, primera vez (abre la vieja) | 0,19 → 0,20 s | 1,6 → 1,6 s |
+| Vendedor, ya usada varias veces | sin medir | 1,5 → 1,8 a 2,1 s |
+| Vendedor, primera del día | 0,19 → 0,29 s | 1,6 → 2,2 a 2,4 s |
+| Administrador, otra visita | 0,33 → 0,36 s | 2,3 → 2,9 s |
 
-Llamadas a funciones: ninguna, antes y después. Las diferencias de menos de 0,1 s son del orden de la
-variación entre corridas.
+| Medida | Hoy | React |
+|---|---|---|
+| Carteras leídas, vendedor | 1 por visita | 1 en la primera del día, 0 después |
+| Carteras leídas, administrador | 8 por visita | 7 en la primera del día, 0 después (esto último, por prueba unitaria) |
+| KB de código | 0 | 67, una sola vez y de fondo |
+| Llamadas a funciones | 0 | 0 |
+
+**La condición de velocidad no se cumple en celulares lentos: la pantalla no se publica así.** El costo
+que queda es preparar React (unos 0,4 s de procesador lento), que se paga una vez por carga de la página:
+reabrir Cartera ya no lo paga, y otra pantalla en React tampoco. Se probó pedir los datos antes que React,
+no esperar los interruptores y releerlos al final; cada cosa bajó el tiempo, pero no alcanza.
+
+**Opción que queda:** preparar React cuando la app está quieta, solo para quien tenga la pantalla prendida.
+Necesita un cambio chico fuera de Cartera y va contra "React se carga al abrir Cartera": espera decisión.
 
 ### Diseño
 116 capturas (computadora y celular; cada filtro, cada orden, buscador, sin resultados, cargando, error,

@@ -291,5 +291,7 @@ export const guardarReact = (pagina) =>
   pagina.evaluate(async () => {
     const c = await caches.open('shimano-react-19-3-1');
     await c.add('./chunks/react-19-3-1.js');
+    const { uid } = window.firebase.auth().currentUser;
+    localStorage.setItem('cartera_react', JSON.stringify({ uid, react: true }));
   });
 export const abrir = (pagina) => pagina.evaluate(() => void window.openCarteraModal());

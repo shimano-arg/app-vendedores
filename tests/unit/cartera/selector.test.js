@@ -12,6 +12,7 @@ async function preparar({
   chunk,
   cache,
   abiertaHace = 0,
+  guardada,
 } = {}) {
   vi.resetModules();
   const cajas = { hijos: ['viejo-1', 'viejo-2'] };
@@ -47,7 +48,22 @@ async function preparar({
       },
     }),
   });
-  vi.stubGlobal('localStorage', { getItem: () => null, setItem() {} });
+  const local = {};
+  app.local = local;
+  // Por defecto, lo que quedó anotado de la visita anterior coincide con los interruptores.
+  const react = flags?.cartera_react_enabled;
+  local.cartera_react = JSON.stringify(
+    guardada ?? {
+      uid: 'u1',
+      react: react === true || (Array.isArray(react) && react.includes('u1')),
+    }
+  );
+  vi.stubGlobal('localStorage', {
+    getItem: (k) => local[k] ?? null,
+    setItem: (k, v) => {
+      local[k] = v;
+    },
+  });
   vi.stubGlobal('caches', {
     open: async () => ({ match: async () => (guardado ? {} : undefined) }),
     delete: app.borrarCache,
@@ -71,15 +87,15 @@ async function preparar({
           (async (o) => {
             const valor = o?.source === 'server' ? app.servidor : app.flags;
             if (valor instanceof Error) throw valor;
-            return { data: () => valor };
+            return { data: () => valor, metadata: { fromCache: o?.source === 'cache' } };
           }),
       }),
       collection: () => ({
-        get: async () => ({ docs: [] }),
+        get: async () => ({ docs: [], metadata: { fromCache: false } }),
         doc: (id) => ({
           get: async () => {
             app.leidos.push(id);
-            return { exists: true, data: () => DOC };
+            return { exists: true, data: () => DOC, metadata: { fromCache: false } };
           },
         }),
       }),
@@ -135,17 +151,57 @@ describe('qué pantalla abre', () => {
     await preparar({ flags: { cartera_react_enabled: true }, guardado: false });
     await app.abrir();
     await app.abrir();
+    await vi.advanceTimersByTimeAsync(0);
     expect(app.vieja).toHaveBeenCalledTimes(2);
     expect(app.pantalla.mostrar).not.toHaveBeenCalled();
     expect(app.fetch.mock.calls).toEqual([['./chunks/react-19-3-1.js']]);
   });
 
-  it('si no se pueden leer los interruptores, no espera más de 2 segundos', async () => {
-    await preparar({ cache: () => new Promise(() => {}) });
-    const p = app.abrir();
-    await vi.advanceTimersByTimeAsync(2000);
-    await p;
+  it('la primera vez abre la vieja sin esperar los interruptores y anota la decisión', async () => {
+    let responder;
+    await preparar({
+      guardada: null,
+      guardado: false,
+      cache: () =>
+        new Promise((r) => {
+          responder = r;
+        }),
+    });
+    await app.abrir();
     expect(app.vieja).toHaveBeenCalledTimes(1);
+    expect(app.fetch).not.toHaveBeenCalled();
+    responder({
+      data: () => ({ cartera_react_enabled: ['u1', 'otro'] }),
+      metadata: { fromCache: true },
+    });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(app.fetch).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(app.local.cartera_react)).toMatchObject({ uid: 'u1', react: true });
+    expect(app.local.cartera_react).not.toContain('otro');
+  });
+
+  it('la decisión de otro usuario no vale', async () => {
+    await preparar({
+      flags: { cartera_react_enabled: ['otro'] },
+      guardada: { uid: 'otro', react: true },
+    });
+    await app.abrir();
+    expect(app.vieja).toHaveBeenCalledTimes(1);
+    expect(app.leidos).toEqual([]);
+  });
+
+  it('los datos se piden antes que los interruptores', async () => {
+    const orden = [];
+    await preparar({
+      flags: { cartera_react_enabled: true },
+      cache: async () => {
+        orden.push(`interruptores después de ${app.leidos.length} cartera`);
+        return { data: () => app.flags, metadata: { fromCache: true } };
+      },
+    });
+    await app.abrir();
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(orden).toEqual(['interruptores después de 1 cartera']);
   });
 });
 
@@ -216,12 +272,14 @@ describe('vuelta a la vieja', () => {
 
 describe('apagado con la app abierta hace rato', () => {
   const hora = 60 * 60_000;
-  it('la primera apertura no confía en la copia local', async () => {
+  it('la primera apertura pregunta al servidor y vuelve a la vieja enseguida', async () => {
     await preparar({ flags: { cartera_react_enabled: true }, abiertaHace: hora });
     app.servidor = { cartera_react_enabled: false };
     await app.abrir();
+    await vi.advanceTimersByTimeAsync(1000);
     expect(app.vieja).toHaveBeenCalledTimes(1);
-    expect(app.pantalla.mostrar).not.toHaveBeenCalled();
+    expect(app.cajas.hijos).toEqual(['viejo-1', 'viejo-2']);
+    expect(JSON.parse(app.local.cartera_react).react).toBe(false);
   });
 
   it('si no se pudo releer, se intenta de nuevo en la apertura siguiente', async () => {
@@ -245,6 +303,7 @@ describe('cambio de sesión', () => {
     await app.abrir();
     const anterior = props();
     app.uid = 'u2';
+    app.local.cartera_react = JSON.stringify({ uid: 'u2', react: true });
     window.userRole = 'vendedor';
     app.reiniciar();
     expect(app.pantalla.sacar).toHaveBeenCalledTimes(1);

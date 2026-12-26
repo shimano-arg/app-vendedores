@@ -9,7 +9,12 @@ import { VENDEDORES } from '../../shared/cartera/vista';
 import { prendidoPara } from '../../shared/interruptores';
 import { type DatosCartera, datosApi, datosFirestore } from './datos';
 
-type Interruptores = Record<string, unknown> | undefined;
+/** Lo que decidieron los interruptores para este usuario. */
+interface Decision {
+  react: boolean;
+  api: boolean;
+  minima: unknown;
+}
 type AbrirVieja = (vendedor?: string) => Promise<void> | void;
 interface Montada {
   caja: Element;
@@ -28,7 +33,7 @@ const REACT_URL = `./chunks/${REACT}.js`;
 const REVISION_MS = 10 * 60_000;
 /** Cuándo se leyeron del servidor por última vez. La app los lee al entrar. */
 let ultimaLectura = performance.timeOrigin;
-let flags: Interruptores;
+let decision: Decision | null = null;
 
 /** Más que esto bajando la pantalla nueva y se abre la vieja. */
 export const ESPERA_MAXIMA_MS = 6000;
@@ -62,35 +67,29 @@ export function reiniciarCarteraReact() {
 async function abrir(modal: HTMLElement, abrirVieja: AbrirVieja): Promise<void> {
   if (montada) {
     dibujar(montada);
-    revisarApagado();
+    if (leidosHaceMucho()) revisar(montada);
     return;
   }
-  if (modo === 'vieja') return abrirVieja();
   const uid = window.firebase?.auth?.().currentUser?.uid;
-  const mia = sesion;
-  await leerInterruptores();
-  if (mia !== sesion) return;
   const caja = modal.querySelector('.modal-box');
-  if (!caja || !uid || !prendidoPara(flags?.cartera_react_enabled, uid)) {
-    modo = 'vieja';
-    return abrirVieja();
-  }
-  // La primera vez se abre la vieja, que es igual, y React se baja atrás: nadie
-  // espera de más. Desde la próxima visita abre la nueva.
-  const guardado = await reactGuardado();
-  if (mia !== sesion) return;
-  if (!guardado) {
-    modo = 'vieja';
-    await abrirVieja();
-    fetch(REACT_URL).catch(() => {});
-    return;
-  }
+  if (modo === 'vieja' || !uid || !caja) return abrirVieja();
+  // Se decide con lo último que se supo, sin esperar. La lectura de los
+  // interruptores va después: Firestore atiende de a una y demoraría los datos.
+  decision = decisionGuardada(uid);
+  if (!decision?.react) return abrirViejaYPreparar(uid, abrirVieja);
+
+  const mia = sesion;
   try {
     const propio = window.userRole === 'vendedor' ? (window.assignedVendor ?? null) : undefined;
     const datos = crearDatos(uid);
-    // Los datos se piden ya, mientras baja React. Si fallan, lo informa la pantalla.
-    if (propio === undefined) datos.vendedores().catch(() => {});
-    else if (propio && VENDEDORES.has(propio)) datos.leer(propio).catch(() => {});
+    // Los datos se piden ya, mientras carga React. Si fallan, lo informa la pantalla.
+    let pedido: Promise<unknown> = Promise.resolve();
+    if (propio === undefined) pedido = datos.vendedores();
+    else if (propio && VENDEDORES.has(propio)) pedido = datos.leer(propio);
+    pedido = pedido.catch(() => {});
+    const guardado = await reactGuardado();
+    if (mia !== sesion) return;
+    if (!guardado) return abrirViejaYPreparar(uid, abrirVieja);
     await conLimite(
       Promise.all([REACT, 'cartera-react'].map((c) => window.loadChunk?.(c))),
       ESPERA_MAXIMA_MS
@@ -100,13 +99,30 @@ async function abrir(modal: HTMLElement, abrirVieja: AbrirVieja): Promise<void> 
     viejos.append(...caja.childNodes);
     montada = { caja, viejos, datos, propio, abrirVieja };
     modo = 'nueva';
-    dibujar(montada);
+    const esta = montada;
+    dibujar(esta);
+    // Recién con los datos en la mano: antes les sacaría lugar.
+    pedido.then(() => setTimeout(() => revisar(esta), 1000));
   } catch (e) {
     if (mia !== sesion) return;
     // Por si lo guardado estaba dañado: la próxima vez se baja de nuevo.
     caches.delete(REACT_CACHE).catch(() => {});
     return volverALaVieja(e, '', abrirVieja);
   }
+}
+
+/**
+ * Abre la vieja, que es igual, y deja todo listo para que la próxima visita abra
+ * la nueva si corresponde: la decisión anotada y React guardado. Nadie espera de más.
+ */
+async function abrirViejaYPreparar(uid: string, abrirVieja: AbrirVieja) {
+  modo = 'vieja';
+  await abrirVieja();
+  leerInterruptores(uid)
+    .then(async () => {
+      if (decision?.react && !(await reactGuardado())) await fetch(REACT_URL);
+    })
+    .catch(() => {});
 }
 
 function dibujar(m: Montada) {
@@ -162,36 +178,49 @@ const reactGuardado = () =>
 
 const documento = () => window.fbDb.doc('app_config/feature_flags');
 
-const leerDelServidor = async () => {
-  flags = (await documento().get({ source: 'server' })).data();
-  ultimaLectura = Date.now();
-};
 const leidosHaceMucho = () => Date.now() - ultimaLectura >= REVISION_MS;
 
-/** Recién entrado alcanza la copia local, sin demora ni lectura: la app ya los pidió. */
-async function leerInterruptores(): Promise<void> {
-  const local = async () => {
-    flags = (await documento().get({ source: 'cache' })).data();
-  };
-  await conLimite(
-    leidosHaceMucho() ? leerDelServidor() : local().catch(leerDelServidor),
-    2000
-  ).catch(
-    // Sin interruptores se abre la vieja.
-    () => {
-      flags = undefined;
-    }
-  );
+/** Solo la decisión de este usuario, no la lista de uid. */
+const CLAVE_DECISION = 'cartera_react';
+
+function decisionGuardada(uid: string): Decision | null {
+  try {
+    const d = JSON.parse(localStorage.getItem(CLAVE_DECISION) || 'null');
+    return d?.uid === uid ? d : null;
+  } catch {
+    return null;
+  }
 }
 
-/** Al reabrir la pantalla nueva: si la apagaron, vuelve a la vieja en ese momento. */
-function revisarApagado() {
-  if (!leidosHaceMucho()) return;
-  const m = montada;
+/** Recién entrado alcanza la copia local, sin sumar una lectura: la app ya los pidió. */
+async function leerInterruptores(uid: string): Promise<void> {
+  const mia = sesion;
+  const servidor = () => documento().get({ source: 'server' });
+  const d = await (leidosHaceMucho()
+    ? servidor()
+    : documento().get({ source: 'cache' }).catch(servidor));
+  if (mia !== sesion) return;
+  if (!d.metadata.fromCache) ultimaLectura = Date.now();
+  const flags = d.data();
+  decision = {
+    react: prendidoPara(flags?.cartera_react_enabled, uid),
+    api: flags?.cartera_api_enabled === true,
+    minima: flags?.cartera_foto_minima,
+  };
+  try {
+    localStorage.setItem(CLAVE_DECISION, JSON.stringify({ uid, ...decision }));
+  } catch {
+    // Sin lugar o en modo privado: se abre la vieja.
+  }
+}
+
+/** Con la nueva a la vista: si la apagaron, vuelve a la vieja en ese momento. */
+function revisar(m: Montada) {
+  if (montada !== m) return;
   const uid = window.firebase?.auth?.().currentUser?.uid;
-  leerDelServidor()
+  leerInterruptores(uid)
     .then(() => {
-      if (!m || montada !== m || prendidoPara(flags?.cartera_react_enabled, uid)) return;
+      if (montada !== m || decision?.react) return;
       reponerVieja();
       return m.abrirVieja();
     })
@@ -199,8 +228,8 @@ function revisarApagado() {
 }
 
 function crearDatos(uid: string): DatosCartera {
-  if (flags?.cartera_api_enabled !== true) {
-    return datosFirestore(window.fbDb, { uid, minima: () => flags?.cartera_foto_minima });
+  if (!decision?.api) {
+    return datosFirestore(window.fbDb, { uid, minima: () => decision?.minima });
   }
   const proyecto = window.firebase.app().options.projectId;
   return datosApi(`https://southamerica-east1-${proyecto}.cloudfunctions.net/api`, () =>
