@@ -186,6 +186,13 @@ describe('tablas del modelo', () => {
     }
   });
 
+  it('solo las tablas de campañas, que se borran desde la app, van sin freno de filas', () => {
+    expect(MODELOS.filter((m) => m.puedeAchicarse).map((m) => m.tabla)).toEqual([
+      'dim_campania',
+      'puente_campania_articulo',
+    ]);
+  });
+
   it('ningún archivo lleva códigos de clientes', () => {
     const conCodigo = /['"](C|EMPL)\d{8,11}['"]/;
     for (const f of readdirSync(carpeta)) {

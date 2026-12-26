@@ -135,12 +135,14 @@ export const MODELOS = [
     clave: ['campaign_id'],
     descripcion: 'Campañas comerciales vigentes en la app: fechas, alcance y objetivo.',
     fuentes: ['shimano_stg.app_campanias'],
+    puedeAchicarse: true,
   },
   {
     tabla: 'puente_campania_articulo',
     clave: ['campaign_id', 'item_code'],
     descripcion: 'Artículos de cada campaña de dim_campania.',
     fuentes: ['shimano_stg.app_campanias'],
+    puedeAchicarse: true,
   },
 ];
 
