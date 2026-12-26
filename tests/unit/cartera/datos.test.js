@@ -12,7 +12,7 @@ const foto = (dia = '2026-12-26', hora = '07:00:12') => ({
 /** Firestore de mentira: `local` es la copia del navegador; cuenta lo que va al servidor. */
 function base({ servidor = {}, local = {}, error, fromCache = false } = {}) {
   const pedidos = [];
-  const doc = (id, d) => ({ id, exists: Boolean(d), data: () => d });
+  const doc = (id, d) => ({ id, exists: Boolean(d), data: () => d, metadata: { fromCache } });
   return {
     pedidos,
     db: {
@@ -50,16 +50,42 @@ beforeEach(() => {
     },
   });
 });
+/** Lo que quedó anotado de una visita anterior de `uid`. */
+const yaPidio = (uid, ...vendedores) => {
+  guardado.cartera_pedidas = JSON.stringify({ uid, foto: '2026-12-26', vendedores });
+};
 const crear = (b, extra) => datosFirestore(b.db, { uid: 'u1', ahora: () => AHORA, ...extra });
 
 describe('datos desde Firestore', () => {
+  it('la copia local solo se usa si la pidió este usuario', async () => {
+    yaPidio('otro', 'PACHI');
+    const b = base({ local: { PACHI: foto() }, servidor: { PACHI: foto() } });
+    await crear(b).leer('PACHI');
+    expect(b.pedidos).toEqual(['PACHI']);
+    // En la visita siguiente ya es suya.
+    await crear(b).leer('PACHI');
+    expect(b.pedidos).toEqual(['PACHI']);
+    // Lo leído de a una no se confunde con la lista completa.
+    await crear(b).vendedores();
+    expect(b.pedidos).toEqual(['PACHI', 'todas']);
+  });
+
+  it('sin permiso, la copia de otro usuario no se muestra', async () => {
+    yaPidio('otro', 'PACHI');
+    const error = Object.assign(new Error('x'), { code: 'permission-denied' });
+    const b = base({ local: { PACHI: foto() }, error });
+    await expect(crear(b).leer('PACHI')).rejects.toBe(error);
+  });
+
   it('con la foto de hoy guardada no va al servidor', async () => {
+    yaPidio('u1', 'PACHI');
     const b = base({ local: { PACHI: foto() } });
     expect(await crear(b).leer('PACHI')).toEqual(foto());
     expect(b.pedidos).toEqual([]);
   });
 
   it('con una foto vieja o anterior al corte, la pide una sola vez', async () => {
+    yaPidio('u1', 'PACHI');
     const b = base({ local: { PACHI: foto('2026-12-25') }, servidor: { PACHI: foto() } });
     const datos = crear(b);
     expect((await datos.leer('PACHI')).snapshotDate).toBe('2026-12-26');
@@ -119,7 +145,7 @@ describe('datos desde Firestore', () => {
     ]);
     await datos.leer('PACHI');
     expect(b.pedidos).toEqual(['todas']);
-    expect(guardado.cartera_vendedores).not.toMatch(/clientes|ELEGIBLE/);
+    expect(guardado.cartera_pedidas).not.toMatch(/clientes|ELEGIBLE/);
 
     const otraVisita = base({ servidor });
     expect(await crear(otraVisita).vendedores()).toEqual(['JONATHAN', 'PACHI']);
@@ -131,11 +157,11 @@ describe('datos desde Firestore', () => {
   it('una lista vacía, atrasada o dañada no se guarda ni se usa', async () => {
     for (const servidor of [{}, { PACHI: foto('2026-12-25') }]) {
       await crear(base({ servidor })).vendedores();
-      expect(guardado.cartera_vendedores).toBeUndefined();
+      expect(guardado.cartera_pedidas).toBeUndefined();
     }
     await crear(base({ servidor: { PACHI: foto() }, fromCache: true })).vendedores();
-    expect(guardado.cartera_vendedores).toBeUndefined();
-    guardado.cartera_vendedores = '{mal';
+    expect(guardado.cartera_pedidas).toBeUndefined();
+    guardado.cartera_pedidas = '{mal';
     const b = base({ servidor: { PACHI: foto() } });
     expect(await crear(b).vendedores()).toEqual(['PACHI']);
   });

@@ -12,6 +12,7 @@ export interface DatosCartera {
 interface Foto {
   id: string;
   exists: boolean;
+  metadata: { fromCache: boolean };
   data(): unknown;
 }
 export interface FirestoreCartera {
@@ -58,8 +59,17 @@ function crearMemoria(ahora: () => Date, minima: () => unknown = () => null) {
   };
 }
 
-/** Solo nombres de vendedores: evita bajar todas las carteras otra vez el mismo día. */
-const CLAVE_LISTA = 'cartera_vendedores';
+/**
+ * Qué pidió este usuario al servidor desde la última foto. Solo nombres de
+ * vendedores. Evita repetir lecturas el mismo día, y la copia local de Firestore
+ * se usa únicamente para lo anotado acá.
+ */
+const CLAVE_PEDIDAS = 'cartera_pedidas';
+interface Pedidas {
+  vendedores: string[];
+  /** Se bajaron todas: `vendedores` es la lista para elegir. */
+  todas: boolean;
+}
 
 export function datosFirestore(
   db: FirestoreCartera,
@@ -68,39 +78,41 @@ export function datosFirestore(
   const coleccion = db.collection('cartera_vendor');
   const memoria = crearMemoria(ahora, minima);
 
-  const listaGuardada = (): string[] | null => {
+  const pedidas = (): Pedidas => {
     try {
-      const l = JSON.parse(localStorage.getItem(CLAVE_LISTA) || 'null');
-      return l?.uid === uid && l.foto === fotoEsperada(ahora()) && Array.isArray(l.vendedores)
-        ? elegibles(l.vendedores)
-        : null;
+      const p = JSON.parse(localStorage.getItem(CLAVE_PEDIDAS) || 'null');
+      if (p?.uid === uid && p.foto === fotoEsperada(ahora()) && Array.isArray(p.vendedores)) {
+        return { vendedores: elegibles(p.vendedores), todas: p.todas === true };
+      }
     } catch {
-      return null;
+      // Dañado: como si no hubiera nada.
+    }
+    return { vendedores: [], todas: false };
+  };
+  const anotar = (p: Pedidas) => {
+    try {
+      localStorage.setItem(
+        CLAVE_PEDIDAS,
+        JSON.stringify({ uid, foto: fotoEsperada(ahora()), ...p })
+      );
+    } catch {
+      // Sin lugar o en modo privado: se vuelve a pedir la próxima vez.
     }
   };
+  // Sin señal Firestore responde con lo que haya guardado: eso no cuenta como pedido.
+  const sirve = (f: { metadata: { fromCache: boolean } }, doc: DocCartera) =>
+    !f.metadata.fromCache && esFotoVigente(doc, ahora(), minima());
 
   return {
     vendedores: unPedidoPorVez(async () => {
-      const guardada = listaGuardada();
-      if (guardada) return guardada;
-      const { docs, metadata } = await coleccion.get();
-      const vendedores = elegibles(docs.map((d) => d.id));
-      // Sin señal Firestore responde con lo que haya guardado, que puede estar incompleto.
-      let vigentes = docs.length > 0 && !metadata.fromCache;
-      for (const d of docs) {
-        const doc = d.data() as DocCartera;
-        memoria.guardar(d.id, doc);
-        vigentes &&= esFotoVigente(doc, ahora(), minima());
-      }
-      if (vigentes) {
-        try {
-          localStorage.setItem(
-            CLAVE_LISTA,
-            JSON.stringify({ uid, foto: fotoEsperada(ahora()), vendedores })
-          );
-        } catch {
-          // Sin lugar o en modo privado: se vuelve a pedir la próxima vez.
-        }
+      const antes = pedidas();
+      if (antes.todas) return antes.vendedores;
+      const todas = await coleccion.get();
+      const docs = todas.docs.map((d) => [d.id, d.data() as DocCartera] as const);
+      for (const [id, doc] of docs) memoria.guardar(id, doc);
+      const vendedores = elegibles(docs.map(([id]) => id));
+      if (docs.length > 0 && docs.every(([, doc]) => sirve(todas, doc))) {
+        anotar({ vendedores, todas: true });
       }
       return vendedores;
     }),
@@ -109,14 +121,22 @@ export function datosFirestore(
       const enMemoria = memoria.buscar(vendedor);
       if (enMemoria !== undefined) return enMemoria;
       const ref = coleccion.doc(vendedor);
-      // La copia local de Firestore. Rechaza si no la tiene: no es un error.
-      const local = await ref.get({ source: 'cache' }).catch(() => null);
-      if (local?.exists) {
-        const doc = local.data() as DocCartera;
-        if (esFotoVigente(doc, ahora(), minima())) return memoria.guardar(vendedor, doc);
+      const antes = pedidas();
+      if (antes.vendedores.includes(vendedor)) {
+        // Rechaza si no tiene la copia: no es un error.
+        const local = await ref.get({ source: 'cache' }).catch(() => null);
+        if (local?.exists) {
+          const doc = local.data() as DocCartera;
+          if (esFotoVigente(doc, ahora(), minima())) return memoria.guardar(vendedor, doc);
+        }
       }
       const foto = await ref.get();
-      return memoria.guardar(vendedor, foto.exists ? (foto.data() as DocCartera) : null);
+      if (!foto.exists) return memoria.guardar(vendedor, null);
+      const doc = foto.data() as DocCartera;
+      if (sirve(foto, doc) && !antes.vendedores.includes(vendedor)) {
+        anotar({ ...antes, vendedores: [...antes.vendedores, vendedor] });
+      }
+      return memoria.guardar(vendedor, doc);
     }),
   };
 }
