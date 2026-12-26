@@ -9,6 +9,7 @@
     "includes": [
       "src/**/*.js",
       "src/**/*.ts",
+      "src/**/*.tsx",
       "tests/**/*.js",
       "tests/**/*.ts",
       "functions/**/*.js",

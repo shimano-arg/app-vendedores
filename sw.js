@@ -70,6 +70,7 @@ const STATIC_ASSETS = [
   // v1283 (2026-10-20): reemplazo seguimiento → cartera-vendor.
   // Dashboard de analisis de cartera por vendedor (6 KPIs + tabla filtrable).
   // Lee cartera_vendor/{vendorKey} Firestore (snapshot nightly 04:00 ART).
+  './chunks/cartera-react.js',
   './chunks/cartera-vendor.js',
   // v1178 (2026-10-07) Perf C1: NOTIFICACIONES panel + Alta Clientes.
   // 73 KB raw on-demand. Default landing tab para admin/vendedor (stub dispara
@@ -77,6 +78,13 @@ const STATIC_ASSETS = [
   // aqui garantiza offline funcional post-primera-apertura.
   './chunks/notificaciones.js',
 ];
+
+// React (pantallas nuevas). NO se baja al instalar (serian ~70 KB para todos, se
+// use o no): se guarda la primera vez que se abre una de esas pantallas. Va en un
+// cache propio que no se borra al cambiar la version de la app, porque el archivo
+// solo cambia de contenido si cambia de nombre. Si falta, se abre la pantalla vieja.
+const REACT_CHUNK = './chunks/react-19-3-1.js';
+const REACT_CACHE = 'shimano-react-19-3-1';
 
 self.addEventListener('install', event => {
   event.waitUntil(
@@ -88,7 +96,7 @@ self.addEventListener('install', event => {
 self.addEventListener('activate', event => {
   event.waitUntil(
     caches.keys().then(keys => Promise.all(
-      keys.filter(k => k !== STATIC_CACHE && k !== HTML_CACHE).map(k => caches.delete(k))
+      keys.filter(k => k !== STATIC_CACHE && k !== HTML_CACHE && k !== REACT_CACHE).map(k => caches.delete(k))
     )).then(() => self.clients.claim())
   );
 });
@@ -160,6 +168,21 @@ self.addEventListener('fetch', event => {
           }
           return caches.match('./index.html');
         }))
+    );
+    return;
+  }
+
+  // React: si ya esta guardado no se vuelve a pedir nunca.
+  if (url.href === new URL(REACT_CHUNK, self.location.href).href) {
+    event.respondWith(
+      caches.open(REACT_CACHE).then(cache =>
+        cache.match(req).then(cached => cached || fetch(req).then(resp => {
+          // Solo JavaScript: lo que se guarda aca queda.
+          const tipo = (resp && resp.headers.get('content-type')) || '';
+          if (resp && resp.status === 200 && tipo.includes('javascript')) cache.put(req, resp.clone()).catch(()=>{});
+          return resp;
+        }))
+      )
     );
     return;
   }
