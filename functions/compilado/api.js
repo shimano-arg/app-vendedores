@@ -101,7 +101,7 @@ function crearManejador({ auth, db, origenes }) {
   };
   const app = crearApi({
     origenes,
-    verificarToken: async (token) => (await auth.verifyIdToken(token)).uid,
+    verificarToken: async (token) => (await auth.verifyIdToken(token, true)).uid,
     leerRol: (uid) => datos(db.collection("roles").doc(uid).get()),
     leerInterruptores: async () => {
       if (!guardado || guardado.hasta < Date.now()) {
