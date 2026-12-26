@@ -158,6 +158,20 @@ describe('tablas del modelo', () => {
     });
   });
 
+  it('las tablas a mano se siembran sin pisar, no las escribe la función y su borrado guarda copia', () => {
+    const manuales = readdirSync(carpeta)
+      .map((f) => /^sembrar_(\w+)\.sql$/.exec(f)?.[1])
+      .filter(Boolean);
+    expect(manuales.length).toBeGreaterThan(0);
+    for (const t of manuales) {
+      const leer = (f) => readFileSync(new URL(f, carpeta), 'utf8');
+      expect(leer(`sembrar_${t}.sql`), t).toContain('CREATE TABLE IF NOT EXISTS');
+      expect(leer(`${t}_vuelta_atras.sql`), t).toMatch(/_respaldo_\w+` COPY [^;]+;\s*DROP TABLE/);
+      expect(existsSync(new URL(`control_${t}.sql`, carpeta)), t).toBe(true);
+      expect(MODELOS.map((m) => m.tabla)).not.toContain(t);
+    }
+  });
+
   it('ningún archivo lleva códigos de clientes', () => {
     const conCodigo = /['"](C|EMPL)\d{8,11}['"]/;
     for (const f of readdirSync(carpeta)) {

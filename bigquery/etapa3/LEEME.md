@@ -8,7 +8,7 @@
 - **Se rearman enteras a propósito:** son catálogos chicos cuya fuente en SAP también se recarga entera. Comparar fila por fila leería lo mismo.
 
 ## Tablas que se editan a mano
-`map_vendedor_alias`, `map_provincia_alias`, `map_cliente_vendedor_decision` y `map_zona_regla`. Se siembran una vez desde los objetos de hoy y la función solo las lee. **El repo es público:** los clientes asignados a mano se leen de la vista actual y nunca se escriben acá.
+`map_vendedor_alias`, `map_provincia_alias`, `map_cliente_vendedor_decision`, `map_zona_regla`, `map_producto_regla` y `map_tienda_cliente`. Se siembran una vez desde los objetos de hoy y la función solo las lee. **El repo es público:** los clientes asignados a mano se leen de la vista actual y nunca se escriben acá.
 
 ## Vendedor, provincia y zona de un cliente
 - **Vendedor** (`map_cliente_vendedor`), primera condición que se cumple: decisión a mano, empresa del grupo, cuenta EMPL, la app en Pesca (alta aprobada y después maestro), SAP en Bike. En división 3 vale solo si la app y SAP coinciden; si no, `A_DEFINIR`.
@@ -38,3 +38,6 @@ Para listar los clientes a definir: `SELECT card_code FROM shimano_model.map_cli
 - `app_altas` se actualiza cada 60 minutos: una reasignación de vendedor tarda eso en llegar.
 - `dim_cliente` no agrega los clientes que solo están en documentos; hoy es uno, solo en cobros. Se resuelve en la etapa 4.
 - Las empresas del grupo se leen de la vista `dim_intercompany`. Antes de darla de baja (etapa 6) hay que pasar esa lista a una tabla.
+- `dim_producto` guarda precio y costo en la moneda de SAP (`precio_lista_moneda`): convertirlos ahí haría que cambien todos los días. En Pesca SAP no informa el costo en dólares.
+- 34 artículos solo están en documentos, no en el maestro. Se resuelven en la etapa 4.
+- `dim_lead` no trae el departamento de `v_leads_detalle`: el mapa lo necesita antes de la etapa 5.
