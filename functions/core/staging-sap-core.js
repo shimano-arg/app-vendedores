@@ -51,6 +51,21 @@ export const DOCUMENTOS = [
     tabla: 'sap_notas_credito_lineas',
     porFecha: true,
   },
+  {
+    nombre: 'órdenes de venta',
+    cruda: 'sap_orders_raw',
+    tabla: 'sap_ordenes_lineas',
+  },
+  {
+    nombre: 'entregas',
+    cruda: 'sap_deliveries_raw',
+    tabla: 'sap_entregas_lineas',
+  },
+  {
+    nombre: 'devoluciones',
+    cruda: 'sap_returns_raw',
+    tabla: 'sap_devoluciones_lineas',
+  },
 ];
 
 /**
