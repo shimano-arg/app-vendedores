@@ -108,6 +108,42 @@ export const MODELOS = [
       'shimano_stg.app_clientes',
     ],
   },
+  {
+    tabla: 'dim_producto',
+    clave: ['item_code'],
+    descripcion:
+      'Artículos de SAP, Pesca y Bike: familia, subfamilia, modalidad, precio de lista (en su moneda) y costo vigente. En Pesca, familia y subfamilia salen de SAP o, si faltan, de map_producto_regla. Regla 5 de REGLAS.md (22/12/2026).',
+    fuentes: [
+      'shimano_app.sap_items_bike_raw',
+      'shimano_app.sap_items_raw',
+      'shimano_model.map_producto_regla',
+    ],
+  },
+  {
+    tabla: 'dim_lead',
+    clave: ['application_id'],
+    descripcion:
+      'Solicitudes de alta vigentes: estado, código de SAP si ya es cliente, vendedor y provincia.',
+    fuentes: [
+      'shimano_app.client_applications_vigente',
+      'shimano_model.map_provincia_alias',
+      'shimano_model.map_vendedor_alias',
+    ],
+  },
+  {
+    tabla: 'dim_campania',
+    clave: ['campaign_id'],
+    descripcion: 'Campañas comerciales vigentes en la app: fechas, alcance y objetivo.',
+    fuentes: ['shimano_stg.app_campanias'],
+    puedeAchicarse: true,
+  },
+  {
+    tabla: 'puente_campania_articulo',
+    clave: ['campaign_id', 'item_code'],
+    descripcion: 'Artículos de cada campaña de dim_campania.',
+    fuentes: ['shimano_stg.app_campanias'],
+    puedeAchicarse: true,
+  },
 ];
 
 /** @param {string} tabla */
