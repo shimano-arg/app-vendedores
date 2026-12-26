@@ -25,7 +25,7 @@ import { FieldValue, getFirestore } from 'firebase-admin/firestore';
 import { getStorage } from 'firebase-admin/storage';
 import { defineSecret } from 'firebase-functions/params';
 import { onDocumentCreated, onDocumentWritten } from 'firebase-functions/v2/firestore';
-import { HttpsError, onCall } from 'firebase-functions/v2/https';
+import { HttpsError, onCall, onRequest } from 'firebase-functions/v2/https';
 import { onSchedule } from 'firebase-functions/v2/scheduler';
 import nodemailer from 'nodemailer';
 import { handleSyncCarteraVendor } from './compilado/cartera-sync.js';
@@ -741,6 +741,27 @@ export const syncCarteraVendorScheduled = onSchedule(
       throw e;
     }
   })
+);
+
+/**
+ * API HTTP de la app (Hono). Hoy: GET /v1/cartera y GET /v1/cartera/:vendedor.
+ * Fuente: functions/src/api.ts. Interruptor: feature_flags.cartera_api_enabled.
+ * Se importa al usarla para no demorar el arranque de las demás funciones.
+ * @type {Promise<(req: any, res: any) => Promise<void>> | undefined}
+ */
+let manejadorApi;
+export const api = onRequest(
+  { region: REGION, memory: '256MiB', timeoutSeconds: 30, maxInstances: 5 },
+  async (req, res) => {
+    manejadorApi ??= import('./compilado/api.js').then(({ crearManejador }) =>
+      crearManejador({
+        auth: getAuth(),
+        db: getFirestore(),
+        origenes: ['https://shimano-arg.github.io'],
+      })
+    );
+    await (await manejadorApi)(req, res);
+  }
 );
 
 /**

@@ -207,7 +207,7 @@ function fmtSize(bytes) {
  * El resultado se guarda en el repo porque el despliegue no compila. Las
  * dependencias quedan afuera del archivo y salen de functions/package.json.
  */
-export const FUNCTIONS_TS = ['cartera-sync'];
+export const FUNCTIONS_TS = ['api', 'cartera-sync'];
 const COMPILADO_DIR = join(ROOT, 'functions/compilado');
 
 /** @returns {Promise<Array<{ path: string, text: string }>>} */
