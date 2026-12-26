@@ -1,4 +1,6 @@
 -- Un cliente por código de SAP. El vendedor llega de map_cliente_vendedor.
+-- División 3 tiene un vendedor de Pesca y otro de Bike: si son distintos, vendedor_key es A_DEFINIR y las
+-- ventas usan vendedor_pesca_key o vendedor_bike_key según el artículo. La zona es de Pesca.
 -- Provincia: el alta de la app, después el maestro de la app y por último SAP; gana la primera que
 -- map_provincia_alias reconoce. La zona usa además la localidad y el código postal de SAP.
 WITH alias AS (
@@ -30,6 +32,15 @@ maestro AS (
   WHERE NOT borrado AND NULLIF(TRIM(JSON_VALUE(data, '$.sapCardCode')), '') IS NOT NULL
   QUALIFY ROW_NUMBER() OVER (PARTITION BY card_code ORDER BY document_id) = 1
 ),
+vendedor AS (
+  SELECT card_code,
+    MAX(IF(division = 'PESCA', vendedor_key, NULL)) AS vendedor_pesca_key,
+    MAX(IF(division = 'BIKE', vendedor_key, NULL)) AS vendedor_bike_key,
+    IF(COUNT(DISTINCT vendedor_key) = 1, MAX(vendedor_key), 'A_DEFINIR') AS vendedor_key,
+    IF(COUNT(DISTINCT vendedor_key) = 1, MAX(origen), 'dos_vendedores') AS vendedor_origen
+  FROM `app-vendedores-shimano.shimano_model.map_cliente_vendedor`
+  GROUP BY card_code
+),
 sap AS (
   SELECT UPPER(TRIM(card_code)) AS card_code, card_name, u_division, valid, frozen, state,
     NULLIF(TRIM(city), '') AS localidad,
@@ -38,7 +49,7 @@ sap AS (
   WHERE NULLIF(TRIM(card_code), '') IS NOT NULL
 ),
 base AS (
-  SELECT s.*, m.vendedor_key, m.origen AS vendedor_origen,
+  SELECT s.*, m.vendedor_key, m.vendedor_origen, m.vendedor_pesca_key, m.vendedor_bike_key,
     COALESCE(pa.provincia_codigo, pm.provincia_codigo, ps.provincia_codigo) AS provincia_codigo,
     COALESCE(pa.provincia, pm.provincia, ps.provincia) AS provincia,
     COALESCE(pa.region, pm.region, ps.region) AS region,
@@ -47,7 +58,7 @@ base AS (
     maestro.tipo_cliente, maestro.tipo_entrega, maestro.ultima_visita_fecha,
     maestro.ultima_visita_fidelidad, maestro.credito_cheque_ars
   FROM sap s
-  JOIN `app-vendedores-shimano.shimano_model.map_cliente_vendedor` m USING (card_code)
+  JOIN vendedor m USING (card_code)
   LEFT JOIN alta USING (card_code)
   LEFT JOIN maestro USING (card_code)
   LEFT JOIN alias pa ON pa.alias = REGEXP_REPLACE(NORMALIZE(UPPER(alta.provincia), NFD), r'\p{Mn}', '')
@@ -60,7 +71,7 @@ zona AS (
   JOIN `app-vendedores-shimano.shimano_model.map_zona_regla` r
     ON (r.card_code IS NULL OR r.card_code = b.card_code)
     AND (r.provincia_codigo IS NULL OR r.provincia_codigo = b.provincia_codigo)
-    AND (r.vendedor_key IS NULL OR r.vendedor_key = b.vendedor_key)
+    AND (r.vendedor_key IS NULL OR r.vendedor_key = COALESCE(b.vendedor_pesca_key, b.vendedor_bike_key))
     AND (r.patron_localidad IS NULL OR REGEXP_CONTAINS(b.loc, r.patron_localidad))
     AND (r.cp_desde IS NULL OR b.codigo_postal BETWEEN r.cp_desde AND r.cp_hasta)
   QUALIFY ROW_NUMBER() OVER (PARTITION BY b.card_code ORDER BY r.prioridad) = 1
@@ -77,6 +88,8 @@ SELECT
   STARTS_WITH(b.card_code, 'EMPL') OR b.vendedor_key = 'EMPLEADO' AS es_empleado,
   b.vendedor_key,
   b.vendedor_origen,
+  b.vendedor_pesca_key,
+  b.vendedor_bike_key,
   b.provincia_codigo,
   b.provincia,
   b.region,

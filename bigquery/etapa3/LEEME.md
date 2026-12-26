@@ -11,10 +11,11 @@
 `map_vendedor_alias`, `map_provincia_alias`, `map_cliente_vendedor_decision`, `map_zona_regla`, `map_producto_regla` y `map_tienda_cliente`. Se siembran una vez desde los objetos de hoy y la función solo las lee. **El repo es público:** los clientes asignados a mano se leen de la vista actual y nunca se escriben acá.
 
 ## Vendedor, provincia y zona de un cliente
-- **Vendedor** (`map_cliente_vendedor`), primera condición que se cumple: decisión a mano, empresa del grupo, cuenta EMPL, la app en Pesca (alta aprobada y después maestro), SAP en Bike. En división 3 vale solo si la app y SAP coinciden; si no, `A_DEFINIR`.
+- **Vendedor** (`map_cliente_vendedor`), primera condición que se cumple: decisión a mano, empresa del grupo, cuenta EMPL, la app en Pesca (alta aprobada y después maestro), SAP en Bike. Tiene una fila por cliente y división (`PESCA` o `BIKE`): los de división 3 tienen dos (decidido el 25/12/2026). Si una de las dos no da un vendedor, queda `A_DEFINIR`.
+- En `dim_cliente`, `vendedor_pesca_key` y `vendedor_bike_key` son para las ventas, según el artículo. `vendedor_key` es el único vendedor del cliente; si tiene dos distintos, es `A_DEFINIR`. **Falta decidir cuál usa la cartera en ese caso.**
 - Una persona, una clave: la de la app o, si no la usa, `SAP_<código>`. Los códigos 19 y -1 son `SIN_ASIGNAR`.
 - **Provincia:** alta de la app, maestro de la app, SAP.
-- **Zona:** reglas de `v_dim_zona_cliente`, sin cambios.
+- **Zona:** reglas de `v_dim_zona_cliente`, sin cambios (decidido el 25/12/2026). Usa el vendedor de Pesca.
 
 Para listar los clientes a definir: `SELECT card_code FROM shimano_model.map_cliente_vendedor WHERE vendedor_key = 'A_DEFINIR'`. Se resuelven con una fila en `map_cliente_vendedor_decision`.
 
