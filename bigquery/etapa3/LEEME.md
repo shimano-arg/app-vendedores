@@ -4,10 +4,11 @@
 
 - El SELECT de cada tabla vive en `functions/modelo/<tabla>.sql`: es la única copia. La lista, con clave, descripción y fuentes, está en `functions/core/modelo-core.js`.
 - `modeloBqCF` mira cada 5 minutos la fecha de las fuentes (sin leer datos) y rearma solo las tablas con una fuente nueva o con el SQL cambiado. Al cambiar el día las rearma todas.
-- Antes de reemplazar una tabla controla la nueva: clave única, sin claves vacías y sin perder más del 5 % de las filas. Si falla, queda la anterior y la corrida figura con error.
+- Antes de reemplazar una tabla controla la nueva: clave única, sin claves vacías y sin perder más del 5 % de las filas. Si falla, queda la anterior y la corrida figura con error. Las tablas con `puedeAchicarse` no llevan freno de filas: ahí la gente borra desde la app.
 - **Se rearman enteras a propósito:** son catálogos chicos cuya fuente en SAP también se recarga entera. Comparar fila por fila leería lo mismo.
 
 ## Orden para crearlas (cada paso con su OK)
+0. Tener la etapa 2 completa en producción: varias tablas leen `shimano_stg`.
 1. `00_dataset.sql`.
 2. Las siembras `sembrar_*.sql`, si las hay: una sola vez.
 3. `node bigquery/etapa3/sql.mjs simular <tabla>` para ver el control sin crear nada.

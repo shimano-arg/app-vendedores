@@ -114,6 +114,20 @@ describe('refrescarModelo', () => {
     expect(guardado).toEqual({});
   });
 
+  it.each([
+    ['de 5 a 4', 5, 4],
+    ['de 1 a 0', 1, 0],
+  ])('una tabla que puede achicarse se publica al bajar %s', async (_, antes, filas) => {
+    const campanias = { ...BANCO, puedeAchicarse: true };
+    const { correr, escrituras } = armar({
+      modelos: [campanias],
+      tablas: { [`${DATASET}.dim_banco`]: { ms: 5, filas: antes } },
+      revision: { filas },
+    });
+    expect((await correr()).ok).toBe(true);
+    expect(escrituras()).toContain(sqlPublicar(campanias));
+  });
+
   it('una falla no frena a las demás tablas', async () => {
     const sinFuente = { ...BANCO, tabla: 'dim_fecha', fuentes: ['shimano_app.no_existe'] };
     const { correr, escrituras } = armar({ modelos: [sinFuente, BANCO] });
