@@ -1,6 +1,7 @@
 -- Un cliente por código de SAP. El vendedor llega de map_cliente_vendedor.
--- División 3 tiene un vendedor de Pesca y otro de Bike: si son distintos, vendedor_key es A_DEFINIR y las
--- ventas usan vendedor_pesca_key o vendedor_bike_key según el artículo. La zona es de Pesca.
+-- División 3 tiene un vendedor de Pesca y otro de Bike: las ventas usan vendedor_pesca_key o
+-- vendedor_bike_key según el artículo. vendedor_key, el de la cartera, y la zona usan el de Pesca
+-- (decidido el 25/12/2026).
 -- Provincia: el alta de la app, después el maestro de la app y por último SAP; gana la primera que
 -- map_provincia_alias reconoce. La zona usa además la localidad y el código postal de SAP.
 WITH alias AS (
@@ -36,8 +37,8 @@ vendedor AS (
   SELECT card_code,
     MAX(IF(division = 'PESCA', vendedor_key, NULL)) AS vendedor_pesca_key,
     MAX(IF(division = 'BIKE', vendedor_key, NULL)) AS vendedor_bike_key,
-    IF(COUNT(DISTINCT vendedor_key) = 1, MAX(vendedor_key), 'A_DEFINIR') AS vendedor_key,
-    IF(COUNT(DISTINCT vendedor_key) = 1, MAX(origen), 'dos_vendedores') AS vendedor_origen
+    ARRAY_AGG(vendedor_key ORDER BY division DESC LIMIT 1)[OFFSET(0)] AS vendedor_key, -- PESCA antes que BIKE
+    ARRAY_AGG(origen ORDER BY division DESC LIMIT 1)[OFFSET(0)] AS vendedor_origen
   FROM `app-vendedores-shimano.shimano_model.map_cliente_vendedor`
   GROUP BY card_code
 ),
@@ -71,7 +72,7 @@ zona AS (
   JOIN `app-vendedores-shimano.shimano_model.map_zona_regla` r
     ON (r.card_code IS NULL OR r.card_code = b.card_code)
     AND (r.provincia_codigo IS NULL OR r.provincia_codigo = b.provincia_codigo)
-    AND (r.vendedor_key IS NULL OR r.vendedor_key = COALESCE(b.vendedor_pesca_key, b.vendedor_bike_key))
+    AND (r.vendedor_key IS NULL OR r.vendedor_key = b.vendedor_key)
     AND (r.patron_localidad IS NULL OR REGEXP_CONTAINS(b.loc, r.patron_localidad))
     AND (r.cp_desde IS NULL OR b.codigo_postal BETWEEN r.cp_desde AND r.cp_hasta)
   QUALIFY ROW_NUMBER() OVER (PARTITION BY b.card_code ORDER BY r.prioridad) = 1

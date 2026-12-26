@@ -19,13 +19,15 @@ SELECT
   (SELECT COUNT(*) FROM hoy LEFT JOIN c USING (card_code) WHERE hoy.en_maestro AND c.card_code IS NULL) AS solo_en_vista,
   COUNTIF(nombre IS DISTINCT FROM cliente OR division IS DISTINCT FROM division_hoy) AS nombre_o_division_distinta,
   COUNTIF(provincia IS DISTINCT FROM provincia_hoy) AS provincia_distinta,
-  -- Vendedor distinto sin una regla que lo explique: ni Bike (10), ni empleado (11), ni grupo (6), ni dos vendedores.
+  -- Vendedor distinto sin una regla que lo explique: ni Bike (10), ni empleado (11), ni grupo (6).
   COUNTIF(vendedor_key != vendedor_hoy AND vendedor_origen NOT IN
-    ('sap', 'cuenta_empleado', 'empresa_del_grupo', 'dos_vendedores', 'decision_manual')
+    ('sap', 'cuenta_empleado', 'empresa_del_grupo', 'decision_manual')
     AND vendedor_key != 'EMPLEADO') AS vendedor_sin_explicar,
   -- Decidido el 25/12/2026: las zonas quedan como están hoy.
   COUNTIF(zona IS DISTINCT FROM zona_hoy OR subzona IS DISTINCT FROM subzona_hoy) AS zona_distinta,
-  COUNTIF(vendedor_origen = 'dos_vendedores') AS informar_con_dos_vendedores,
+  -- El de la cartera es el de Pesca si el cliente compra Pesca (decidido el 25/12/2026).
+  COUNTIF(vendedor_key IS DISTINCT FROM IF(division IN ('2', '3'), vendedor_pesca_key, vendedor_bike_key)) AS vendedor_de_cartera_mal,
+  COUNTIF(vendedor_pesca_key != vendedor_bike_key) AS informar_con_dos_vendedores,
   (SELECT ABS(COUNTIF(es_intercompany) - (SELECT COUNT(*) FROM `app-vendedores-shimano.shimano_app.dim_intercompany`)) FROM c) AS grupo_de_mas_o_de_menos,
   -- Clientes que solo están en documentos: v_dim_cliente los agrega como SIN MAESTRO.
   (SELECT COUNTIF(NOT en_maestro) FROM hoy) AS informar_sin_maestro
