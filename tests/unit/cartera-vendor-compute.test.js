@@ -1,6 +1,6 @@
 // @ts-check
 import { describe, expect, it } from 'vitest';
-import { computeCounts, normalizeClienteRow } from '../../functions/core/cartera-vendor-core.js';
+import { computeCounts, normalizeClienteRow } from '../../functions/src/cartera-sync';
 
 describe('computeCounts', () => {
   it('array vacio -> todos los counts en 0', () => {

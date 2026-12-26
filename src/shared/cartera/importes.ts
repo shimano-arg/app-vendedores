@@ -1,11 +1,8 @@
-// @ts-check
 /**
  * Importes de la pantalla Cartera. Un negativo es saldo a favor del cliente:
  * se muestra entero (`-$399.300`), no abreviado.
- * @param {number | null | undefined} n
- * @returns {string}
  */
-export function fmtMoney(n) {
+export function fmtMoney(n: number | null | undefined): string {
   const entero = Math.round(Number(n) || 0);
   if (entero < 0) return `-$${String(-entero).replace(/\B(?=(\d{3})+$)/g, '.')}`;
   if (!n || n <= 0) return '-';

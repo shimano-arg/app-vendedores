@@ -25,8 +25,8 @@
 //
 // Regenerar tras cualquier cambio en src/**: npm run build && git add app.bundle.js chunks/.
 
-import { mkdir, stat } from 'node:fs/promises';
-import { basename, dirname, join } from 'node:path';
+import { mkdir, stat, writeFile } from 'node:fs/promises';
+import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { build as esbuild } from 'esbuild';
 
@@ -202,8 +202,39 @@ function fmtSize(bytes) {
   return (bytes / 1024).toFixed(1) + ' KB';
 }
 
+/**
+ * TypeScript del servidor: functions/src/<nombre>.ts -> functions/compilado/<nombre>.js.
+ * El resultado se guarda en el repo porque el despliegue no compila. Las
+ * dependencias quedan afuera del archivo y salen de functions/package.json.
+ */
+export const FUNCTIONS_TS = ['cartera-sync'];
+const COMPILADO_DIR = join(ROOT, 'functions/compilado');
+
+/** @returns {Promise<Array<{ path: string, text: string }>>} */
+export async function compilarFunctions() {
+  const { outputFiles } = await esbuild({
+    absWorkingDir: ROOT,
+    entryPoints: FUNCTIONS_TS.map((n) => `functions/src/${n}.ts`),
+    outdir: COMPILADO_DIR,
+    bundle: true,
+    packages: 'external',
+    format: 'esm',
+    platform: 'node',
+    target: 'node22',
+    charset: 'utf8',
+    banner: {
+      js: '// @ts-nocheck\n// GENERADO por `npm run build` desde functions/src. No editar a mano.',
+    },
+    write: false,
+    logLevel: 'error',
+  });
+  return outputFiles;
+}
+
 async function main() {
   const t0 = Date.now();
+  await mkdir(COMPILADO_DIR, { recursive: true });
+  for (const { path, text } of await compilarFunctions()) await writeFile(path, text);
   await mkdir(CHUNKS_DIR, { recursive: true });
 
   // Bundle shell (main.js): incluye todos los imports estáticos + loader + stubs.
@@ -252,7 +283,9 @@ async function main() {
   console.log('[build] Regenerá y commiteá app.bundle.js + chunks/ cada vez que cambies src/**');
 }
 
-main().catch((err) => {
-  console.error('[build] FAIL:', err.stack || err.message || err);
-  process.exit(1);
-});
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  main().catch((err) => {
+    console.error('[build] FAIL:', err.stack || err.message || err);
+    process.exit(1);
+  });
+}

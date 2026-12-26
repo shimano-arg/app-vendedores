@@ -1,6 +1,6 @@
 // @ts-check
 import { describe, expect, it } from 'vitest';
-import { applyChipFilter, sortClientes } from '../../src/pure/cartera-vendor-filter.js';
+import { applyChipFilter, sortClientes } from '../../src/shared/cartera/filtros';
 
 const SAMPLE = [
   {

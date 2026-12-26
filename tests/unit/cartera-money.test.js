@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { fmtMoney } from '../../src/pure/cartera-money.js';
+import { fmtMoney } from '../../src/shared/cartera/importes';
 
 describe('importes de la pantalla Cartera', () => {
   it('saldo a favor: signo adelante, entero y con puntos de miles', () => {
@@ -22,7 +22,7 @@ describe('importes de la pantalla Cartera', () => {
 
   it('la pantalla usa este formato', () => {
     const src = readFileSync(resolve(__dirname, '../../src/domains/cartera-vendor.js'), 'utf8');
-    expect(src).toContain("import { fmtMoney } from '../pure/cartera-money.js';");
+    expect(src).toContain("import { fmtMoney } from '../shared/cartera/importes';");
     expect(src).not.toMatch(/function fmtMoney/);
   });
 });
