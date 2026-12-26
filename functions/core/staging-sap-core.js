@@ -66,6 +66,27 @@ export const DOCUMENTOS = [
     cruda: 'sap_returns_raw',
     tabla: 'sap_devoluciones_lineas',
   },
+  {
+    nombre: 'órdenes de compra',
+    cruda: 'sap_purchase_orders_raw',
+    tabla: 'sap_compras_lineas',
+  },
+  {
+    nombre: 'recepciones de compra',
+    cruda: 'sap_purchase_delivery_notes_raw',
+    tabla: 'sap_recepciones_lineas',
+    sinFolio: true,
+  },
+  {
+    nombre: 'entradas de stock',
+    cruda: 'sap_inventory_gen_entries_raw',
+    tabla: 'sap_entradas_lineas',
+  },
+  {
+    nombre: 'transferencias de stock',
+    cruda: 'sap_inventory_transfers_raw',
+    tabla: 'sap_transferencias_lineas',
+  },
 ];
 
 /**

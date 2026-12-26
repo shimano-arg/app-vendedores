@@ -40,16 +40,16 @@ en una transacción, borra e inserta por clave en la tabla de destino
 | sap_invoices_raw | todo (12 meses) | por `doc_entry` | sap_invoices_raw_novedades_stage | ⚠ staging → fct_venta_linea y fct_documento_venta |
 | sap_credit_notes_raw | todo (12 meses) | por `doc_entry` | sap_credit_notes_raw_novedades_stage | ⚠ staging → fct_venta_linea y fct_documento_venta |
 | sap_quotations_raw | todo | por `doc_entry` | sap_quotations_raw_novedades_stage | ⚠ no se modela (regla 9). Se apaga cuando ninguna vista la lea |
-| sap_orders_raw | todo | por `doc_entry` | sap_orders_raw_novedades_stage | ⚠ fct_orden_linea |
-| sap_purchase_orders_raw | todo | por `doc_entry` | sap_purchase_orders_raw_novedades_stage | ⚠ fct_compra_linea |
-| sap_deliveries_raw | todo (12 meses) | por `doc_entry` | sap_deliveries_raw_novedades_stage | ⚠ fct_remito_linea |
-| sap_returns_raw | todo (12 meses) | por `doc_entry` | sap_returns_raw_novedades_stage | ⚠ fct_remito_linea |
+| sap_orders_raw | todo | por `doc_entry` | sap_orders_raw_novedades_stage | ⚠ staging → fct_orden_linea |
+| sap_purchase_orders_raw | todo | por `doc_entry` | sap_purchase_orders_raw_novedades_stage | ⚠ staging → fct_compra_linea |
+| sap_deliveries_raw | todo (12 meses) | por `doc_entry` | sap_deliveries_raw_novedades_stage | ⚠ staging → fct_remito_linea |
+| sap_returns_raw | todo (12 meses) | por `doc_entry` | sap_returns_raw_novedades_stage | ⚠ staging → fct_remito_linea |
 | sap_incoming_payments_raw | todo (12 meses) | por `doc_entry` | sap_incoming_payments_raw_novedades_stage | ⚠ fct_cobro |
 | sap_payment_checks_raw | todo | por `payment_doc_entry` | sap_payment_checks_raw_novedades_stage | ⚠ fct_cheque |
 | sap_incoming_payment_invoices_raw | todo | por `payment_doc_entry` | sap_incoming_payment_invoices_raw_novedades_stage | ⚠ fct_cobro_aplicacion |
-| sap_purchase_delivery_notes_raw | todo (12 meses) | también todo | – | ⚠ fct_recepcion_linea. Tiene 0 filas desde el 02/09 |
-| sap_inventory_gen_entries_raw | todo (12 meses) | también todo | – | ⚠ fct_recepcion_linea (a confirmar) |
-| sap_inventory_transfers_raw | todo (12 meses) | también todo | – | **El plan no la menciona: hay que decidir su destino** |
+| sap_purchase_delivery_notes_raw | todo (12 meses) | también todo | – | ⚠ staging → fct_recepcion_linea. Tiene 0 filas desde el 02/09: su staging queda vacío y **sin probar con datos** |
+| sap_inventory_gen_entries_raw | todo (12 meses) | también todo | – | ⚠ staging → fct_recepcion_linea (a confirmar) |
+| sap_inventory_transfers_raw | todo (12 meses) | también todo | – | staging. **El plan no la menciona: hay que decidir su destino.** SAP manda el tipo de documento base como texto (`Default`, `InventoryTransferRequest`, `Empty`): en el staging `base_type` queda vacío en esas líneas; el texto sigue en la cruda |
 | sap_deposits_raw | todo (12 meses) | también todo | – | ⚠ fct_deposito |
 | sap_deposit_checks_raw | todo | también todo | – | ⚠ fct_deposito y fct_cheque (el depósito del cheque) |
 | sap_bp_raw | todo | también todo | – | ⚠ dim_cliente |
@@ -79,6 +79,7 @@ historial, la carga de facturas cada 5 minutos aparece como "Cloud Run".
 | sap_invoices_raw, sap_credit_notes_raw | `syncInvoicesBqIncrementalCF` (`functions/index.js`, `functions/core/sync-invoices-bq-incremental-core.js`) | cada 5 minutos | solo novedades: `UpdateDate` desde ayer; borra e inserta por `doc_entry` y rango de `doc_date` en una transacción; solo los documentos cuya huella cambió, con repaso completo cada 6 h | sap_invoices_delta_stage y sap_credit_notes_delta_stage (no se borran) | ⚠ staging → fct_venta_linea y fct_documento_venta. Es la demora máxima que hoy ve la app (5 min): el modelo tiene que igualarla |
 | shimano_stg.sap_facturas_lineas, sap_notas_credito_lineas | `stagingAppBqCF` (`functions/core/staging-sap-core.js`) | cada 5 minutos, solo si cambió la tabla cruda; a las 23, control de todas | solo novedades: compara `_sync_timestamp` y cantidad de líneas por `doc_entry`; borra e inserta en una transacción los documentos distintos; con más de 1.000 distintos (carga completa de la noche) se rearma | – | staging de fct_venta_linea y fct_documento_venta. Suma hasta 5 minutos a la demora de la tabla cruda: antes de que la app la lea (etapa 5) hay que encadenarla a la carga |
 | shimano_stg.sap_ordenes_lineas, sap_entregas_lineas, sap_devoluciones_lineas | `stagingAppBqCF` (igual que las facturas) | igual | igual | – | staging de fct_orden_linea y fct_remito_linea |
+| shimano_stg.sap_compras_lineas, sap_recepciones_lineas, sap_entradas_lineas, sap_transferencias_lineas | `stagingAppBqCF` (igual que las facturas) | igual | igual | – | staging de fct_compra_linea y fct_recepcion_linea. **El destino de las transferencias sigue sin decidir**: se preparan porque hoy las lee v_entradas_stock |
 | client_applications_vigente | `refrescarVigentesBqCF` (`functions/core/vigentes-bq-core.js`) | cada 60 minutos, solo si cambió el historial de Firestore; a las 23 siempre | todo (se recrea desde client_applications_raw_raw_latest) | – | ⚠ staging de la app (etapa 2), para no armarla dos veces |
 | shimano_stg.app_pedidos | `stagingAppBqCF` (`functions/core/staging-app-core.js`) | cada 5 minutos; a las 23, control contra el historial | solo novedades: `APPENDS` sobre pedidos_raw_raw_changelog y MERGE por `document_name`; se rearma completa si el control da diferencias o si pasaron 6 días sin correr | – | staging de fct_pedido_app_linea y fct_backorder_diario. pedidos_raw_raw_changelog sigue como crudo |
 | shimano_stg.app_visitas | `stagingAppBqCF` (`functions/core/staging-app-core.js`) | cada 5 minutos; a las 23, control contra el historial | igual que app_pedidos, sobre visits_raw_raw_changelog | – | staging de las visitas. visits_raw_raw_changelog sigue como crudo |
