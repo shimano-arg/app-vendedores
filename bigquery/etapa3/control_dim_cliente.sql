@@ -1,0 +1,31 @@
+-- Control de dim_cliente contra las vistas de hoy, cliente por cliente. Todo tiene que dar 0,
+-- menos informar_*.
+WITH c AS (SELECT * FROM `app-vendedores-shimano.shimano_model.dim_cliente`),
+hoy AS (SELECT UPPER(TRIM(card_code)) AS card_code, cliente, division, provincia, vendedor_key, en_maestro
+  FROM `app-vendedores-shimano.shimano_app.v_dim_cliente`),
+zona AS (SELECT UPPER(TRIM(card_code)) AS card_code, zona, subzona FROM `app-vendedores-shimano.shimano_app.v_dim_zona_cliente`),
+j AS (
+  SELECT c.*, h.card_code IS NOT NULL AS en_vista, h.cliente, h.division AS division_hoy, h.vendedor_key AS vendedor_hoy,
+    z.zona AS zona_hoy, z.subzona AS subzona_hoy,
+    CASE REGEXP_REPLACE(NORMALIZE(UPPER(TRIM(h.provincia)), NFD), r'\p{Mn}', '')
+      WHEN 'CAPITAL FEDERAL' THEN 'CABA' WHEN 'CIUDAD AUTONOMA DE BUENOS AIRES' THEN 'CABA'
+      WHEN '' THEN NULL
+      ELSE REGEXP_REPLACE(NORMALIZE(UPPER(TRIM(h.provincia)), NFD), r'\p{Mn}', '') END AS provincia_hoy
+  FROM c LEFT JOIN hoy h USING (card_code) LEFT JOIN zona z USING (card_code)
+)
+SELECT
+  (SELECT COUNT(*) - COUNT(DISTINCT card_code) FROM c) AS repetidos,
+  COUNTIF(NOT en_vista) AS solo_en_modelo,
+  (SELECT COUNT(*) FROM hoy LEFT JOIN c USING (card_code) WHERE hoy.en_maestro AND c.card_code IS NULL) AS solo_en_vista,
+  COUNTIF(nombre IS DISTINCT FROM cliente OR division IS DISTINCT FROM division_hoy) AS nombre_o_division_distinta,
+  COUNTIF(provincia IS DISTINCT FROM provincia_hoy) AS provincia_distinta,
+  -- Vendedor distinto sin una regla que lo explique: ni Bike (10), ni empleado (11), ni grupo (6), ni a definir.
+  COUNTIF(vendedor_key != vendedor_hoy AND vendedor_origen NOT IN
+    ('sap', 'cuenta_empleado', 'empresa_del_grupo', 'sin_regla', 'decision_manual')
+    AND vendedor_key != 'EMPLEADO') AS vendedor_sin_explicar,
+  -- La zona solo puede cambiar si cambió el vendedor.
+  COUNTIF((zona != zona_hoy OR subzona != subzona_hoy) AND vendedor_key = vendedor_hoy) AS zona_sin_explicar,
+  COUNTIF(zona != zona_hoy OR subzona != subzona_hoy) AS informar_zona_distinta,
+  -- Clientes que solo están en documentos: v_dim_cliente los agrega como SIN MAESTRO.
+  (SELECT COUNTIF(NOT en_maestro) FROM hoy) AS informar_sin_maestro
+FROM j

@@ -92,6 +92,21 @@ export const MODELOS = [
       'shimano_model.map_vendedor_alias',
     ],
   },
+  {
+    tabla: 'dim_cliente',
+    clave: ['card_code'],
+    descripcion:
+      'Clientes: una fila por código de SAP, con vendedor actual, provincia, zona y división. Los hechos toman de acá vendedor, provincia y zona. Reglas 4, 5, 6, 10 y 11 de REGLAS.md (22/12/2026).',
+    fuentes: [
+      'shimano_app.client_applications_vigente',
+      'shimano_app.sap_bp_raw',
+      'shimano_model.dim_geografia',
+      'shimano_model.map_cliente_vendedor',
+      'shimano_model.map_provincia_alias',
+      'shimano_model.map_zona_regla',
+      'shimano_stg.app_clientes',
+    ],
+  },
 ];
 
 /** @param {string} tabla */
