@@ -85,6 +85,7 @@ import { guardarCargaEsperaCore } from './core/guardar-carga-espera-core.js';
 import { conHorario } from './core/horario-habil.js';
 import { makeGetRoleDoc } from './core/interno-scope.js';
 import { syncSapInvoices } from './core/invoice-sync-core.js';
+import { refrescarModelo } from './core/modelo-core.js';
 // R01 Fase 2 (v1557-dev 2026-11-18): CFs callable que reemplazan el flow
 // cliente-side de volverAListaEspera + waitlistUnificarOrden. Garantizan
 // §42 via lock atómico. Hoy el frontend NO las invoca (migración queda
@@ -424,6 +425,42 @@ export const stagingAppBqCF = onSchedule(
     console.log('stagingAppBqCF', { ...r, durMs: Date.now() - t0 });
     return r;
   })
+);
+
+/**
+ * Etapa 3 de la normalización de BigQuery: dimensiones y tablas de asignación
+ * (shimano_model). Rearma solo las que tienen una fuente nueva.
+ * Ver functions/core/modelo-core.js y functions/modelo/.
+ * Interruptor: app_config/feature_flags.modelo_bq_disabled.
+ * Sin conEstado: su fila en el Panel es un cambio de la app y va en otra versión.
+ */
+export const modeloBqCF = onSchedule(
+  {
+    region: REGION,
+    schedule: 'every 5 minutes',
+    timeZone: 'America/Argentina/Buenos_Aires',
+    retryCount: 0,
+    maxInstances: 1,
+    memory: '256MiB',
+    timeoutSeconds: 300,
+  },
+  async () => {
+    const db = getFirestore();
+    const estadoRef = db.doc('app_config/modelo_bq');
+    const flagsSnap = await db.doc('app_config/feature_flags').get();
+    const { BigQuery } = await import('@google-cloud/bigquery');
+    const bq = new BigQuery({ projectId: 'app-vendedores-shimano' });
+    const t0 = Date.now();
+    const r = await refrescarModelo({
+      consultar: async (sql) => (await bq.query({ query: sql, location: 'southamerica-east1' }))[0],
+      leerEstado: async () => (await estadoRef.get()).data(),
+      guardarEstado: (e) => estadoRef.set(e, { merge: true }).then(() => undefined),
+      flags: flagsSnap.data() || {},
+      nowMs: t0,
+    });
+    const log = r.ok ? console.log : console.error;
+    log('modeloBqCF', { ...r, durMs: Date.now() - t0 });
+  }
 );
 
 /**
