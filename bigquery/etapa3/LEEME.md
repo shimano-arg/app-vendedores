@@ -12,7 +12,7 @@
 
 ## Vendedor, provincia y zona de un cliente
 - **Vendedor** (`map_cliente_vendedor`), primera condición que se cumple: decisión a mano, empresa del grupo, cuenta EMPL, la app en Pesca (alta aprobada y después maestro), SAP en Bike. Tiene una fila por cliente y división (`PESCA` o `BIKE`): los de división 3 tienen dos (decidido el 25/12/2026). Si una de las dos no da un vendedor, queda `A_DEFINIR`.
-- En `dim_cliente`, `vendedor_pesca_key` y `vendedor_bike_key` son para las ventas, según el artículo. `vendedor_key` es el único vendedor del cliente; si tiene dos distintos, es `A_DEFINIR`. **Falta decidir cuál usa la cartera en ese caso.**
+- En `dim_cliente`, `vendedor_pesca_key` y `vendedor_bike_key` son para las ventas, según el artículo. `vendedor_key` es el de la cartera: el único que tiene o, en división 3, el de Pesca (decidido el 25/12/2026).
 - Una persona, una clave: la de la app o, si no la usa, `SAP_<código>`. Los códigos 19 y -1 son `SIN_ASIGNAR`.
 - **Provincia:** alta de la app, maestro de la app, SAP.
 - **Zona:** reglas de `v_dim_zona_cliente`, sin cambios (decidido el 25/12/2026). Usa el vendedor de Pesca.
