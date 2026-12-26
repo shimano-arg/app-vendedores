@@ -65,7 +65,9 @@ Las decisiones 4 a 8 son de los pasos 2 y 3: valen cuando se unan esos PR.
 - `cartera_react_enabled` acepta `true`, `false` o una lista de uid. Cualquier otro valor es apagado.
 - Se lee la copia local que la app ya pidió al entrar: no demora ni suma lecturas. Con la app abierta
   más de 10 minutos se relee al reabrir Cartera y, si está apagado, vuelve a la vieja en ese momento.
-- **Consecuencia al apagarlo:** quien ya la tiene abierta puede seguir viéndola hasta 10 minutos.
+- **Consecuencia al apagarlo:** pasados 10 minutos, la próxima vez que alguien abre Cartera ya ve la vieja.
+  Si la tiene en pantalla, la sigue viendo hasta que la cierre.
+- Al cambiar la sesión se empieza de cero, con las dos pantallas.
 
 ### 7. React se guarda una vez y la primera apertura usa la pantalla vieja
 - **Motivo:** bajar React al abrir hacía esperar 0,9 s en vez de 0,3 s la primera vez. Como las dos
@@ -126,11 +128,15 @@ variación entre corridas.
 
 ### Diseño
 116 capturas (computadora y celular; cada filtro, cada orden, buscador, sin resultados, cargando, error,
-sin foto) y el Excel celda por celda: sin diferencias (`scripts/migracion/comparar-cartera.mjs`).
+sin foto) y el Excel celda por celda: sin diferencias (`scripts/migracion/comparar-cartera.mjs`). Cambio de
+sesión, red lenta y fallas, en Chrome: `scripts/migracion/casos-cartera.mjs`.
 
 Las escrituras del proceso no se pueden reducir: los "días sin compra" cambian todos los días en cada cliente.
 
 ## Pendientes de Cartera
+- Si la consulta nocturna devuelve cero filas, que falle sin escribir ni borrar y quede la foto anterior.
+  Va en un cambio aparte, después de la primera corrida real: así esa corrida prueba solo el paso a
+  TypeScript.
 - Paso 4: sacar la pantalla vieja y sus scripts de comparación. Después de 14 días sin diferencias y con
   aprobación.
 

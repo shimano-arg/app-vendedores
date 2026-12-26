@@ -5,7 +5,14 @@ const DOC = { snapshotDate: '2999-01-01', snapshotAt: '2999-01-01T07:00:00Z', cl
 let app;
 
 /** Lo mínimo del navegador que usa el selector. */
-async function preparar({ flags, rol = 'vendedor', guardado = true, chunk, cache } = {}) {
+async function preparar({
+  flags,
+  rol = 'vendedor',
+  guardado = true,
+  chunk,
+  cache,
+  abiertaHace = 0,
+} = {}) {
   vi.resetModules();
   const cajas = { hijos: ['viejo-1', 'viejo-2'] };
   const clases = new Set(['open']);
@@ -28,6 +35,8 @@ async function preparar({ flags, rol = 'vendedor', guardado = true, chunk, cache
     fetch: vi.fn(async () => ({})),
     pantalla: { mostrar: vi.fn(), sacar: vi.fn() },
     leidos: [],
+    uid: 'u1',
+    borrarCache: vi.fn(async () => true),
   };
   vi.stubGlobal('document', {
     createDocumentFragment: () => ({
@@ -41,12 +50,14 @@ async function preparar({ flags, rol = 'vendedor', guardado = true, chunk, cache
   vi.stubGlobal('localStorage', { getItem: () => null, setItem() {} });
   vi.stubGlobal('caches', {
     open: async () => ({ match: async () => (guardado ? {} : undefined) }),
+    delete: app.borrarCache,
   });
+  vi.stubGlobal('performance', { timeOrigin: Date.now() - abiertaHace });
   vi.stubGlobal('fetch', app.fetch);
   vi.stubGlobal('window', {
     userRole: rol,
     assignedVendor: 'PACHI',
-    firebase: { auth: () => ({ currentUser: { uid: 'u1' } }) },
+    firebase: { auth: () => ({ currentUser: { uid: app.uid } }) },
     Sentry: { captureException: app.sentry },
     loadChunk:
       chunk ??
@@ -57,10 +68,11 @@ async function preparar({ flags, rol = 'vendedor', guardado = true, chunk, cache
       doc: () => ({
         get:
           cache ??
-          (async (o) => ({
-            exists: true,
-            data: () => (o?.source === 'server' ? app.servidor : app.flags),
-          })),
+          (async (o) => {
+            const valor = o?.source === 'server' ? app.servidor : app.flags;
+            if (valor instanceof Error) throw valor;
+            return { data: () => valor };
+          }),
       }),
       collection: () => ({
         get: async () => ({ docs: [] }),
@@ -73,7 +85,10 @@ async function preparar({ flags, rol = 'vendedor', guardado = true, chunk, cache
       }),
     },
   });
-  const { abrirCarteraReact } = await import('../../../src/react/cartera/selector');
+  const { abrirCarteraReact, reiniciarCarteraReact } = await import(
+    '../../../src/react/cartera/selector'
+  );
+  app.reiniciar = reiniciarCarteraReact;
   app.abrir = () => abrirCarteraReact({ querySelector: () => caja }, app.vieja);
   return app;
 }
@@ -149,6 +164,7 @@ describe('vuelta a la vieja', () => {
     expect(app.vieja).toHaveBeenCalledTimes(1);
     expect(app.cajas.hijos).toEqual(['viejo-1', 'viejo-2']);
     expect(app.sentry).toHaveBeenCalledTimes(1);
+    expect(app.borrarCache).toHaveBeenCalledWith('shimano-react-19-3-1');
   });
 
   it('si fallan los datos: repone los nodos ANTES de abrir la vieja, con el mismo vendedor', async () => {
@@ -195,6 +211,80 @@ describe('vuelta a la vieja', () => {
     expect(app.vieja).toHaveBeenCalledTimes(1);
     expect(app.cajas.hijos).toEqual(['viejo-1', 'viejo-2']);
     expect(app.sentry).not.toHaveBeenCalled();
+  });
+});
+
+describe('apagado con la app abierta hace rato', () => {
+  const hora = 60 * 60_000;
+  it('la primera apertura no confía en la copia local', async () => {
+    await preparar({ flags: { cartera_react_enabled: true }, abiertaHace: hora });
+    app.servidor = { cartera_react_enabled: false };
+    await app.abrir();
+    expect(app.vieja).toHaveBeenCalledTimes(1);
+    expect(app.pantalla.mostrar).not.toHaveBeenCalled();
+  });
+
+  it('si no se pudo releer, se intenta de nuevo en la apertura siguiente', async () => {
+    await preparar({ flags: { cartera_react_enabled: true } });
+    await app.abrir();
+    await vi.advanceTimersByTimeAsync(hora);
+    app.servidor = new Error('sin señal');
+    await app.abrir();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(app.vieja).not.toHaveBeenCalled();
+    app.servidor = {};
+    await app.abrir();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(app.vieja).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('cambio de sesión', () => {
+  it('empieza de cero: pantalla, datos y permisos', async () => {
+    await preparar({ flags: { cartera_react_enabled: ['u1', 'u2'] }, rol: 'admin' });
+    await app.abrir();
+    const anterior = props();
+    app.uid = 'u2';
+    window.userRole = 'vendedor';
+    app.reiniciar();
+    expect(app.pantalla.sacar).toHaveBeenCalledTimes(1);
+    expect(app.cajas.hijos).toEqual(['viejo-1', 'viejo-2']);
+    await app.abrir();
+    expect(props().propio).toBe('PACHI');
+    expect(props().datos).not.toBe(anterior.datos);
+    // Una falla atrasada del anterior no toca la pantalla del nuevo.
+    anterior.onFalla(new Error('x'), 'OTRO');
+    expect(app.vieja).not.toHaveBeenCalled();
+  });
+
+  it('si no está en la lista, le abre la vieja', async () => {
+    await preparar({ flags: { cartera_react_enabled: ['u1'] } });
+    await app.abrir();
+    app.uid = 'u2';
+    app.reiniciar();
+    await app.abrir();
+    expect(app.vieja).toHaveBeenCalledTimes(1);
+    expect(app.pantalla.mostrar).toHaveBeenCalledTimes(1);
+  });
+
+  it('si cambia mientras baja la pantalla, no la monta', async () => {
+    let bajar;
+    await preparar({
+      flags: { cartera_react_enabled: true },
+      chunk: () =>
+        new Promise((r) => {
+          bajar = r;
+        }),
+    });
+    const p = app.abrir();
+    await vi.advanceTimersByTimeAsync(0);
+    app.reiniciar();
+    window.__carteraReact = app.pantalla;
+    bajar();
+    await vi.advanceTimersByTimeAsync(6000);
+    await p;
+    expect(app.pantalla.mostrar).not.toHaveBeenCalled();
+    expect(app.vieja).not.toHaveBeenCalled();
   });
 });
 

@@ -177,7 +177,9 @@ self.addEventListener('fetch', event => {
     event.respondWith(
       caches.open(REACT_CACHE).then(cache =>
         cache.match(req).then(cached => cached || fetch(req).then(resp => {
-          if (resp && resp.status === 200) cache.put(req, resp.clone()).catch(()=>{});
+          // Solo JavaScript: lo que se guarda aca queda.
+          const tipo = (resp && resp.headers.get('content-type')) || '';
+          if (resp && resp.status === 200 && tipo.includes('javascript')) cache.put(req, resp.clone()).catch(()=>{});
           return resp;
         }))
       )

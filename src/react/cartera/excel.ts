@@ -1,4 +1,4 @@
-/** Excel de Cartera: mismo archivo que la pantalla vieja (hay una prueba celda por celda). */
+/** Excel de Cartera: mismo archivo que la pantalla vieja (tests/functions/cartera-excel.test.js). */
 import { labelForFichaField } from '../../pure/ficha-cliente-labels.js';
 import type { ClienteCartera, DocCartera } from '../../shared/cartera/tipos';
 import { filasVisibles, TARJETAS, type Vista } from '../../shared/cartera/vista';

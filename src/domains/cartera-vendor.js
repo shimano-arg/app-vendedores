@@ -21,7 +21,7 @@
 // consume Masterfile export para no duplicar el mapeo.
 import { labelForFichaField } from '../pure/ficha-cliente-labels.js';
 // Pantalla nueva en React (feature_flags.cartera_react_enabled). Esta queda de respaldo.
-import { abrirCarteraReact } from '../react/cartera/selector';
+import { abrirCarteraReact, reiniciarCarteraReact } from '../react/cartera/selector';
 import { applyChipFilter, sortClientes } from '../shared/cartera/filtros';
 import { fmtMoney } from '../shared/cartera/importes';
 
@@ -73,9 +73,36 @@ const VENDORS_WHITELIST = new Set([
 window.openCarteraModal = async function openCarteraModal() {
   const modal = document.getElementById('cartera-modal');
   if (!modal) return;
+  empezarDeCeroSiCambiaLaSesion(modal);
   modal.classList.add('open');
   await abrirCarteraReact(modal, abrirVieja);
 };
+
+/** Cambia con la sesión: una respuesta pedida antes ya no se dibuja. */
+let sesion = 0;
+let vigilando = false;
+/** @param {HTMLElement} modal */
+function empezarDeCeroSiCambiaLaSesion(modal) {
+  if (vigilando) return;
+  vigilando = true;
+  const caja = modal.querySelector('.modal-box');
+  const original = caja?.cloneNode(true);
+  // @ts-expect-error
+  const auth = firebase.auth();
+  let uid = auth.currentUser?.uid;
+  auth.onAuthStateChanged((/** @type {{ uid: string } | null} */ u) => {
+    if (u?.uid === uid) return;
+    uid = u?.uid;
+    sesion++;
+    reiniciarCarteraReact();
+    carteraDocCache.clear();
+    selectedVendor = null;
+    activeChip = 'todos';
+    searchQuery = '';
+    modal.classList.remove('open');
+    if (caja && original) caja.replaceChildren(...original.cloneNode(true).childNodes);
+  });
+}
 
 /** @param {string} [vendedor] el que estaba elegido si se vuelve de la pantalla nueva. */
 async function abrirVieja(vendedor) {
@@ -137,9 +164,11 @@ async function populateVendorDropdown() {
   }
 
   // Admin/gerente/interno/viewer: comportamiento historico (lista completa).
+  const mia = sesion;
   try {
     // @ts-expect-error
     const snap = await firebase.firestore().collection('cartera_vendor').get();
+    if (mia !== sesion) return;
     /** @type {string[]} */
     const vendors = [];
     snap.forEach((doc) => {
@@ -176,6 +205,7 @@ window.onCarteraVendorChange = async function onCarteraVendorChange() {
     return;
   }
   showLoading();
+  const mia = sesion;
   try {
     let doc = carteraDocCache.get(selectedVendor);
     if (!doc) {
@@ -185,6 +215,7 @@ window.onCarteraVendorChange = async function onCarteraVendorChange() {
         .collection('cartera_vendor')
         .doc(selectedVendor)
         .get();
+      if (mia !== sesion) return;
       if (!snap.exists) {
         showNoData();
         return;
@@ -194,6 +225,7 @@ window.onCarteraVendorChange = async function onCarteraVendorChange() {
     }
     renderDashboard(doc);
   } catch (e) {
+    if (mia !== sesion) return;
     console.error('onCarteraVendorChange failed', e);
     showError(String(e));
   }

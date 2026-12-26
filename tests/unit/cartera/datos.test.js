@@ -10,7 +10,7 @@ const foto = (dia = '2026-12-26', hora = '07:00:12') => ({
 });
 
 /** Firestore de mentira: `local` es la copia del navegador; cuenta lo que va al servidor. */
-function base({ servidor = {}, local = {}, error } = {}) {
+function base({ servidor = {}, local = {}, error, fromCache = false } = {}) {
   const pedidos = [];
   const doc = (id, d) => ({ id, exists: Boolean(d), data: () => d });
   return {
@@ -20,7 +20,10 @@ function base({ servidor = {}, local = {}, error } = {}) {
         get: async () => {
           pedidos.push('todas');
           if (error) throw error;
-          return { docs: Object.entries(servidor).map(([id, d]) => doc(id, d)) };
+          return {
+            docs: Object.entries(servidor).map(([id, d]) => doc(id, d)),
+            metadata: { fromCache },
+          };
         },
         doc: (id) => ({
           get: async (o) => {
@@ -67,8 +70,19 @@ describe('datos desde Firestore', () => {
       local: { PACHI: foto() },
       servidor: { PACHI: foto('2026-12-26', '14:00:00') },
     });
-    const d = await crear(c, { minima: '2026-12-26T13:00:00Z' }).leer('PACHI');
+    const d = await crear(c, { minima: () => '2026-12-26T13:00:00Z' }).leer('PACHI');
     expect(d.snapshotAt).toContain('14:00');
+  });
+
+  it('si la foto se rehace con la pantalla abierta, vuelve a pedirla una vez', async () => {
+    let minima;
+    const b = base({ servidor: { PACHI: foto() } });
+    const datos = crear(b, { minima: () => minima });
+    await datos.leer('PACHI');
+    minima = '2026-12-26T14:00:00Z';
+    await datos.leer('PACHI');
+    await datos.leer('PACHI');
+    expect(b.pedidos).toEqual(['PACHI', 'PACHI']);
   });
 
   it('si el servidor todavía tiene la de ayer, la muestra y no insiste', async () => {
@@ -119,6 +133,8 @@ describe('datos desde Firestore', () => {
       await crear(base({ servidor })).vendedores();
       expect(guardado.cartera_vendedores).toBeUndefined();
     }
+    await crear(base({ servidor: { PACHI: foto() }, fromCache: true })).vendedores();
+    expect(guardado.cartera_vendedores).toBeUndefined();
     guardado.cartera_vendedores = '{mal';
     const b = base({ servidor: { PACHI: foto() } });
     expect(await crear(b).vendedores()).toEqual(['PACHI']);

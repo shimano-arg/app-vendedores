@@ -148,6 +148,8 @@ export async function servir(dir) {
     if (ruta === 'index.html') {
       let h = cuerpo.toString('utf8');
       h = h.replace(/<meta http-equiv="Content-Security-Policy"[^>]*>/, '');
+      // App Check usa reCAPTCHA real, que acá está bloqueado, y frena el inicio de sesión.
+      h = cambiar(h, 'if (!firebase.appCheck) return;', 'return;');
       h = cambiar(
         h,
         'const fbAuth = firebase.auth();',

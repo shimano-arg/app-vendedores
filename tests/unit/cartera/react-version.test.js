@@ -26,7 +26,7 @@ describe('copia única de React', () => {
 });
 
 describe('sw.js', () => {
-  const cargar = (guardados) => {
+  const cargar = (guardados, tipo = 'text/javascript') => {
     const oyentes = {};
     const borrados = [];
     const pedidos = [];
@@ -52,7 +52,7 @@ describe('sw.js', () => {
     };
     const fetch = async (r) => {
       pedidos.push(r.url);
-      return { status: 200, clone: () => ({}) };
+      return { status: 200, headers: new Headers({ 'content-type': tipo }), clone: () => ({}) };
     };
     runInNewContext(leer('sw.js'), { self, caches, fetch, URL, console, Promise });
     const disparar = async (nombre, extra) => {
@@ -94,5 +94,12 @@ describe('sw.js', () => {
     await disparar('fetch', { request });
     await disparar('fetch', { request });
     expect(pedidos).toEqual([url]);
+  });
+
+  it('una respuesta que no es JavaScript no se guarda', async () => {
+    const { disparar, pedidos } = cargar({}, 'text/html');
+    await disparar('fetch', { request });
+    await disparar('fetch', { request });
+    expect(pedidos).toEqual([url, url]);
   });
 });

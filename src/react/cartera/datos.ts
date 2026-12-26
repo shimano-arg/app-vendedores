@@ -16,15 +16,15 @@ interface Foto {
 }
 export interface FirestoreCartera {
   collection(nombre: string): {
-    get(): Promise<{ docs: Foto[] }>;
+    get(): Promise<{ docs: Foto[]; metadata: { fromCache: boolean } }>;
     doc(id: string): { get(opciones?: { source: 'cache' }): Promise<Foto> };
   };
 }
 
 interface Opciones {
   uid: string;
-  /** Interruptores al abrir; `cartera_foto_minima` obliga a pedir de nuevo una foto rehecha. */
-  minima?: unknown;
+  /** `cartera_foto_minima`: si cambia, se vuelve a pedir lo que ya se tenía. */
+  minima?: () => unknown;
   ahora?: () => Date;
 }
 
@@ -42,17 +42,18 @@ function unPedidoPorVez<A extends string[], T>(pedir: (...a: A) => Promise<T>) {
 const elegibles = (claves: string[]) => claves.filter((v) => VENDEDORES.has(v)).sort();
 
 /** Memoria de la sesión. Lo que ya se pidió no se repite hasta la próxima foto. */
-function crearMemoria(ahora: () => Date) {
-  const guardado = new Map<string, { doc: DocCartera | null; esperada: string }>();
+function crearMemoria(ahora: () => Date, minima: () => unknown = () => null) {
+  const guardado = new Map<string, { doc: DocCartera | null; para: string }>();
+  const foto = () => `${fotoEsperada(ahora())} ${minima()}`;
   return {
     guardar(vendedor: string, doc: DocCartera | null) {
-      guardado.set(vendedor, { doc, esperada: fotoEsperada(ahora()) });
+      guardado.set(vendedor, { doc, para: foto() });
       return doc;
     },
     /** `undefined` = hay que pedirla. */
     buscar(vendedor: string): DocCartera | null | undefined {
       const g = guardado.get(vendedor);
-      return g?.esperada === fotoEsperada(ahora()) ? g.doc : undefined;
+      return g?.para === foto() ? g.doc : undefined;
     },
   };
 }
@@ -62,10 +63,10 @@ const CLAVE_LISTA = 'cartera_vendedores';
 
 export function datosFirestore(
   db: FirestoreCartera,
-  { uid, minima, ahora = () => new Date() }: Opciones
+  { uid, minima = () => null, ahora = () => new Date() }: Opciones
 ): DatosCartera {
   const coleccion = db.collection('cartera_vendor');
-  const memoria = crearMemoria(ahora);
+  const memoria = crearMemoria(ahora, minima);
 
   const listaGuardada = (): string[] | null => {
     try {
@@ -82,13 +83,14 @@ export function datosFirestore(
     vendedores: unPedidoPorVez(async () => {
       const guardada = listaGuardada();
       if (guardada) return guardada;
-      const { docs } = await coleccion.get();
+      const { docs, metadata } = await coleccion.get();
       const vendedores = elegibles(docs.map((d) => d.id));
-      let vigentes = docs.length > 0;
+      // Sin señal Firestore responde con lo que haya guardado, que puede estar incompleto.
+      let vigentes = docs.length > 0 && !metadata.fromCache;
       for (const d of docs) {
         const doc = d.data() as DocCartera;
         memoria.guardar(d.id, doc);
-        vigentes &&= esFotoVigente(doc, ahora(), minima);
+        vigentes &&= esFotoVigente(doc, ahora(), minima());
       }
       if (vigentes) {
         try {
@@ -111,7 +113,7 @@ export function datosFirestore(
       const local = await ref.get({ source: 'cache' }).catch(() => null);
       if (local?.exists) {
         const doc = local.data() as DocCartera;
-        if (esFotoVigente(doc, ahora(), minima)) return memoria.guardar(vendedor, doc);
+        if (esFotoVigente(doc, ahora(), minima())) return memoria.guardar(vendedor, doc);
       }
       const foto = await ref.get();
       return memoria.guardar(vendedor, foto.exists ? (foto.data() as DocCartera) : null);
