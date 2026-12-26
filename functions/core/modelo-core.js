@@ -71,9 +71,9 @@ export const MODELOS = [
   },
   {
     tabla: 'map_cliente_vendedor',
-    clave: ['card_code'],
+    clave: ['card_code', 'division'],
     descripcion:
-      'Vendedor actual de cada cliente y de dónde sale: la app en Pesca, SAP en Bike. Es la única respuesta a quién es el vendedor de un cliente. A_DEFINIR = lo tiene que decidir una persona. Reglas 4, 6, 10 y 11 de REGLAS.md (22/12/2026).',
+      'Vendedor actual de cada cliente por división (PESCA o BIKE) y de dónde sale: la app en Pesca, SAP en Bike. Los clientes de división 3 tienen dos filas. Es la única respuesta a quién es el vendedor de un cliente. A_DEFINIR = lo tiene que decidir una persona. Reglas 4, 6, 10 y 11 de REGLAS.md (22/12/2026).',
     fuentes: [
       'shimano_app.client_applications_vigente',
       'shimano_app.sap_bp_raw',
