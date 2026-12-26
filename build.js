@@ -197,6 +197,32 @@ const LAZY_CHUNKS = {
   ],
 };
 
+/**
+ * Pantallas en React: chunks/<nombre>.js. REACT_CHUNK lleva la única copia de React
+ * (la versión va en el nombre: sw.js la guarda una vez y no la baja de nuevo) y el resto la usa. Sin sourcemap: al publicar se saca igual y acá solo suma
+ * peso contra el límite (ADR-0011).
+ */
+export const REACT_CHUNK = 'react-19-3-1';
+const REACT_CHUNKS = {
+  [REACT_CHUNK]: 'src/react/react.ts',
+  'cartera-react': 'src/react/cartera/entrada.tsx',
+};
+
+/** Reemplaza los import de React por la copia que dejó el chunk `react`. */
+const REACT_GLOBAL = {
+  name: 'react-global',
+  /** @param {import('esbuild').PluginBuild} build */
+  setup(build) {
+    build.onResolve({ filter: /^react(-dom)?(\/|$)/ }, ({ path }) => ({
+      path,
+      namespace: 'react-global',
+    }));
+    build.onLoad({ filter: /.*/, namespace: 'react-global' }, ({ path }) => ({
+      contents: `module.exports = window.__react[${JSON.stringify(path)}];`,
+    }));
+  },
+};
+
 function fmtSize(bytes) {
   if (bytes > 1024 * 1024) return (bytes / 1024 / 1024).toFixed(2) + ' MB';
   return (bytes / 1024).toFixed(1) + ' KB';
@@ -264,10 +290,30 @@ async function main() {
       target: 'es2020',
       platform: 'browser',
       minify: true,
-      sourcemap: 'inline',
+      sourcemap: chunkName === 'cartera-vendor' ? false : 'inline',
       logLevel: 'error', // solo errores para no spamear
     });
     chunkSizes[chunkName] = (await stat(outfile)).size;
+  }
+
+  for (const [nombre, entrada] of Object.entries(REACT_CHUNKS)) {
+    const outfile = join(CHUNKS_DIR, nombre + '.js');
+    await esbuild({
+      entryPoints: [join(ROOT, entrada)],
+      outfile,
+      bundle: true,
+      format: 'iife',
+      target: 'es2020',
+      platform: 'browser',
+      minify: true,
+      jsx: 'automatic',
+      define: { 'process.env.NODE_ENV': '"production"' },
+      legalComments: 'none',
+      sourcemap: false,
+      plugins: nombre === REACT_CHUNK ? [] : [REACT_GLOBAL],
+      logLevel: 'error',
+    });
+    chunkSizes[nombre] = (await stat(outfile)).size;
   }
 
   const dt = ((Date.now() - t0) / 1000).toFixed(2);

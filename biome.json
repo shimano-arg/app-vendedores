@@ -9,6 +9,7 @@
     "includes": [
       "src/**/*.js",
       "src/**/*.ts",
+      "src/**/*.tsx",
       "tests/**/*.js",
       "tests/**/*.ts",
       "functions/**/*.js",
@@ -27,8 +28,8 @@
       "!scripts/find_*.js",
       "!scripts/query_*.js",
       "!scripts/replay_*.js",
-      "!modern/**",
-      "!archive/**"
+      "!modern",
+      "!archive"
     ]
   },
   "formatter": {

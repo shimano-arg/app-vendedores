@@ -20,6 +20,8 @@
 // descuento") — pendiente conocido pre-v1482. Reusamos la pure fn que ya
 // consume Masterfile export para no duplicar el mapeo.
 import { labelForFichaField } from '../pure/ficha-cliente-labels.js';
+// Pantalla nueva en React (feature_flags.cartera_react_enabled). Esta queda de respaldo.
+import { abrirCarteraReact } from '../react/cartera/selector';
 import { applyChipFilter, sortClientes } from '../shared/cartera/filtros';
 import { fmtMoney } from '../shared/cartera/importes';
 
@@ -72,8 +74,17 @@ window.openCarteraModal = async function openCarteraModal() {
   const modal = document.getElementById('cartera-modal');
   if (!modal) return;
   modal.classList.add('open');
-  await populateVendorDropdown();
+  await abrirCarteraReact(modal, abrirVieja);
 };
+
+/** @param {string} [vendedor] el que estaba elegido si se vuelve de la pantalla nueva. */
+async function abrirVieja(vendedor) {
+  await populateVendorDropdown();
+  const sel = document.getElementById('cartera-vendor-select');
+  if (!vendedor || !sel || sel.value === vendedor) return;
+  sel.value = vendedor;
+  await window.onCarteraVendorChange();
+}
 
 window.closeCarteraModal = function closeCarteraModal() {
   const modal = document.getElementById('cartera-modal');
