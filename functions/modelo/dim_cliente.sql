@@ -72,8 +72,9 @@ SELECT
   b.u_division AS division,
   b.u_division IN ('2', '3') AS es_pesca,
   b.u_division IN ('1', '3') AS es_bike,
-  b.vendedor_key = 'EMPRESA_DEL_GRUPO' AS es_intercompany,
-  b.vendedor_key = 'EMPLEADO' AS es_empleado,
+  -- No sale del vendedor: una decisión a mano no puede sacar a una empresa del grupo (regla 6).
+  g.card_code IS NOT NULL AS es_intercompany,
+  STARTS_WITH(b.card_code, 'EMPL') OR b.vendedor_key = 'EMPLEADO' AS es_empleado,
   b.vendedor_key,
   b.vendedor_origen,
   b.provincia_codigo,
@@ -97,3 +98,4 @@ SELECT
   TRUE AS en_maestro
 FROM base b
 LEFT JOIN zona z USING (card_code)
+LEFT JOIN `app-vendedores-shimano.shimano_app.dim_intercompany` g ON g.card_code = b.card_code

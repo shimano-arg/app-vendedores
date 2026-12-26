@@ -24,8 +24,9 @@ SELECT
     ('sap', 'cuenta_empleado', 'empresa_del_grupo', 'sin_regla', 'decision_manual')
     AND vendedor_key != 'EMPLEADO') AS vendedor_sin_explicar,
   -- La zona solo puede cambiar si cambió el vendedor.
-  COUNTIF((zona != zona_hoy OR subzona != subzona_hoy) AND vendedor_key = vendedor_hoy) AS zona_sin_explicar,
+  COUNTIF((zona IS DISTINCT FROM zona_hoy OR subzona IS DISTINCT FROM subzona_hoy) AND vendedor_key = vendedor_hoy) AS zona_sin_explicar,
   COUNTIF(zona != zona_hoy OR subzona != subzona_hoy) AS informar_zona_distinta,
+  (SELECT ABS(COUNTIF(es_intercompany) - (SELECT COUNT(*) FROM `app-vendedores-shimano.shimano_app.dim_intercompany`)) FROM c) AS grupo_de_mas_o_de_menos,
   -- Clientes que solo están en documentos: v_dim_cliente los agrega como SIN MAESTRO.
   (SELECT COUNTIF(NOT en_maestro) FROM hoy) AS informar_sin_maestro
 FROM j

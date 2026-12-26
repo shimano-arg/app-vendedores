@@ -31,7 +31,8 @@ export const CAIDA_MAXIMA = 0.05;
 /**
  * `fuentes`: tablas (no vistas) que, al cambiar, obligan a rearmar.
  * El orden importa: una tabla del modelo va después de las que lee.
- * @typedef {{tabla: string, clave: string[], descripcion: string, fuentes: string[]}} Modelo
+ * `puedeAchicarse`: la gente borra filas en la app, así que no lleva freno de filas.
+ * @typedef {{tabla: string, clave: string[], descripcion: string, fuentes: string[], puedeAchicarse?: boolean}} Modelo
  * @type {Modelo[]}
  */
 export const MODELOS = [
@@ -259,7 +260,12 @@ async function rearmar(deps, m, antes) {
   const filas = Number(r?.filas) || 0;
   if (Number(r?.repetidas) > 0) throw new Error(`${r.repetidas} claves repetidas`);
   if (Number(r?.vacias) > 0) throw new Error(`${r.vacias} claves vacías`);
+  if (!m.puedeAchicarse) frenarSiBajo(filas, antes);
+  await deps.consultar(sqlPublicar(m));
+}
+
+/** Una carga cortada en SAP deja pocas filas. @param {number} filas @param {number} antes */
+function frenarSiBajo(filas, antes) {
   if (filas === 0) throw new Error('quedó vacía');
   if (filas < antes * (1 - CAIDA_MAXIMA)) throw new Error(`bajó de ${antes} a ${filas} filas`);
-  await deps.consultar(sqlPublicar(m));
 }
